@@ -15,6 +15,8 @@ extends RefCounted
 const MIN_DELTA_E := 30.0
 const MIN_TRIM_DELTA_E := 22.0
 const MIN_DELTA_L := 28.0
+## Rings are tiny on screen, so two rings must be further apart than two kits.
+const RING_MIN_DELTA_E := 45.0
 
 
 ## [{main: Color, trim: Color}, {main, trim}] for [home, away].
@@ -41,6 +43,36 @@ static func outfits(home: Team, away: Team) -> Array:
 			from_alt = i >= 2
 	var a_other := kit(away.color2) if from_alt else kit(away.color)
 	return [{"main": h_main, "trim": h_trim}, {"main": a_main, "trim": _trim(a_main, a_other)}]
+
+
+## Ground-ring colours [home, away]: the main kit, lifted for dark floors, unless the main is a washed-out grey or white
+## (saturation < 0.25) and the trim is vivid, in which case the trim colour carries the team on the ring so the
+## rings are not all grey. If the two rings would look alike (delta-E < RING_MIN_DELTA_E) one team falls back to its main kit,
+## home first.
+## A ring colour that stays saturated: raise value (not white) until the colour is bright enough to show on dark floors.
+static func ring_tone(c: Color) -> Color:
+	var v := c
+	for i in 10:
+		if _lab(v).x >= 52.0 or v.v >= 1.0:
+			break
+		v = Color.from_hsv(v.h, v.s, minf(1.0, v.v + 0.07))
+	return v
+
+
+static func ring_colours(kits: Array) -> Array:
+	var opts: Array = []   # per team: [preferred, alternative]
+	for k in kits:
+		var main: Color = k["main"]
+		var trim: Color = k["trim"]
+		var m := ring_tone(main)
+		opts.append([ring_tone(trim), m] if main.s < 0.25 and trim.s >= 0.4 else [m, m])
+	# both preferred; else home on its main kit; else away on its main kit; else both mains
+	for combo in [[0, 0], [1, 0], [0, 1], [1, 1]]:
+		var h: Color = opts[0][combo[0]]
+		var a: Color = opts[1][combo[1]]
+		if delta_e(h, a) >= RING_MIN_DELTA_E:
+			return [h, a]
+	return [opts[0][1], opts[1][1]]
 
 
 static func _clear(home_main: Color, c: Color) -> bool:

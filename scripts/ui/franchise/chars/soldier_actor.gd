@@ -22,7 +22,10 @@ const ENGINE_TICK := 0.5
 const HIT_TIME := 0.35
 const SPAWN_TIME := 0.4
 const RUN_SPEED_MIN := 0.4      # m/s below which he counts as standing
-const CHEST := 1.15
+## Soldiers are drawn this much bigger than life so teams read at broadcast distance. The model, its muzzle (tracer
+## and flash origin), the nameplate height and the shot target height all scale together.
+const BODY_SCALE := 1.25
+const CHEST := 1.15 * BODY_SCALE
 
 var callsign := "":
 	set(v):
@@ -66,7 +69,7 @@ var _kick: GPUParticles3D
 var _kick_kind: StringName = &""
 var _label: Label3D
 const RING_SHADER := preload("res://scripts/ui/franchise/chars/ground_ring.gdshader")
-const RING_SIZE := 1.9          # metres across at ring_scale 1
+const RING_SIZE := 2.85         # metres across at ring_scale 1 (1.5x the first version)
 const RING_DRAIN := 0.9         # trailing HP drain, fraction of full HP per second
 ## Ground ring (see ground_ring.gdshader): the viewer sets the screen-up direction, a distance-based scale and the
 ## followed soldier's emphasis.
@@ -115,7 +118,7 @@ func set_model(m: SoldierModel) -> void:
 	add_child(model)
 	model.set_outfit(team_color, _trim_color)
 	if _plate:
-		_plate.position.y = model.head_height() + 0.45
+		_plate.position.y = model.head_height() * BODY_SCALE + 0.45
 
 ## Teleport (spawn, round reset) without interpolating.
 func snap_to(p: Vector2) -> void:
@@ -174,7 +177,7 @@ func _process(delta: float) -> void:
 	var pop := 1.0
 	if _spawn_left > 0.0:
 		pop = 1.0 + 0.25 * sin(PI * _spawn_left / SPAWN_TIME)
-	model.scale = Vector3.ONE * pop
+	model.scale = Vector3.ONE * pop * BODY_SCALE
 	_do_fire(delta, firing)
 
 ## Weather patch cue: the model's heavy stride and wet / snowy legs, and splashes or snow kicked up at the feet.

@@ -24,32 +24,34 @@ void fragment() {
 	float t = fract(atan(dot(p, right), dot(p, up)) / TAU);   // 0 at the top, grows clockwise
 
 	float e = emphasis;
-	float base_a = 0.34 - 0.04 * e;
-	float base_b = 0.58 + 0.04 * e;
-	float arc_a = 0.66 - 0.06 * e;
-	float arc_b = 0.98;
+	// layout (radius, 1 = plane edge): outline | solid kit band | dark gap | HP arc | outline
+	float base_a = 0.28 - 0.03 * e;
+	float base_b = 0.60 + 0.03 * e;
+	float arc_a = 0.67 - 0.03 * e;
+	float arc_b = 0.93;
+	float dark = 0.82;
 
-	// dark halo so the rings read on white snow and pale concrete
-	float halo = band(r, base_a - 0.06, arc_b + 0.02, aa) * 0.55;
-	vec3 col = vec3(0.0);
-	float a = halo;
+	// thin dark outlines and a faint dark disc so the colours read on white snow / sand and on asphalt alike
+	float outline = band(r, base_a - 0.05, base_b + 0.02, aa) + band(r, arc_a - 0.02, arc_b + 0.05, aa);
+	float a = clamp(outline, 0.0, 1.0) * dark;
+	vec3 col = vec3(0.02, 0.025, 0.04);
 
-	// base ring: always the kit colour
-	vec3 base_col = mix(kit, vec3(1.0), 0.35 * e);
+	// base ring: solid team colour
+	vec3 base_col = mix(kit, vec3(1.0), 0.25 * e) * 0.92;
 	float b = band(r, base_a, base_b, aa);
 	col = mix(col, base_col, b);
 	a = max(a, b);
 
-	// HP arc
+	// HP arc: brighter than the base (lifted toward white) so it never merges with it
 	float arc = band(r, arc_a, arc_b, aa);
 	float rem_start = 1.0 - hp;
 	float trail_start = 1.0 - max(trail, hp);
 	vec3 hp_col = kit;
 	if (hp < 0.6) hp_col = mix(vec3(1.0, 0.72, 0.1), kit, smoothstep(0.3, 0.6, hp));
 	if (hp < 0.3) hp_col = mix(vec3(0.95, 0.15, 0.12), vec3(1.0, 0.72, 0.1), smoothstep(0.0, 0.3, hp));
-	hp_col = mix(hp_col, vec3(1.0), 0.25 * e);
-	vec3 arc_col = vec3(0.05, 0.06, 0.08);   // drained track
-	float arc_a_out = 0.45;
+	hp_col = mix(hp_col, vec3(1.0), 0.38 + 0.15 * e);
+	vec3 arc_col = vec3(0.03, 0.035, 0.05);   // drained track
+	float arc_a_out = 0.6;
 	if (t >= rem_start) {
 		arc_col = hp_col;
 		arc_a_out = 1.0;

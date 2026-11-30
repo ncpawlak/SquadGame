@@ -42,6 +42,7 @@ var actors := {}  # soldier id -> SoldierActor
 
 var _by_id := {}  # soldier id -> Combatant
 var _squads: Array = []
+var _rings: Array = []  # ground ring colours [home, away]
 var _kits: Array = []  # [{main, trim}] for [home, away], see TeamKit
 var _acc := 0.0
 var _clock := 0.0
@@ -87,6 +88,7 @@ func setup(m: ScheduledMatch) -> void:
 			_by_id[c.soldier.id] = c
 	_rng.seed = m.match_seed ^ 0x5eed
 	_kits = TeamKit.outfits(m.home, m.away)
+	_rings = TeamKit.ring_colours(_kits)
 	UiKit.team_accent = {teams[0].abbrev: TeamKit.ui_colour(_kits[0]["main"]), teams[1].abbrev: TeamKit.ui_colour(_kits[1]["main"])}
 
 
@@ -152,7 +154,7 @@ func _build_world() -> void:
 			var a := SoldierActor.new()
 			a.callsign = c.soldier.tag()
 			a.set_outfit(_kits[i]["main"], _kits[i]["trim"])
-			a.set_ring_color(TeamKit.ui_colour(_kits[i]["main"]))
+			a.set_ring_color(_rings[i])
 			_actor_root.add_child(a)
 			a.snap_to(c.pos)
 			actors[c.soldier.id] = a
@@ -348,7 +350,7 @@ func _consume_events() -> void:
 			"kill":
 				var v: MatchEngine.Combatant = _by_id[e["victim"]]
 				cam.notify_event(&"kill", v.pos)
-				_burst(Vector3(v.pos.x, 1.1, v.pos.y), Color(1.0, 0.3, 0.2), 7, 3.0)
+				_burst(Vector3(v.pos.x, 1.4, v.pos.y), Color(1.0, 0.3, 0.2), 7, 3.0)
 			"hill":
 				cam.notify_event(&"capture", ArenaMap.HILL.get_center())
 			"game_start":
@@ -387,7 +389,7 @@ func _set_celebrating(team: int, on: bool) -> void:
 func _shot_fx(e: Dictionary) -> void:
 	var to: Vector2 = e["to"]
 	if e["hits"] > 0:
-		_burst(Vector3(to.x, 1.15, to.y), Color(1.0, 0.75, 0.3), 3, 2.0)
+		_burst(Vector3(to.x, 1.45, to.y), Color(1.0, 0.75, 0.3), 3, 2.0)
 	else:  # the round lands near the target: a puff of dust on the floor
 		var from: Vector2 = e["from"]
 		var dir := (to - from).normalized()
