@@ -243,9 +243,11 @@ static func _thigh(k: M, lod: int, side: float) -> void:
 
 static func _shin(k: M, lod: int) -> void:
 	var S := _sides(lod)
+	# The boot shaft belongs to the shin (it tilts with the leg, so the ankle flexes); only the foot stays level on the floor.
 	if lod == LOW:
 		k.loft(M.Axis.Y, [[0.0, 0.08, 0.085, 0, 0], [-0.26, 0.064, 0.068, 0, 0], [-0.33, 0.09, 0.095, 0, 0]], 4, W, M.ID_LEG, Vector2(0.95, 0.8), 0)
 		k.put(Vector3(0, -0.02, -0.09), Vector3(0.14, 0.15, 0.06), W, M.ID_TRIM, Vector2(0.85, 1), 2)
+		k.put(Vector3(0, -0.33, 0), Vector3(0.18, 0.2, 0.19), W, M.ID_BOOT, Vector2(0.85, 1), 2)
 		return
 	# trousers bloused over the boot tops
 	k.loft(M.Axis.Y, [[0.0, 0.08, 0.085, 0, 0], [-0.12, 0.078, 0.083, 0, 0], [-0.26, 0.066, 0.07, 0, 0], [-0.32, 0.092, 0.097, 0, 0]], S, W, M.ID_LEG, Vector2(1.0, 0.72), 0)
@@ -253,24 +255,26 @@ static func _shin(k: M, lod: int) -> void:
 	k.put(Vector3(0, 0.035, -0.115), Vector3(0.1, 0.04, 0.03), W, M.ID_TRIM, Vector2(1, 1.1), 0, false, 0.01)
 	k.strut(Vector3(-0.085, -0.09, 0.0), Vector3(-0.085, -0.09, -0.08), 0.03, 0.02, WEB, 0, 0)
 	k.strut(Vector3(0.085, -0.09, 0.0), Vector3(0.085, -0.09, -0.08), 0.03, 0.02, WEB, 0, 0)
+	# boot shaft (ankle is at y -0.40 here), collar, laces and tongue
+	k.loft(M.Axis.Y, [[-0.2, 0.084, 0.09, 0, 0], [-0.4, 0.092, 0.098, 0, 0]], S, W, M.ID_BOOT, Vector2(0.72, 1.05), 3)
+	k.loft(M.Axis.Y, [[-0.2, 0.089, 0.095, 0, 0], [-0.225, 0.089, 0.095, 0, 0]], S, WEB, M.ID_FIXED, Vector2(1, 1), 0)
+	for ly in [-0.25, -0.29, -0.33, -0.37]:
+		k.put(Vector3(0, ly, -0.097), Vector3(0.1, 0.014, 0.012), LACE, 0, Vector2(1, 1), 0)
+	k.put(Vector3(0, -0.31, -0.099), Vector3(0.045, 0.2, 0.014), WEB, 0, Vector2(1, 1), 0)
 
 
 static func _boot(k: M, lod: int, _side: float) -> void:
-	var S := _sides(lod)
+	# the foot only: it stays level with the floor while the shaft (in the shin part) leans with the leg
 	if lod == LOW:
-		k.put(Vector3(0, -0.02, -0.08), Vector3(0.17, 0.2, 0.36), W, M.ID_BOOT, Vector2(0.75, 1), 2)
+		k.put(Vector3(0, -0.04, -0.075), Vector3(0.17, 0.12, 0.36), W, M.ID_BOOT, Vector2(0.75, 1), 2)
 		return
-	# shaft rising into the bloused trousers, collar, upper (side profile), toe cap, sole and heel, laces
-	k.loft(M.Axis.Y, [[0.2, 0.084, 0.09, 0, 0], [-0.03, 0.094, 0.1, 0, 0]], S, W, M.ID_BOOT, Vector2(1.05, 0.72), 3)
-	k.loft(M.Axis.Y, [[0.2, 0.089, 0.095, 0, 0], [0.175, 0.089, 0.095, 0, 0]], S, WEB, M.ID_FIXED, Vector2(1, 1), 0)   # collar
-	k.profile([Vector2(0.105, -0.075), Vector2(0.105, 0.015), Vector2(0.07, 0.06), Vector2(-0.07, 0.04), Vector2(-0.18, 0.025), Vector2(-0.245, -0.01), Vector2(-0.255, -0.075)],
+	k.profile([Vector2(0.105, -0.075), Vector2(0.105, 0.05), Vector2(0.07, 0.085), Vector2(-0.07, 0.05), Vector2(-0.18, 0.025), Vector2(-0.245, -0.01), Vector2(-0.255, -0.075)],
 		-0.09, 0.09, W, M.ID_BOOT, Vector2(0.75, 1.0), 1)
 	k.put(Vector3(0, -0.095, -0.075), Vector3(0.19, 0.045, 0.4), SOLE, 0, Vector2(0.8, 1), 1, false, 0.012)              # sole
 	k.put(Vector3(0, -0.07, 0.1), Vector3(0.175, 0.07, 0.06), SOLE, 0, Vector2(0.8, 1), 0, false, 0.01)                   # heel block
 	k.put(Vector3(0, -0.045, -0.235), Vector3(0.175, 0.08, 0.05), SOLE, 0, Vector2(0.85, 1), 0, false, 0.012)             # toe cap
-	for lace in [[0.15, -0.095], [0.11, -0.097], [0.07, -0.097], [0.035, -0.1], [0.018, -0.13]]:
-		k.put(Vector3(0, lace[0], lace[1]), Vector3(0.1, 0.014, 0.012), LACE, 0, Vector2(1, 1), 0)
-	k.put(Vector3(0, 0.09, -0.098), Vector3(0.045, 0.2, 0.014), WEB, 0, Vector2(1, 1), 0)                                 # tongue
+	for lace in [[0.035, -0.1], [0.018, -0.13]]:
+		k.put(Vector3(0, lace[0] + 0.03, lace[1]), Vector3(0.1, 0.014, 0.012), LACE, 0, Vector2(1, 1), 0)
 
 
 # ------------------------------------------------------------------------------------------------------ rifle
