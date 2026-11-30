@@ -63,6 +63,9 @@ func _matches_by_surface() -> Dictionary:
 			var s: String = m.field().surface
 			if not res.has(s):
 				res[s] = m
+			var ab: String = m.home.abbrev
+			if not res.has(ab):
+				res[ab] = m   # also by home team abbreviation (BOS, LOU, ...)
 	return res
 
 
@@ -121,8 +124,9 @@ func _save(name: String) -> void:
 func _shots(only_surface: String, only_wx: String) -> void:
 	var by := _matches_by_surface()
 	print("fields found: ", by.keys())
-	for surf in ["asphalt", "concrete", "turf", "sand"]:
-		if (only_surface != "" and only_surface != surf) or not by.has(surf):
+	var list: Array = [only_surface] if only_surface != "" else ["asphalt", "concrete", "turf", "sand"]
+	for surf in list:
+		if not by.has(surf):
 			continue
 		for wxq in ["clear", "rain", "snow", "clear_low", "rain_low"]:
 			if only_wx != "" and only_wx != wxq:

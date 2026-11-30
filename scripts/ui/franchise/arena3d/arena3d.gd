@@ -64,6 +64,8 @@ var _hill_ring_mat: StandardMaterial3D
 var _hill_fill_mat: StandardMaterial3D
 var _hill_color := Color(1.0, 0.85, 0.2)
 var _venue: Arena3DVenue
+## Floor decals as a paint grid (see FloorPaint); the floor shader reads its mask texture.
+var floor_paint: FloorPaint
 var _vignette: CanvasLayer
 var _env: Environment
 var _rain: GPUParticles3D
@@ -221,6 +223,9 @@ func _make_materials() -> void:
 	_floor_mat.set_shader_parameter("wetness", (0.5 if w.level == 1 else 0.9) if w.kind == Weather.RAIN and not w.is_clear() else 0.0)
 	_floor_mat.set_shader_parameter("half_size", ArenaMap.HALF)
 	_floor_mat.set_shader_parameter("start_x", ArenaMap.START_X)
+	floor_paint = FloorPaint.from_arena(arena)
+	_floor_mat.set_shader_parameter("paint_tex", floor_paint.build_texture())
+	_floor_mat.set_shader_parameter("has_paint", floor_paint.painted_cells() > 0)
 
 	_props_mat = ShaderMaterial.new()
 	_props_mat.shader = PROPS_SHADER
@@ -400,6 +405,8 @@ func _build_props_and_venue() -> void:
 	# ArenaMap already holds the mirrored half re-skinned through ArenaMap.mirror_skin, so drawing
 	# each prop by its stored kind gives the "different object on the other side" look.
 	for p in arena.props:
+		if FloorPaint.KIND_MAT.has(p["k"]):
+			continue   # floor decals are painted into the floor (FloorPaint), not built as geometry
 		if _prop_set != null and _prop_set.try_add(p["k"], p["rect"], arena.surface, p.get("color", "")):
 			continue
 		Arena3DProps.add(solid, glass, p["k"], p["rect"], arena.surface, p.get("color", ""))
