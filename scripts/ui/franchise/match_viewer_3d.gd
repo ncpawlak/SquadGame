@@ -773,12 +773,12 @@ func _layout() -> void:
 	if _bar == null:
 		return
 	_bar.reset_size()
-	var st := BroadcastSafe.stage_rect(size)   # the 16:9 design stage, centred (same as the HUD)
-	_bar.position = Vector2(st.position.x + (st.size.x - _bar.size.x) / 2.0, st.end.y - _bar.size.y - 2.0)
+	var st := BroadcastSafe.hud_rect(size)   # 3% margin all round, same rect as the HUD
+	_bar.position = Vector2(st.position.x + (st.size.x - _bar.size.x) / 2.0, st.end.y - _bar.size.y)
 	_paused_label.position = Vector2(st.position.x + st.size.x / 2.0 - 40.0, st.position.y + 150.0)
 	if _roster_cols.size() == 2:
-		_roster_cols[0].position = Vector2(st.position.x + 12.0, st.position.y + 128.0)
-		_roster_cols[1].position = Vector2(st.end.x - 172.0 - 12.0, st.position.y + 128.0)
+		_roster_cols[0].position = Vector2(st.position.x, st.position.y + 118.0)
+		_roster_cols[1].position = Vector2(st.end.x - 172.0, st.position.y + 118.0)
 
 
 ## One clickable squad-list row: team stripe, callsign, K-D and an HP bar. Dimmed while dead.

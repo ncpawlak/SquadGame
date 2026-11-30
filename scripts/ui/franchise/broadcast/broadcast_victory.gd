@@ -45,6 +45,7 @@ var _t := 0.0
 var _beat := -1
 var _u := 1.0                # stage scale (BroadcastSafe): 1600x900 design -> viewport pixels
 var _o := Vector2.ZERO       # stage origin in viewport pixels
+var _c := BroadcastCanvas.new()   # drawing front: forwards to draw_* and can record element rects
 var _stats: Array = []       # rows: {label, value, fmt, bar, best, bad}
 var _why := ""
 var _best_key := ""
@@ -325,17 +326,17 @@ func _vw() -> float:
 
 ## The whole viewport in stage coordinates: backdrops, bars, wipes and flashes are drawn over it.
 func _full() -> Rect2:
-	return BroadcastSafe.full_rect(size)
+	return BroadcastSafe.present_full_rect(size)
 
 
 ## A stage point in viewport pixels (for child Controls).
 func _px(p: Vector2) -> Vector2:
-	return BroadcastSafe.to_px(size, p)
+	return BroadcastSafe.present_to_px(size, p)
 
 
 func _text(s: String, at: Vector2, fsize: int, color: Color, font: Font, align := HORIZONTAL_ALIGNMENT_LEFT, w := -1.0) -> void:
-	draw_string(font, at + Vector2(0, 2.5), s, align, w, fsize, Color(0, 0, 0, color.a * 0.5))
-	draw_string(font, at, s, align, w, fsize, color)
+	_c.string(font, at + Vector2(0, 2.5), s, align, w, fsize, Color(0, 0, 0, color.a * 0.5))
+	_c.string(font, at, s, align, w, fsize, color)
 
 
 func _para(x0: float, x1: float, y0: float, y1: float, slant := SLANT) -> PackedVector2Array:
@@ -345,7 +346,7 @@ func _para(x0: float, x1: float, y0: float, y1: float, slant := SLANT) -> Packed
 func _logo(abbrev: String, rect: Rect2, a := 1.0) -> void:
 	var tex := UiKit.logo_tex(abbrev)
 	if tex != null:
-		draw_texture_rect(tex, rect, false, Color(1, 1, 1, a))
+		_c.tex(tex, rect, false, Color(1, 1, 1, a))
 
 
 func _on_dark(c: Color) -> Color:
@@ -360,8 +361,8 @@ func _leader_col_x(team: int, vw: float) -> float:
 
 
 func _layout_nodes() -> void:
-	_u = BroadcastSafe.scale_for(size)
-	_o = BroadcastSafe.origin_for(size)
+	_u = BroadcastSafe.present_scale(size)
+	_o = BroadcastSafe.present_origin(size)
 	var vw := _vw()
 	if _portrait != null:
 		var in_mvp := _beat == Beat.MVP
@@ -401,9 +402,9 @@ func _layout_nodes() -> void:
 func _draw() -> void:
 	if result == null or _beat < 0:
 		return
-	_u = BroadcastSafe.scale_for(size)
-	_o = BroadcastSafe.origin_for(size)
-	draw_set_transform(_o, 0.0, Vector2(_u, _u))
+	_u = BroadcastSafe.present_scale(size)
+	_o = BroadcastSafe.present_origin(size)
+	_c.set_transform(_o, Vector2(_u, _u))
 	var vw := _vw()
 	match _beat:
 		Beat.FINAL:
@@ -417,11 +418,12 @@ func _draw() -> void:
 	_draw_wipes(vw)
 	if not reduced and _t > 0.5 and _t < 0.95:
 		var f := 1.0 - _ramp(_t, 0.5, 0.45)
-		draw_rect(_full(), Color(1, 1, 1, 0.65 * f * f))
-	draw_set_transform_matrix(Transform2D.IDENTITY)
+		_c.bleed_rect(_full(), Color(1, 1, 1, 0.65 * f * f))
+	_c.reset_transform()
 
 
 func _draw_wipes(vw: float) -> void:
+	_c.bleed = true
 	for i in [1, 2, 3]:
 		var t0: float = BEAT_AT[i] - WIPE_S * 0.5
 		if _t < t0 or _t > t0 + WIPE_S:
@@ -431,18 +433,19 @@ func _draw_wipes(vw: float) -> void:
 		var f := _full()
 		var band := f.size.x * 0.95
 		var x0 := lerpf(f.position.x - band - 140.0, f.end.x + 20.0, p)
-		draw_colored_polygon(_para(x0, x0 + band, f.position.y, f.end.y, 140.0), col)
-		draw_colored_polygon(_para(x0 + band * 0.9, x0 + band * 0.9 + 60.0, f.position.y, f.end.y, 140.0), Color(AMBER, 0.95))
-		draw_colored_polygon(_para(x0 - 50.0, x0 - 24.0, f.position.y, f.end.y, 140.0), Color(1, 1, 1, 0.9))
+		_c.poly(_para(x0, x0 + band, f.position.y, f.end.y, 140.0), col)
+		_c.poly(_para(x0 + band * 0.9, x0 + band * 0.9 + 60.0, f.position.y, f.end.y, 140.0), Color(AMBER, 0.95))
+		_c.poly(_para(x0 - 50.0, x0 - 24.0, f.position.y, f.end.y, 140.0), Color(1, 1, 1, 0.9))
+	_c.bleed = false
 
 
 func _draw_final(vw: float) -> void:
 	var t := _t
 	var out := _ramp(t, BEAT_AT[1] - WIPE_S, WIPE_S)   # fades under the wipe
-	draw_rect(_full(), Color(0.02, 0.03, 0.07, _ramp(t, 0.0, 0.45) * 0.62))
+	_c.bleed_rect(_full(), Color(0.02, 0.03, 0.07, _ramp(t, 0.0, 0.45) * 0.62))
 	var bars := _ease_out(_ramp(t, 0.0, 0.5)) * 70.0
-	draw_rect(Rect2(_full().position.x, _full().position.y, _full().size.x, bars), NAVY)
-	draw_rect(Rect2(_full().position.x, _full().end.y - bars, _full().size.x, bars), NAVY)
+	_c.bleed_rect(Rect2(_full().position.x, _full().position.y, _full().size.x, bars), NAVY)
+	_c.bleed_rect(Rect2(_full().position.x, _full().end.y - bars, _full().size.x, bars), NAVY)
 	var cx := vw * 0.5
 	# FINAL slam
 	var slam := _ramp(t, 0.15, 0.4)
@@ -453,7 +456,7 @@ func _draw_final(vw: float) -> void:
 	var fw := fh.get_string_size("FINAL", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	_text("FINAL", Vector2(cx - fw * 0.5, 330.0 + (sc - 1.0) * 60.0), fs, Color(1, 1, 1, fa), fh)
 	var sl := _ease_out(_ramp(t, 0.5, 0.5))
-	draw_colored_polygon(_para(cx - 330.0 * sl, cx + 330.0 * sl, 346.0, 356.0, 10.0), Color(AMBER, fa))
+	_c.poly(_para(cx - 330.0 * sl, cx + 330.0 * sl, 346.0, 356.0, 10.0), Color(AMBER, fa))
 	# team boxes: away left, home right
 	var y0 := 400.0
 	var h := 190.0
@@ -466,11 +469,11 @@ func _draw_final(vw: float) -> void:
 		x0 += (1.0 - slide) * (-420.0 if k == 0 else 420.0)
 		var col: Color = colors[ti]
 		var a := slide * (1.0 - out) * (1.0 if won else 0.72)
-		draw_colored_polygon(_para(x0, x0 + bw, y0, y0 + h), Color(NAVY, 0.92 * a))
-		draw_colored_polygon(_para(x0, x0 + 14.0, y0, y0 + h), Color(col, a))
+		_c.poly(_para(x0, x0 + bw, y0, y0 + h), Color(NAVY, 0.92 * a))
+		_c.poly(_para(x0, x0 + 14.0, y0, y0 + h), Color(col, a))
 		if won:
-			draw_colored_polygon(_para(x0 + 14.0, x0 + bw, y0, y0 + h), Color(col, 0.28 * a))
-			draw_polyline(PackedVector2Array([Vector2(x0 + SLANT, y0), Vector2(x0 + bw + SLANT, y0), Vector2(x0 + bw, y0 + h), Vector2(x0, y0 + h), Vector2(x0 + SLANT, y0)]), Color(AMBER, a), 4.0)
+			_c.poly(_para(x0 + 14.0, x0 + bw, y0, y0 + h), Color(col, 0.28 * a))
+			_c.polyline(PackedVector2Array([Vector2(x0 + SLANT, y0), Vector2(x0 + bw + SLANT, y0), Vector2(x0 + bw, y0 + h), Vector2(x0, y0 + h), Vector2(x0 + SLANT, y0)]), Color(AMBER, a), 4.0)
 		_logo(teams[ti].abbrev, Rect2(x0 + 40.0, y0 + 20.0, 150.0, 150.0), a)
 		var nm: String = teams[ti].name.to_upper()
 		var nsize := 46
@@ -483,7 +486,7 @@ func _draw_final(vw: float) -> void:
 		if won:
 			var chip := _ease_back(_ramp(t, 1.3, 0.4))
 			var cw := 150.0 * chip
-			draw_colored_polygon(_para(x0 + 214.0, x0 + 214.0 + cw, y0 - 18.0, y0 + 14.0, 8.0), Color(AMBER, a))
+			_c.poly(_para(x0 + 214.0, x0 + 214.0 + cw, y0 - 18.0, y0 + 14.0, 8.0), Color(AMBER, a))
 			if chip > 0.9:
 				_text("WINNER", Vector2(x0 + 232.0, y0 + 8.0), 24, Color(0.1, 0.07, 0.01, a), UiKit.font_heavy)
 	var chips := _ease_out(_ramp(t, 1.7, 0.5)) * (1.0 - out)
@@ -499,15 +502,15 @@ func _draw_final(vw: float) -> void:
 func _draw_celebration(vw: float) -> void:
 	var tb := _t - BEAT_AT[1]
 	var bars := 70.0 * _ease_out(_ramp(tb, 0.0, 0.5))
-	draw_rect(Rect2(_full().position.x, _full().position.y, _full().size.x, bars), NAVY)
-	draw_rect(Rect2(_full().position.x, _full().end.y - bars, _full().size.x, bars), NAVY)
+	_c.bleed_rect(Rect2(_full().position.x, _full().position.y, _full().size.x, bars), NAVY)
+	_c.bleed_rect(Rect2(_full().position.x, _full().end.y - bars, _full().size.x, bars), NAVY)
 	var col: Color = colors[winner]
 	var slide := _ease_out(_ramp(tb, 0.5, 0.6))
 	var x0 := 70.0 - (1.0 - slide) * 700.0
 	var y0 := 680.0
-	draw_colored_polygon(_para(x0, x0 + 800.0, y0, y0 + 120.0), Color(NAVY, 0.92))
-	draw_colored_polygon(_para(x0, x0 + 14.0, y0, y0 + 120.0), col)
-	draw_colored_polygon(_para(x0 + 14.0, x0 + 800.0, y0, y0 + 120.0), Color(col, 0.22))
+	_c.poly(_para(x0, x0 + 800.0, y0, y0 + 120.0), Color(NAVY, 0.92))
+	_c.poly(_para(x0, x0 + 14.0, y0, y0 + 120.0), col)
+	_c.poly(_para(x0 + 14.0, x0 + 800.0, y0, y0 + 120.0), Color(col, 0.22))
 	_logo(teams[winner].abbrev, Rect2(x0 + 36.0, y0 + 10.0, 100.0, 100.0), slide)
 	var s2 := _ease_out(_ramp(tb, 0.75, 0.5))
 	_text("%s WIN THE SERIES" % teams[winner].name.to_upper(), Vector2(x0 + 160.0 + (1.0 - s2) * 60.0, y0 + 60.0), 40, Color(1, 1, 1, s2), UiKit.font_heavy)
@@ -522,11 +525,11 @@ func _draw_mvp(vw: float) -> void:
 	var won := mvp_team == winner
 	var chip_col := AMBER if won else Color("#c3cbd8")
 	var vig := _ramp(tb, 0.0, 0.5)
-	draw_rect(Rect2(_full().position.x, _full().position.y, 540.0 - _full().position.x, _full().size.y), Color(NAVY, 0.5 * vig))
-	draw_rect(Rect2(vw - 620.0, _full().position.y, _full().end.x - (vw - 620.0), _full().size.y), Color(NAVY, 0.5 * vig))
+	_c.bleed_rect(Rect2(_full().position.x, _full().position.y, 540.0 - _full().position.x, _full().size.y), Color(NAVY, 0.5 * vig))
+	_c.bleed_rect(Rect2(vw - 620.0, _full().position.y, _full().end.x - (vw - 620.0), _full().size.y), Color(NAVY, 0.5 * vig))
 	var h := _ease_out(_ramp(tb, 0.15, 0.55))
 	var cw := 640.0 * h
-	draw_colored_polygon(_para(vw * 0.5 - 320.0, vw * 0.5 - 320.0 + cw, 46.0, 118.0), chip_col)
+	_c.poly(_para(vw * 0.5 - 320.0, vw * 0.5 - 320.0 + cw, 46.0, 118.0), chip_col)
 	if h > 0.85:
 		_text("PLAYER OF THE MATCH", Vector2(vw * 0.5 - 320.0 + 40.0, 98.0), 54, Color(0.1, 0.07, 0.01), UiKit.font_heavy)
 	var sub := _ease_out(_ramp(tb, 0.55, 0.5))
@@ -538,8 +541,8 @@ func _draw_mvp(vw: float) -> void:
 	# left: portrait frame, name, role, logo
 	var slide := _ease_out(_ramp(tb, 0.45, 0.7))
 	var px := 70.0 - (1.0 - slide) * 520.0
-	draw_colored_polygon(_para(px - 14.0, px + 360.0, 270.0, 630.0, 30.0), Color(NAVY, 0.85 * slide))
-	draw_colored_polygon(_para(px - 14.0, px, 270.0, 630.0, 30.0), Color(col, slide))
+	_c.poly(_para(px - 14.0, px + 360.0, 270.0, 630.0, 30.0), Color(NAVY, 0.85 * slide))
+	_c.poly(_para(px - 14.0, px, 270.0, 630.0, 30.0), Color(col, slide))
 	var nm := _ease_out(_ramp(tb, 0.85, 0.55))
 	var tag: String = mvp.soldier.tag()
 	var tsize := 76
@@ -549,14 +552,14 @@ func _draw_mvp(vw: float) -> void:
 	_text(mvp.soldier.full_name().to_upper(), Vector2(px + (1.0 - nm) * -80.0, 745.0), 30, Color(0.85, 0.89, 0.95, nm), UiKit.font_display)
 	var role: String = String(Scheme.ROLE_NAMES.get(mvp.role, "")).to_upper()
 	var rw: float = UiKit.font_heavy.get_string_size(role, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x + 36.0
-	draw_colored_polygon(_para(px, px + rw, 762.0, 794.0, 10.0), Color(col, nm))
+	_c.poly(_para(px, px + rw, 762.0, 794.0, 10.0), Color(col, nm))
 	_text(role, Vector2(px + 20.0, 787.0), 22, Color(_on_dark(col), nm), UiKit.font_heavy)
 	_logo(teams[mvp_team].abbrev, Rect2(px + rw + 30.0, 750.0, 56.0, 56.0), nm)
 	# right: stat panel
 	var sp := _ease_out(_ramp(tb, 0.6, 0.7))
 	var rx := vw - 590.0 + (1.0 - sp) * 600.0
-	draw_colored_polygon(_para(rx, rx + 540.0, 200.0, 780.0, 26.0), Color(NAVY, 0.9 * sp))
-	draw_colored_polygon(_para(rx, rx + 12.0, 200.0, 780.0, 26.0), Color(col, sp))
+	_c.poly(_para(rx, rx + 540.0, 200.0, 780.0, 26.0), Color(NAVY, 0.9 * sp))
+	_c.poly(_para(rx, rx + 12.0, 200.0, 780.0, 26.0), Color(col, sp))
 	_text("MATCH STATS", Vector2(rx + 46.0, 246.0), 30, Color(chip_col, sp), UiKit.font_heavy)
 	var prog := _count_progress()
 	var row_h := 56.0
@@ -568,15 +571,15 @@ func _draw_mvp(vw: float) -> void:
 		var best: bool = st["best"]
 		if best:
 			var pulse := 0.6 if reduced else 0.6 + 0.25 * sin(_t * 5.0)
-			draw_colored_polygon(_para(rx + 20.0, rx + 530.0, y + 4.0, y + row_h - 6.0, 16.0), Color(AMBER, 0.22 * a * pulse))
-			draw_colored_polygon(_para(rx + 20.0, rx + 28.0, y + 4.0, y + row_h - 6.0, 16.0), Color(AMBER, a))
+			_c.poly(_para(rx + 20.0, rx + 530.0, y + 4.0, y + row_h - 6.0, 16.0), Color(AMBER, 0.22 * a * pulse))
+			_c.poly(_para(rx + 20.0, rx + 28.0, y + 4.0, y + row_h - 6.0, 16.0), Color(AMBER, a))
 		_text(st["label"], Vector2(x + 14.0, y + 38.0), 26, Color(0.8, 0.85, 0.93, a), UiKit.font_bold)
 		var v: float = float(st["value"]) * prog
 		_text(_fmt_stat(v, st), Vector2(x + 168.0, y + 40.0), 38, Color(chip_col if best else Color.WHITE, a), UiKit.font_heavy, HORIZONTAL_ALIGNMENT_RIGHT, 150.0)
 		var bx := x + 346.0
-		draw_rect(Rect2(bx, y + 22.0, 120.0, 8.0), Color(1, 1, 1, 0.10 * a))
+		_c.rect(Rect2(bx, y + 22.0, 120.0, 8.0), Color(1, 1, 1, 0.10 * a))
 		var bc: Color = Color("#ef4444") if st["bad"] else (chip_col if best else col.lightened(0.15))
-		draw_rect(Rect2(bx, y + 22.0, 120.0 * float(st["bar"]) * prog, 8.0), Color(bc, a))
+		_c.rect(Rect2(bx, y + 22.0, 120.0 * float(st["bar"]) * prog, 8.0), Color(bc, a))
 		if best and a > 0.9 and prog > 0.95:
 			_text("BEST", Vector2(bx + 50.0, y + 16.0), 16, Color(AMBER, a), UiKit.font_heavy)
 	var wy := _ease_out(_ramp(tb, COUNT_AT + COUNT_S + 0.1, 0.55))
@@ -584,8 +587,8 @@ func _draw_mvp(vw: float) -> void:
 		var tw: float = UiKit.font_bold.get_string_size(_why, HORIZONTAL_ALIGNMENT_LEFT, -1, 34).x + 120.0
 		var lx := vw * 0.5 - tw * 0.5
 		var ly := 818.0 + (1.0 - wy) * 50.0
-		draw_colored_polygon(_para(lx, lx + tw, ly, ly + 56.0, 14.0), Color(NAVY, 0.92 * wy))
-		draw_colored_polygon(_para(lx, lx + 10.0, ly, ly + 56.0, 14.0), Color(chip_col, wy))
+		_c.poly(_para(lx, lx + tw, ly, ly + 56.0, 14.0), Color(NAVY, 0.92 * wy))
+		_c.poly(_para(lx, lx + 10.0, ly, ly + 56.0, 14.0), Color(chip_col, wy))
 		_text(_why, Vector2(lx + 50.0, ly + 40.0), 34, Color(1, 1, 1, wy), UiKit.font_bold)
 
 
@@ -600,10 +603,10 @@ func _fmt_stat(v: float, st: Dictionary) -> String:
 
 func _draw_leaders(vw: float) -> void:
 	var tb := _t - BEAT_AT[3]
-	draw_rect(_full(), Color(0.02, 0.03, 0.07, 0.92 * _ramp(tb, 0.0, 0.4)))
+	_c.bleed_rect(_full(), Color(0.02, 0.03, 0.07, 0.92 * _ramp(tb, 0.0, 0.4)))
 	var th := _ease_out(_ramp(tb, 0.1, 0.5))
 	var tw := 560.0 * th
-	draw_colored_polygon(_para(vw * 0.5 - 280.0, vw * 0.5 - 280.0 + tw, 60.0, 130.0), AMBER)
+	_c.poly(_para(vw * 0.5 - 280.0, vw * 0.5 - 280.0 + tw, 60.0, 130.0), AMBER)
 	if th > 0.85:
 		_text("MATCH LEADERS", Vector2(vw * 0.5 - 280.0 + 40.0, 112.0), 52, Color(0.1, 0.07, 0.01), UiKit.font_heavy)
 	for ti in 2:
@@ -612,9 +615,9 @@ func _draw_leaders(vw: float) -> void:
 		var a := _ease_out(_ramp(tb, 0.2 + (0.0 if ti == 1 else 0.1), 0.5))
 		var slide := (1.0 - a) * (-60.0 if ti == 1 else 60.0)
 		var won := ti == winner
-		draw_colored_polygon(_para(x0 + slide, x0 + 640.0 + slide, 160.0, 266.0), Color(NAVY, 0.94 * a))
-		draw_colored_polygon(_para(x0 + slide, x0 + 14.0 + slide, 160.0, 266.0), Color(col, a))
-		draw_colored_polygon(_para(x0 + 14.0 + slide, x0 + 640.0 + slide, 160.0, 266.0), Color(col, 0.22 * a))
+		_c.poly(_para(x0 + slide, x0 + 640.0 + slide, 160.0, 266.0), Color(NAVY, 0.94 * a))
+		_c.poly(_para(x0 + slide, x0 + 14.0 + slide, 160.0, 266.0), Color(col, a))
+		_c.poly(_para(x0 + 14.0 + slide, x0 + 640.0 + slide, 160.0, 266.0), Color(col, 0.22 * a))
 		_logo(teams[ti].abbrev, Rect2(x0 + 34.0 + slide, 170.0, 86.0, 86.0), a)
 		var nm: String = teams[ti].name.to_upper()
 		var nsize := 38
@@ -623,7 +626,7 @@ func _draw_leaders(vw: float) -> void:
 		_text(nm, Vector2(x0 + 140.0 + slide, 216.0), nsize, Color(1, 1, 1, a), UiKit.font_heavy)
 		_text("%d" % result.score[ti], Vector2(x0 + 570.0 + slide, 240.0), 80, Color(AMBER, a) if won else Color(1, 1, 1, 0.7 * a), UiKit.font_heavy, HORIZONTAL_ALIGNMENT_RIGHT, 70.0)
 		if won:
-			draw_colored_polygon(_para(x0 + 140.0 + slide, x0 + 250.0 + slide, 228.0, 252.0, 8.0), Color(AMBER, a))
+			_c.poly(_para(x0 + 140.0 + slide, x0 + 250.0 + slide, 228.0, 252.0, 8.0), Color(AMBER, a))
 			_text("WINNER", Vector2(x0 + 154.0 + slide, 247.0), 18, Color(0.1, 0.07, 0.01, a), UiKit.font_heavy)
 		var rows: Array = _leaders[ti]
 		for k in rows.size():
@@ -631,9 +634,9 @@ func _draw_leaders(vw: float) -> void:
 			var ra := _ease_out(_ramp(tb, 0.35 + k * 0.12 + (0.0 if ti == 1 else 0.05), 0.5))
 			var y := LEADER_Y + k * LEADER_STEP
 			var ox := (1.0 - ra) * (-50.0 if ti == 1 else 50.0)
-			draw_colored_polygon(_para(x0 + ox, x0 + 640.0 + ox, y, y + LEADER_H, 16.0), Color(PANEL, 0.92 * ra))
+			_c.poly(_para(x0 + ox, x0 + 640.0 + ox, y, y + LEADER_H, 16.0), Color(PANEL, 0.92 * ra))
 			if r["mvp"]:
-				draw_colored_polygon(_para(x0 + ox, x0 + 8.0 + ox, y, y + LEADER_H, 16.0), Color(AMBER, ra))
+				_c.poly(_para(x0 + ox, x0 + 8.0 + ox, y, y + LEADER_H, 16.0), Color(AMBER, ra))
 			_text(str(k + 1), Vector2(x0 + 30.0 + ox, y + 58.0), 40, Color(1, 1, 1, 0.4 * ra), UiKit.font_heavy)
 			var tsz := 34
 			while tsz > 20 and UiKit.font_heavy.get_string_size(r["tag"], HORIZONTAL_ALIGNMENT_LEFT, -1, tsz).x > 165.0:
@@ -647,3 +650,29 @@ func _draw_leaders(vw: float) -> void:
 			_text("DMG", Vector2(x0 + 462.0 + ox, y + 66.0), 16, Color(0.6, 0.66, 0.76, ra), UiKit.font_bold)
 			_text("%d" % r["impact"], Vector2(x0 + 530.0 + ox, y + 40.0), 32, Color(AMBER, ra) if r["mvp"] else Color(1, 1, 1, ra), UiKit.font_heavy, HORIZONTAL_ALIGNMENT_RIGHT, 100.0)
 			_text("IMPACT", Vector2(x0 + 584.0 + ox, y + 68.0), 14, Color(0.6, 0.66, 0.76, ra), UiKit.font_bold)
+
+
+func _init() -> void:
+	_c.ci = self
+
+
+## Test hook: where every element of the beat at `t` seconds sits, in stage coordinates (1600x900 design box). Draws
+## nothing; full-bleed backgrounds are left out. Returns [{rect, kind}].
+func measure(t: float) -> Array:
+	_c.rects = []
+	_c.record = true
+	_c.record_only = true
+	_t = t
+	_beat = -1
+	while _beat + 1 <= Beat.LEADERS and _t >= BEAT_AT[_beat + 1]:
+		_enter_beat(_beat + 1)
+	_layout_nodes()
+	_draw()
+	var out: Array = _c.rects.duplicate()
+	for n in get_children():
+		if n is Control and n.visible and n.modulate.a > 0.05:
+			var r := Rect2((n.position - _o) / _u, n.size / _u)
+			out.append({"rect": r, "kind": "node"})
+	_c.record = false
+	_c.record_only = false
+	return out

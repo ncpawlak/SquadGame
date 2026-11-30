@@ -44,6 +44,7 @@ var _t := 0.0
 var _beat := -1
 var _u := 1.0
 var _o := Vector2.ZERO
+var _c := BroadcastCanvas.new()   # drawing front: forwards to draw_* and can record element rects
 var _card_dur: Array = []     # seconds each fact card is held
 var _beat_at: Array = []     # start second of each Beat, then the total length
 var _cards: Array = []
@@ -270,17 +271,17 @@ func _vw() -> float:
 
 ## The whole viewport in stage coordinates: backdrops, bars, wipes and flashes are drawn over it.
 func _full() -> Rect2:
-	return BroadcastSafe.full_rect(size)
+	return BroadcastSafe.present_full_rect(size)
 
 
 ## A stage point in viewport pixels (for child Controls).
 func _px(p: Vector2) -> Vector2:
-	return BroadcastSafe.to_px(size, p)
+	return BroadcastSafe.present_to_px(size, p)
 
 
 func _text(s: String, at: Vector2, fsize: int, color: Color, font: Font, align := HORIZONTAL_ALIGNMENT_LEFT, w := -1.0) -> void:
-	draw_string(font, at + Vector2(0, 2.5), s, align, w, fsize, Color(0, 0, 0, color.a * 0.5))
-	draw_string(font, at, s, align, w, fsize, color)
+	_c.string(font, at + Vector2(0, 2.5), s, align, w, fsize, Color(0, 0, 0, color.a * 0.5))
+	_c.string(font, at, s, align, w, fsize, color)
 
 
 func _para(x0: float, x1: float, y0: float, y1: float, slant := SLANT) -> PackedVector2Array:
@@ -290,7 +291,7 @@ func _para(x0: float, x1: float, y0: float, y1: float, slant := SLANT) -> Packed
 func _logo(abbrev: String, rect: Rect2, a := 1.0) -> void:
 	var tex := UiKit.logo_tex(abbrev)
 	if tex != null:
-		draw_texture_rect(tex, rect, false, Color(1, 1, 1, a))
+		_c.tex(tex, rect, false, Color(1, 1, 1, a))
 
 
 ## Shrinks the font until the string fits `w`.
@@ -320,8 +321,8 @@ func _wrap(s: String, w: float, fsize: int, font: Font) -> Array:
 # --- child nodes ----------------------------------------------------------------------------------------
 
 func _layout_nodes() -> void:
-	_u = BroadcastSafe.scale_for(size)
-	_o = BroadcastSafe.origin_for(size)
+	_u = BroadcastSafe.present_scale(size)
+	_o = BroadcastSafe.present_origin(size)
 	var tb: float = _t - _beat_at[Beat.FIVES]
 	for m in _five_nodes:
 		var p: Portrait = m["node"]
@@ -374,9 +375,9 @@ func _fives_y(idx: int) -> float:
 func _draw() -> void:
 	if facts.is_empty() or _beat < 0:
 		return
-	_u = BroadcastSafe.scale_for(size)
-	_o = BroadcastSafe.origin_for(size)
-	draw_set_transform(_o, 0.0, Vector2(_u, _u))
+	_u = BroadcastSafe.present_scale(size)
+	_o = BroadcastSafe.present_origin(size)
+	_c.set_transform(_o, Vector2(_u, _u))
 	var vw := _vw()
 	# darkening under the graphics, lighter at the start and end so the arena shows through
 	var dim := 0.5
@@ -384,10 +385,10 @@ func _draw() -> void:
 		dim = 0.35 + 0.2 * _ramp(_t, 0.0, 1.0)
 	elif _beat == Beat.FINISH:
 		dim = 0.5 * (1.0 - _ramp(_t - _beat_at[Beat.FINISH], 0.9, 0.7))
-	draw_rect(_full(), Color(0.02, 0.03, 0.07, dim))
+	_c.bleed_rect(_full(), Color(0.02, 0.03, 0.07, dim))
 	var bars := _ease_out(_ramp(_t, 0.0, 0.5)) * 64.0 * (1.0 - _ramp(_t, _beat_at[-1] - 0.5, 0.5))
-	draw_rect(Rect2(_full().position.x, _full().position.y, _full().size.x, bars), NAVY)
-	draw_rect(Rect2(_full().position.x, _full().end.y - bars, _full().size.x, bars), NAVY)
+	_c.bleed_rect(Rect2(_full().position.x, _full().position.y, _full().size.x, bars), NAVY)
+	_c.bleed_rect(Rect2(_full().position.x, _full().end.y - bars, _full().size.x, bars), NAVY)
 	match _beat:
 		Beat.OPEN:
 			_draw_open(vw)
@@ -402,10 +403,11 @@ func _draw() -> void:
 	_draw_wipes(vw)
 	if _t > 0.8 and _t < _beat_at[-1] - 0.7:
 		_text("CLICK / RIGHT  next      SPACE  skip all", Vector2(vw - 520.0, 872.0), 20, Color(1, 1, 1, 0.5), UiKit.font_bold, HORIZONTAL_ALIGNMENT_RIGHT, 480.0)
-	draw_set_transform_matrix(Transform2D.IDENTITY)
+	_c.reset_transform()
 
 
 func _draw_wipes(vw: float) -> void:
+	_c.bleed = true
 	for i in range(1, 5):
 		if i == Beat.CARDS and _cards.is_empty():
 			continue
@@ -417,9 +419,10 @@ func _draw_wipes(vw: float) -> void:
 		var f := _full()
 		var band := f.size.x * 0.95
 		var x0 := lerpf(f.position.x - band - 140.0, f.end.x + 20.0, p)
-		draw_colored_polygon(_para(x0, x0 + band, f.position.y, f.end.y, 140.0), col)
-		draw_colored_polygon(_para(x0 + band * 0.9, x0 + band * 0.9 + 60.0, f.position.y, f.end.y, 140.0), Color(AMBER, 0.95))
-		draw_colored_polygon(_para(x0 - 50.0, x0 - 24.0, f.position.y, f.end.y, 140.0), Color(1, 1, 1, 0.9))
+		_c.poly(_para(x0, x0 + band, f.position.y, f.end.y, 140.0), col)
+		_c.poly(_para(x0 + band * 0.9, x0 + band * 0.9 + 60.0, f.position.y, f.end.y, 140.0), Color(AMBER, 0.95))
+		_c.poly(_para(x0 - 50.0, x0 - 24.0, f.position.y, f.end.y, 140.0), Color(1, 1, 1, 0.9))
+	_c.bleed = false
 
 
 func _draw_open(vw: float) -> void:
@@ -429,13 +432,13 @@ func _draw_open(vw: float) -> void:
 	# league logo and LIVE chip
 	var a0 := _ease_out(_ramp(t, 0.15, 0.5))
 	if _logo_psl != null:
-		draw_texture_rect(_logo_psl, Rect2(80.0 - (1.0 - a0) * 120.0, 96.0, 150.0, 150.0), false, Color(1, 1, 1, a0))
+		_c.tex(_logo_psl, Rect2(80.0 - (1.0 - a0) * 120.0, 96.0, 150.0, 150.0), false, Color(1, 1, 1, a0))
 	var live := _ease_back(_ramp(t, 0.35, 0.45))
 	var lw := 120.0 * live
-	draw_colored_polygon(_para(260.0, 260.0 + lw, 130.0, 180.0, 10.0), LIVE_RED)
+	_c.poly(_para(260.0, 260.0 + lw, 130.0, 180.0, 10.0), LIVE_RED)
 	if live > 0.9:
 		var blink := 1.0 if reduced else 0.55 + 0.45 * sin(t * 6.0)
-		draw_circle(Vector2(290.0, 155.0), 8.0, Color(1, 1, 1, blink))
+		_c.circle(Vector2(290.0, 155.0), 8.0, Color(1, 1, 1, blink))
 		_text("LIVE", Vector2(312.0, 168.0), 34, Color.WHITE, UiKit.font_heavy)
 	_text(String(o["brand"]), Vector2(268.0, 232.0), 30, Color(1, 1, 1, _ease_out(_ramp(t, 0.5, 0.5))), UiKit.font_display)
 	# week and phase: the big slam
@@ -446,12 +449,12 @@ func _draw_open(vw: float) -> void:
 		var ww := UiKit.font_heavy.get_string_size(wk, HORIZONTAL_ALIGNMENT_LEFT, -1, wsz).x
 		_text(wk, Vector2(cx - ww * 0.5, 440.0), wsz, Color(1, 1, 1, _ramp(t, 0.55, 0.2)), UiKit.font_heavy)
 		var sl := _ease_out(_ramp(t, 0.9, 0.5))
-		draw_colored_polygon(_para(cx - 300.0 * sl, cx + 300.0 * sl, 458.0, 468.0, 10.0), Color(AMBER, sl))
+		_c.poly(_para(cx - 300.0 * sl, cx + 300.0 * sl, 458.0, 468.0, 10.0), Color(AMBER, sl))
 		var ph := String(o["phase"])
 		if ph != "":
 			var pa := _ease_out(_ramp(t, 1.1, 0.4))
 			var pw: float = UiKit.font_heavy.get_string_size(ph, HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x + 50.0
-			draw_colored_polygon(_para(cx - pw * 0.5, cx + pw * 0.5, 486.0, 526.0, 10.0), Color(AMBER, pa))
+			_c.poly(_para(cx - pw * 0.5, cx + pw * 0.5, 486.0, 526.0, 10.0), Color(AMBER, pa))
 			_text(ph, Vector2(cx - pw * 0.5 + 24.0, 516.0), 30, Color(0.1, 0.07, 0.01, pa), UiKit.font_heavy)
 	# venue, weather, matchup title
 	var va := _ease_out(_ramp(t, 1.3, 0.5))
@@ -464,7 +467,7 @@ func _draw_open(vw: float) -> void:
 	var title := String(o["title"])
 	var tsz := _fit(title, 1100.0, 54, UiKit.font_heavy, 30)
 	var twd: float = UiKit.font_heavy.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, tsz).x
-	draw_colored_polygon(_para(cx - twd * 0.5 - 150.0, cx + twd * 0.5 + 150.0, 630.0, 720.0, 18.0), Color(NAVY, 0.9 * ta))
+	_c.poly(_para(cx - twd * 0.5 - 150.0, cx + twd * 0.5 + 150.0, 630.0, 720.0, 18.0), Color(NAVY, 0.9 * ta))
 	_logo(teams[1].abbrev, Rect2(cx - twd * 0.5 - 120.0 - (1.0 - ta) * 80.0, 638.0, 74.0, 74.0), ta)
 	_logo(teams[0].abbrev, Rect2(cx + twd * 0.5 + 56.0 + (1.0 - ta) * 80.0, 638.0, 74.0, 74.0), ta)
 	_text(title, Vector2(cx - twd * 0.5, 692.0), tsz, Color(1, 1, 1, ta), UiKit.font_heavy)
@@ -474,9 +477,9 @@ func _team_panel(x0: float, y0: float, w: float, h: float, ti: int, a: float, sl
 	var col: Color = colors[ti]
 	var d: Dictionary = facts["teams"][ti]
 	var px := x0 + slide
-	draw_colored_polygon(_para(px, px + w, y0, y0 + h), Color(NAVY, 0.9 * a))
-	draw_colored_polygon(_para(px, px + 14.0, y0, y0 + h), Color(col, a))
-	draw_colored_polygon(_para(px + 14.0, px + w, y0, y0 + h), Color(col, 0.22 * a))
+	_c.poly(_para(px, px + w, y0, y0 + h), Color(NAVY, 0.9 * a))
+	_c.poly(_para(px, px + 14.0, y0, y0 + h), Color(col, a))
+	_c.poly(_para(px + 14.0, px + w, y0, y0 + h), Color(col, 0.22 * a))
 	_logo(teams[ti].abbrev, Rect2(px + 40.0, y0 + 30.0, 230.0, 230.0), a)
 	var nm: String = teams[ti].name.to_upper()
 	var nsz := _fit(nm, w - 330.0, 50, UiKit.font_heavy, 26)
@@ -516,8 +519,8 @@ func _draw_matchup(vw: float) -> void:
 	var out := _ramp(_t, _beat_at[Beat.FIVES] - WIPE_S, WIPE_S)
 	var a_l := _ease_out(_ramp(tb, 0.3, 0.55)) * (1.0 - out)
 	var a_r := _ease_out(_ramp(tb, 0.45, 0.55)) * (1.0 - out)
-	_team_panel(cx - 110.0 - 680.0, 215.0, 680.0, 470.0, 1, a_l, (1.0 - a_l) * -300.0)
-	_team_panel(cx + 110.0, 215.0, 680.0, 470.0, 0, a_r, (1.0 - a_r) * 300.0)
+	_team_panel(cx - 120.0 - 650.0, 215.0, 650.0, 470.0, 1, a_l, (1.0 - a_l) * -300.0)
+	_team_panel(cx + 120.0, 215.0, 650.0, 470.0, 0, a_r, (1.0 - a_r) * 300.0)
 	# centre column
 	var ca := _ease_out(_ramp(tb, 0.9, 0.5)) * (1.0 - out)
 	_text("AT", Vector2(cx - 40.0, 440.0), 80, Color(1, 1, 1, ca * 0.9), UiKit.font_heavy, HORIZONTAL_ALIGNMENT_CENTER, 80.0)
@@ -529,7 +532,7 @@ func _draw_matchup(vw: float) -> void:
 		var rtxt := rivalry.to_upper()
 		var rsz := _fit(rtxt, 360.0, 26, UiKit.font_heavy, 18)
 		var rwid: float = UiKit.font_heavy.get_string_size(rtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, rsz).x + 40.0
-		draw_colored_polygon(_para(cx - rwid * 0.5 * rw, cx + rwid * 0.5 * rw, 150.0, 190.0, 10.0), Color(AMBER, ca))
+		_c.poly(_para(cx - rwid * 0.5 * rw, cx + rwid * 0.5 * rw, 150.0, 190.0, 10.0), Color(AMBER, ca))
 		if rw > 0.9:
 			_text(rtxt, Vector2(cx - rwid * 0.5 + 20.0, 178.0), rsz, Color(0.1, 0.07, 0.01, ca), UiKit.font_heavy)
 	var sa := _ease_out(_ramp(tb, 1.6, 0.5)) * (1.0 - out)
@@ -547,7 +550,7 @@ func _draw_fives(vw: float) -> void:
 	var out := _ramp(_t, _beat_at[Beat.CARDS] - WIPE_S, WIPE_S)
 	var ha := _ease_out(_ramp(tb, 0.1, 0.4))
 	var hw := 520.0 * ha
-	draw_colored_polygon(_para(vw * 0.5 - 260.0, vw * 0.5 - 260.0 + hw, 66.0, 130.0, 14.0), Color(AMBER, 1.0 - out))
+	_c.poly(_para(vw * 0.5 - 260.0, vw * 0.5 - 260.0 + hw, 66.0, 130.0, 14.0), Color(AMBER, 1.0 - out))
 	if ha > 0.9:
 		_text("STARTING FIVES", Vector2(vw * 0.5 - 260.0 + 34.0, 114.0), 46, Color(0.1, 0.07, 0.01, 1.0 - out), UiKit.font_heavy)
 	for ti in 2:
@@ -560,8 +563,8 @@ func _draw_fives(vw: float) -> void:
 			var a := _ease_out(_ramp(tb, 0.35 + k * 0.22 + (0.1 if ti == 0 else 0.0), 0.45)) * (1.0 - out)
 			var y := _fives_y(k)
 			var ox := (1.0 - a) * (-60.0 if ti == 1 else 60.0)
-			draw_colored_polygon(_para(x0 + ox, x0 + 700.0 + ox, y, y + 98.0, 18.0), Color(PANEL, 0.97 * a))
-			draw_colored_polygon(_para(x0 + ox, x0 + 10.0 + ox, y, y + 98.0, 18.0), Color(col, a))
+			_c.poly(_para(x0 + ox, x0 + 700.0 + ox, y, y + 98.0, 18.0), Color(PANEL, 0.97 * a))
+			_c.poly(_para(x0 + ox, x0 + 10.0 + ox, y, y + 98.0, 18.0), Color(col, a))
 			var tsz := _fit(r["tag"], 250.0, 40, UiKit.font_heavy, 22)
 			_text(r["tag"], Vector2(x0 + 150.0 + ox, y + 46.0), tsz, Color(1, 1, 1, a), UiKit.font_heavy)
 			_text(String(r["role"]).to_upper(), Vector2(x0 + 150.0 + ox, y + 82.0), 22, Color(0.7, 0.76, 0.86, a), UiKit.font_bold)
@@ -587,9 +590,9 @@ func _draw_cards(vw: float) -> void:
 		var col: Color = colors[ti] if ti >= 0 else AMBER
 		var x0 := cx - 470.0 - slide
 		var y0 := 250.0
-		draw_colored_polygon(_para(x0, x0 + 940.0, y0, y0 + 400.0, 26.0), Color(NAVY, 0.92 * a))
-		draw_colored_polygon(_para(x0, x0 + 16.0, y0, y0 + 400.0, 26.0), Color(col, a))
-		draw_colored_polygon(_para(x0 + 16.0, x0 + 940.0, y0, y0 + 400.0, 26.0), Color(col, (0.18 if ti >= 0 else 0.05) * a))
+		_c.poly(_para(x0, x0 + 940.0, y0, y0 + 400.0, 26.0), Color(NAVY, 0.92 * a))
+		_c.poly(_para(x0, x0 + 16.0, y0, y0 + 400.0, 26.0), Color(col, a))
+		_c.poly(_para(x0 + 16.0, x0 + 940.0, y0, y0 + 400.0, 26.0), Color(col, (0.18 if ti >= 0 else 0.05) * a))
 		var title := String(c["title"])
 		var cw: float = UiKit.font_heavy.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 34).x + 60.0
 		var chip := AMBER
@@ -597,10 +600,10 @@ func _draw_cards(vw: float) -> void:
 			chip = LIVE_RED
 		elif c["kind"] == &"projection":
 			chip = Color("#c3cbd8")
-		draw_colored_polygon(_para(x0 + 40.0, x0 + 40.0 + cw, y0 - 30.0, y0 + 24.0, 12.0), Color(chip, a))
+		_c.poly(_para(x0 + 40.0, x0 + 40.0 + cw, y0 - 30.0, y0 + 24.0, 12.0), Color(chip, a))
 		_text(title, Vector2(x0 + 70.0, y0 + 14.0), 34, Color(0.1, 0.07, 0.01, a), UiKit.font_heavy)
 		for k in _cards.size():
-			draw_rect(Rect2(x0 + 800.0 + k * 34.0, y0 + 376.0, 24.0, 6.0), Color(AMBER if k == i else Color(1, 1, 1, 0.25), a))
+			_c.rect(Rect2(x0 + 800.0 + k * 34.0, y0 + 376.0, 24.0, 6.0), Color(AMBER if k == i else Color(1, 1, 1, 0.25), a))
 		var r := Rect2(x0, y0, 940.0, 400.0)
 		match String(c["template"]):
 			"spotlight":
@@ -663,9 +666,9 @@ func _card_spotlight(c: Dictionary, idx: int, r: Rect2, a: float, lt: float, col
 	if d.has("goal"):
 		var share := clampf(float(d["have"]) / float(d["goal"]), 0.0, 1.0) * _ease_out(_ramp(lt, 0.35, 0.7))
 		var by := r.position.y + 332.0
-		draw_rect(Rect2(tx, by, avail, 16.0), Color(1, 1, 1, 0.12 * a))
-		draw_rect(Rect2(tx, by, avail * share, 16.0), Color(AMBER, a))
-		draw_rect(Rect2(tx + avail - 4.0, by - 8.0, 4.0, 32.0), Color(1, 1, 1, a))
+		_c.rect(Rect2(tx, by, avail, 16.0), Color(1, 1, 1, 0.12 * a))
+		_c.rect(Rect2(tx, by, avail * share, 16.0), Color(AMBER, a))
+		_c.rect(Rect2(tx + avail - 4.0, by - 8.0, 4.0, 32.0), Color(1, 1, 1, a))
 		_text("%d" % d["have"], Vector2(tx, by - 14.0), 22, Color(1, 1, 1, a), UiKit.font_bold)
 		_text("%d" % d["goal"], Vector2(tx + avail - 80.0, by - 14.0), 22, Color(AMBER, a), UiKit.font_bold, HORIZONTAL_ALIGNMENT_RIGHT, 80.0)
 	if d.has("stars"):
@@ -674,10 +677,10 @@ func _card_spotlight(c: Dictionary, idx: int, r: Rect2, a: float, lt: float, col
 			var sx := tx + k * 46.0
 			var sy := r.position.y + 296.0
 			var sa := a * _ease_out(_ramp(lt, 0.3 + k * 0.12, 0.3))
-			draw_colored_polygon(PackedVector2Array([Vector2(sx, sy + 12.0), Vector2(sx + 20.0, sy + 12.0), Vector2(sx + 26.0, sy - 8.0), Vector2(sx + 32.0, sy + 12.0), Vector2(sx + 52.0, sy + 12.0), Vector2(sx + 36.0, sy + 26.0), Vector2(sx + 42.0, sy + 46.0), Vector2(sx + 26.0, sy + 34.0), Vector2(sx + 10.0, sy + 46.0), Vector2(sx + 16.0, sy + 26.0)]), Color(AMBER if on else Color(1, 1, 1, 0.2), sa))
+			_c.poly(PackedVector2Array([Vector2(sx, sy + 12.0), Vector2(sx + 20.0, sy + 12.0), Vector2(sx + 26.0, sy - 8.0), Vector2(sx + 32.0, sy + 12.0), Vector2(sx + 52.0, sy + 12.0), Vector2(sx + 36.0, sy + 26.0), Vector2(sx + 42.0, sy + 46.0), Vector2(sx + 26.0, sy + 34.0), Vector2(sx + 10.0, sy + 46.0), Vector2(sx + 16.0, sy + 26.0)]), Color(AMBER if on else Color(1, 1, 1, 0.2), sa))
 	if d.has("injury"):
-		draw_rect(Rect2(tx, r.position.y + 326.0, 70.0, 18.0), Color(LIVE_RED, a))
-		draw_rect(Rect2(tx + 26.0, r.position.y + 306.0, 18.0, 58.0), Color(LIVE_RED, a))
+		_c.rect(Rect2(tx, r.position.y + 326.0, 70.0, 18.0), Color(LIVE_RED, a))
+		_c.rect(Rect2(tx + 26.0, r.position.y + 306.0, 18.0, 58.0), Color(LIVE_RED, a))
 
 
 func _card_tape(c: Dictionary, r: Rect2, a: float, lt: float) -> void:
@@ -694,10 +697,10 @@ func _card_tape(c: Dictionary, r: Rect2, a: float, lt: float) -> void:
 		var maxw := 270.0
 		var aw := maxw * clampf(float(av) / 100.0, 0.0, 1.0) * g
 		var hw := maxw * clampf(float(hv) / 100.0, 0.0, 1.0) * g
-		draw_rect(Rect2(cx - 100.0 - maxw, y, maxw, 20.0), Color(1, 1, 1, 0.08 * a))
-		draw_rect(Rect2(cx + 100.0, y, maxw, 20.0), Color(1, 1, 1, 0.08 * a))
-		draw_rect(Rect2(cx - 100.0 - aw, y, aw, 20.0), Color(colors[1], a * (1.0 if av >= hv else 0.55)))
-		draw_rect(Rect2(cx + 100.0, y, hw, 20.0), Color(colors[0], a * (1.0 if hv >= av else 0.55)))
+		_c.rect(Rect2(cx - 100.0 - maxw, y, maxw, 20.0), Color(1, 1, 1, 0.08 * a))
+		_c.rect(Rect2(cx + 100.0, y, maxw, 20.0), Color(1, 1, 1, 0.08 * a))
+		_c.rect(Rect2(cx - 100.0 - aw, y, aw, 20.0), Color(colors[1], a * (1.0 if av >= hv else 0.55)))
+		_c.rect(Rect2(cx + 100.0, y, hw, 20.0), Color(colors[0], a * (1.0 if hv >= av else 0.55)))
 		_text(str(av), Vector2(cx - 112.0 - maxw - 60.0, y + 20.0), 26, Color(1, 1, 1, a), UiKit.font_heavy, HORIZONTAL_ALIGNMENT_RIGHT, 52.0)
 		_text(str(hv), Vector2(cx + 112.0 + maxw + 8.0, y + 20.0), 26, Color(1, 1, 1, a), UiKit.font_heavy)
 		_text(String(row["label"]), Vector2(cx - 90.0, y + 17.0), 18, Color(0.8, 0.85, 0.93, a), UiKit.font_bold, HORIZONTAL_ALIGNMENT_CENTER, 180.0)
@@ -722,7 +725,7 @@ func _card_duel(c: Dictionary, r: Rect2, a: float, lt: float) -> void:
 		_text(str(ovr), Vector2(px + 200.0 if k == 0 else px - 130.0, r.position.y + 250.0), 72, Color(UiKit.ovr_color(ovr), a), UiKit.font_heavy, HORIZONTAL_ALIGNMENT_LEFT if k == 0 else HORIZONTAL_ALIGNMENT_RIGHT, 100.0)
 		if String(side["note"]) != "":
 			_text(String(side["note"]), Vector2(px, r.position.y + 370.0), 22, Color(AMBER, a), UiKit.font_bold)
-		draw_rect(Rect2(px - 14.0, r.position.y + 118.0, 6.0, 200.0), Color(col, a))
+		_c.rect(Rect2(px - 14.0, r.position.y + 118.0, 6.0, 200.0), Color(col, a))
 
 
 func _card_form(c: Dictionary, r: Rect2, a: float, lt: float) -> void:
@@ -740,10 +743,10 @@ func _card_form(c: Dictionary, r: Rect2, a: float, lt: float) -> void:
 			var px := r.position.x + 350.0 + j * 86.0
 			var pa := _ease_back(_ramp(lt, 0.4 + k * 0.2 + j * 0.1, 0.35))
 			if ch == "":
-				draw_circle(Vector2(px + 32.0, y + 40.0), 26.0 * clampf(pa, 0.0, 1.0), Color(1, 1, 1, 0.1 * a))
+				_c.circle(Vector2(px + 32.0, y + 40.0), 26.0 * clampf(pa, 0.0, 1.0), Color(1, 1, 1, 0.1 * a))
 				continue
 			var win := ch == "W"
-			draw_circle(Vector2(px + 32.0, y + 40.0), 34.0 * clampf(pa, 0.0, 1.2), Color(Color("#22c55e") if win else Color("#ef4444"), a))
+			_c.circle(Vector2(px + 32.0, y + 40.0), 34.0 * clampf(pa, 0.0, 1.2), Color(Color("#22c55e") if win else Color("#ef4444"), a))
 			_text(ch, Vector2(px + 14.0, y + 56.0), int(40.0 * clampf(pa, 0.1, 1.0)), Color(1, 1, 1, a), UiKit.font_heavy)
 		_text("STREAK %s" % streak, Vector2(r.position.x + 790.0, y + 52.0), 28, Color(AMBER, a * ra), UiKit.font_heavy, HORIZONTAL_ALIGNMENT_RIGHT, 120.0)
 	_text("LAST FIVE, OLDEST FIRST", Vector2(r.position.x + 350.0, r.position.y + 372.0), 18, Color(0.7, 0.76, 0.86, a), UiKit.font_bold)
@@ -765,8 +768,8 @@ func _card_timeline(c: Dictionary, r: Rect2, a: float, lt: float) -> void:
 		var ba := _ease_out(_ramp(lt, 0.25 + i * 0.12, 0.45))
 		var by := r.position.y + 150.0 + (1.0 - ba) * 30.0
 		var col: Color = colors[0] if e["winner"] == teams[0].abbrev else colors[1]
-		draw_colored_polygon(_para(x, x + bw, by, by + 190.0, 12.0), Color(PANEL, 0.95 * a * ba))
-		draw_colored_polygon(_para(x, x + bw, by, by + 10.0, 12.0), Color(col, a * ba))
+		_c.poly(_para(x, x + bw, by, by + 190.0, 12.0), Color(PANEL, 0.95 * a * ba))
+		_c.poly(_para(x, x + bw, by, by + 10.0, 12.0), Color(col, a * ba))
 		_text("%d" % e["year"], Vector2(x + 10.0, by + 46.0), 26, Color(0.8, 0.85, 0.93, a * ba), UiKit.font_bold)
 		var wk := "WK %d" % e["week"] if e["stage"] == "regular" else String(e["stage"]).to_upper()
 		_text(wk, Vector2(x + 10.0, by + 72.0), 18, Color(0.6, 0.66, 0.76, a * ba), UiKit.font_bold)
@@ -784,12 +787,12 @@ func _card_gauge(c: Dictionary, r: Rect2, a: float, lt: float) -> void:
 	_text(title, Vector2(cx - 400.0, r.position.y + 150.0), tsz, Color(1, 1, 1, a), UiKit.font_heavy, HORIZONTAL_ALIGNMENT_CENTER, 800.0)
 	var gx := cx - 380.0
 	var gy := r.position.y + 190.0
-	draw_rect(Rect2(gx, gy, 760.0, 34.0), Color(1, 1, 1, 0.1 * a))
+	_c.rect(Rect2(gx, gy, 760.0, 34.0), Color(1, 1, 1, 0.1 * a))
 	var inten := clampf(float(d["intensity"]) / 100.0, 0.0, 1.0) * _ease_out(_ramp(lt, 0.3, 0.8))
 	for k in 20:
 		if float(k) / 20.0 < inten:
 			var hot := Color("#f59e0b").lerp(Color("#ef4444"), float(k) / 20.0)
-			draw_rect(Rect2(gx + k * 38.0 + 2.0, gy + 2.0, 34.0, 30.0), Color(hot, a))
+			_c.rect(Rect2(gx + k * 38.0 + 2.0, gy + 2.0, 34.0, 30.0), Color(hot, a))
 	_text("RIVALRY INTENSITY  %d / 100" % int(d["intensity"]), Vector2(gx, gy + 76.0), 28, Color(AMBER, a), UiKit.font_heavy)
 	if String(d["series"]) != "":
 		_text(String(d["series"]), Vector2(cx - 400.0, r.position.y + 330.0), 30, Color(0.88, 0.92, 0.98, a), UiKit.font_bold, HORIZONTAL_ALIGNMENT_CENTER, 800.0)
@@ -800,7 +803,7 @@ func _card_venue(c: Dictionary, r: Rect2, a: float, lt: float) -> void:
 	var surf := {"asphalt": Color("#3a3d44"), "concrete": Color("#8a8a84"), "turf": Color("#2f6b34"), "sand": Color("#c9b384")}
 	var sc: Color = surf.get(String(d["surface"]), Color("#8a8a84"))
 	var w := _ease_out(_ramp(lt, 0.2, 0.5))
-	draw_colored_polygon(_para(r.position.x + 70.0, r.position.x + 70.0 + 360.0 * w, r.position.y + 90.0, r.position.y + 340.0, 20.0), Color(sc, a))
+	_c.poly(_para(r.position.x + 70.0, r.position.x + 70.0 + 360.0 * w, r.position.y + 90.0, r.position.y + 340.0, 20.0), Color(sc, a))
 	_logo(teams[0].abbrev, Rect2(r.position.x + 150.0, r.position.y + 150.0, 160.0, 160.0), a * 0.9 * w)
 	var tx := r.position.x + 500.0
 	var vname := String(d["venue"]).to_upper()
@@ -813,7 +816,7 @@ func _card_venue(c: Dictionary, r: Rect2, a: float, lt: float) -> void:
 	if String(d["weather"]) != "":
 		var wtxt := String(d["weather"]).to_upper()
 		var ww: float = UiKit.font_heavy.get_string_size(wtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x + 40.0
-		draw_colored_polygon(_para(tx, tx + ww, y - 28.0, y + 12.0, 10.0), Color(Color("#3b82f6"), a))
+		_c.poly(_para(tx, tx + ww, y - 28.0, y + 12.0, 10.0), Color(Color("#3b82f6"), a))
 		_text(wtxt, Vector2(tx + 20.0, y), 26, Color(1, 1, 1, a), UiKit.font_heavy)
 
 
@@ -826,8 +829,8 @@ func _card_versus(c: Dictionary, r: Rect2, a: float, lt: float) -> void:
 		var ra := _ease_out(_ramp(lt, 0.2 + k * 0.15, 0.5))
 		var x0 := r.position.x + 80.0 + k * 440.0
 		var off := (1.0 - ra) * (-80.0 if k == 0 else 80.0)
-		draw_colored_polygon(_para(x0 + off, x0 + 380.0 + off, r.position.y + 100.0, r.position.y + 300.0, 18.0), Color(colors[ti], 0.25 * a * ra))
-		draw_colored_polygon(_para(x0 + off, x0 + 8.0 + off, r.position.y + 100.0, r.position.y + 300.0, 18.0), Color(colors[ti], a * ra))
+		_c.poly(_para(x0 + off, x0 + 380.0 + off, r.position.y + 100.0, r.position.y + 300.0, 18.0), Color(colors[ti], 0.25 * a * ra))
+		_c.poly(_para(x0 + off, x0 + 8.0 + off, r.position.y + 100.0, r.position.y + 300.0, 18.0), Color(colors[ti], a * ra))
 		_logo(teams[ti].abbrev, Rect2(x0 + 24.0 + off, r.position.y + 114.0, 84.0, 84.0), a * ra)
 		var top := String(side["top"])
 		_text(top, Vector2(x0 + 120.0 + off, r.position.y + 176.0), _fit(top, 250.0, 64, UiKit.font_heavy, 26), Color(1, 1, 1, a * ra), UiKit.font_heavy)
@@ -836,7 +839,7 @@ func _card_versus(c: Dictionary, r: Rect2, a: float, lt: float) -> void:
 			_text(String(wrapped[j]), Vector2(x0 + 30.0 + off, r.position.y + 232.0 + j * 28.0), 22, Color(0.85, 0.89, 0.95, a * ra), UiKit.font_bold)
 	if d.get("projection", false):
 		var pa := _ease_back(_ramp(lt, 0.6, 0.4))
-		draw_colored_polygon(_para(cx - 150.0, cx - 150.0 + 300.0 * clampf(pa, 0.0, 1.0), r.position.y + 316.0, r.position.y + 356.0, 10.0), Color(AMBER, a))
+		_c.poly(_para(cx - 150.0, cx - 150.0 + 300.0 * clampf(pa, 0.0, 1.0), r.position.y + 316.0, r.position.y + 356.0, 10.0), Color(AMBER, a))
 		if pa > 0.9:
 			_text("PROJECTION - NOT A RESULT", Vector2(cx - 130.0, r.position.y + 345.0), 22, Color(0.1, 0.07, 0.01, a), UiKit.font_heavy)
 	elif c["kind"] == &"scheme" and not c["lines"].is_empty():
@@ -851,12 +854,12 @@ func _card_list(c: Dictionary, r: Rect2, a: float, lt: float) -> void:
 		var y := r.position.y + 90.0 + i * 70.0
 		var col: Color = colors[e["team"]]
 		var ox := (1.0 - ra) * 80.0
-		draw_colored_polygon(_para(r.position.x + 70.0 + ox, r.position.x + 850.0 + ox, y, y + 60.0, 14.0), Color(PANEL, 0.95 * a * ra))
-		draw_colored_polygon(_para(r.position.x + 70.0 + ox, r.position.x + 80.0 + ox, y, y + 60.0, 14.0), Color(col, a * ra))
+		_c.poly(_para(r.position.x + 70.0 + ox, r.position.x + 850.0 + ox, y, y + 60.0, 14.0), Color(PANEL, 0.95 * a * ra))
+		_c.poly(_para(r.position.x + 70.0 + ox, r.position.x + 80.0 + ox, y, y + 60.0, 14.0), Color(col, a * ra))
 		_logo(teams[e["team"]].abbrev, Rect2(r.position.x + 96.0 + ox, y + 6.0, 48.0, 48.0), a * ra)
 		var atxt := String(e["award"]).to_upper()
 		var cwid: float = UiKit.font_heavy.get_string_size(atxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x + 36.0
-		draw_colored_polygon(_para(r.position.x + 170.0 + ox, r.position.x + 170.0 + cwid + ox, y + 12.0, y + 48.0, 8.0), Color(AMBER, a * ra))
+		_c.poly(_para(r.position.x + 170.0 + ox, r.position.x + 170.0 + cwid + ox, y + 12.0, y + 48.0, 8.0), Color(AMBER, a * ra))
 		_text(atxt, Vector2(r.position.x + 186.0 + ox, y + 40.0), 24, Color(0.1, 0.07, 0.01, a * ra), UiKit.font_heavy)
 		_text(String(e["tag"]), Vector2(r.position.x + 200.0 + cwid + ox, y + 44.0), 34, Color(1, 1, 1, a * ra), UiKit.font_heavy)
 
@@ -875,7 +878,7 @@ func _draw_finish(vw: float) -> void:
 	if not reduced:
 		var f := 1.0 - _ramp(tb, 0.75, 0.4)
 		if tb >= 0.75:
-			draw_rect(_full(), Color(1, 1, 1, 0.8 * f * f))
+			_c.bleed_rect(_full(), Color(1, 1, 1, 0.8 * f * f))
 	# GAME 1 bar
 	var ba := _ease_out(_ramp(tb, 0.95, 0.4))
 	if ba > 0.0:
@@ -885,8 +888,34 @@ func _draw_finish(vw: float) -> void:
 		var bx := cx - tw * 0.5
 		var out := _ramp(tb, FINISH_S - 0.25, 0.25)
 		var aa := ba * (1.0 - out)
-		draw_colored_polygon(_para(bx, bx + tw, 400.0, 500.0, 20.0), Color(NAVY, 0.94 * aa))
-		draw_colored_polygon(_para(bx, bx + 14.0, 400.0, 500.0, 20.0), Color(AMBER, aa))
+		_c.poly(_para(bx, bx + tw, 400.0, 500.0, 20.0), Color(NAVY, 0.94 * aa))
+		_c.poly(_para(bx, bx + 14.0, 400.0, 500.0, 20.0), Color(AMBER, aa))
 		_text(txt, Vector2(bx + 70.0, 470.0), 60, Color(1, 1, 1, aa), UiKit.font_heavy)
 		var sub := "BEST OF 3   -   FIRST TO WIN 2 GAMES"
 		_text(sub, Vector2(cx - 220.0, 540.0), 26, Color(AMBER, aa), UiKit.font_bold, HORIZONTAL_ALIGNMENT_CENTER, 440.0)
+
+
+func _init() -> void:
+	_c.ci = self
+
+
+## Test hook: where every element of the beat at `t` seconds sits, in stage coordinates (1600x900 design box). Draws
+## nothing; full-bleed backgrounds are left out. Returns [{rect, kind}].
+func measure(t: float) -> Array:
+	_c.rects = []
+	_c.record = true
+	_c.record_only = true
+	_t = t
+	_beat = -1
+	while _beat + 1 <= Beat.FINISH and _t >= _beat_at[_beat + 1]:
+		_enter(_beat + 1)
+	_layout_nodes()
+	_draw()
+	var out: Array = _c.rects.duplicate()
+	for n in get_children():
+		if n is Control and n.visible and n.modulate.a > 0.05:
+			var r := Rect2((n.position - _o) / _u, n.size / _u)
+			out.append({"rect": r, "kind": "node"})
+	_c.record = false
+	_c.record_only = false
+	return out

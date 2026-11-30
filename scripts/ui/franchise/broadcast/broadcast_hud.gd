@@ -107,18 +107,18 @@ var _card_kind := ""
 func _layout() -> void:
 	if bug == null:
 		return
-	# Everything sits on the 16:9 design stage, centred in the viewport (see BroadcastSafe), so a taller or wider display
-	# keeps the same layout instead of stretching the edges apart.
-	var st := BroadcastSafe.stage_rect(size)
+	# The HUD lives in BroadcastSafe.hud_rect: the viewport inset by 3% on every side with the 16:9 design box centred in
+	# it, so nothing touches the screen edge and an ultrawide or tall display keeps the same layout.
+	var st := BroadcastSafe.hud_rect(size)
 	bug.size = Vector2(minf(st.size.x, 1100.0), bug.custom_minimum_size.y)
-	bug.position = Vector2(st.position.x + (st.size.x - bug.size.x) / 2.0, st.position.y + 8.0)
+	bug.position = Vector2(st.position.x + (st.size.x - bug.size.x) / 2.0, st.position.y)
 	feed.size = feed.custom_minimum_size
-	feed.position = Vector2(st.position.x + 26.0, st.end.y - feed.size.y - 28.0)
+	feed.position = Vector2(st.position.x, st.end.y - feed.size.y - 44.0)
 	performers.size = performers.custom_minimum_size
-	performers.position = Vector2(st.end.x - performers.size.x - 28.0, st.position.y + 150.0)
+	performers.position = Vector2(st.end.x - performers.size.x, st.position.y + 150.0)
 	lower_third.set_rest(st.position.x + maxf(st.size.x / 2.0 - 280.0, 440.0))
 	# Clear the viewer's speed / sim / view control bar along the bottom edge (about 36 px tall).
-	lower_third.position.y = st.end.y - lower_third.size.y - 92.0
+	lower_third.position.y = st.end.y - lower_third.size.y - 48.0
 
 
 func _process(delta: float) -> void:
