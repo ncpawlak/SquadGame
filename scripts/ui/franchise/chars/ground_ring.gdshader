@@ -1,7 +1,7 @@
 shader_type spatial;
 // Ground ring under a soldier: a base ring in the team kit colour and, around it, a circular HP arc.
 // Full circle at 100%; it drains clockwise from the screen-top, leaving a short white trail where HP was just
-// lost; the arc shifts kit colour -> amber -> red as HP drops. One unshaded quad, no glow.
+// lost; the arc is one fixed green for everyone. One unshaded quad, no glow.
 render_mode unshaded, blend_mix, cull_disabled, depth_draw_never, shadows_disabled;
 
 uniform vec3 kit : source_color = vec3(0.3, 0.6, 1.0);
@@ -46,10 +46,9 @@ void fragment() {
 	float arc = band(r, arc_a, arc_b, aa);
 	float rem_start = 1.0 - hp;
 	float trail_start = 1.0 - max(trail, hp);
-	vec3 hp_col = kit;
-	if (hp < 0.6) hp_col = mix(vec3(1.0, 0.72, 0.1), kit, smoothstep(0.3, 0.6, hp));
-	if (hp < 0.3) hp_col = mix(vec3(0.95, 0.15, 0.12), vec3(1.0, 0.72, 0.1), smoothstep(0.0, 0.3, hp));
-	hp_col = mix(hp_col, vec3(1.0), 0.38 + 0.15 * e);
+	// One fixed health colour for every soldier on both teams (the arc length shows HP): bright green, the same
+	// whatever the team kit or the HP. The white trail behind it contrasts with it.
+	vec3 hp_col = mix(vec3(0.30, 1.0, 0.42), vec3(0.62, 1.0, 0.70), 0.5 * e);
 	vec3 arc_col = vec3(0.03, 0.035, 0.05);   // drained track
 	float arc_a_out = 0.6;
 	if (t >= rem_start) {

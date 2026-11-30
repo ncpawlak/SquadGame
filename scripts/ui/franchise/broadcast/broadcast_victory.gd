@@ -26,6 +26,11 @@ const AMBER := Color("#f59e0b")
 const SLANT := 22.0
 const COUNT_S := 1.9
 const COUNT_AT := 1.3          # into the MVP beat
+## Rows per team on the leaders slide: the whole five, ordered by match impact.
+const LEADER_ROWS := 5
+const LEADER_Y := 288.0
+const LEADER_STEP := 90.0
+const LEADER_H := 80.0
 
 var result: MatchResult
 var teams: Array = []        # [home, away] (Team)
@@ -38,7 +43,8 @@ var reduced := false
 
 var _t := 0.0
 var _beat := -1
-var _u := 1.0                # screen scale: virtual 900-high layout -> pixels
+var _u := 1.0                # stage scale (BroadcastSafe): 1600x900 design -> viewport pixels
+var _o := Vector2.ZERO       # stage origin in viewport pixels
 var _stats: Array = []       # rows: {label, value, fmt, bar, best, bad}
 var _why := ""
 var _best_key := ""
@@ -283,7 +289,7 @@ func _build_leaders(by_id: Dictionary) -> void:
 			if c.team == i:
 				all.append(c)
 		all.sort_custom(func(a, b): return MatchResult.impact(result.box[a.soldier.id]) > MatchResult.impact(result.box[b.soldier.id]))
-		for c: MatchEngine.Combatant in all.slice(0, 3):
+		for c: MatchEngine.Combatant in all.slice(0, LEADER_ROWS):
 			var b: Dictionary = result.box[c.soldier.id]
 			_leaders[i].append({"id": c.soldier.id, "tag": c.soldier.tag(), "k": b["kills"], "d": b["deaths"], "a": b["assists"],
 				"dmg": int(b["damage"]), "impact": int(MatchResult.impact(b)), "mvp": c.soldier.id == result.mvp_id})
@@ -314,7 +320,17 @@ func _count_progress() -> float:
 
 
 func _vw() -> float:
-	return size.x / _u
+	return BroadcastSafe.DESIGN.x   # the stage is always 1600 wide; the viewport remainder is centred (see BroadcastSafe)
+
+
+## The whole viewport in stage coordinates: backdrops, bars, wipes and flashes are drawn over it.
+func _full() -> Rect2:
+	return BroadcastSafe.full_rect(size)
+
+
+## A stage point in viewport pixels (for child Controls).
+func _px(p: Vector2) -> Vector2:
+	return BroadcastSafe.to_px(size, p)
 
 
 func _text(s: String, at: Vector2, fsize: int, color: Color, font: Font, align := HORIZONTAL_ALIGNMENT_LEFT, w := -1.0) -> void:
@@ -344,7 +360,8 @@ func _leader_col_x(team: int, vw: float) -> float:
 
 
 func _layout_nodes() -> void:
-	_u = maxf(size.y / 900.0, 0.1)
+	_u = BroadcastSafe.scale_for(size)
+	_o = BroadcastSafe.origin_for(size)
 	var vw := _vw()
 	if _portrait != null:
 		var in_mvp := _beat == Beat.MVP
@@ -353,7 +370,7 @@ func _layout_nodes() -> void:
 			var slide := _ease_out(_ramp(_t - BEAT_AT[2], 0.45, 0.7))
 			var d := 330.0 * _u
 			_portrait.size = Vector2(d, d)
-			_portrait.position = Vector2((70.0 - (1.0 - slide) * 520.0) * _u, 285.0 * _u)
+			_portrait.position = _px(Vector2(70.0 - (1.0 - slide) * 520.0, 285.0))
 			_portrait.modulate.a = slide
 	for m in _mini:
 		var p: Portrait = m["node"]
@@ -362,11 +379,11 @@ func _layout_nodes() -> void:
 		if on:
 			var tb := _t - BEAT_AT[3]
 			var col_x := _leader_col_x(m["team"], vw)
-			var row_y: float = 300.0 + float(m["idx"]) * 96.0
+			var row_y: float = LEADER_Y + float(m["idx"]) * LEADER_STEP
 			var a := _ease_out(_ramp(tb, 0.35 + m["idx"] * 0.12 + (0.05 if m["team"] == 0 else 0.0), 0.5))
 			var ox := (1.0 - a) * (-50.0 if m["team"] == 1 else 50.0)
-			p.size = Vector2(60, 60) * _u
-			p.position = Vector2((col_x + 80.0 + ox) * _u, (row_y + 12.0) * _u)
+			p.size = Vector2(56, 56) * _u
+			p.position = _px(Vector2(col_x + 84.0 + ox, row_y + 12.0))
 			p.modulate.a = a
 	if _button != null:
 		var show_btn := _beat == Beat.LEADERS and _t >= BEAT_AT[3] + 1.0
@@ -375,7 +392,7 @@ func _layout_nodes() -> void:
 			_button.grab_focus()
 		var a2 := _ease_back(_ramp(_t - BEAT_AT[3] - 1.0, 0.0, 0.45))
 		_button.size = Vector2(340.0, 60.0) * _u
-		_button.position = Vector2((vw * 0.5 - 170.0) * _u, (800.0 + (1.0 - a2) * 60.0) * _u)
+		_button.position = _px(Vector2(vw * 0.5 - 170.0, 800.0 + (1.0 - a2) * 60.0))
 		_button.modulate.a = clampf(a2, 0.0, 1.0)
 
 
@@ -384,8 +401,9 @@ func _layout_nodes() -> void:
 func _draw() -> void:
 	if result == null or _beat < 0:
 		return
-	_u = maxf(size.y / 900.0, 0.1)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2(_u, _u))
+	_u = BroadcastSafe.scale_for(size)
+	_o = BroadcastSafe.origin_for(size)
+	draw_set_transform(_o, 0.0, Vector2(_u, _u))
 	var vw := _vw()
 	match _beat:
 		Beat.FINAL:
@@ -399,7 +417,7 @@ func _draw() -> void:
 	_draw_wipes(vw)
 	if not reduced and _t > 0.5 and _t < 0.95:
 		var f := 1.0 - _ramp(_t, 0.5, 0.45)
-		draw_rect(Rect2(0, 0, vw, 900), Color(1, 1, 1, 0.65 * f * f))
+		draw_rect(_full(), Color(1, 1, 1, 0.65 * f * f))
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 
 
@@ -410,20 +428,21 @@ func _draw_wipes(vw: float) -> void:
 			continue
 		var p := (_t - t0) / WIPE_S
 		var col: Color = colors[winner] if i < 3 else colors[mvp_team if mvp != null else winner]
-		var band := vw * 0.95
-		var x0 := lerpf(-band - 140.0, vw + 20.0, p)
-		draw_colored_polygon(_para(x0, x0 + band, 0, 900, 140.0), col)
-		draw_colored_polygon(_para(x0 + band * 0.9, x0 + band * 0.9 + 60.0, 0, 900, 140.0), Color(AMBER, 0.95))
-		draw_colored_polygon(_para(x0 - 50.0, x0 - 24.0, 0, 900, 140.0), Color(1, 1, 1, 0.9))
+		var f := _full()
+		var band := f.size.x * 0.95
+		var x0 := lerpf(f.position.x - band - 140.0, f.end.x + 20.0, p)
+		draw_colored_polygon(_para(x0, x0 + band, f.position.y, f.end.y, 140.0), col)
+		draw_colored_polygon(_para(x0 + band * 0.9, x0 + band * 0.9 + 60.0, f.position.y, f.end.y, 140.0), Color(AMBER, 0.95))
+		draw_colored_polygon(_para(x0 - 50.0, x0 - 24.0, f.position.y, f.end.y, 140.0), Color(1, 1, 1, 0.9))
 
 
 func _draw_final(vw: float) -> void:
 	var t := _t
 	var out := _ramp(t, BEAT_AT[1] - WIPE_S, WIPE_S)   # fades under the wipe
-	draw_rect(Rect2(0, 0, vw, 900), Color(0.02, 0.03, 0.07, _ramp(t, 0.0, 0.45) * 0.62))
+	draw_rect(_full(), Color(0.02, 0.03, 0.07, _ramp(t, 0.0, 0.45) * 0.62))
 	var bars := _ease_out(_ramp(t, 0.0, 0.5)) * 70.0
-	draw_rect(Rect2(0, 0, vw, bars), NAVY)
-	draw_rect(Rect2(0, 900.0 - bars, vw, bars), NAVY)
+	draw_rect(Rect2(_full().position.x, _full().position.y, _full().size.x, bars), NAVY)
+	draw_rect(Rect2(_full().position.x, _full().end.y - bars, _full().size.x, bars), NAVY)
 	var cx := vw * 0.5
 	# FINAL slam
 	var slam := _ramp(t, 0.15, 0.4)
@@ -480,8 +499,8 @@ func _draw_final(vw: float) -> void:
 func _draw_celebration(vw: float) -> void:
 	var tb := _t - BEAT_AT[1]
 	var bars := 70.0 * _ease_out(_ramp(tb, 0.0, 0.5))
-	draw_rect(Rect2(0, 0, vw, bars), NAVY)
-	draw_rect(Rect2(0, 900.0 - bars, vw, bars), NAVY)
+	draw_rect(Rect2(_full().position.x, _full().position.y, _full().size.x, bars), NAVY)
+	draw_rect(Rect2(_full().position.x, _full().end.y - bars, _full().size.x, bars), NAVY)
 	var col: Color = colors[winner]
 	var slide := _ease_out(_ramp(tb, 0.5, 0.6))
 	var x0 := 70.0 - (1.0 - slide) * 700.0
@@ -503,8 +522,8 @@ func _draw_mvp(vw: float) -> void:
 	var won := mvp_team == winner
 	var chip_col := AMBER if won else Color("#c3cbd8")
 	var vig := _ramp(tb, 0.0, 0.5)
-	draw_rect(Rect2(0, 0, 540.0, 900), Color(NAVY, 0.5 * vig))
-	draw_rect(Rect2(vw - 620.0, 0, 620.0, 900), Color(NAVY, 0.5 * vig))
+	draw_rect(Rect2(_full().position.x, _full().position.y, 540.0 - _full().position.x, _full().size.y), Color(NAVY, 0.5 * vig))
+	draw_rect(Rect2(vw - 620.0, _full().position.y, _full().end.x - (vw - 620.0), _full().size.y), Color(NAVY, 0.5 * vig))
 	var h := _ease_out(_ramp(tb, 0.15, 0.55))
 	var cw := 640.0 * h
 	draw_colored_polygon(_para(vw * 0.5 - 320.0, vw * 0.5 - 320.0 + cw, 46.0, 118.0), chip_col)
@@ -581,7 +600,7 @@ func _fmt_stat(v: float, st: Dictionary) -> String:
 
 func _draw_leaders(vw: float) -> void:
 	var tb := _t - BEAT_AT[3]
-	draw_rect(Rect2(0, 0, vw, 900), Color(0.02, 0.03, 0.07, 0.92 * _ramp(tb, 0.0, 0.4)))
+	draw_rect(_full(), Color(0.02, 0.03, 0.07, 0.92 * _ramp(tb, 0.0, 0.4)))
 	var th := _ease_out(_ramp(tb, 0.1, 0.5))
 	var tw := 560.0 * th
 	draw_colored_polygon(_para(vw * 0.5 - 280.0, vw * 0.5 - 280.0 + tw, 60.0, 130.0), AMBER)
@@ -610,11 +629,11 @@ func _draw_leaders(vw: float) -> void:
 		for k in rows.size():
 			var r: Dictionary = rows[k]
 			var ra := _ease_out(_ramp(tb, 0.35 + k * 0.12 + (0.0 if ti == 1 else 0.05), 0.5))
-			var y := 290.0 + k * 96.0
+			var y := LEADER_Y + k * LEADER_STEP
 			var ox := (1.0 - ra) * (-50.0 if ti == 1 else 50.0)
-			draw_colored_polygon(_para(x0 + ox, x0 + 640.0 + ox, y, y + 84.0, 16.0), Color(PANEL, 0.92 * ra))
+			draw_colored_polygon(_para(x0 + ox, x0 + 640.0 + ox, y, y + LEADER_H, 16.0), Color(PANEL, 0.92 * ra))
 			if r["mvp"]:
-				draw_colored_polygon(_para(x0 + ox, x0 + 8.0 + ox, y, y + 84.0, 16.0), Color(AMBER, ra))
+				draw_colored_polygon(_para(x0 + ox, x0 + 8.0 + ox, y, y + LEADER_H, 16.0), Color(AMBER, ra))
 			_text(str(k + 1), Vector2(x0 + 30.0 + ox, y + 58.0), 40, Color(1, 1, 1, 0.4 * ra), UiKit.font_heavy)
 			var tsz := 34
 			while tsz > 20 and UiKit.font_heavy.get_string_size(r["tag"], HORIZONTAL_ALIGNMENT_LEFT, -1, tsz).x > 165.0:

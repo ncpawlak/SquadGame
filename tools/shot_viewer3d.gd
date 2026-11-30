@@ -19,9 +19,9 @@ func _main() -> void:
 	var args := OS.get_cmdline_user_args()
 	var cmd := args[0] if args.size() > 0 else "shots"
 	var size_arg := ""
-	if cmd == "shots" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro":
+	if cmd == "shots" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes":
 		out = args[1] if args.size() > 1 else out
-		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" and cmd != "victory" and cmd != "vperf" and cmd != "intro" else ""
+		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" and cmd != "victory" and cmd != "vperf" and cmd != "intro" and cmd != "sizes" else ""
 	else:
 		size_arg = args[1] if args.size() > 1 else ""
 	DirAccess.make_dir_recursive_absolute(out)
@@ -36,7 +36,9 @@ func _main() -> void:
 		await process_frame
 	hub = app.screen
 	for i in 20: await process_frame
-	if cmd == "intro":
+	if cmd == "sizes":
+		await _size_shots(args[2] if args.size() > 2 else "")
+	elif cmd == "intro":
 		await _intro_shots(args[2] if args.size() > 2 else "")
 	elif cmd == "iperf":
 		await _intro_perf()
@@ -674,7 +676,7 @@ func _intro_shots(only: String) -> void:
 		print("INTRO %s: %s at %s, cards %s, length %.1f s" % [c[0], m.away.abbrev, m.home.abbrev, kinds, it.duration()])
 		var shots: Array = [["1_open", 1.9], ["2_matchup", ba[1] + 2.0], ["3_fives", ba[2] + 2.8]]
 		for k in ncards:
-			shots.append(["4_card%d" % k, ba[3] + k * BroadcastIntro.CARD_S + 0.95])
+			shots.append(["4_card%d" % k, it.card_start(k) + 1.2])
 		shots.append(["5_clash", ba[4] + 0.85])
 		shots.append(["5_game1", ba[4] + 1.2])
 		for sh in shots:
@@ -719,4 +721,80 @@ func _intro_perf() -> void:
 			sum += t
 		print("IPERF %s: frames %d avg %.2f ms (%.0f fps) p95 %.2f ms max %.2f ms draw_calls %d" % ["LOW" if low else "HIGH", times.size(), sum / times.size(), 1000.0 * times.size() / sum, times[int(times.size() * 0.95)], times[-1], calls])
 		viewer.queue_free()
+		await process_frame
+
+
+## Canvas sizes the project's stretch settings (canvas_items, expand, 1600x900 design) produce for real displays:
+## [label, display, canvas w, canvas h]. A SubViewport of the canvas size stands in for the window.
+const CANVASES := [
+	["16x9", "1920x1080", 1600, 900],
+	["16x10", "1920x1200", 1600, 1000],
+	["21x9", "2560x1080", 2133, 900],
+	["32x9", "3440x1440", 2150, 900],
+	["3x2", "2256x1504", 1600, 1067],
+	["4x3", "1600x1200", 1600, 1200],
+]
+
+
+func _canvas_save(sv: SubViewport, name: String) -> void:
+	await RenderingServer.frame_post_draw
+	sv.get_texture().get_image().save_png("%s/size_%s.png" % [out, name])
+	print("saved size_", name, " ", sv.size)
+
+
+## Intro beats, the in-match HUD and the victory screen at each canvas size.
+func _size_shots(only: String) -> void:
+	var season: Season = hub.season
+	app.visible = false
+	var by := _teams_by_abbrev()
+	for cv in CANVASES:
+		if only != "" and only != cv[0]:
+			continue
+		var tag: String = cv[0]
+		var sv := SubViewport.new()
+		sv.size = Vector2i(cv[2], cv[3])
+		sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		root.add_child(sv)
+		var m := _fixture(by["LOU"], by["IND"], season.week, Season.STAGE_REGULAR, 5)
+		viewer = MatchViewer3D.new()
+		viewer.season = season
+		viewer.intro_enabled = true
+		viewer.setup(m)
+		viewer.set_anchors_preset(Control.PRESET_FULL_RECT)
+		sv.add_child(viewer)
+		for i in 6: await process_frame
+		var it: BroadcastIntro = viewer.intro
+		var ba: Array = it._beat_at
+		for sh in [["intro_matchup", ba[1] + 2.0], ["intro_fives", ba[2] + 2.8], ["intro_card", it.card_start(0) + 1.2], ["intro_finish", ba[4] + 1.2]]:
+			it.seek(sh[1])
+			for i in 5: await process_frame
+			await _canvas_save(sv, "%s_%s" % [tag, sh[0]])
+		it.seek(ba[5] - 0.05)
+		for i in 90: await process_frame
+		await _canvas_save(sv, "%s_hud" % tag)
+		# finish the match instantly and play the victory screen
+		viewer.engine.record = false
+		viewer.engine.visual_events.clear()
+		while viewer.engine.step():
+			pass
+		viewer.engine.record = true
+		viewer._push_all(true)
+		viewer.cam.snap()
+		viewer.hud.push_events([{"t": "match_end"}])
+		viewer._hold = true
+		var v: BroadcastVictory = viewer.victory
+		for i in 3: await process_frame
+		v.seek(1.9)
+		for i in 5: await process_frame
+		await _canvas_save(sv, "%s_final" % tag)
+		v.seek(6.4)
+		var t0 := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - t0 < 2200: await process_frame
+		await _canvas_save(sv, "%s_mvp" % tag)
+		v.seek(12.6)
+		for i in 20: await process_frame
+		await _canvas_save(sv, "%s_leaders" % tag)
+		viewer.queue_free()
+		sv.queue_free()
+		await process_frame
 		await process_frame
