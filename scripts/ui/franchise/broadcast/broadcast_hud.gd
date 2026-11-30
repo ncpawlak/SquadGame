@@ -17,12 +17,16 @@ extends Control
 
 signal card_continued(kind: String)
 
-const TDM_FAR := MatchEngine.MEDIUM_RANGE_MAX
-const STREAK_MIN := 3
+## A kill counts as a long-range play from this far (metres). The sim's engagement range reaches 95 m.
+const TDM_FAR := 70.0
+## Kill streak popups: first at this count, then again at 6 and every 2 after.
+const STREAK_MIN := 4
+## Minor plays (streak, long range, hill) share one cooldown (real seconds). Round, game and clutch plays ignore it.
+const MINOR_COOLDOWN_S := 20.0
+## A hill capture is only a play when the team that lost it had held it at least this long (game seconds).
+const HILL_LONG_HOLD_S := 30.0
 const QUEUE_MAX := 3
 const PLAY_STALE_S := 7.0
-const HEADSHOT_COOLDOWN_S := 14.0
-const HILL_COOLDOWN_S := 12.0
 
 ## Hold Tab for the box score and show it while paused. Turn off if the host handles input itself.
 var handle_input := true
@@ -41,6 +45,8 @@ var bug: BroadcastScorebug
 var lower_third: BroadcastLowerThird
 var feed: BroadcastKillFeed
 var performers: BroadcastPerformers
+## The top-performers panel is built and updated but hidden unless a mount turns this on.
+var show_performers := false
 var box_score: BroadcastBoxScore
 var card: BroadcastCard
 
@@ -49,8 +55,10 @@ var _by_tag := {}
 var _streak := {}
 var _plays: Array = []
 var _t := 0.0
-var _last_headshot := -100.0
-var _last_hill := -100.0
+var _last_minor := -100.0
+var _hill_holder := -1
+var _hill_since := 0.0
+var _hill_shown := false
 var _perf_since := 99.0
 var _paused := false
 var _tab_down := false
@@ -104,7 +112,8 @@ func _layout() -> void:
 	performers.size = performers.custom_minimum_size
 	performers.position = Vector2(size.x - performers.size.x - 28.0, 150.0)
 	lower_third.set_rest(maxf(size.x / 2.0 - 280.0, 440.0))
-	lower_third.position.y = size.y - lower_third.size.y - 40.0
+	# Clear the viewer's speed / sim / view control bar along the bottom edge (about 36 px tall).
+	lower_third.position.y = size.y - lower_third.size.y - 92.0
 
 
 func _process(delta: float) -> void:
@@ -170,6 +179,9 @@ func push_events(events: Array) -> void:
 			"game_start":
 				_streak.clear()
 				feed.clear()
+				_hill_holder = -1
+				_hill_since = 0.0
+				_hill_shown = false
 			"round_start":
 				_streak.clear()
 			"round_end":
@@ -204,24 +216,35 @@ func _on_kill(e: Dictionary) -> void:
 	if e["wipe"]:
 		var bonus := " +%d" % MatchEngine.TDM_WIPE_BONUS if engine.mode() == MatchEngine.MODE_TDM else ""
 		bug.notice("%s TEAM WIPE%s" % [teams[k.team].abbrev, bonus], _col(k.team), 3.2)
-	# One big play per kill, the best of: streak, long-range, save, headshot.
+	# Few popups, like a TV broadcast: streaks (4, then 6, 8, ...) and truly long kills. Headshots and saves stay as
+	# tags in the kill feed. Both share a cooldown so a busy stretch does not turn into a stream of cards.
 	var n: int = _streak[k.soldier.id]
-	if n >= STREAK_MIN:
+	var streak_play := n == STREAK_MIN or (n >= 6 and n % 2 == 0)
+	if _t - _last_minor < MINOR_COOLDOWN_S:
+		return
+	if streak_play:
+		_last_minor = _t
 		_queue_play(_soldier_play(k, "KILL STREAK  x%d" % n, "%d kills in a row, the latest on %s from %dm" % [n, v.soldier.tag(), dist], 4))
 	elif dist >= TDM_FAR:
+		_last_minor = _t
 		_queue_play(_soldier_play(k, "LONG RANGE KILL", "Drops %s from %dm out%s" % [v.soldier.tag(), dist, " with a headshot" if e["headshot"] else ""], 3))
-	elif not saved.is_empty():
-		_queue_play(_soldier_play(k, "SAVE", "Takes out %s to save %s" % [v.soldier.tag(), ", ".join(saved)], 3))
-	elif e["headshot"] and _t - _last_headshot > HEADSHOT_COOLDOWN_S:
-		_last_headshot = _t
-		_queue_play(_soldier_play(k, "HEADSHOT", "Headshot on %s at %dm" % [v.soldier.tag(), dist], 1))
 
 
 func _on_hill(e: Dictionary) -> void:
-	if _t - _last_hill < HILL_COOLDOWN_S:
+	var new_holder: int = e["team"]
+	var now := engine.clock_s()
+	var prev_holder := _hill_holder
+	var prev_hold := now - _hill_since
+	_hill_holder = new_holder
+	_hill_since = now
+	# The first capture of a game, or taking the hill from a team that had held it for a long while.
+	var first := not _hill_shown
+	var broke_hold := prev_holder != -1 and prev_holder != new_holder and prev_hold >= HILL_LONG_HOLD_S
+	if not (first or broke_hold) or _t - _last_minor < MINOR_COOLDOWN_S:
 		return
-	_last_hill = _t
-	var t: Team = teams[e["team"]]
+	_hill_shown = true
+	_last_minor = _t
+	var t: Team = teams[new_holder]
 	_queue_play({"kind": "HILL CAPTURED", "title": t.name.to_upper(), "sub": "GAME %d  -  KOTH" % engine.game_number(),
 		"desc": "%s take control of the hill" % t.abbrev, "team": t, "soldier": null, "prio": 2})
 
@@ -293,7 +316,7 @@ func _refresh_performers() -> void:
 			continue
 		rows.append({"tag": c.soldier.tag(), "color": _col(c.team), "k": b["kills"], "d": b["deaths"], "a": b["assists"]})
 	performers.set_rows(rows)
-	performers.visible = not rows.is_empty()
+	performers.visible = show_performers and not rows.is_empty()
 
 
 # --- cards ----------------------------------------------------------------------------------
