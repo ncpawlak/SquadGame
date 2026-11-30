@@ -19,7 +19,7 @@ func _main() -> void:
 	var args := OS.get_cmdline_user_args()
 	var cmd := args[0] if args.size() > 0 else "shots"
 	var size_arg := ""
-	if cmd == "shots" or cmd == "facing":
+	if cmd == "shots" or cmd == "facing" or cmd == "side":
 		out = args[1] if args.size() > 1 else out
 		size_arg = args[2] if args.size() > 2 else ""
 	else:
@@ -36,7 +36,9 @@ func _main() -> void:
 		await process_frame
 	hub = app.screen
 	for i in 20: await process_frame
-	if cmd == "facestat":
+	if cmd == "side":
+		await _side()
+	elif cmd == "facestat":
 		await _facestat()
 	elif cmd == "facing":
 		await _facing()
@@ -255,4 +257,67 @@ func _facestat() -> void:
 				print("DBG %s st=%s spd=%.2f vel_ang=%.0f yaw=%.0f t=%.2f/%.2f tgt=%s posture=%s" % [id, a.state, a._speed, rad_to_deg(atan2(-mv.x, -mv.z)), rad_to_deg(a._yaw), a._elapsed, a.tick_seconds, a._target, a._snap.get("posture")])
 			last[id] = a.position
 	print("FACESTAT moving samples %d, facing backward %d  by state [n, back]: %s" % [n, back, by_state])
+	await _finish()
+
+
+## Side-on close-ups (camera 4 m off to the +z side, low) of one soldier: run (+x), aim (+x), reload, celebrate, hit,
+## then the same soldier under the normal broadcast camera. Real viewer, HUD hidden for the side views.
+func _side() -> void:
+	await _watch(3, false)
+	viewer.paused = true
+	var ids: Array = viewer.actors.keys()
+	var me: SoldierActor = viewer.actors[ids[0]]
+	var foe: SoldierActor = viewer.actors[ids[5]]
+	for k in range(1, 10):
+		viewer.actors[ids[k]].snap_to(Vector2(-40 + k * 3, -25))
+	var side_cam := Camera3D.new()
+	side_cam.fov = 35.0
+	viewer._world.add_child(side_cam)
+	viewer.hud.visible = false
+	viewer._bar.visible = false
+	viewer.get_node("Rosters").visible = false
+	viewer.cam.camera.current = false
+	side_cam.current = true
+	foe.snap_to(Vector2(10, 0))
+	var base := {"pos": Vector2.ZERO, "prev_pos": Vector2.ZERO, "target_pos": Vector2(10, 0), "posture": &"point"}
+	var cases := {
+		"run": {"pos": Vector2(3, 0), "prev_pos": Vector2.ZERO, "posture": &"bounding"},
+		"aim": {"firing": true, "target_pos": Vector2(10, 0)},
+		"reload": {"reload_ticks": 4},
+		"crouch": {"posture": &"ducked", "target_pos": Vector2(10, 0)},
+		"peek": {"posture": &"peeking", "firing": true, "target_pos": Vector2(10, 0)},
+		"celebrate": {},
+	}
+	for name in cases:
+		var snap: Dictionary = base.duplicate()
+		snap.merge(cases[name], true)
+		me.snap_to(snap["prev_pos"])
+		me.celebrating = name == "celebrate"
+		me.push_snapshot(snap)
+		var t_end := Time.get_ticks_msec() + 380
+		while Time.get_ticks_msec() < t_end or name != "run" and Time.get_ticks_msec() < t_end + 600:
+			if name == "run" and Time.get_ticks_msec() > t_end:
+				break
+			await process_frame
+			var c := me.position + Vector3(0, 1.0, 0)
+			side_cam.look_at_from_position(Vector3(c.x, 1.2, c.z + 4.5), c, Vector3.UP)
+		for f in 3: await process_frame
+		var c2 := me.position + Vector3(0, 1.0, 0)
+		side_cam.look_at_from_position(Vector3(c2.x, 1.2, c2.z + 4.5), c2, Vector3.UP)
+		await RenderingServer.frame_post_draw
+		var img := root.get_viewport().get_texture().get_image()
+		img.save_png("%s/side_%s.png" % [out, name])
+		print("saved side_", name)
+	me.celebrating = false
+	# the broadcast camera, soldier running toward +x, cropped
+	side_cam.current = false
+	viewer.cam.camera.current = true
+	viewer.hud.visible = true
+	me.snap_to(Vector2(-10, 0))
+	viewer.select_soldier(ids[0])
+	viewer.cam.snap()
+	for f in 30: await process_frame
+	me.push_snapshot({"pos": Vector2(-7, 0), "prev_pos": Vector2(-10, 0), "posture": &"bounding"})
+	for f in 20: await process_frame
+	await _save_crop("side_broadcast_follow_run", me)
 	await _finish()

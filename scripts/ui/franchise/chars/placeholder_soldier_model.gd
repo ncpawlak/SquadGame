@@ -169,15 +169,21 @@ func _apply_pose() -> void:
 	var pitch := lerpf(-0.7, 0.0, clampf(up, 0.0, 1.0))
 	if up > 1.0:
 		pitch = (up - 1.0) * 1.4
-	# Arms: both reach for the rifle when it is up; swing when running with it low.
-	var reach := lerpf(-0.5, -1.45, clampf(up, 0.0, 1.0))
+	# Arms hang along -Y from the shoulder, so a POSITIVE rotation about X swings the hand toward the front (-Z).
+	# Both reach for the rifle when it is up; swing when running with it low.
+	var reach := lerpf(0.5, 1.45, clampf(up, 0.0, 1.0))
 	if up > 1.0:
-		reach = -1.45 - (up - 1.0) * 1.6
+		reach = 1.45 + (up - 1.0) * 1.6   # celebrate: hands overhead
 	var armswing := sin(_phase) * 0.6 * stride * (1.0 - clampf(up, 0.0, 1.0))
-	_arms[0].rotation = Vector3(reach + armswing, 0.0, 0.15 + (0.2 if up > 1.0 else 0.0))
-	_arms[1].rotation = Vector3(reach - armswing - _recoil * 0.1, 0.0, -0.15 + (-0.2 if up > 1.0 else 0.0))
+	var cheer := -1.3 if up > 1.0 else 1.0   # arms[0] is the left shoulder (-X), arms[1] the right (+X)
+	_arms[0].rotation = Vector3(reach + armswing, 0.0, 0.15 * cheer)
+	_arms[1].rotation = Vector3(reach - armswing - _recoil * 0.1, 0.0, -0.15 * cheer)
 	if up <= 1.0 and up > -0.3:
-		_arms[1].rotation.y = 0.35 * clampf(up, 0.0, 1.0)   # support hand on the foregrip
+		# Yaw about Y: positive swings a forward-reaching arm toward -X. The right hand (rifle side, +X) angles in
+		# to the grip, the left (support) hand crosses to the foregrip.
+		var grip := clampf(up, 0.0, 1.0)
+		_arms[1].rotation.y = 0.3 * grip
+		_arms[0].rotation.y = -0.5 * grip
 	_rifle.rotation = Vector3(pitch + _recoil * 0.12, 0.0, 0.0)
 	if _state == RELOAD:
 		_rifle.rotation = Vector3(0.9 + sin(_t * 10.0) * 0.1, 0.0, sin(_t * 10.0) * 0.5)

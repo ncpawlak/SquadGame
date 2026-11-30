@@ -45,6 +45,7 @@ func _run() -> void:
 			_frames(c, 120, 1.0 / 240.0)
 		_check(_forward(c).dot(d2) > 0.95, "slow run at 240 fps %s: forward %s" % [name, _forward(c)])
 		c.queue_free()
+	_pose_checks()
 	print("Soldier facing: %s" % ("PASS" if _fail == 0 else "FAIL"))
 	quit(1 if _fail > 0 else 0)
 
@@ -66,3 +67,41 @@ func _check(ok: bool, what: String) -> void:
 		printerr("  FAIL ", what)
 	else:
 		print("  ok   ", what)
+
+
+## Pose against the model's front (-Z): hands in front of the shoulders and near the rifle when carrying / aiming,
+## overhead when celebrating, and the lean tips the head forward.
+func _pose_checks() -> void:
+	for st in [SoldierModel.IDLE, SoldierModel.RUN, SoldierModel.AIM, SoldierModel.CROUCH, SoldierModel.PEEK, SoldierModel.RELOAD, SoldierModel.CELEBRATE, SoldierModel.HIT, SoldierModel.DEATH]:
+		var m := PlaceholderSoldierModel.new()
+		root.add_child(m)
+		var firing: bool = st == SoldierModel.AIM or st == SoldierModel.PEEK
+		m.set_state(st, firing, 5.0 if st == SoldierModel.RUN else 0.0, 0.05)
+		for i in 90:
+			m.advance(1.0 / 60.0)
+		var fwd := -m.global_transform.basis.z
+		for i in 2:
+			var sh: Node3D = m._arms[i]
+			var hand: Node3D = sh.get_child(1)
+			var rel: Vector3 = hand.global_position - sh.global_position
+			var ahead := rel.dot(fwd)
+			match st:
+				SoldierModel.AIM, SoldierModel.PEEK, SoldierModel.RUN, SoldierModel.IDLE, SoldierModel.CROUCH:
+					_check(ahead > 0.15, "%s: hand %d is in front of its shoulder (%.2f m)" % [st, i, ahead])
+				SoldierModel.CELEBRATE:
+					_check(rel.y > 0.3, "celebrate: hand %d is overhead (%.2f m above shoulder)" % [i, rel.y])
+		if st == SoldierModel.AIM or st == SoldierModel.PEEK:
+			var grip: Vector3 = m._rifle.global_position + fwd * -0.1
+			for i in 2:
+				var hd: Vector3 = (m._arms[i].get_child(1) as Node3D).global_position
+				_check(hd.distance_to(m._rifle.global_position + fwd * 0.4) < 0.5, "%s: hand %d is near the rifle (%.2f m)" % [st, i, hd.distance_to(m._rifle.global_position + fwd * 0.4)])
+			_check((m._muzzle.global_position - m.global_position).dot(fwd) > 0.5, "%s: muzzle is out in front" % st)
+		if st == SoldierModel.RUN or st == SoldierModel.AIM:
+			var head_off: float = (m._body.get_child(1) as Node3D).global_position.dot(fwd) - m.global_position.dot(fwd)
+			_check(head_off > 0.02, "%s: lean puts the head forward of the feet (%.2f m)" % [st, head_off])
+		if st == SoldierModel.HIT:
+			var head_off2: float = (m._body.get_child(1) as Node3D).global_position.dot(fwd) - m.global_position.dot(fwd)
+			_check(head_off2 < 0.0, "hit: flinch leans the head back (%.2f m)" % head_off2)
+		if st == SoldierModel.DEATH:
+			_check((m._body.get_child(1) as Node3D).global_position.y < 0.5, "death: head is down")
+		m.queue_free()
