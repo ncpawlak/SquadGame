@@ -69,6 +69,22 @@ func _run() -> void:
 				_check(false, "sign uv out of range")
 				break
 		_check(v.cones != null and v.crowd_high.size() == 2 and v.crowd_low.size() == 1, "%s: cones, two crowd multimeshes, one low band" % surf)
+		# --- branding: signs in the home end outnumber the away end's; pools and halos exist
+		var home_signs := 0
+		var away_signs := 0
+		for xf: Transform3D in v._sign_inst["xf"]:
+			if xf.origin.x < -ArenaMap.HALF.x - 3.0:
+				home_signs += 1
+			elif xf.origin.x > ArenaMap.HALF.x + 3.0:
+				away_signs += 1
+		_check(home_signs > away_signs and away_signs > 0, "%s: home end holds more signs (%d) than the away end (%d)" % [surf, home_signs, away_signs])
+		_check(v.crowd_signs != null and v.pools != null and v.halos != null, "%s: crowd signs, floodlight pools and halos built" % surf)
+		for p: Vector3 in v.pools.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+			if absf(p.y - 0.06) > 0.001 or absf(p.x) > outer.x + 10.0 or absf(p.z) > outer.y + 10.0:
+				_check(false, "pool vertex off the floor or outside the venue")
+				break
+		v.set_quality(1)
+		_check(not v.crowd_signs.visible and not v.halos.visible and v.pools.visible, "%s: LOW hides signs and halos, keeps the pools" % surf)
 		root.free()
 	# --- team colours reach the crowd and the signs: end stands are dominated by the team colour
 	var v2 := Arena3DVenue.new()
@@ -90,9 +106,9 @@ func _run() -> void:
 	var tex := VenueSigns.build("BOS", "MIA", Color(0.2, 0.4, 0.9), Color(0.9, 0.3, 0.2))
 	_check(tex.get_width() == VenueSigns.ATLAS.x and tex.get_height() == VenueSigns.ATLAS.y, "sign atlas size")
 	var luv := VenueSigns.cell_uv(31)
-	_check(luv.end.x <= 1.0 and luv.end.y <= 576.0 / 768.0, "last hoarding cell is above the board row")
+	_check(luv.end.x <= 1.0 and luv.end.y <= 576.0 / 1536.0, "last hoarding cell is above the board row")
 	var b1 := VenueSigns.board_uv(1)
-	_check(b1.position.y >= 576.0 / 768.0 and b1.end.x <= 1.0, "matchup board inside the atlas")
+	_check(b1.position.y >= 576.0 / 1536.0 and b1.end.x <= 1.0, "matchup board inside the atlas")
 	# --- determinism
 	var a := Arena3DVenue.new()
 	var ra := a.build(_opts("turf"))

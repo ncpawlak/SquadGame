@@ -33,6 +33,8 @@ const SHIRT_COLS: Array[Color] = [Color(0.8, 0.2, 0.2), Color(0.2, 0.35, 0.8), C
 const SKIN_COLS: Array[Color] = [Color(0.93, 0.76, 0.62), Color(0.78, 0.58, 0.42), Color(0.55, 0.38, 0.27), Color(0.35, 0.24, 0.17)]
 const CROWD_SHADER := preload("res://scripts/ui/franchise/arena3d/venue_crowd.gdshader")
 const SKY_SHADER := preload("res://scripts/ui/franchise/arena3d/venue_skyline.gdshader")
+const SIGNS_SHADER := preload("res://scripts/ui/franchise/arena3d/venue_crowd_signs.gdshader")
+const GLOW_SHADER := preload("res://scripts/ui/franchise/arena3d/venue_glow.gdshader")
 
 var root: Node3D
 var crowd_high: Array[Node] = []
@@ -42,6 +44,9 @@ var signs_node: MeshInstance3D
 var solid_node: MeshInstance3D
 var lamps_node: MeshInstance3D
 var skyline_node: MeshInstance3D
+var crowd_signs: MultiMeshInstance3D
+var pools: MeshInstance3D
+var halos: MeshInstance3D
 
 var _solid := Arena3DBatch.new()
 var _lamps := Arena3DBatch.new()
@@ -55,6 +60,17 @@ var _surface := "concrete"
 var _home := ""
 var _away := ""
 var _tc: Array[Color] = [Color(0.25, 0.5, 0.95), Color(0.9, 0.3, 0.25)]
+var _ta: Array[Color] = [Color.WHITE, Color.WHITE]   # accent colours
+var _home_name := ""
+var _away_name := ""
+var _venue_name := ""
+var _sign_inst := {"xf": [], "cell": [], "tint": []}
+var _pool_mat: ShaderMaterial
+var _halo_mat: ShaderMaterial
+var _signs_mat: ShaderMaterial
+var _glow_pool := 0.3
+var _glow_halo := 0.5
+var _night := 0.0
 var _kind := ""
 var _level := 0
 var _occ := 0.75
@@ -79,9 +95,15 @@ func build(opts: Dictionary) -> Node3D:
 	_surface = opts.get("surface", "concrete")
 	_home = opts.get("home", "")
 	_away = opts.get("away", "")
-	var tc: Array = opts.get("team_colors", [])
+	var tc: Array = opts.get("brand_colors", opts.get("team_colors", []))
 	if tc.size() >= 2:
 		_tc.assign([tc[0], tc[1]])
+	var ta: Array = opts.get("brand_accents", [])
+	if ta.size() >= 2:
+		_ta.assign([ta[0], ta[1]])
+	_home_name = opts.get("home_name", _home)
+	_away_name = opts.get("away_name", _away)
+	_venue_name = opts.get("venue", "")
 	_kind = opts.get("weather_kind", "")
 	_level = int(opts.get("weather_level", 0))
 	_occ = 0.9 if _kind == "" else (0.66 if _kind == "rain" else 0.74)
@@ -104,6 +126,7 @@ func build(opts: Dictionary) -> Node3D:
 	_commit_signs()
 	_commit_crowd()
 	_commit_cones()
+	_commit_glows()
 	set_quality(int(opts.get("quality", 0)))
 	return root
 
@@ -119,6 +142,26 @@ func set_quality(q: int) -> void:
 		cones.visible = high
 	if _sky_mat != null:
 		_sky_mat.set_shader_parameter("windows", high)
+	if crowd_signs != null:
+		crowd_signs.visible = high
+	if halos != null:
+		halos.visible = high
+
+
+## 0 = day, 1 = night: stronger floodlight pools, halos and cones.
+func set_night(amount: float) -> void:
+	_night = clampf(amount, 0.0, 1.0)
+	_apply_glow()
+
+
+func _apply_glow() -> void:
+	var m := 1.0 + _night * 1.2
+	if _pool_mat != null:
+		_pool_mat.set_shader_parameter("strength", _glow_pool * m)
+	if _halo_mat != null:
+		_halo_mat.set_shader_parameter("strength", _glow_halo * m)
+	if _cone_mat != null:
+		_cone_mat.albedo_color = Color(1, 1, 1, 1).lerp(Color(1.8, 1.8, 1.8, 1), _night)
 
 
 func _commit(b: Arena3DBatch, mat: Material, node_name: String, shadow: bool) -> MeshInstance3D:
@@ -151,7 +194,21 @@ func _make_materials(haze: Color) -> void:
 	_cone_mat.disable_fog = true
 	_cone_mat.no_depth_test = false
 	_cone_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	_signs_tex = VenueSigns.build(_home, _away, _tc[0], _tc[1])
+	_signs_tex = VenueSigns.build(_home, _away, _tc[0], _tc[1], {"a0": _ta[0], "a1": _ta[1],
+		"home_name": _home_name, "away_name": _away_name, "venue": _venue_name})
+	_signs_mat = ShaderMaterial.new()
+	_signs_mat.shader = SIGNS_SHADER
+	_signs_mat.set_shader_parameter("atlas", _signs_tex)
+	_signs_mat.set_shader_parameter("cell", Vector2(VenueSigns.SIGN) / Vector2(VenueSigns.ATLAS) - Vector2(2, 2) / Vector2(VenueSigns.ATLAS))
+	_pool_mat = ShaderMaterial.new()
+	_pool_mat.shader = GLOW_SHADER
+	_pool_mat.set_shader_parameter("falloff", 1.5)
+	_halo_mat = ShaderMaterial.new()
+	_halo_mat.shader = GLOW_SHADER
+	_halo_mat.set_shader_parameter("falloff", 2.4)
+	_glow_pool = 0.4 if _kind == "" else (0.7 if _kind == "rain" else 0.6)
+	_glow_halo = 0.5 if _kind == "" else (0.9 if _kind == "rain" else 0.8)
+	_apply_glow()
 
 
 # --- signs (textured quads, one mesh) -----------------------------------------------------------
@@ -235,21 +292,22 @@ func _hoardings() -> void:
 	for sx in [-1.0, 1.0]:
 		for k in n_end:
 			var z := -hy + (k + 0.5) * 4.0
-			var cell := 1 if sx < 0.0 else 2
-			if k % 3 != 1:
-				cell = VenueSigns.sponsor_cell(k * 3 + (3 if sx > 0.0 else 0))
-			if k == n_end / 2:
-				cell = 0
+			var cell := 1 if sx < 0.0 else 2     # the end's own team, then league, then a sponsor
+			match k % 3:
+				1:
+					cell = 0 if k % 2 == 0 else 3
+				2:
+					cell = VenueSigns.sponsor_cell(k * 3 + (3 if sx > 0.0 else 0))
 			_sign(id, Vector3(sx * (hx + GAP - 0.005), 0.58, z), Vector3(0, 0, sx), 3.9, 0.92, VenueSigns.cell_uv(cell))
 
 
 func _long_cell(k: int, side: int) -> int:
-	if k % 8 == 0:
-		return 0 if (k / 8) % 2 == 0 else 3
-	if k == 2:
-		return 1
-	if k == 21:
-		return 2
+	var home_half := k < 12      # x < 0 is the home half
+	match k % 4:
+		0:
+			return 1 if home_half else 2
+		2:
+			return 0 if (k / 4) % 2 == 0 else 3
 	return VenueSigns.sponsor_cell(k * 5 + (side + 1) * 3)
 
 
@@ -310,7 +368,7 @@ func _stand_side(yaw: float, edge: float, half_len: float, seed_i: int, end_team
 				var sx_c: float = (seg.x + seg.y) * 0.5
 				_solid.box(base, Vector3(sx_c, h, d - 0.18), Vector3(rw - 0.08, 0.1, 0.46), sc)                       # seat pad
 				_solid.box(base, Vector3(sx_c, h + 0.1, d + 0.12), Vector3(rw - 0.08, 0.42, 0.08), sc.lightened(0.06))   # back rest
-				_crowd_row(base, seg.x, seg.y, i, h, d, k, seed_i, team_c, is_end)
+				_crowd_row(base, seg.x, seg.y, i, h, d, k, seed_i, team_c, is_end, end_team)
 	# Aisles: pale treads and a sloped handrail with posts.
 	for k in secs + 1:
 		var ax := -half_len + k * sw
@@ -376,7 +434,7 @@ func _segments(x0: float, x1: float, cut: bool) -> Array[Vector2]:
 
 
 ## Crowd for one seat run: full instances for HIGH, plus a cheap band for LOW.
-func _crowd_row(base: Transform3D, xa: float, xb: float, tier: int, h: float, d: float, sec: int, seed_i: int, team_c: Color, is_end: bool) -> void:
+func _crowd_row(base: Transform3D, xa: float, xb: float, tier: int, h: float, d: float, sec: int, seed_i: int, team_c: Color, is_end: bool, end_team := -1) -> void:
 	var rw := xb - xa
 	var seats := int(rw / SEAT_SPACING)
 	if seats <= 0:
@@ -407,6 +465,7 @@ func _crowd_row(base: Transform3D, xa: float, xb: float, tier: int, h: float, d:
 		_crowd["shirt"].append(col)
 		_crowd["skin"].append(SKIN_COLS[(hsh / 700) % SKIN_COLS.size()])
 		shown += 1
+		_maybe_sign(base, p, hsh, is_end, end_team)
 	# LOW band: a few boxes along the row coloured by what the row mostly wears.
 	if shown > 0:
 		var chunk := 3.2
@@ -419,6 +478,35 @@ func _crowd_row(base: Transform3D, xa: float, xb: float, tier: int, h: float, d:
 			_low.box(base, Vector3(xx, h + 0.1, d - 0.1), Vector3(rw / n - 0.2, 0.9, 0.34), lc.darkened(0.08) if shown > seats / 2 else lc.darkened(0.35))
 
 
+## Held signs and flags: mostly home-team in the home end, a lighter sprinkling of away-team signs in the away end.
+func _maybe_sign(base: Transform3D, p: Vector3, hsh: int, is_end: bool, end_team: int) -> void:
+	var rs := float((hsh / 3000) % 1000) / 1000.0
+	var wxm := (base * p).x
+	var team_idx := end_team if is_end else (0 if wxm < 0.0 else 1)
+	var chance := ((0.15 if team_idx == 0 else 0.06) if is_end else 0.035)
+	var pick := (hsh / 17) % 100
+	var cell := -1
+	var xf := Transform3D(Basis.from_scale(Vector3.ONE), Vector3(p.x, p.y + 0.55, p.z - 0.25))
+	var tint := Color.WHITE
+	if rs < chance:
+		var home_pool := [0, 1, 2, 3, 9, 12, 0, 2, 8, 11]
+		var away_pool := [4, 5, 6, 7, 10, 13, 4, 6]
+		var own := home_pool if team_idx == 0 else away_pool
+		var other := away_pool if team_idx == 0 else home_pool
+		cell = own[pick % own.size()]
+		if pick < (6 if team_idx == 0 else 10):
+			cell = other[pick % other.size()]
+	elif is_end and rs < chance + 0.03:
+		cell = 15      # a flag in the team colour
+		tint = _tc[team_idx].lightened(0.1) if pick % 2 == 0 else _ta[team_idx]
+		xf = Transform3D(Basis.from_scale(Vector3(1.7, 1.3, 1.0)), Vector3(p.x, p.y + 0.55, p.z - 0.25))
+	if cell < 0:
+		return
+	_sign_inst["xf"].append(base * xf)
+	_sign_inst["cell"].append(cell)
+	_sign_inst["tint"].append(tint)
+
+
 func _tunnel(base: Transform3D, d_front: float, is_end: bool, end_team: int) -> void:
 	var dark := Color(0.05, 0.05, 0.07)
 	var frame := Color(0.3, 0.31, 0.36)
@@ -429,6 +517,12 @@ func _tunnel(base: Transform3D, d_front: float, is_end: bool, end_team: int) -> 
 	_solid.box(base, Vector3(0, 3.1, d_front - 0.2), Vector3(w + 1.2, 0.55, 0.6), frame)
 	var bar := Color(0.96, 0.62, 0.1) if not is_end else _tc[end_team].lightened(0.15)
 	_lamps.box(base, Vector3(0, 3.2, d_front - 0.52), Vector3(w + 0.6, 0.18, 0.04), bar)
+	# Name plate over the tunnel: the venue at the home end, the away team at the away end, the home team on the long sides.
+	var plate := 0 if end_team == 0 else (2 if end_team == 1 else 1)
+	for px in [-3.3, 3.3]:
+		_solid.box(base, Vector3(px, 3.6, d_front - 0.5), Vector3(0.14, 1.1, 0.14), frame)
+	_solid.box(base, Vector3(0, 3.95, d_front - 0.47), Vector3(7.7, 1.05, 0.12), Color(0.06, 0.06, 0.08))
+	_sign(base, Vector3(0, 4.47, d_front - 0.55), Vector3(-1, 0, 0), 7.3, 0.92, VenueSigns.plate_uv(plate))
 	# Chevron floor ramp into the tunnel mouth.
 	_solid.box(base, Vector3(0, 0, d_front - 0.9), Vector3(w + 0.4, 0.05, 1.2), Color(0.2, 0.2, 0.24))
 
@@ -440,20 +534,19 @@ func _end_wall(base: Transform3D, d_back: float, len: float, top: float, team: i
 	var by := top + 0.55
 	_solid.box(base, Vector3(0, by - 0.25, d_back - 0.2), Vector3(13.0, 4.9, 0.3), Color(0.08, 0.08, 0.1))
 	_sign(base, Vector3(0, by + 2.0, face), Vector3(-1, 0, 0), 12.0, 4.5, VenueSigns.board_uv(1))
-	for s in [-1.0, 1.0]:
-		var bx: float = s * 21.0
-		_solid.box(base, Vector3(bx, by - 0.2, d_back - 0.2), Vector3(11.0, 3.4, 0.3), Color(0.08, 0.08, 0.1))
-		_sign(base, Vector3(bx, by + 1.45, face), Vector3(-1, 0, 0), 10.2, 3.2, VenueSigns.board_uv(0))
-	# Hanging team banners with a white chevron stripe.
-	for s in [-1.0, 1.0]:
-		for j in 2:
-			var bx: float = s * (9.5 + j * 22.0 + 4.0)
-			if absf(bx) > len * 0.5 - 2.0:
-				continue
-			_solid.box(base, Vector3(bx, top + 0.4, face + 0.02), Vector3(1.8, 4.6, 0.05), tcol)
-			_solid.box(base, Vector3(bx, top + 1.3, face + 0.0), Vector3(1.8, 0.45, 0.06), Color(0.95, 0.95, 0.96))
-			_solid.box(base, Vector3(bx, top + 0.4, face + 0.0), Vector3(1.8, 0.2, 0.06), tcol.darkened(0.5))
-			_solid.box(base, Vector3(bx, top + 4.8, face + 0.0), Vector3(2.0, 0.12, 0.1), Color(0.8, 0.8, 0.84))
+	# The end's own team mural either side of the scoreboard, and hanging banners.
+	for sg in [-1.0, 1.0]:
+		var bx: float = sg * 21.0
+		_solid.box(base, Vector3(bx, by - 0.2, d_back - 0.2), Vector3(11.0, 4.25, 0.3), Color(0.08, 0.08, 0.1))
+		_sign(base, Vector3(bx, by + 1.92, face), Vector3(-1, 0, 0), 10.2, 3.83, VenueSigns.mural_uv(team))
+	var jn := 0
+	for sg in [-1.0, 1.0]:
+		for bxa in [13.5, 30.0]:
+			var bx: float = sg * bxa
+			var bi := (0 if jn % 2 == 0 else 1) if team == 0 else (2 if jn % 2 == 0 else 3)
+			jn += 1
+			_solid.box(base, Vector3(bx, top + 4.7, face + 0.03), Vector3(1.7, 0.12, 0.12), Color(0.8, 0.8, 0.84))
+			_sign(base, Vector3(bx, top + 4.7 - 1.78, face + 0.0), Vector3(-1, 0, 0), 1.4, 3.5, VenueSigns.banner_uv(bi))
 
 
 func _roof(base: Transform3D, d_front: float, d_back: float, len: float, half_len: float, top: float, sw: float, secs: int) -> void:
@@ -480,6 +573,15 @@ func _roof(base: Transform3D, d_front: float, d_back: float, len: float, half_le
 		if k % 9 == 4:
 			cell = 0
 		_sign(base, Vector3(x, yf - 0.55, df - 0.1), Vector3(-1, 0, 0), 3.9, 0.92, VenueSigns.cell_uv(cell))
+	# Banners hanging from the fascia at each section: home colours on the home half, away on the away half.
+	for k in secs:
+		var bx := -half_len + (k + 0.5) * sw
+		var wxb := (base * Vector3(bx, 0, 0)).x
+		var bi := 4
+		if absf(wxb) >= 8.0:
+			bi = (0 if k % 2 == 0 else 1) if wxb < 0.0 else (2 if k % 2 == 0 else 3)
+		_solid.box(base, Vector3(bx, yf - 1.0, df - 0.2), Vector3(1.6, 0.12, 0.12), Color(0.8, 0.8, 0.84))
+		_sign(base, Vector3(bx, yf - 1.0 - 1.78, df - 0.16), Vector3(-1, 0, 0), 1.4, 3.5, VenueSigns.banner_uv(bi))
 	# Columns at the aisles and two rooftop screens.
 	for k in secs + 1:
 		var ax := -half_len + k * sw
@@ -645,3 +747,101 @@ func _commit_cones() -> void:
 	cones.mesh = mesh
 	cones.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(cones)
+
+
+## The crowd signs: one MultiMesh of a stick plus a sign quad; per-instance atlas cell and tint, swaying in the shader.
+func _commit_crowd_signs() -> void:
+	var xfs: Array = _sign_inst["xf"]
+	if xfs.is_empty():
+		return
+	var v := PackedVector3Array([
+		Vector3(-0.015, 0.0, 0.0), Vector3(0.015, 0.0, 0.0), Vector3(0.015, 0.75, 0.0), Vector3(-0.015, 0.75, 0.0),
+		Vector3(-0.31, 0.72, 0.0), Vector3(0.31, 0.72, 0.0), Vector3(0.31, 1.18, 0.0), Vector3(-0.31, 1.18, 0.0)])
+	var uv := PackedVector2Array([Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0), Vector2(1, 1), Vector2(0, 1), Vector2(0, 0), Vector2(1, 0)])
+	var cl := PackedColorArray()
+	for i in 8:
+		cl.append(Color(1, 1, 1, 0.0 if i < 4 else 1.0))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = v
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	arrays[Mesh.ARRAY_COLOR] = cl
+	arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3(0, 0, -1), Vector3(0, 0, -1), Vector3(0, 0, -1), Vector3(0, 0, -1),
+		Vector3(0, 0, -1), Vector3(0, 0, -1), Vector3(0, 0, -1), Vector3(0, 0, -1)])
+	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 2, 1, 0, 3, 2, 4, 6, 5, 4, 7, 6])
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.use_custom_data = true
+	mm.mesh = mesh
+	mm.instance_count = xfs.size()
+	for i in xfs.size():
+		mm.set_instance_transform(i, xfs[i])
+		mm.set_instance_color(i, (_sign_inst["tint"][i] as Color).srgb_to_linear())
+		var uvr := VenueSigns.sign_uv(_sign_inst["cell"][i])
+		mm.set_instance_custom_data(i, Color(uvr.position.x, uvr.position.y, 0, 0))
+	crowd_signs = MultiMeshInstance3D.new()
+	crowd_signs.name = "CrowdSigns"
+	crowd_signs.multimesh = mm
+	crowd_signs.material_override = _signs_mat
+	crowd_signs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(crowd_signs)
+
+
+## Floodlight pools on the floor under each tower (always on, soft falloff) and a haze around each lamp bank (HIGH).
+func _commit_glows() -> void:
+	_commit_crowd_signs()
+	var ext := outer_half()
+	var pv := PackedVector3Array()
+	var puv := PackedVector2Array()
+	var pc := PackedColorArray()
+	var pi := PackedInt32Array()
+	var hv := PackedVector3Array()
+	var huv := PackedVector2Array()
+	var hc := PackedColorArray()
+	var hi := PackedInt32Array()
+	var warm := Color(1.0, 0.93, 0.74, 1.0)
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			var tower := Vector3(sx * (ext.x + 4.0), 0, sz * (ext.y + 4.0))
+			var c := Vector3(sx * 32.0, 0.06, sz * 16.0)
+			var u := Vector3(tower.x - c.x, 0, tower.z - c.z).normalized() * 16.0
+			var w := Vector3(-u.z, 0, u.x).normalized() * 12.0
+			_quad4(pv, puv, pc, pi, c - u - w, c + u - w, c + u + w, c - u + w, warm)
+			var top := tower + Vector3(0, 27.2, 0) - Vector3(sx * 0.9, 0, sz * 0.9)
+			var toward := Vector3(-sx, 0, -sz).normalized()
+			var right := Vector3(-toward.z, 0, toward.x) * 8.0
+			var up := Vector3(0, 6.0, 0)
+			_quad4(hv, huv, hc, hi, top - right - up, top + right - up, top + right + up, top - right + up, warm)
+	pools = _glow_mesh(pv, puv, pc, pi, _pool_mat, "FloodlightPools")
+	halos = _glow_mesh(hv, huv, hc, hi, _halo_mat, "FloodlightHalos")
+	root.add_child(pools)
+	root.add_child(halos)
+
+
+func _quad4(v: PackedVector3Array, uv: PackedVector2Array, cl: PackedColorArray, idx: PackedInt32Array, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color) -> void:
+	var k := v.size()
+	v.append_array([a, b, c, d])
+	uv.append_array([Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0)])
+	for i in 4:
+		cl.append(col)
+	idx.append_array([k, k + 1, k + 2, k, k + 2, k + 3])
+
+
+func _glow_mesh(v: PackedVector3Array, uv: PackedVector2Array, cl: PackedColorArray, idx: PackedInt32Array, mat: Material, node_name: String) -> MeshInstance3D:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = v
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	arrays[Mesh.ARRAY_COLOR] = cl
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(0, mat)
+	var mi := MeshInstance3D.new()
+	mi.name = node_name
+	mi.mesh = mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi

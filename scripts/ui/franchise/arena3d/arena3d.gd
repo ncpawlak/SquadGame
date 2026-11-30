@@ -35,6 +35,7 @@ const PROPS_SHADER := preload("res://scripts/ui/franchise/arena3d/arena3d_props.
 const VIGNETTE_SHADER := preload("res://scripts/ui/franchise/arena3d/venue_vignette.gdshader")
 const GROUND_SHADER := preload("res://scripts/ui/franchise/arena3d/venue_ground.gdshader")
 const LOGO_DIR := "res://assets/logos/"
+const PSL_LOGO := "res://assets/branding/psl_logo.png"
 const SURFACE_COLORS := {
 	"asphalt": Color(0.2, 0.21, 0.23), "concrete": Color(0.52, 0.52, 0.5),
 	"turf": Color(0.2, 0.42, 0.2), "sand": Color(0.8, 0.7, 0.5),
@@ -64,6 +65,8 @@ var _hill_ring_mat: StandardMaterial3D
 var _hill_fill_mat: StandardMaterial3D
 var _hill_color := Color(1.0, 0.85, 0.2)
 var _venue: Arena3DVenue
+## Floor decals as a paint grid (see FloorPaint); the floor shader reads its mask texture.
+var floor_paint: FloorPaint
 var _vignette: CanvasLayer
 var _env: Environment
 var _rain: GPUParticles3D
@@ -221,6 +224,13 @@ func _make_materials() -> void:
 	_floor_mat.set_shader_parameter("wetness", (0.5 if w.level == 1 else 0.9) if w.kind == Weather.RAIN and not w.is_clear() else 0.0)
 	_floor_mat.set_shader_parameter("half_size", ArenaMap.HALF)
 	_floor_mat.set_shader_parameter("start_x", ArenaMap.START_X)
+	floor_paint = FloorPaint.from_arena(arena)
+	if ResourceLoader.exists(PSL_LOGO):
+		_floor_mat.set_shader_parameter("psl_tex", load(PSL_LOGO))
+		_floor_mat.set_shader_parameter("has_psl", true)
+		_floor_mat.set_shader_parameter("psl_flip", _far_side)
+	_floor_mat.set_shader_parameter("paint_tex", floor_paint.build_texture())
+	_floor_mat.set_shader_parameter("has_paint", floor_paint.painted_cells() > 0)
 
 	_props_mat = ShaderMaterial.new()
 	_props_mat.shader = PROPS_SHADER
@@ -400,6 +410,8 @@ func _build_props_and_venue() -> void:
 	# ArenaMap already holds the mirrored half re-skinned through ArenaMap.mirror_skin, so drawing
 	# each prop by its stored kind gives the "different object on the other side" look.
 	for p in arena.props:
+		if FloorPaint.KIND_MAT.has(p["k"]):
+			continue   # floor decals are painted into the floor (FloorPaint), not built as geometry
 		if _prop_set != null and _prop_set.try_add(p["k"], p["rect"], arena.surface, p.get("color", "")):
 			continue
 		Arena3DProps.add(solid, glass, p["k"], p["rect"], arena.surface, p.get("color", ""))
@@ -416,10 +428,41 @@ func _build_props_and_venue() -> void:
 	_venue = Arena3DVenue.new()
 	var rain := weather.kind == Weather.RAIN and not weather.is_clear()
 	var snow := weather.kind == Weather.SNOW and not weather.is_clear()
+	var brand := _brand()
 	add_child(_venue.build({
 		"surface": arena.surface, "home": home, "away": away, "team_colors": team_colors,
+		"brand_colors": brand["main"], "brand_accents": brand["accent"],
+		"home_name": _team_name(home), "away_name": _team_name(away), "venue": arena.venue,
 		"weather_kind": "rain" if rain else ("snow" if snow else ""), "weather_level": weather.level,
 		"props_mat": _props_mat, "haze": _haze_color(rain, snow), "quality": quality}))
+
+
+## Full upper-case team name ("DETROIT IRONMEN") from the league table, or the abbreviation.
+func _team_name(abbr: String) -> String:
+	for t in LeagueData.TEAMS:
+		if t[0] == abbr:
+			return (str(t[1]) + " " + str(t[2])).to_upper()
+	return abbr
+
+
+## Venue branding colours of the home and away teams: [main, accent] each, from the league table. A near-black primary
+## makes the secondary the main colour so stands, banners and crowd do not go black. Falls back to the kit colours.
+func _brand() -> Dictionary:
+	var main: Array[Color] = [team_colors[0], team_colors[1]]
+	var accent: Array[Color] = [Color.WHITE, Color.WHITE]
+	var abbrs := [home, away]
+	for i in 2:
+		for t in LeagueData.TEAMS:
+			if t[0] == abbrs[i]:
+				var c1 := Color.html(str(t[3]))
+				var c2 := Color.html(str(t[4]))
+				if c1.get_luminance() < 0.12 and c2.get_luminance() > c1.get_luminance():
+					main[i] = c2
+					accent[i] = c1.lightened(0.25)
+				else:
+					main[i] = c1
+					accent[i] = c2
+	return {"main": main, "accent": accent}
 
 
 ## Horizon / fog colour for the weather: the skyline and the ground fade into it.

@@ -12,7 +12,13 @@ uniform int level = 1;               // weather level: 1 light, 2 inclement     
 uniform float wetness = 0.0;         // whole-floor damp look in rain
 uniform vec2 half_size = vec2(48.0, 30.0);
 uniform float start_x = 35.0;       // |x| where each start zone begins
-uniform bool low_quality = false;    // LOW tier: skips the finest grit sample
+uniform bool low_quality = false;
+uniform sampler2D paint_tex : filter_nearest, repeat_disable;   // FloorPaint mask: R material, G coverage, B plank dir, A tone
+uniform bool has_paint = false;
+uniform sampler2D psl_tex : filter_linear_mipmap, repeat_disable;   // league emblem painted at the centre of the field
+uniform bool has_psl = false;
+uniform bool psl_flip = false;       // far-side camera: turn the emblem upright for it
+uniform float psl_size = 15.0;    // LOW tier: skips the finest grit sample
 
 varying vec3 wpos;
 
@@ -95,6 +101,101 @@ void fragment() {
 		col += vec3(0.05, 0.045, 0.03) * smoothstep(0.82, 0.95, grit);
 		rough = 1.0;
 		paint_col = vec3(0.97, 0.95, 0.9);
+	}
+
+	// Floor paint (dirt, grass, boards, water, pad decals from FloorPaint): one nearest-filtered mask texel per 0.5 m cell,
+	// so the edges step chunkily; thin cells are dithered at 0.25 m. Colour detail comes from the noise, not a flat fill.
+	int dirt_here = 0;
+	if (has_paint) {
+		vec2 puv = (p + half_size) / (half_size * 2.0);
+		vec4 pt = texture(paint_tex, puv);
+		int pid = int(pt.r * 255.0 + 0.5);
+		dirt_here = pid;
+		if (pid > 0 && puv.x > 0.0 && puv.x < 1.0 && puv.y > 0.0 && puv.y < 1.0) {
+			float pc = pt.g;
+			float a = pc > 0.97 ? 1.0 : step(hash21(floor(p * 4.0) + 5.3), pc * 1.1);
+			vec3 dcol = col;
+			float dr = rough;
+			float wet_d = wetness;
+			if (pid == 1) {
+				// Dirt: browns, darker flecks, small stones, tyre-track streaks along x. Wet dirt goes dark and muddy.
+				dcol = mix(vec3(0.40, 0.29, 0.18), vec3(0.53, 0.40, 0.26), mid);
+				dcol *= (0.8 + 0.32 * big + 0.14 * (pt.a - 0.5)) * (0.84 + 0.3 * fine);
+				dcol *= 1.0 - 0.45 * step(0.8, grit);
+				float stone = step(0.985, hash21(floor(p * 7.0) + 2.0));
+				dcol = mix(dcol, vec3(0.58, 0.56, 0.52), stone * 0.6);
+				if (!low_quality) {
+					float trk = texture(noise_tex, vec2(p.x * 0.05, p.y * 0.9)).r;
+					dcol *= 1.0 - 0.15 * smoothstep(0.55, 0.62, trk) * (1.0 - smoothstep(0.62, 0.7, trk));
+				}
+				dcol *= 1.0 - 0.42 * wet_d;
+				dr = mix(0.96, 0.35, wet_d);
+			} else if (pid == 2) {
+				// Grass: darker and lighter blades, dark clumps.
+				float blade = texture(noise_tex, vec2(p.x * 2.4, p.y * 0.4)).r;
+				dcol = mix(vec3(0.14, 0.33, 0.12), vec3(0.3, 0.55, 0.2), 0.55 * fine + 0.45 * blade);
+				dcol *= (0.8 + 0.3 * mid) * (1.0 - 0.3 * step(0.82, grit));
+				dcol *= 1.0 - 0.25 * wet_d;
+				dr = 0.95;
+			} else if (pid == 3) {
+				// Boards: planks 0.32 m wide with dark gaps, staggered butt joints, a tone per plank.
+				bool az = pt.b > 0.5;
+				float across = az ? p.x : p.y;
+				float along = az ? p.y : p.x;
+				float pl = floor(across / 0.32);
+				float pf = fract(across / 0.32);
+				float ptone = hash21(vec2(pl, 3.1) + pt.a * 7.0);
+				vec3 wood = mix(vec3(0.42, 0.3, 0.19), vec3(0.62, 0.47, 0.3), ptone);
+				if (!low_quality) {
+					wood *= 0.88 + 0.22 * texture(noise_tex, vec2(along * 0.5, across * 4.0)).r;
+				}
+				float jt = fract((along + hash21(vec2(pl, 9.0)) * 2.4) / 2.4);
+				float gap = max(1.0 - smoothstep(0.06, 0.11, pf), 1.0 - smoothstep(0.012, 0.03, jt));
+				dcol = mix(wood, vec3(0.07, 0.05, 0.04), gap * 0.85);
+				dcol *= 1.0 - 0.3 * wet_d;
+				dr = mix(0.8, 0.45, wet_d);
+			} else if (pid == 4) {
+				// Water: translucent look (the floor shows through), animated ripples, a foam edge on the thin shore cells.
+				vec3 wc = mix(vec3(0.1, 0.32, 0.45), vec3(0.2, 0.5, 0.62), mid);
+				float rp = sin((p.x * 1.3 + p.y * 0.9) * 3.0 + TIME * 0.9 + mid * 8.0) * sin((p.y * 1.4 - p.x * 0.7) * 2.6 - TIME * 0.7);
+				float shore = 1.0 - smoothstep(0.5, 0.95, pc);
+				dcol = mix(col * 0.6, wc, 0.7 - 0.25 * shore) + 0.1 * smoothstep(0.55, 0.9, rp);
+				dcol = mix(dcol, vec3(0.9, 0.95, 0.97), shore * (0.55 + 0.4 * step(0.4, fine)));
+				dr = 0.08;
+			} else {
+				// Pad (5) and warm interior floor (6): clean slab with faint seams.
+				dcol = (pid == 6 ? vec3(0.62, 0.52, 0.4) : vec3(0.56, 0.56, 0.58)) * (0.95 + 0.1 * mid);
+				dcol *= 1.0 - 0.12 * line_mask(min(abs(mod(p.x + 0.75, 1.5) - 0.75), abs(mod(p.y + 0.75, 1.5) - 0.75)), 0.05);
+				dr = 0.7;
+			}
+			col = mix(col, dcol, a * 0.96);
+			rough = mix(rough, dr, a);
+		}
+	}
+
+	// League emblem at the centre, painted on the surface: crisp paint on turf, concrete and asphalt, pressed into sand and
+	// worn into dirt. It is part of the floor, so the hill ring, zone tints, rings and props all draw over it, and snow
+	// patches and puddles (below) cover it like any other marking. One extra texture sample, LOW included.
+	if (has_psl) {
+		vec2 lq = p / psl_size + 0.5;
+		if (psl_flip) {
+			lq = 1.0 - lq;
+		}
+		if (lq.x > 0.0 && lq.x < 1.0 && lq.y > 0.0 && lq.y < 1.0) {
+			vec4 lg = texture(psl_tex, lq);
+			float lum = dot(lg.rgb, vec3(0.3, 0.59, 0.11));
+			float wear = smoothstep(0.1, 0.5, 0.6 * fine + 0.4 * grit + 0.25 * (mid - 0.5));
+			float la = lg.a;
+			if (surface == 3 && dirt_here != 1) {
+				// Pressed into the sand: a darker footprint of the shape, lighter at its bright parts.
+				float k = 0.6 * la * (0.6 + 0.4 * wear);
+				col = mix(col, col * (0.4 + 0.8 * lum), k);
+			} else {
+				vec3 paint = mix(vec3(lum), lg.rgb, 0.8) * 0.95;
+				col = mix(col, paint, la * (dirt_here == 1 ? 0.7 : 0.92) * (dirt_here == 1 ? 0.45 + 0.55 * wear : 0.75 + 0.25 * wear));
+			}
+			rough = mix(rough, 0.7, la * 0.5);
+		}
 	}
 
 	// Painted markings: boundary line 0.6 m inside the hoarding, 6 m tick marks, and a chevron band inside each start
