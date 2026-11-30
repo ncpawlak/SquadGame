@@ -765,7 +765,7 @@ func _size_shots(only: String) -> void:
 		for i in 6: await process_frame
 		var it: BroadcastIntro = viewer.intro
 		var ba: Array = it._beat_at
-		for sh in [["intro_matchup", ba[1] + 2.0], ["intro_fives", ba[2] + 2.8], ["intro_card", it.card_start(0) + 1.2], ["intro_finish", ba[4] + 1.2]]:
+		for sh in [["intro_open", ba[0] + 2.15], ["intro_matchup", ba[1] + 3.0], ["intro_fives", ba[2] + 3.0], ["intro_card", it.card_start(0) + 1.2], ["intro_finish", ba[4] + 1.2]]:
 			it.seek(sh[1])
 			for i in 5: await process_frame
 			await _canvas_save(sv, "%s_%s" % [tag, sh[0]])
@@ -787,6 +787,10 @@ func _size_shots(only: String) -> void:
 		v.seek(1.9)
 		for i in 5: await process_frame
 		await _canvas_save(sv, "%s_final" % tag)
+		v.seek(3.4)
+		var tc := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - tc < 1500: await process_frame
+		await _canvas_save(sv, "%s_celebration" % tag)
 		v.seek(6.4)
 		var t0 := Time.get_ticks_msec()
 		while Time.get_ticks_msec() - t0 < 2200: await process_frame
