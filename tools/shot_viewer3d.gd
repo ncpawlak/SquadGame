@@ -19,9 +19,9 @@ func _main() -> void:
 	var args := OS.get_cmdline_user_args()
 	var cmd := args[0] if args.size() > 0 else "shots"
 	var size_arg := ""
-	if cmd == "shots" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings":
+	if cmd == "shots" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf":
 		out = args[1] if args.size() > 1 else out
-		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" else ""
+		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" and cmd != "victory" and cmd != "vperf" else ""
 	else:
 		size_arg = args[1] if args.size() > 1 else ""
 	DirAccess.make_dir_recursive_absolute(out)
@@ -36,7 +36,11 @@ func _main() -> void:
 		await process_frame
 	hub = app.screen
 	for i in 20: await process_frame
-	if cmd == "rings":
+	if cmd == "vperf":
+		await _victory_perf()
+	elif cmd == "victory":
+		await _victory_shots(args[2] if args.size() > 2 else "")
+	elif cmd == "rings":
 		await _ring_shots()
 	elif cmd == "kits":
 		await _kit_shots(args[2] if args.size() > 2 else "")
@@ -471,3 +475,125 @@ func _ring_shots() -> void:
 	await _save_crop("ring_cluster", viewer.actors[ids[2]], 3.0)
 	await _save("ring_follow_full")
 	await _finish()
+
+
+## [tag, home abbrev, away abbrev, wanted games, wanted winner index (0 home, 1 away)]
+const VICTORY_CASES := [
+	["home_win_koth", "BKN", "BOS", 2, 0],
+	["away_win_sd", "CHI", "IND", 3, 1],
+	["away_win_2", "BOS", "BKN", 2, 1],
+	["clash_dark", "DET", "SDV", 2, 1],
+]
+
+
+## Storyboard of the victory screen through the real viewer: FINAL slam, celebration, MVP start / end of the
+## count-up, leaders. Matches are picked by seed so a home win, an away win in sudden death and a KOTH final show up.
+func _victory_shots(only: String) -> void:
+	var by_abbrev := {}
+	for wk: Array in hub.season.schedule:
+		for m: ScheduledMatch in wk:
+			by_abbrev[m.home.abbrev] = m.home
+			by_abbrev[m.away.abbrev] = m.away
+	app.visible = false
+	for vc in VICTORY_CASES:
+		if only != "" and only != vc[0]:
+			continue
+		var m := ScheduledMatch.new()
+		m.home = by_abbrev[vc[1]]
+		m.away = by_abbrev[vc[2]]
+		var found := false
+		for sd in range(1, 4000):
+			m.match_seed = sd   # the weather is rolled from the seed
+			var r := MatchEngine.simulate(m.home, m.away, sd, m.field(), m.weather(), Market.crowd_edge(m.home))
+			if r.games.size() == vc[3] and r.winner_index == vc[4]:
+				found = true
+				break
+		print("seed found: ", found)
+		viewer = MatchViewer3D.new()
+		viewer.low_quality = only == "" and false
+		viewer.setup(m)
+		viewer.set_anchors_preset(Control.PRESET_FULL_RECT)
+		root.add_child(viewer)
+		for i in 5: await process_frame
+		viewer.engine.record = false
+		viewer.engine.visual_events.clear()
+		while viewer.engine.step():
+			pass
+		viewer.engine.record = true
+		viewer._push_all(true)
+		viewer.cam.snap()
+		viewer.hud.push_events([{"t": "match_end"}])
+		viewer._hold = true
+		var v: BroadcastVictory = viewer.victory
+		var res := viewer.engine.result()
+		print("VICTORY %s: %s v %s, series %s, final game %s, mvp %s" % [vc[0], vc[2], vc[1], res.score, res.games[-1]["mode"], res.mvp_id])
+		var tag: String = vc[0]
+		while v._t < 0.62: await process_frame
+		await _save("vic_%s_1a_slam" % tag)
+		while v._t < 2.0: await process_frame
+		await _save("vic_%s_1b_final" % tag)
+		v.seek(3.2)
+		var t0 := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - t0 < 2200: await process_frame
+		await _save("vic_%s_2_celebration" % tag)
+		v.seek(6.4)
+		t0 = Time.get_ticks_msec()
+		while Time.get_ticks_msec() - t0 < 900: await process_frame
+		await _save("vic_%s_3a_mvp_start" % tag)
+		while v._t < BroadcastVictory.BEAT_AT[2] + 3.55: await process_frame
+		await _save("vic_%s_3b_mvp_end" % tag)
+		v.seek(10.5)
+		while v._t < 12.6: await process_frame
+		await _save("vic_%s_4_leaders" % tag)
+		viewer.queue_free()
+		await process_frame
+		await process_frame
+
+
+## Frame time over the whole victory screen (about 12 s) in High and Low quality.
+func _victory_perf() -> void:
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
+	var by_abbrev := {}
+	for wk: Array in hub.season.schedule:
+		for m: ScheduledMatch in wk:
+			by_abbrev[m.home.abbrev] = m.home
+			by_abbrev[m.away.abbrev] = m.away
+	app.visible = false
+	for low in [false, true]:
+		var m := ScheduledMatch.new()
+		m.home = by_abbrev["CHI"]
+		m.away = by_abbrev["IND"]
+		m.match_seed = 5
+		viewer = MatchViewer3D.new()
+		viewer.low_quality = low
+		viewer.setup(m)
+		viewer.set_anchors_preset(Control.PRESET_FULL_RECT)
+		root.add_child(viewer)
+		for i in 5: await process_frame
+		viewer.engine.record = false
+		while viewer.engine.step():
+			pass
+		viewer.engine.record = true
+		viewer._push_all(true)
+		viewer.cam.snap()
+		viewer.hud.push_events([{"t": "match_end"}])
+		viewer._hold = true
+		var v: BroadcastVictory = viewer.victory
+		var times: Array = []
+		var calls := 0
+		var last := Time.get_ticks_usec()
+		while v._t < 13.0:
+			await process_frame
+			var now := Time.get_ticks_usec()
+			times.append((now - last) / 1000.0)
+			last = now
+			calls = maxi(calls, int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
+		times = times.slice(10)
+		times.sort()
+		var sum := 0.0
+		for t in times:
+			sum += t
+		print("VPERF %s: frames %d avg %.2f ms (%.0f fps) p95 %.2f ms max %.2f ms draw_calls %d" % ["LOW" if low else "HIGH", times.size(), sum / times.size(), 1000.0 * times.size() / sum, times[int(times.size() * 0.95)], times[-1], calls])
+		viewer.queue_free()
+		await process_frame

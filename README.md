@@ -155,6 +155,9 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   B broadcast, C cinematic cuts, T tactical top-down, F follow (click a name on the squad list or in Top Performers
   to pick who), Q low/high quality. Settings (hub Settings page, saved with the franchise) switch between
   **3D Broadcast** and the **2D Tactical Map** (the web build defaults to 2D and Low) and set the 3D quality.
+  When a watched match ends, a ~10 s **victory screen** plays (`broadcast/broadcast_victory.gd` + `victory_stage.gd`): FINAL slam,
+  winner celebration with confetti, PLAYER OF THE MATCH on a podium with a stat count-up, then the match leaders and
+  Continue to Results. Space / Enter / click skips; Sim to End goes straight to the plain final card.
   Headless guard: `godot --headless --path . --script res://tests/viewer3d_tests.gd` (a match played through the 3D
   viewer equals `MatchEngine.simulate`); screenshots / frame time: `tools/shot_viewer3d.gd` (see its header).
 - **Each week**: all teams train at each soldier's intensity, every match is played, XP is awarded, then fatigue

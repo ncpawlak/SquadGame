@@ -34,6 +34,8 @@ var handle_input := true
 var own_cards := false
 ## When true the HUD advances itself in _process; otherwise call update(delta).
 var auto_update := false
+## When valid, called instead of opening the classic final card at match end (the 3D viewer's victory screen).
+var final_handler := Callable()
 ## Index of the team shown on the left of the scorebug and box score (1 = away @ home, like the 2D viewer).
 var left_index := 1
 
@@ -333,6 +335,14 @@ func _open_intermission(g: Dictionary) -> void:
 
 
 func _open_final() -> void:
+	if final_handler.is_valid():
+		final_handler.call()
+		return
+	open_classic_final()
+
+
+## The plain "FINAL ... Continue to Results" card (Sim to End uses it to skip the victory screen).
+func open_classic_final() -> void:
 	var r := engine.result()
 	var mvp: MatchEngine.Combatant = _by_id.get(r.mvp_id)
 	var w := r.winner()
