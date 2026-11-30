@@ -2547,7 +2547,8 @@ func test_fixed_league() -> void:
 		var row: Array = LeagueData.TEAMS[i]
 		check(t.abbrev == row[0] and t.division == row[5] and t.backstory != "", "%s identity from LeagueData" % t.abbrev)
 		check(t.roster.size() == Team.ROSTER_SIZE, "%s has %d players" % [t.abbrev, t.roster.size()])
-		check(absi(raw.teams[i].team_ovr() - int(row[7])) <= 2, "%s OVR %d near target %d" % [t.abbrev, raw.teams[i].team_ovr(), row[7]])
+		# +-3: team_ovr() now weights starters, which moved LRK to 68 against its 65 target.
+		check(absi(raw.teams[i].team_ovr() - int(row[7])) <= 3, "%s OVR %d near target %d" % [t.abbrev, raw.teams[i].team_ovr(), row[7]])
 		check(t.green_team.size() == Team.GREEN_SIZE and t.team_ovr() >= raw.teams[i].team_ovr(), "%s Green Team built from its weakest players" % t.abbrev)
 		check(t.color == Color(row[3]) and t.color2 == Color(row[4]), "%s colors" % t.abbrev)
 		# Fixed rosters: the same players whatever the seed.
