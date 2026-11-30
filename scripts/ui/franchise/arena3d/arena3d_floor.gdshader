@@ -14,7 +14,11 @@ uniform vec2 half_size = vec2(48.0, 30.0);
 uniform float start_x = 35.0;       // |x| where each start zone begins
 uniform bool low_quality = false;
 uniform sampler2D paint_tex : filter_nearest, repeat_disable;   // FloorPaint mask: R material, G coverage, B plank dir, A tone
-uniform bool has_paint = false;    // LOW tier: skips the finest grit sample
+uniform bool has_paint = false;
+uniform sampler2D psl_tex : filter_linear_mipmap, repeat_disable;   // league emblem painted at the centre of the field
+uniform bool has_psl = false;
+uniform bool psl_flip = false;       // far-side camera: turn the emblem upright for it
+uniform float psl_size = 15.0;    // LOW tier: skips the finest grit sample
 
 varying vec3 wpos;
 
@@ -101,10 +105,12 @@ void fragment() {
 
 	// Floor paint (dirt, grass, boards, water, pad decals from FloorPaint): one nearest-filtered mask texel per 0.5 m cell,
 	// so the edges step chunkily; thin cells are dithered at 0.25 m. Colour detail comes from the noise, not a flat fill.
+	int dirt_here = 0;
 	if (has_paint) {
 		vec2 puv = (p + half_size) / (half_size * 2.0);
 		vec4 pt = texture(paint_tex, puv);
 		int pid = int(pt.r * 255.0 + 0.5);
+		dirt_here = pid;
 		if (pid > 0 && puv.x > 0.0 && puv.x < 1.0 && puv.y > 0.0 && puv.y < 1.0) {
 			float pc = pt.g;
 			float a = pc > 0.97 ? 1.0 : step(hash21(floor(p * 4.0) + 5.3), pc * 1.1);
@@ -164,6 +170,31 @@ void fragment() {
 			}
 			col = mix(col, dcol, a * 0.96);
 			rough = mix(rough, dr, a);
+		}
+	}
+
+	// League emblem at the centre, painted on the surface: crisp paint on turf, concrete and asphalt, pressed into sand and
+	// worn into dirt. It is part of the floor, so the hill ring, zone tints, rings and props all draw over it, and snow
+	// patches and puddles (below) cover it like any other marking. One extra texture sample, LOW included.
+	if (has_psl) {
+		vec2 lq = p / psl_size + 0.5;
+		if (psl_flip) {
+			lq = 1.0 - lq;
+		}
+		if (lq.x > 0.0 && lq.x < 1.0 && lq.y > 0.0 && lq.y < 1.0) {
+			vec4 lg = texture(psl_tex, lq);
+			float lum = dot(lg.rgb, vec3(0.3, 0.59, 0.11));
+			float wear = smoothstep(0.1, 0.5, 0.6 * fine + 0.4 * grit + 0.25 * (mid - 0.5));
+			float la = lg.a;
+			if (surface == 3 && dirt_here != 1) {
+				// Pressed into the sand: a darker footprint of the shape, lighter at its bright parts.
+				float k = 0.6 * la * (0.6 + 0.4 * wear);
+				col = mix(col, col * (0.4 + 0.8 * lum), k);
+			} else {
+				vec3 paint = mix(vec3(lum), lg.rgb, 0.8) * 0.95;
+				col = mix(col, paint, la * (dirt_here == 1 ? 0.7 : 0.92) * (dirt_here == 1 ? 0.45 + 0.55 * wear : 0.75 + 0.25 * wear));
+			}
+			rough = mix(rough, 0.7, la * 0.5);
 		}
 	}
 
