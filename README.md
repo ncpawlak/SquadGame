@@ -149,6 +149,14 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   and a kill feed under the map. Controls: Pause (Space), 2x / 3x / 5x real-time speed (keys 1-3) and Sim to End.
   An intermission card shows each game's winner and the series score. A watched match plays out exactly like a
   simmed one with the same seed.
+  The default viewer is the **3D broadcast** (`scripts/ui/franchise/match_viewer_3d.gd`): the home team's 3D arena
+  and weather, ten soldiers, a broadcast camera and the broadcast HUD (scorebug, lower-thirds, kill feed, top
+  performers, box score on Tab/pause, intermission and final cards). Keys: Space pause, 1-4 speed (1x 2x 3x 5x),
+  B broadcast, C cinematic cuts, T tactical top-down, F follow (click a name on the squad list or in Top Performers
+  to pick who), Q low/high quality. Settings (hub Settings page, saved with the franchise) switch between
+  **3D Broadcast** and the **2D Tactical Map** (the web build defaults to 2D and Low) and set the 3D quality.
+  Headless guard: `godot --headless --path . --script res://tests/viewer3d_tests.gd` (a match played through the 3D
+  viewer equals `MatchEngine.simulate`); screenshots / frame time: `tools/shot_viewer3d.gd` (see its header).
 - **Each week**: all teams train at each soldier's intensity, every match is played, XP is awarded, then fatigue
   and injuries update. AI teams train every week on Auto (rest the exhausted, ease veterans, push fresh young players) and auto-spend skill points. Home → **Weekly Training** opens the
   intensity screen; **Confirm & Train** runs this week's training right away and shows the results (XP gained, the

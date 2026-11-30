@@ -1,0 +1,258 @@
+## Launches the real game path (franchise -> hub.watch_match) with the 3D viewer and saves screenshots, or measures
+## frame time.
+##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- shots <out dir> [WxH]
+##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- perf [WxH] [seconds]
+## Needs a real window (not --headless).
+extends SceneTree
+
+var app
+var hub
+var viewer: MatchViewer3D
+var out := "shots/viewer3d"
+
+
+func _init() -> void:
+	_main.call_deferred()
+
+
+func _main() -> void:
+	var args := OS.get_cmdline_user_args()
+	var cmd := args[0] if args.size() > 0 else "shots"
+	var size_arg := ""
+	if cmd == "shots" or cmd == "facing":
+		out = args[1] if args.size() > 1 else out
+		size_arg = args[2] if args.size() > 2 else ""
+	else:
+		size_arg = args[1] if args.size() > 1 else ""
+	DirAccess.make_dir_recursive_absolute(out)
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+	var wh := (size_arg if size_arg != "" else "1600x900").split("x")
+	DisplayServer.window_set_size(Vector2i(int(wh[0]), int(wh[1])))
+	app = load("res://scenes/franchise.tscn").instantiate()
+	root.add_child(app)
+	for i in 5: await process_frame
+	app.start_franchise(4242, 2)
+	while not (app.screen is Control and app.screen.has_method("advance")):
+		await process_frame
+	hub = app.screen
+	for i in 20: await process_frame
+	if cmd == "facestat":
+		await _facestat()
+	elif cmd == "facing":
+		await _facing()
+	elif cmd == "perf":
+		await _perf(float(args[2]) if args.size() > 2 else 20.0)
+	else:
+		await _shots()
+	quit(0)
+
+
+## Start watching a fixture whose seed gives `games` games and (optionally) rain.
+func _watch(games: int, rain: bool, low := false) -> void:
+	var m: ScheduledMatch = hub.season.matches_for_week(1)[0]
+	for s in range(1, 3000):
+		m.match_seed = s
+		var w := m.weather()
+		if rain and (w.kind != Weather.RAIN or w.level < 1):
+			continue
+		if not rain and not w.is_clear():
+			continue
+		if MatchEngine.simulate(m.home, m.away, s, m.field(), w, Market.crowd_edge(m.home)).games.size() == games:
+			break
+	hub.season.settings.viewer_3d = true
+	hub.season.settings.viewer_low_quality = low
+	hub.watch_match(m)
+	await process_frame
+	viewer = hub.viewer
+	viewer.set_speed(5.0)
+	for i in 10: await process_frame
+
+
+func _finish() -> void:
+	if is_instance_valid(viewer):
+		viewer.queue_free()
+	hub.viewer = null
+	hub._root.visible = true
+	await process_frame
+
+
+func _until(cond: Callable, max_frames := 6000) -> bool:
+	for i in max_frames:
+		if cond.call():
+			return true
+		if viewer._hold and viewer.hud.card.visible and viewer.hud._card_kind == "intermission":
+			viewer.continue_from_card()
+		await process_frame
+	return false
+
+
+## Saves a 3x zoomed crop (400x300 -> 1200x900) centred on `a`.
+func _save_crop(name: String, a: Node3D) -> void:
+	await RenderingServer.frame_post_draw
+	var img := root.get_viewport().get_texture().get_image()
+	var ndc: Vector3 = viewer.cam.to_ndc(a.global_position + Vector3(0, 1.0, 0))
+	var c := Vector2((ndc.x * 0.5 + 0.5) * img.get_width(), (0.5 - ndc.y * 0.5) * img.get_height())
+	var r := Rect2i(Vector2i(c) - Vector2i(150, 110), Vector2i(300, 220)).intersection(Rect2i(Vector2i.ZERO, img.get_size()))
+	var crop := img.get_region(r)
+	crop.resize(crop.get_width() * 4, crop.get_height() * 4, Image.INTERPOLATE_LANCZOS)
+	crop.save_png("%s/%s.png" % [out, name])
+	print("saved ", name, " at ", c)
+
+
+func _save(name: String) -> void:
+	await RenderingServer.frame_post_draw
+	var img := root.get_viewport().get_texture().get_image()
+	img.save_png("%s/%s.png" % [out, name])
+	print("saved ", name, " ", img.get_size())
+
+
+func _shots() -> void:
+	await _watch(3, false)
+	# TDM overview a few seconds in
+	await _until(func(): return viewer.engine.clock_s() > 25.0)
+	await _save("01_tdm")
+	# a kill lower-third
+	if await _until(func(): return viewer.hud.lower_third.is_busy()):
+		for i in 50: await process_frame
+		await _save("03_kill_lower_third")
+	viewer.set_view(MatchViewer3D.View.TACTICAL)
+	for i in 120: await process_frame
+	await _save("05_tactical")
+	viewer.select_soldier(viewer._best_soldier())
+	for i in 150: await process_frame
+	await _save("06_follow")
+	viewer.set_view(MatchViewer3D.View.CINEMATIC)
+	viewer.toggle_pause()
+	for i in 30: await process_frame
+	await _save("07_paused_box_score")
+	viewer.toggle_pause()
+	viewer.set_view(MatchViewer3D.View.BROADCAST)
+	# KOTH
+	await _until(func(): return viewer.engine.mode() == MatchEngine.MODE_KOTH and viewer.engine.hill_state() >= 0 and viewer.engine.clock_s() > 40.0, 12000)
+	for i in 30: await process_frame
+	await _save("02_koth")
+	# intermission card
+	await _until(func(): return viewer._hold and viewer.hud.card.visible, 12000)
+	for i in 20: await process_frame
+	await _save("08_intermission")
+	await _finish()
+	# rain
+	await _watch(2, true)
+	await _until(func(): return viewer.engine.clock_s() > 30.0)
+	for i in 30: await process_frame
+	await _save("04_rain")
+	await _finish()
+
+
+func _perf(secs: float) -> void:
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
+	for low in [false, true]:
+		await _watch(3, true, low)
+		var times: Array = []
+		var draw_calls := 0
+		var last := Time.get_ticks_usec()
+		var t_end := Time.get_ticks_msec() + int(secs * 1000.0)
+		while Time.get_ticks_msec() < t_end:
+			if viewer._hold:
+				viewer.continue_from_card()
+			await process_frame
+			var now := Time.get_ticks_usec()
+			times.append((now - last) / 1000.0)
+			last = now
+			draw_calls = maxi(draw_calls, int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
+		times = times.slice(30)
+		times.sort()
+		var sum := 0.0
+		for t in times:
+			sum += t
+		print("PERF %s 5x rain: frames %d avg %.2f ms (%.0f fps) p95 %.2f ms max %.2f ms draw_calls %d process %.2f ms" % [
+			"LOW" if low else "HIGH", times.size(), sum / times.size(), 1000.0 * times.size() / sum,
+			times[int(times.size() * 0.95)], times[-1], draw_calls, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0])
+		await _finish()
+
+
+## Close-ups in the real viewer: one soldier running toward +x, -x, +z, -z, then one firing at a target.
+func _facing() -> void:
+	await _watch(3, false)
+	viewer.paused = true  # the engine stands still; we drive one actor by hand
+	var ids: Array = viewer.actors.keys()
+	var me: SoldierActor = viewer.actors[ids[0]]
+	var foe: SoldierActor = viewer.actors[ids[5]]
+	for k in range(2, 10):  # park everyone else far away
+		viewer.actors[ids[k]].snap_to(Vector2(-40 + k * 3, -25))
+	viewer.actors[ids[1]].snap_to(Vector2(-40, 25))
+	viewer.select_soldier(ids[0])
+	viewer.cam.snap()
+	for f in 10: await process_frame
+	var dirs := {"run_plus_x": Vector2(1, 0), "run_minus_x": Vector2(-1, 0), "run_plus_z": Vector2(0, 1), "run_minus_z": Vector2(0, -1)}
+	foe.snap_to(Vector2(30, 30))
+	for name in dirs:
+		var d: Vector2 = dirs[name]
+		me.snap_to(Vector2.ZERO)
+		var p := Vector2.ZERO
+		for tick in 4:
+			me.push_snapshot({"pos": p + d * 3.0, "prev_pos": p, "posture": &"bounding"})
+			p += d * 3.0
+			for f in 30: await process_frame
+			if tick == 2:
+				await _save_crop("facing_" + name, me)
+	# firing at a target 8 m away on +x, then on -z
+	me.snap_to(Vector2.ZERO)
+	foe.snap_to(Vector2(8, 0))
+	me.push_snapshot({"pos": Vector2.ZERO, "prev_pos": Vector2.ZERO, "firing": true, "target_pos": Vector2(8, 0), "posture": &"point"})
+	for f in 60: await process_frame
+	await _save_crop("facing_fire_plus_x", me)
+	foe.snap_to(Vector2(0, -8))
+	me.push_snapshot({"pos": Vector2.ZERO, "prev_pos": Vector2.ZERO, "firing": true, "target_pos": Vector2(0, -8), "posture": &"point"})
+	for f in 60: await process_frame
+	await _save_crop("facing_fire_minus_z", me)
+	await _finish()
+
+
+## How often does a moving, non-firing soldier face away from where he is going in a live match?
+func _facestat() -> void:
+	await _watch(3, false)
+	viewer.set_speed(2.0)
+	var last := {}
+	var n := 0
+	var back := 0
+	var by_state := {}
+	var dbg_id := -1
+	var dbg_left := -1
+	var tprev := Time.get_ticks_usec()
+	for f in 2400:
+		await process_frame
+		var tnow := Time.get_ticks_usec()
+		var dtm := (tnow - tprev) / 1e6
+		tprev = tnow
+		if viewer._hold:
+			viewer.continue_from_card()
+		for id in viewer.actors:
+			var a: SoldierActor = viewer.actors[id]
+			if last.has(id) and a._alive:
+				var v: Vector3 = (a.position - last[id]) / maxf(dtm, 0.0001)
+				v.y = 0.0
+				if v.length() > 2.0:
+					var fw := -a.global_transform.basis.z
+					var dot := v.normalized().dot(fw)
+					n += 1
+					var st := String(a.state) + ("+fire" if a._snap.get("firing", false) else "")
+					if not by_state.has(st):
+						by_state[st] = [0, 0]
+					by_state[st][0] += 1
+					if dot < -0.3:
+						var bucket := "t%d" % int(a._elapsed / a.tick_seconds * 5.0)
+						by_state[bucket] = by_state.get(bucket, 0) + 1
+						back += 1
+						if dbg_left < 0 and String(a.state) == "run" and not a._snap.get("firing", false):
+							dbg_id = id
+							dbg_left = 40
+						by_state[st][1] += 1
+			if id == dbg_id and dbg_left > 0:
+				dbg_left -= 1
+				var mv: Vector3 = (a.position - last.get(id, a.position))
+				print("DBG %s st=%s spd=%.2f vel_ang=%.0f yaw=%.0f t=%.2f/%.2f tgt=%s posture=%s" % [id, a.state, a._speed, rad_to_deg(atan2(-mv.x, -mv.z)), rad_to_deg(a._yaw), a._elapsed, a.tick_seconds, a._target, a._snap.get("posture")])
+			last[id] = a.position
+	print("FACESTAT moving samples %d, facing backward %d  by state [n, back]: %s" % [n, back, by_state])
+	await _finish()

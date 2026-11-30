@@ -36,7 +36,7 @@ var _content: MarginContainer
 var _scroll: ScrollContainer
 var _root: VBoxContainer
 ## Live match viewer overlay while watching the user's match (hub root hidden meanwhile).
-var viewer: MatchViewer = null
+var viewer: Control = null  # MatchViewer (2D map) or MatchViewer3D
 var play_runner: Node = null
 ## True while a loading screen is up (week sims, Sim To, new season); hub input is ignored.
 var simming := false
@@ -450,7 +450,13 @@ func _on_matchup_page() -> bool:
 func watch_match(m: ScheduledMatch) -> void:
 	if viewer or m.is_played() or _roster_blocked():
 		return
-	viewer = MatchViewer.new()
+	if season.settings.viewer_3d:
+		var v3 := MatchViewer3D.new()
+		v3.low_quality = season.settings.viewer_low_quality
+		v3.quality_changed.connect(func(low: bool): season.settings.viewer_low_quality = low)
+		viewer = v3
+	else:
+		viewer = MatchViewer.new()
 	viewer.setup(m)
 	viewer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	viewer.finished.connect(_on_viewer_finished.bind(m))
@@ -2995,6 +3001,16 @@ func _settings_view(v: VBoxContainer) -> void:
 		func():
 			season.settings.reduce_animations = not Fx.is_reduced()
 			season.settings.apply()
+			refresh())
+	add.call("Match Viewer", "3D BROADCAST" if season.settings.viewer_3d else "2D MAP",
+		"3D Broadcast is the live camera view. 2D Tactical Map is the lighter top-down map. Press to switch.",
+		func():
+			season.settings.viewer_3d = not season.settings.viewer_3d
+			refresh())
+	add.call("3D Viewer Quality", "LOW" if season.settings.viewer_low_quality else "HIGH",
+		"Low turns off shadows and the crowd and thins the weather particles. Also toggled with Q while watching.",
+		func():
+			season.settings.viewer_low_quality = not season.settings.viewer_low_quality
 			refresh())
 	add.call("Debug Sim Tools", "", "Single matches, batch sims and a raw ratings sandbox.", app.open_debug)
 	add.call("Main Menu", "", "Back to the title screen. Your %s stays loaded." % noun.to_lower(), app.show_title)

@@ -30,6 +30,8 @@ var handle_input := true
 var own_cards := false
 ## When true the HUD advances itself in _process; otherwise call update(delta).
 var auto_update := false
+## Index of the team shown on the left of the scorebug and box score (1 = away @ home, like the 2D viewer).
+var left_index := 1
 
 var engine: MatchEngine
 var match_ref: ScheduledMatch
@@ -71,7 +73,7 @@ func setup(e: MatchEngine, m: ScheduledMatch) -> void:
 			_by_tag[c.soldier.tag()] = c
 	bug = BroadcastScorebug.new()
 	add_child(bug)
-	bug.setup(teams, 1)
+	bug.setup(teams, left_index)
 	performers = BroadcastPerformers.new()
 	performers.visible = false
 	add_child(performers)
@@ -81,7 +83,7 @@ func setup(e: MatchEngine, m: ScheduledMatch) -> void:
 	add_child(lower_third)
 	box_score = BroadcastBoxScore.new()
 	add_child(box_score)
-	box_score.setup(engine, teams, 1)
+	box_score.setup(engine, teams, left_index)
 	card = BroadcastCard.new()
 	add_child(card)
 	card.continued.connect(func(): card_continued.emit(_card_kind))

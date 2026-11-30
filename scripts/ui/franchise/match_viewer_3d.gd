@@ -1,0 +1,639 @@
+class_name MatchViewer3D
+extends Control
+## Live 3D three-quarter broadcast view of a match, driven tick-by-tick by the same MatchEngine used for simming.
+## Same public surface as the 2D MatchViewer (`setup`, `finished`, `speed`, `paused`, `toggle_pause`, `set_speed`,
+## `sim_to_end`), so the hub can open either one.
+##
+## Read-only on the engine: it steps it on a real-time clock and reads Combatant fields and `visual_events`
+## (never RNG). All visual randomness (miss spread, sparks) uses its own RandomNumberGenerator, so a match watched
+## here finishes with exactly the same MatchResult as `MatchEngine.simulate` with the same seed.
+##
+## Parts: Arena3D (floor, props, weather) + 10 SoldierActors + BroadcastCamera inside a SubViewport, the
+## BroadcastHud over it (scorebug, lower-thirds, kill feed, performers, box score, cards), a squad list to pick a
+## soldier to follow, and a control strip.
+##
+## Keys: Space pause, 1-4 speed (1x 2x 3x 5x), B broadcast cam, C cinematic cuts, T tactical (top-down),
+## F follow the selected soldier, Q low/high quality, Tab (held) box score.
+
+signal finished(result: MatchResult)
+## Emitted when the viewer's quality switch is toggled, so the owner can persist it.
+signal quality_changed(low: bool)
+
+const SPEEDS := [1.0, 2.0, 3.0, 5.0]
+const SPARK_POOL := 40
+## Real seconds the sim waits after a round ends so the celebration and lower-third can play.
+const ROUND_HOLD_S := 1.4
+const CELEBRATE_S := 2.2
+
+enum View { BROADCAST, CINEMATIC, TACTICAL, FOLLOW }
+
+var engine: MatchEngine
+var match_ref: ScheduledMatch
+var teams: Array = []
+var speed := 2.0
+var paused := false
+## Cheaper rendering: no shadows or crowd, thinner particles, no MSAA. Set before adding to the tree.
+var low_quality := false
+
+var hud: BroadcastHud
+var cam: BroadcastCamera
+var arena3d: Arena3D
+var actors := {}  # soldier id -> SoldierActor
+
+var _by_id := {}  # soldier id -> Combatant
+var _squads: Array = []
+var _acc := 0.0
+var _clock := 0.0
+var _hold := false  # waiting on an intermission / final card
+var _hold_until := 0.0
+var _done := false
+var _rng := RandomNumberGenerator.new()  # visual jitter only; never touches the engine
+var _view := View.BROADCAST
+var _selected := -1
+var _prev_hp := {}
+var _hit_flags := {}
+var _fire_until := {}  # soldier id -> _clock until which he counts as firing (camera framing)
+var _celebrate := [0.0, 0.0]
+var _hill_state := -9
+
+var _svc: SubViewportContainer
+var _vp: SubViewport
+var _world: Node3D
+var _actor_root: Node3D
+var _spark_root: Node3D
+var _sparks: Array = []  # {node, age, life, base}
+var _spark_next := 0
+var _rows := {}  # soldier id -> RosterRow
+var _perf_hits: Array = []
+var _speed_btns: Array = []
+var _view_btns: Array = []
+var _pause_btn: Button
+var _quality_btn: Button
+var _sim_btn: Button
+var _bar: PanelContainer
+var _paused_label: Label
+
+
+func setup(m: ScheduledMatch) -> void:
+	match_ref = m
+	engine = m.live_engine()
+	engine.record = true
+	teams = [m.home, m.away]
+	_squads = engine.squads
+	for squad in engine.squads:
+		for c in squad:
+			_by_id[c.soldier.id] = c
+	_rng.seed = m.match_seed ^ 0x5eed
+
+
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_PASS
+	UiKit.install_fonts()
+	var bg := ColorRect.new()
+	bg.color = Color.BLACK
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(bg)
+	_build_world()
+	hud = BroadcastHud.new()
+	hud.own_cards = true
+	hud.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(hud)
+	hud.left_index = 0  # home on the left: the camera sees the sim un-mirrored, home at -x
+	hud.setup(engine, match_ref)
+	hud.card_continued.connect(func(_kind): continue_from_card())
+	_build_rosters()
+	_build_controls()
+	_paused_label = UiKit.label("PAUSED", 20, UiKit.ACCENT)
+	_paused_label.visible = false
+	_paused_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_paused_label)
+	resized.connect(_layout)
+	_layout()
+	_apply_quality()
+	set_speed(speed)
+	_push_all(true)
+	cam.snap()
+	cam.update(0.016, _cam_soldiers())
+
+
+func _build_world() -> void:
+	_svc = SubViewportContainer.new()
+	_svc.stretch = true
+	_svc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_svc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_svc)
+	_vp = SubViewport.new()
+	_vp.own_world_3d = true
+	_vp.handle_input_locally = false
+	_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_svc.add_child(_vp)
+	_world = Node3D.new()
+	_vp.add_child(_world)
+	var colors: Array = [UiKit.accent_of(teams[0]), UiKit.accent_of(teams[1])]
+	arena3d = Arena3D.build(engine.arena, engine.weather, {
+		"home": teams[0].abbrev, "away": teams[1].abbrev, "team_colors": colors,
+		"quality": Arena3D.Quality.LOW if low_quality else Arena3D.Quality.HIGH})
+	_world.add_child(arena3d)
+	_actor_root = Node3D.new()
+	_world.add_child(_actor_root)
+	_spark_root = Node3D.new()
+	_world.add_child(_spark_root)
+	for i in 2:
+		for c: MatchEngine.Combatant in engine.squads[i]:
+			var a := SoldierActor.new()
+			a.callsign = c.soldier.tag()
+			a.set_team_color(colors[i])
+			_actor_root.add_child(a)
+			a.snap_to(c.pos)
+			actors[c.soldier.id] = a
+			_prev_hp[c.soldier.id] = c.hp
+	cam = BroadcastCamera.new()
+	_world.add_child(cam)
+	cam.setup(arena3d.bounds(), ArenaMap.HILL.get_center())
+	cam.camera.current = true
+	_build_sparks()
+
+
+func _build_sparks() -> void:
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.1
+	mesh.height = 0.2
+	mesh.radial_segments = 8
+	mesh.rings = 4
+	for i in SPARK_POOL:
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mi.material_override = m
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visible = false
+		_spark_root.add_child(mi)
+		_sparks.append({"node": mi, "age": 99.0, "life": 0.3, "base": 1.0, "vel": Vector3.ZERO})
+
+
+# --- public surface (same as MatchViewer) ---------------------------------------------------
+
+func toggle_pause() -> void:
+	if _hold:
+		return
+	paused = not paused
+	if _pause_btn:
+		_pause_btn.text = "Resume" if paused else "Pause"
+	if _paused_label:
+		_paused_label.visible = paused
+	if hud:
+		hud.set_paused(paused)
+
+
+func set_speed(s: float) -> void:
+	speed = s
+	for a in actors.values():
+		a.set_playback_speed(s)
+	for i in _speed_btns.size():
+		UiKit.style_button(_speed_btns[i], UiKit.ACCENT.darkened(0.45) if SPEEDS[i] == s else UiKit.PANEL_HI)
+
+
+## Finish the match instantly (same engine, so the result is identical to watching it out).
+func sim_to_end() -> void:
+	if engine.finished or _done:
+		return
+	hud.card.visible = false
+	_hold = false
+	paused = false
+	hud.set_paused(false)
+	engine.record = false
+	engine.visual_events.clear()
+	while engine.step():
+		pass
+	engine.record = true
+	_push_all(true)
+	cam.snap()
+	hud.push_events([{"t": "match_end"}])
+	_hold = true
+
+
+## Dismiss the open intermission / final card (what its Continue button does).
+func continue_from_card() -> void:
+	hud.card.visible = false
+	if engine.finished:
+		if not _done:
+			_done = true
+			finished.emit(engine.result())
+	else:
+		_hold = false
+
+
+func select_soldier(id: int) -> void:
+	if not _by_id.has(id):
+		return
+	_selected = id
+	for rid in _rows:
+		_rows[rid].selected = rid == id
+		_rows[rid].queue_redraw()
+	set_view(View.FOLLOW)
+
+
+func set_view(v: int) -> void:
+	if v == View.FOLLOW and _selected < 0:
+		_selected = _best_soldier()
+		for rid in _rows:
+			_rows[rid].selected = rid == _selected
+			_rows[rid].queue_redraw()
+	_view = v
+	match v:
+		View.BROADCAST:
+			cam.set_mode(BroadcastCamera.Mode.BROADCAST)
+		View.CINEMATIC:
+			cam.set_mode(BroadcastCamera.Mode.CINEMATIC)
+		View.TACTICAL:
+			cam.set_mode(BroadcastCamera.Mode.TACTICAL)
+		View.FOLLOW:
+			cam.follow(_selected)
+	for i in _view_btns.size():
+		UiKit.style_button(_view_btns[i], UiKit.ACCENT.darkened(0.45) if i == v else UiKit.PANEL_HI)
+
+
+func toggle_quality() -> void:
+	low_quality = not low_quality
+	_apply_quality()
+	quality_changed.emit(low_quality)
+
+
+## Advance the match by `delta` real seconds (the whole driving loop; `_process` just calls this).
+func advance(delta: float) -> void:
+	_clock += delta
+	if not paused and not _hold and not engine.finished and _clock >= _hold_until:
+		_acc += delta * speed / MatchEngine.TICK_SECONDS
+		var guard := 0
+		while _acc >= 1.0 and not _hold and not engine.finished and guard < 40:
+			_acc -= 1.0
+			guard += 1
+			_hit_flags.clear()
+			engine.step()
+			_consume_events()
+			_push_all(false)
+			if _clock < _hold_until:
+				break
+		_acc = minf(_acc, 1.0)
+
+
+# --- frame ------------------------------------------------------------------------------------
+
+func _process(delta: float) -> void:
+	advance(delta)
+	for i in 2:
+		if _celebrate[i] > 0.0:
+			_celebrate[i] -= delta
+			if _celebrate[i] <= 0.0:
+				_set_celebrating(i, false)
+	_update_sparks(delta)
+	_update_hill()
+	cam.update(delta, _cam_soldiers())
+	hud.update(delta)
+	_refresh_rows()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+	var handled := true
+	match event.keycode:
+		KEY_SPACE:
+			toggle_pause()
+		KEY_1, KEY_2, KEY_3, KEY_4:
+			set_speed(SPEEDS[event.keycode - KEY_1])
+		KEY_B:
+			set_view(View.BROADCAST)
+		KEY_C:
+			set_view(View.CINEMATIC)
+		KEY_T:
+			set_view(View.TACTICAL)
+		KEY_F:
+			set_view(View.FOLLOW)
+		KEY_Q:
+			toggle_quality()
+		_:
+			handled = false
+	if handled:
+		accept_event()
+
+
+# --- engine -> 3D -----------------------------------------------------------------------------
+
+func _consume_events() -> void:
+	if engine.visual_events.is_empty():
+		return
+	hud.push_events(engine.visual_events)
+	for e in engine.visual_events:
+		match e["t"]:
+			"shot":
+				var shooter: MatchEngine.Combatant = _by_id[e["id"]]
+				_fire_until[e["id"]] = _clock + 1.0
+				_hit_flags[e["id"]] = true
+				cam.notify_event(&"shot", shooter.pos)
+				_shot_fx(e)
+			"kill":
+				var v: MatchEngine.Combatant = _by_id[e["victim"]]
+				cam.notify_event(&"kill", v.pos)
+				_burst(Vector3(v.pos.x, 1.1, v.pos.y), Color(1.0, 0.3, 0.2), 7, 3.0)
+			"hill":
+				cam.notify_event(&"capture", ArenaMap.HILL.get_center())
+			"game_start":
+				_celebrate = [0.0, 0.0]
+				_set_celebrating(0, false)
+				_set_celebrating(1, false)
+				_selected = -1 if _view != View.FOLLOW else _selected
+			"round_start":
+				_set_celebrating(0, false)
+				_set_celebrating(1, false)
+				_snap_all()
+			"round_end":
+				var info: Dictionary = e["round"]
+				_cheer(int(info["winner"]))
+				_hold_until = _clock + ROUND_HOLD_S
+			"game_end":
+				_cheer(int(e["game"]["winner"]))
+				if not engine.finished:
+					_hold = true
+			"match_end":
+				_cheer(engine.result().winner_index)
+				_hold = true
+	engine.visual_events.clear()
+
+
+func _cheer(team: int) -> void:
+	_celebrate[team] = CELEBRATE_S
+	_set_celebrating(team, true)
+
+
+func _set_celebrating(team: int, on: bool) -> void:
+	for c: MatchEngine.Combatant in _squads[team]:
+		actors[c.soldier.id].celebrating = on and c.alive
+
+
+func _shot_fx(e: Dictionary) -> void:
+	var to: Vector2 = e["to"]
+	if e["hits"] > 0:
+		_burst(Vector3(to.x, 1.15, to.y), Color(1.0, 0.75, 0.3), 3, 2.0)
+	else:  # the round lands near the target: a puff of dust on the floor
+		var from: Vector2 = e["from"]
+		var dir := (to - from).normalized()
+		var side := Vector2(-dir.y, dir.x) * _rng.randf_range(0.8, 2.2) * (1.0 if _rng.randf() < 0.5 else -1.0)
+		var at := to + side + dir * _rng.randf_range(1.0, 4.0)
+		_burst(Vector3(at.x, 0.15, at.y), Color(0.7, 0.68, 0.62), 2, 1.2)
+
+
+## Snapshot of every soldier after an engine tick.
+func _push_all(snap: bool) -> void:
+	for squad in _squads:
+		for c: MatchEngine.Combatant in squad:
+			var id: int = c.soldier.id
+			var a: SoldierActor = actors[id]
+			if snap:
+				a.snap_to(c.pos)
+			var tp := Vector2.INF
+			if c.target != null and c.target.alive and c.alive:
+				tp = c.target.pos
+			var hit: bool = c.hp < float(_prev_hp.get(id, c.hp)) - 0.01
+			_prev_hp[id] = c.hp
+			a.push_snapshot({
+				"pos": c.pos, "prev_pos": c.pos if snap else c.prev_pos, "hp": c.hp, "alive": c.alive,
+				"posture": c.posture, "reload_ticks": c.reload_ticks, "firing": _hit_flags.has(id) and c.alive,
+				"target_pos": tp, "hit_recently": hit and c.alive})
+
+
+func _snap_all() -> void:
+	for squad in _squads:
+		for c: MatchEngine.Combatant in squad:
+			actors[c.soldier.id].snap_to(c.pos)
+	cam.snap()
+
+
+func _cam_soldiers() -> Array:
+	var out: Array = []
+	for squad in _squads:
+		for c: MatchEngine.Combatant in squad:
+			var a: SoldierActor = actors[c.soldier.id]
+			out.append({"pos": Vector2(a.position.x, a.position.z), "team": c.team, "alive": c.alive, "hp": c.hp,
+				"firing": _fire_until.get(c.soldier.id, 0.0) > _clock, "id": c.soldier.id})
+	return out
+
+
+func _update_hill() -> void:
+	var s := engine.hill_state() if engine.mode() == MatchEngine.MODE_KOTH else -2
+	if s == _hill_state:
+		return
+	_hill_state = s
+	var col := Color(1.0, 0.85, 0.2)
+	if s == 2:
+		col = Color(1.0, 0.6, 0.15)
+	elif s >= 0:
+		col = UiKit.accent_of(teams[s])
+	elif s == -1:
+		col = Color(0.9, 0.9, 0.9)
+	arena3d.set_hill_color(col)
+
+
+func _best_soldier() -> int:
+	var best := -1
+	var best_score := -1.0
+	var r := engine.result()
+	for id in _by_id:
+		var sc := MatchResult.impact(r.box[id]) + (0.5 if _by_id[id].alive else 0.0)
+		if sc > best_score:
+			best_score = sc
+			best = id
+	return best
+
+
+# --- sparks ------------------------------------------------------------------------------------
+
+func _burst(at: Vector3, col: Color, n: int, spread: float) -> void:
+	for i in n:
+		var s: Dictionary = _sparks[_spark_next]
+		_spark_next = (_spark_next + 1) % SPARK_POOL
+		var mi: MeshInstance3D = s["node"]
+		mi.position = at
+		mi.visible = true
+		(mi.material_override as StandardMaterial3D).albedo_color = col.lightened(_rng.randf_range(0.0, 0.4))
+		s["age"] = 0.0
+		s["life"] = _rng.randf_range(0.18, 0.4)
+		s["base"] = _rng.randf_range(0.6, 1.2)
+		s["vel"] = Vector3(_rng.randf_range(-1, 1), _rng.randf_range(0.3, 1.2), _rng.randf_range(-1, 1)) * spread
+		mi.scale = Vector3.ONE * s["base"]
+
+
+func _update_sparks(delta: float) -> void:
+	for s in _sparks:
+		if s["age"] >= s["life"]:
+			continue
+		s["age"] += delta
+		var mi: MeshInstance3D = s["node"]
+		if s["age"] >= s["life"]:
+			mi.visible = false
+			continue
+		mi.position += s["vel"] * delta
+		s["vel"] += Vector3(0, -6.0, 0) * delta
+		mi.scale = Vector3.ONE * s["base"] * (1.0 - s["age"] / s["life"])
+
+
+# --- quality ------------------------------------------------------------------------------------
+
+func _apply_quality() -> void:
+	arena3d.set_quality(Arena3D.Quality.LOW if low_quality else Arena3D.Quality.HIGH)
+	_vp.msaa_3d = Viewport.MSAA_DISABLED if low_quality else Viewport.MSAA_2X
+	for a in actors.values():
+		a.fx.visible = true
+	if _quality_btn:
+		_quality_btn.text = "Quality: Low" if low_quality else "Quality: High"
+
+
+# --- UI -----------------------------------------------------------------------------------------
+
+func _build_rosters() -> void:
+	var col := VBoxContainer.new()
+	col.name = "Rosters"
+	col.add_theme_constant_override("separation", 3)
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.position = Vector2(12, 128)
+	add_child(col)
+	for i in 2:
+		var head := UiKit.label(" %s " % teams[i].abbrev, 15, UiKit.accent_of(teams[i]).lightened(0.3))
+		head.add_theme_stylebox_override("normal", UiKit.flat(Color(0.03, 0.05, 0.09, 0.85), 3))
+		head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		col.add_child(head)
+		for c: MatchEngine.Combatant in engine.squads[i]:
+			var row := RosterRow.new()
+			row.setup(c, UiKit.accent_of(teams[i]))
+			row.picked.connect(select_soldier)
+			col.add_child(row)
+			_rows[c.soldier.id] = row
+		if i == 0:
+			var gap := Control.new()
+			gap.custom_minimum_size.y = 8
+			gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			col.add_child(gap)
+
+
+func _refresh_rows() -> void:
+	var r := engine.result()
+	for id in _rows:
+		var b: Dictionary = r.box[id]
+		(_rows[id] as RosterRow).refresh(_by_id[id], b["kills"], b["deaths"])
+	# Top performers panel: clickable rows laid over its drawn ones.
+	var rows: Array = hud.performers._rows
+	for i in _perf_hits.size():
+		var h: Control = _perf_hits[i]
+		h.visible = hud.performers.visible and i < rows.size()
+		if h.visible:
+			h.position = hud.performers.position + Vector2(0, BroadcastPerformers.HEAD_H + 3.0 + i * (BroadcastPerformers.ROW_H + 3.0))
+			h.size = Vector2(BroadcastPerformers.W, BroadcastPerformers.ROW_H)
+			h.set_meta("tag", rows[i]["tag"])
+
+
+func _build_controls() -> void:
+	for i in BroadcastPerformers.ROWS:
+		var h := Control.new()
+		h.mouse_filter = Control.MOUSE_FILTER_STOP
+		h.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		h.gui_input.connect(_perf_click.bind(h))
+		h.visible = false
+		add_child(h)
+		_perf_hits.append(h)
+	_bar = UiKit.panel(Color(0.03, 0.05, 0.09, 0.82), 6)
+	var sb := _bar.get_theme_stylebox("panel").duplicate() as StyleBoxFlat
+	sb.set_content_margin_all(3)
+	_bar.add_theme_stylebox_override("panel", sb)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 6)
+	_bar.add_child(h)
+	_pause_btn = _btn("Pause", toggle_pause, 108)
+	h.add_child(_pause_btn)
+	for s in SPEEDS:
+		var b := _btn("%dx" % int(s), set_speed.bind(s), 46)
+		_speed_btns.append(b)
+		h.add_child(b)
+	_sim_btn = _btn("Sim to End >>", sim_to_end, 128)
+	h.add_child(_sim_btn)
+	h.add_child(VSeparator.new())
+	for v in [["Broadcast", View.BROADCAST], ["Cuts", View.CINEMATIC], ["Tactical", View.TACTICAL], ["Follow", View.FOLLOW]]:
+		var b := _btn(v[0], set_view.bind(v[1]), 88)
+		_view_btns.append(b)
+		h.add_child(b)
+	h.add_child(VSeparator.new())
+	_quality_btn = _btn("Quality: High", toggle_quality, 128)
+	h.add_child(_quality_btn)
+	add_child(_bar)
+	set_view(View.BROADCAST)
+
+
+func _btn(text: String, cb: Callable, w: float) -> Button:
+	var b := UiKit.button(text, cb, 14)
+	b.custom_minimum_size = Vector2(w, 28)
+	b.focus_mode = Control.FOCUS_NONE
+	return b
+
+
+func _perf_click(event: InputEvent, h: Control) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var tag: String = h.get_meta("tag", "")
+		for id in _by_id:
+			if _by_id[id].soldier.tag() == tag:
+				select_soldier(id)
+				return
+
+
+func _layout() -> void:
+	if _bar == null:
+		return
+	_bar.reset_size()
+	_bar.position = Vector2((size.x - _bar.size.x) / 2.0, size.y - _bar.size.y - 2.0)
+	_paused_label.position = Vector2(size.x / 2.0 - 40.0, 150.0)
+
+
+## One clickable squad-list row: team stripe, callsign, K-D and an HP bar. Dimmed while dead.
+class RosterRow extends Control:
+	signal picked(id: int)
+	var id := -1
+	var tag := ""
+	var color := Color.WHITE
+	var selected := false
+	var hp := 1.0
+	var alive := true
+	var kd := ""
+
+	func setup(c: MatchEngine.Combatant, col: Color) -> void:
+		id = c.soldier.id
+		tag = c.soldier.tag()
+		color = col
+		custom_minimum_size = Vector2(172, 34)
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+	func refresh(c: MatchEngine.Combatant, k: int, d: int) -> void:
+		var h := clampf(c.hp / 100.0, 0.0, 1.0) if c.alive else 0.0
+		var t := "%d-%d" % [k, d]
+		if not is_equal_approx(h, hp) or c.alive != alive or t != kd:
+			hp = h
+			alive = c.alive
+			kd = t
+			queue_redraw()
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			picked.emit(id)
+			accept_event()
+
+	func _draw() -> void:
+		var a := 1.0 if alive else 0.45
+		var r := Rect2(Vector2.ZERO, size)
+		draw_rect(r, Color(0.03, 0.05, 0.09, 0.78 * a + 0.1))
+		draw_rect(Rect2(0, 0, 5, size.y), Color(color, a))
+		if selected:
+			draw_rect(r, Color(1.0, 0.75, 0.2), false, 2.0)
+		draw_string(UiKit.font_heavy, Vector2(12, 17), tag, HORIZONTAL_ALIGNMENT_LEFT, 100, 15, Color(1, 1, 1, a))
+		draw_string(UiKit.font_bold, Vector2(0, 17), kd, HORIZONTAL_ALIGNMENT_RIGHT, size.x - 8, 13, Color(0.84, 0.86, 0.9, a))
+		draw_rect(Rect2(12, 24, size.x - 20, 5), Color(0, 0, 0, 0.6))
+		var bar := UiKit.GOOD if hp > 0.6 else (UiKit.ACCENT if hp > 0.3 else UiKit.BAD)
+		draw_rect(Rect2(12, 24, (size.x - 20) * hp, 5), bar)

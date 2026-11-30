@@ -331,7 +331,7 @@ func matchup(m: ScheduledMatch) -> Control:
 	btns.alignment = BoxContainer.ALIGNMENT_CENTER
 	var watch := UiKit.primary_button("WATCH", func(): hub.watch_match(m), 26)
 	watch.custom_minimum_size = Vector2(260, 64)
-	watch.tooltip_text = "Watch the match live on the tactical map."
+	watch.tooltip_text = "Watch the match live (3D broadcast or tactical map, see Settings)."
 	if s.player_mode:
 		var why: String = hub.play_block_reason(m)
 		var play := UiKit.primary_button("PLAY", func(): hub.play_match(m), 26)
