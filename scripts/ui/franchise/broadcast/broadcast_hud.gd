@@ -36,6 +36,9 @@ var own_cards := false
 var auto_update := false
 ## When valid, called instead of opening the classic final card at match end (the 3D viewer's victory screen).
 var final_handler := Callable()
+## When valid, called with the Callable that would open an intermission card; returns true to take over (the viewer plays
+## the round replay first and calls it afterwards).
+var card_gate := Callable()
 ## Index of the team shown on the left of the scorebug and box score (1 = away @ home, like the 2D viewer).
 var left_index := 1
 
@@ -326,7 +329,9 @@ func _refresh_performers() -> void:
 
 # --- cards ----------------------------------------------------------------------------------
 
-func _open_intermission(g: Dictionary) -> void:
+func _open_intermission(g: Dictionary, gated := false) -> void:
+	if not gated and card_gate.is_valid() and card_gate.call(_open_intermission.bind(g, true)):
+		return
 	var w: int = g["winner"]
 	var r := engine.result()
 	_card_kind = "intermission"
