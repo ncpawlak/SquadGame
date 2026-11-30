@@ -16,11 +16,18 @@ signal finished
 
 enum Beat { OPEN, MATCHUP, FIVES, CARDS, FINISH }
 
-const OPEN_S := 2.8
-const MATCHUP_S := 3.2
-const FIVES_S := 3.4
-const CARD_S := 1.9
+const OPEN_S := 2.6
+const MATCHUP_S := 4.2
+const FIVES_S := 4.8
 const FINISH_S := 1.7
+## A fact card is held for CARD_BASE plus CARD_PER_WORD per word of text, between CARD_MIN and CARD_MAX; if the cards
+## together would run past CARDS_BUDGET they are scaled down (never below CARD_FLOOR), so the intro stays under about 26 s.
+const CARD_BASE := 1.4
+const CARD_PER_WORD := 0.3
+const CARD_MIN := 3.4
+const CARD_MAX := 6.5
+const CARD_FLOOR := 3.0
+const CARDS_BUDGET := 13.5
 const WIPE_S := 0.55
 const NAVY := Color("#070b14")
 const PANEL := Color("#0d1424")
@@ -36,6 +43,8 @@ var reduced := false
 var _t := 0.0
 var _beat := -1
 var _u := 1.0
+var _o := Vector2.ZERO
+var _card_dur: Array = []     # seconds each fact card is held
 var _beat_at: Array = []     # start second of each Beat, then the total length
 var _cards: Array = []
 var _logo_psl: Texture2D
@@ -56,9 +65,13 @@ func setup(p_facts: Dictionary, p_teams: Array, hud_colors: Array, soldiers: Dic
 	var psl := "res://assets/branding/psl_logo.png"
 	if ResourceLoader.exists(psl):
 		_logo_psl = load(psl)
+	_card_dur = _card_durations(_cards)
+	var cards_total := 0.0
+	for d in _card_dur:
+		cards_total += d
 	var at := 0.0
 	_beat_at = []
-	for d in [OPEN_S, MATCHUP_S, FIVES_S, CARD_S * _cards.size(), FINISH_S]:
+	for d in [OPEN_S, MATCHUP_S, FIVES_S, cards_total, FINISH_S]:
 		_beat_at.append(at)
 		at += d
 	_beat_at.append(at)
@@ -93,6 +106,36 @@ func setup(p_facts: Dictionary, p_teams: Array, hud_colors: Array, soldiers: Dic
 			add_child(p2)
 			nodes.append({"node": p2, "role": e[3], "size": float(e[1])})
 		_card_nodes.append(nodes)
+
+
+## Hold time of each card by how much there is to read, scaled down together when they would not fit the budget.
+static func _card_durations(cards: Array) -> Array:
+	var out: Array = []
+	var total := 0.0
+	for c: Dictionary in cards:
+		var words := 0
+		for l in c["lines"]:
+			words += String(l).split(" ", false).size()
+		words += String(c.get("name", "")).split(" ", false).size()
+		var d := clampf(CARD_BASE + CARD_PER_WORD * words, CARD_MIN, CARD_MAX)
+		out.append(d)
+		total += d
+	if total > CARDS_BUDGET and total > 0.0:
+		for i in out.size():
+			out[i] = maxf(out[i] * CARDS_BUDGET / total, CARD_FLOOR)
+	return out
+
+
+## Second at which card `i` starts, and how long it is held.
+func card_start(i: int) -> float:
+	var t: float = _beat_at[Beat.CARDS]
+	for k in i:
+		t += _card_dur[k]
+	return t
+
+
+func card_duration(i: int) -> float:
+	return _card_dur[i]
 
 
 ## Total length in seconds.
@@ -149,7 +192,7 @@ func _cues() -> void:
 			_emit_cue(&"whoosh")
 	for ci in _cards.size():
 		var k2 := "card%d" % ci
-		if not _cue_fired.has(k2) and _t >= _beat_at[Beat.CARDS] + ci * CARD_S:
+		if not _cue_fired.has(k2) and _t >= card_start(ci):
 			_cue_fired[k2] = true
 			_emit_cue(&"card_in")
 	var fa: float = _beat_at[Beat.FINISH]
@@ -169,14 +212,31 @@ func _emit_cue(n: StringName) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]:
-		accept_event()
-		_skip()
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]:
+			accept_event()
+			_skip()
+		elif event.keycode == KEY_RIGHT:
+			accept_event()
+			next_beat()
 
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		accept_event()
+		next_beat()
+
+
+## Jump to the next beat (the next card while on the cards). Click and the Right arrow do this; Space skips it all.
+func next_beat() -> void:
+	if _beat == Beat.CARDS:
+		for i in _cards.size():
+			if _t < card_start(i) + _card_dur[i] - 0.05 and i + 1 < _cards.size():
+				_t = card_start(i + 1)
+				return
+	if _beat < Beat.FINISH:
+		_t = _beat_at[_beat + 1]
+	else:
 		_skip()
 
 
@@ -205,7 +265,17 @@ static func _ramp(t: float, t0: float, dur: float) -> float:
 
 
 func _vw() -> float:
-	return size.x / _u
+	return BroadcastSafe.DESIGN.x   # the stage is always 1600 wide; the viewport remainder is centred (see BroadcastSafe)
+
+
+## The whole viewport in stage coordinates: backdrops, bars, wipes and flashes are drawn over it.
+func _full() -> Rect2:
+	return BroadcastSafe.full_rect(size)
+
+
+## A stage point in viewport pixels (for child Controls).
+func _px(p: Vector2) -> Vector2:
+	return BroadcastSafe.to_px(size, p)
 
 
 func _text(s: String, at: Vector2, fsize: int, color: Color, font: Font, align := HORIZONTAL_ALIGNMENT_LEFT, w := -1.0) -> void:
@@ -250,7 +320,8 @@ func _wrap(s: String, w: float, fsize: int, font: Font) -> Array:
 # --- child nodes ----------------------------------------------------------------------------------------
 
 func _layout_nodes() -> void:
-	_u = maxf(size.y / 900.0, 0.1)
+	_u = BroadcastSafe.scale_for(size)
+	_o = BroadcastSafe.origin_for(size)
 	var tb: float = _t - _beat_at[Beat.FIVES]
 	for m in _five_nodes:
 		var p: Portrait = m["node"]
@@ -262,18 +333,18 @@ func _layout_nodes() -> void:
 			var x0 := _fives_x(m["team"])
 			var ox := (1.0 - a) * (-60.0 if m["team"] == 1 else 60.0)
 			p.size = Vector2(84, 84) * _u
-			p.position = Vector2((x0 + 40.0 + ox) * _u, (_fives_y(m["idx"]) + 6.0) * _u)
+			p.position = _px(Vector2(x0 + 40.0 + ox, _fives_y(m["idx"]) + 6.0))
 			p.modulate.a = a * (1.0 - out)
 	for i in _card_nodes.size():
-		var t0: float = _beat_at[Beat.CARDS] + i * CARD_S
-		var on2 := _beat == Beat.CARDS and _t >= t0 and _t < t0 + CARD_S
+		var t0: float = card_start(i)
+		var on2: bool = _beat == Beat.CARDS and _t >= t0 and _t < t0 + float(_card_dur[i])
 		for e in _card_nodes[i]:
 			var node: Portrait = e["node"]
 			node.visible = on2
 			if not on2:
 				continue
 			var lt := _t - t0
-			var a2 := _card_alpha(lt)
+			var a2 := _card_alpha(lt, _card_dur[i])
 			var slide := (1.0 - _ease_out(_ramp(lt, 0.0, 0.4))) * 120.0
 			var sz: float = e["size"]
 			var pos := Vector2(_vw() * 0.5 - 450.0 - slide, 330.0)
@@ -282,12 +353,12 @@ func _layout_nodes() -> void:
 			elif e["role"] == "home":
 				pos = Vector2(_vw() * 0.5 + 210.0 + slide, 356.0)
 			node.size = Vector2(sz, sz) * _u
-			node.position = pos * _u
+			node.position = _px(pos)
 			node.modulate.a = a2
 
 
-static func _card_alpha(lt: float) -> float:
-	return _ease_out(_ramp(lt, 0.0, 0.3)) * (1.0 - _ease_out(_ramp(lt, CARD_S - 0.3, 0.3)))
+static func _card_alpha(lt: float, dur: float) -> float:
+	return _ease_out(_ramp(lt, 0.0, 0.3)) * (1.0 - _ease_out(_ramp(lt, dur - 0.3, 0.3)))
 
 
 func _fives_x(team: int) -> float:
@@ -303,8 +374,9 @@ func _fives_y(idx: int) -> float:
 func _draw() -> void:
 	if facts.is_empty() or _beat < 0:
 		return
-	_u = maxf(size.y / 900.0, 0.1)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2(_u, _u))
+	_u = BroadcastSafe.scale_for(size)
+	_o = BroadcastSafe.origin_for(size)
+	draw_set_transform(_o, 0.0, Vector2(_u, _u))
 	var vw := _vw()
 	# darkening under the graphics, lighter at the start and end so the arena shows through
 	var dim := 0.5
@@ -312,10 +384,10 @@ func _draw() -> void:
 		dim = 0.35 + 0.2 * _ramp(_t, 0.0, 1.0)
 	elif _beat == Beat.FINISH:
 		dim = 0.5 * (1.0 - _ramp(_t - _beat_at[Beat.FINISH], 0.9, 0.7))
-	draw_rect(Rect2(0, 0, vw, 900), Color(0.02, 0.03, 0.07, dim))
+	draw_rect(_full(), Color(0.02, 0.03, 0.07, dim))
 	var bars := _ease_out(_ramp(_t, 0.0, 0.5)) * 64.0 * (1.0 - _ramp(_t, _beat_at[-1] - 0.5, 0.5))
-	draw_rect(Rect2(0, 0, vw, bars), NAVY)
-	draw_rect(Rect2(0, 900.0 - bars, vw, bars), NAVY)
+	draw_rect(Rect2(_full().position.x, _full().position.y, _full().size.x, bars), NAVY)
+	draw_rect(Rect2(_full().position.x, _full().end.y - bars, _full().size.x, bars), NAVY)
 	match _beat:
 		Beat.OPEN:
 			_draw_open(vw)
@@ -329,7 +401,7 @@ func _draw() -> void:
 			_draw_finish(vw)
 	_draw_wipes(vw)
 	if _t > 0.8 and _t < _beat_at[-1] - 0.7:
-		_text("SPACE  skip", Vector2(vw - 230.0, 872.0), 20, Color(1, 1, 1, 0.5), UiKit.font_bold)
+		_text("CLICK / RIGHT  next      SPACE  skip all", Vector2(vw - 520.0, 872.0), 20, Color(1, 1, 1, 0.5), UiKit.font_bold, HORIZONTAL_ALIGNMENT_RIGHT, 480.0)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 
 
@@ -342,11 +414,12 @@ func _draw_wipes(vw: float) -> void:
 			continue
 		var p := (_t - t0) / WIPE_S
 		var col: Color = colors[i % 2]
-		var band := vw * 0.95
-		var x0 := lerpf(-band - 140.0, vw + 20.0, p)
-		draw_colored_polygon(_para(x0, x0 + band, 0, 900, 140.0), col)
-		draw_colored_polygon(_para(x0 + band * 0.9, x0 + band * 0.9 + 60.0, 0, 900, 140.0), Color(AMBER, 0.95))
-		draw_colored_polygon(_para(x0 - 50.0, x0 - 24.0, 0, 900, 140.0), Color(1, 1, 1, 0.9))
+		var f := _full()
+		var band := f.size.x * 0.95
+		var x0 := lerpf(f.position.x - band - 140.0, f.end.x + 20.0, p)
+		draw_colored_polygon(_para(x0, x0 + band, f.position.y, f.end.y, 140.0), col)
+		draw_colored_polygon(_para(x0 + band * 0.9, x0 + band * 0.9 + 60.0, f.position.y, f.end.y, 140.0), Color(AMBER, 0.95))
+		draw_colored_polygon(_para(x0 - 50.0, x0 - 24.0, f.position.y, f.end.y, 140.0), Color(1, 1, 1, 0.9))
 
 
 func _draw_open(vw: float) -> void:
@@ -443,8 +516,8 @@ func _draw_matchup(vw: float) -> void:
 	var out := _ramp(_t, _beat_at[Beat.FIVES] - WIPE_S, WIPE_S)
 	var a_l := _ease_out(_ramp(tb, 0.3, 0.55)) * (1.0 - out)
 	var a_r := _ease_out(_ramp(tb, 0.45, 0.55)) * (1.0 - out)
-	_team_panel(cx - 120.0 - 700.0, 215.0, 700.0, 470.0, 1, a_l, (1.0 - a_l) * -300.0)
-	_team_panel(cx + 120.0, 215.0, 700.0, 470.0, 0, a_r, (1.0 - a_r) * 300.0)
+	_team_panel(cx - 110.0 - 680.0, 215.0, 680.0, 470.0, 1, a_l, (1.0 - a_l) * -300.0)
+	_team_panel(cx + 110.0, 215.0, 680.0, 470.0, 0, a_r, (1.0 - a_r) * 300.0)
 	# centre column
 	var ca := _ease_out(_ramp(tb, 0.9, 0.5)) * (1.0 - out)
 	_text("AT", Vector2(cx - 40.0, 440.0), 80, Color(1, 1, 1, ca * 0.9), UiKit.font_heavy, HORIZONTAL_ALIGNMENT_CENTER, 80.0)
@@ -503,12 +576,12 @@ func _draw_fives(vw: float) -> void:
 func _draw_cards(vw: float) -> void:
 	var cx := vw * 0.5
 	for i in _cards.size():
-		var t0: float = _beat_at[Beat.CARDS] + i * CARD_S
-		if _t < t0 or _t >= t0 + CARD_S:
+		var t0: float = card_start(i)
+		if _t < t0 or _t >= t0 + _card_dur[i]:
 			continue
 		var lt := _t - t0
 		var c: Dictionary = _cards[i]
-		var a := _card_alpha(lt)
+		var a := _card_alpha(lt, _card_dur[i])
 		var slide := (1.0 - _ease_out(_ramp(lt, 0.0, 0.4))) * 120.0
 		var ti: int = c["team"]
 		var col: Color = colors[ti] if ti >= 0 else AMBER
@@ -802,7 +875,7 @@ func _draw_finish(vw: float) -> void:
 	if not reduced:
 		var f := 1.0 - _ramp(tb, 0.75, 0.4)
 		if tb >= 0.75:
-			draw_rect(Rect2(0, 0, vw, 900), Color(1, 1, 1, 0.8 * f * f))
+			draw_rect(_full(), Color(1, 1, 1, 0.8 * f * f))
 	# GAME 1 bar
 	var ba := _ease_out(_ramp(tb, 0.95, 0.4))
 	if ba > 0.0:

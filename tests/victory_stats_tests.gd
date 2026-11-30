@@ -132,7 +132,7 @@ func _check_match(r: MatchResult, engine: MatchEngine, kind: String, sd: int) ->
 		_check(not v._why.contains("Led") and not v._why.contains("Tied"), "%s: no 'led' wording when he did not lead (%s)" % [tag, v._why])
 	_check(v._why.contains(str(int(val))) or key == "hill_s", "%s: the line quotes his real number (%s)" % [tag, v._why])
 	_check(v._stats.any(func(st): return st["best"] and st["key"] == key), "%s: the highlighted row is the stat in the line" % tag)
-	# leaders: per team, top 3 by impact, descending, values from the box score
+	# leaders: per team, all five by impact, descending, values from the box score
 	for ti in 2:
 		var all: Array = []
 		for id in r.box:
@@ -140,7 +140,7 @@ func _check_match(r: MatchResult, engine: MatchEngine, kind: String, sd: int) ->
 				all.append(id)
 		all.sort_custom(func(a, c): return MatchResult.impact(r.box[a]) > MatchResult.impact(r.box[c]))
 		var rows: Array = v._leaders[ti]
-		_check(rows.size() == 3, "%s: team %d has 3 leader rows" % [tag, ti])
+		_check(rows.size() == 5, "%s: team %d lists all five players" % [tag, ti])
 		var last := INF
 		for i in rows.size():
 			var row: Dictionary = rows[i]
