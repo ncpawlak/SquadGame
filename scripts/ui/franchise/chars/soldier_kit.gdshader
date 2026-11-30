@@ -8,6 +8,7 @@ uniform vec4 trim_col : source_color = vec4(1.0);
 uniform vec4 vest_col : source_color = vec4(0.6);
 uniform vec4 leg_col : source_color = vec4(0.2);
 uniform vec4 boot_col : source_color = vec4(0.1);
+uniform vec4 base_col : source_color = vec4(0.2);
 uniform float leg_rough = 1.0;
 
 void fragment() {
@@ -30,6 +31,9 @@ void fragment() {
 	} else if (id == 5) {
 		tint = vest_col.rgb;
 		rough = 0.92;
+	} else if (id == 7) {
+		tint = base_col.rgb;
+		rough = 0.9;
 	} else if (id == 6) {
 		rough = 0.22;
 		metal = 0.6;

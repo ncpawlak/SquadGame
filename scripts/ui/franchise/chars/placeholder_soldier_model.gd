@@ -132,10 +132,14 @@ func head_height() -> float:
 	return 1.85 - 0.9 * float(_pose["crouch"]) * 0.45
 
 
-func set_outfit(main: Color, trim: Color) -> void:
+func set_outfit(main: Color, trim: Color, base := Color(0, 0, 0, 0)) -> void:
 	set_team_color(main)
+	if base.a > 0.0:
+		_dark_col = base
+	_mat.set_shader_parameter("base_col", _dark_col)
 	_mat.set_shader_parameter("trim_col", trim)
 	_boot_base = trim
+	_tint_legs()
 
 
 func set_team_color(color: Color) -> void:

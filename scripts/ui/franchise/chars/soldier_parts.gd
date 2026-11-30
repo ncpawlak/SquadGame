@@ -22,16 +22,16 @@ const HAND := 0.08             # hand centre beyond the wrist
 const HEAD := Vector3(0.0, 1.0, 0.0)
 
 const WHITE := Color(1, 1, 1)
-const GEAR := Color(0.17, 0.18, 0.2)
-const GEAR_LT := Color(0.26, 0.27, 0.28)
-const PACK := Color(0.2, 0.21, 0.2)
-const STRAP := Color(0.1, 0.1, 0.11)
-const GLOVE := Color(0.12, 0.12, 0.13)
+# Neutral gear is a mid grey so it stays apart from the off-black base layer of home soldiers (and from the off-white away one).
+const GEAR := Color(0.36, 0.37, 0.4)
+const GEAR_LT := Color(0.5, 0.51, 0.53)
+const PACK := Color(0.4, 0.41, 0.35)
+const STRAP := Color(0.22, 0.22, 0.24)
 const SOLE := Color(0.06, 0.06, 0.07)
 const SKIN := Color(0.85, 0.7, 0.58)
 const SKIN_SH := Color(0.74, 0.58, 0.47)
-const GUN := Color(0.13, 0.14, 0.16)
-const GUN_LT := Color(0.24, 0.25, 0.27)
+const GUN := Color(0.24, 0.25, 0.28)
+const GUN_LT := Color(0.36, 0.37, 0.4)
 const GLASS := Color(0.08, 0.1, 0.12)
 
 static var _cache := {}
@@ -97,7 +97,7 @@ static func _body(k: K, lod: int, _side: float) -> void:
 		return
 	# pelvis and belt
 	k.loft(K.Axis.Y, [[-0.13, 0.165, 0.12, 0, 0], [0.10, 0.18, 0.13, 0, 0]], 8, WHITE, K.ID_LEG, Vector2(0.7, 1), 2)
-	k.loft(K.Axis.Y, [[0.07, 0.19, 0.14, 0, 0], [0.16, 0.19, 0.14, 0, 0]], 8, STRAP, K.ID_FIXED, Vector2(0.9, 1), 0)
+	k.loft(K.Axis.Y, [[0.07, 0.19, 0.14, 0, 0], [0.16, 0.19, 0.14, 0, 0]], 8, WHITE, K.ID_BASE, Vector2(0.9, 1), 0)
 	# jersey and the plate-carrier vest over it
 	k.loft(K.Axis.Y, [[0.10, 0.185, 0.135, 0, 0], [0.45, 0.215, 0.15, 0, 0], [0.80, 0.255, 0.155, 0, 0]], 8, WHITE, K.ID_MAIN, Vector2(0.85, 1.0), 2)
 	k.loft(K.Axis.Y, [[0.16, 0.23, 0.17, 0, 0], [0.5, 0.262, 0.18, 0, 0], [0.78, 0.285, 0.175, 0, 0]], 8, WHITE, K.ID_VEST, Vector2(0.78, 1.0), 0)
@@ -119,14 +119,12 @@ static func _body(k: K, lod: int, _side: float) -> void:
 	k.loft(K.Axis.Y, [[0.78, 0.075, 0.07, 0, 0], [0.9, 0.07, 0.065, 0, 0]], 6, SKIN_SH, K.ID_FIXED, Vector2(0.6, 1), 0)
 	k.loft(K.Axis.Y, [[0.87, 0.085, 0.09, 0, -0.01], [0.95, 0.115, 0.115, 0, 0], [1.07, 0.12, 0.12, 0, 0]], 8, SKIN, K.ID_FIXED, Vector2(0.7, 1), 1)
 	k.loft(K.Axis.Y, [[0.9, 0.108, 0.113, 0, -0.005], [0.935, 0.116, 0.121, 0, 0]], 8, STRAP, K.ID_FIXED, Vector2(0.9, 1), 0)   # chin strap
-	k.box(Vector3(0, 0.885, -0.105), Vector3(0.07, 0.035, 0.035), STRAP)                                                  # chin cup
 	# helmet (trim) with brow, ear guards, neck guard and NVG mount
 	k.loft(K.Axis.Y, [[1.0, 0.14, 0.15, 0, 0.005], [1.06, 0.145, 0.155, 0, 0], [1.14, 0.13, 0.14, 0, 0], [1.2, 0.08, 0.09, 0, 0], [1.225, 0.03, 0.04, 0, 0]], 8, WHITE, K.ID_TRIM, Vector2(0.82, 1.04), 2)
 	k.box(Vector3(0, 1.03, -0.15), Vector3(0.26, 0.04, 0.05), WHITE, K.ID_TRIM, Vector2(0.7, 1))
 	for sx in [-1.0, 1.0]:
 		k.box(Vector3(0.14 * sx, 0.97, 0.01), Vector3(0.04, 0.1, 0.14), WHITE, K.ID_TRIM, Vector2(0.7, 0.9))
 	k.box(Vector3(0, 0.97, 0.16), Vector3(0.22, 0.07, 0.04), WHITE, K.ID_TRIM, Vector2(0.7, 1))
-	k.box(Vector3(0, 1.15, -0.16), Vector3(0.06, 0.05, 0.04), GEAR)
 	# goggles
 	k.box(Vector3(0, 1.0, -0.14), Vector3(0.25, 0.07, 0.03), GLASS, K.ID_VISOR)
 	k.box(Vector3(0, 1.0, -0.132), Vector3(0.27, 0.09, 0.02), STRAP)
@@ -136,21 +134,22 @@ static func _body(k: K, lod: int, _side: float) -> void:
 
 static func _arm_up(k: K, lod: int, _side: float) -> void:
 	if lod == 1:
-		k.loft(K.Axis.Y, [[0.06, 0.09, 0.09, 0, 0], [-0.35, 0.06, 0.06, 0, 0]], 4, WHITE, K.ID_TRIM, Vector2(1, 0.8), 1)
+		k.loft(K.Axis.Y, [[0.06, 0.09, 0.09, 0, 0], [-0.35, 0.06, 0.06, 0, 0]], 4, WHITE, K.ID_BASE, Vector2(1, 0.8), 1)
 		return
-	k.loft(K.Axis.Y, [[0.04, 0.07, 0.07, 0, 0], [-0.35, 0.06, 0.06, 0, 0]], 6, WHITE, K.ID_TRIM, Vector2(1, 0.78), 1)
-	k.loft(K.Axis.Y, [[0.075, 0.05, 0.055, 0, 0], [0.04, 0.1, 0.1, 0, 0], [-0.05, 0.105, 0.105, 0, 0]], 6, WHITE, K.ID_TRIM, Vector2(1.0, 0.7), 1)
+	k.loft(K.Axis.Y, [[0.04, 0.07, 0.07, 0, 0], [-0.35, 0.06, 0.06, 0, 0]], 6, WHITE, K.ID_BASE, Vector2(1, 0.78), 1)      # undersuit sleeve
+	k.loft(K.Axis.Y, [[0.075, 0.05, 0.055, 0, 0], [0.04, 0.1, 0.1, 0, 0], [-0.05, 0.105, 0.105, 0, 0]], 6, WHITE, K.ID_MAIN, Vector2(1.0, 0.7), 1)   # shoulder pad
+	k.loft(K.Axis.Y, [[-0.13, 0.081, 0.081, 0, 0], [-0.2, 0.078, 0.078, 0, 0]], 6, WHITE, K.ID_TRIM, Vector2(0.95, 0.9), 0)   # sleeve band
 
 
 static func _forearm(k: K, lod: int, _side: float) -> void:
 	if lod == 1:
-		k.loft(K.Axis.Y, [[0.0, 0.055, 0.055, 0, 0], [-0.3, 0.045, 0.045, 0, 0]], 4, WHITE, K.ID_TRIM, Vector2(0.85, 1), 1)
-		k.box(Vector3(0, -0.4, 0), Vector3(0.09, 0.17, 0.11), GLOVE)
+		k.loft(K.Axis.Y, [[0.0, 0.055, 0.055, 0, 0], [-0.3, 0.045, 0.045, 0, 0]], 4, WHITE, K.ID_BASE, Vector2(0.85, 1), 1)
+		k.box(Vector3(0, -0.4, 0), Vector3(0.09, 0.17, 0.11), WHITE, K.ID_BASE)
 		return
-	k.loft(K.Axis.Y, [[0.0, 0.058, 0.058, 0, 0], [-0.3, 0.045, 0.045, 0, 0]], 6, WHITE, K.ID_TRIM, Vector2(0.85, 1), 1)
+	k.loft(K.Axis.Y, [[0.0, 0.058, 0.058, 0, 0], [-0.3, 0.045, 0.045, 0, 0]], 6, WHITE, K.ID_BASE, Vector2(0.85, 1), 1)
+	k.loft(K.Axis.Y, [[-0.2, 0.054, 0.054, 0, 0], [-0.29, 0.05, 0.05, 0, 0]], 6, WHITE, K.ID_TRIM, Vector2(1, 0.9), 0)       # cuff band
 	k.box(Vector3(0, 0.0, 0.06), Vector3(0.09, 0.1, 0.05), GEAR_LT, K.ID_FIXED, Vector2(0.85, 1))          # elbow pad
-	k.loft(K.Axis.Y, [[-0.29, 0.05, 0.05, 0, 0], [-0.36, 0.054, 0.058, 0, 0], [-0.46, 0.05, 0.062, 0, -0.012]], 4, GLOVE, K.ID_FIXED, Vector2(0.9, 1), 2)
-	k.box(Vector3(0.0, -0.37, -0.06), Vector3(0.04, 0.07, 0.04), GLOVE)                                    # thumb
+	k.loft(K.Axis.Y, [[-0.29, 0.05, 0.05, 0, 0], [-0.36, 0.054, 0.058, 0, 0], [-0.46, 0.05, 0.062, 0, -0.012]], 4, WHITE, K.ID_BASE, Vector2(0.9, 1), 2)   # glove
 
 
 # ------------------------------------------------------------------------------------------------ legs

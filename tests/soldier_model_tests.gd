@@ -113,11 +113,21 @@ func _run() -> void:
 	root.add_child(k)
 	var main := Color(0.1, 0.3, 0.8)
 	var trim := Color(0.9, 0.8, 0.1)
-	k.set_outfit(main, trim)
+	var base := TeamKit.BASE_HOME
+	k.set_outfit(main, trim, base)
 	_check((k._mat.get_shader_parameter("main_col") as Color).is_equal_approx(main), "kit: main colour on the jersey")
 	_check((k._mat.get_shader_parameter("trim_col") as Color).is_equal_approx(trim), "kit: trim colour on helmet, sleeves and boots")
 	_check((k._mat.get_shader_parameter("vest_col") as Color).is_equal_approx(main.darkened(0.28)), "kit: vest is a shade of the main colour")
-	_check((k._mat.get_shader_parameter("leg_col") as Color).v < main.v, "kit: trousers are the main colour darkened")
+	_check((k._mat.get_shader_parameter("base_col") as Color).is_equal_approx(base), "kit: base layer (undersuit, gloves, belt) gets the base colour")
+	_check((k._mat.get_shader_parameter("leg_col") as Color).is_equal_approx(base), "kit: trousers wear the base colour")
+	_check(base.v > 0.1 and TeamKit.BASE_AWAY.v < 0.95, "kit: base is off-black / off-white, not pure")
+	var kd := PlaceholderSoldierModel.new()
+	kd.set_outfit(main, trim)
+	_check((kd._mat.get_shader_parameter("base_col") as Color).is_equal_approx(main.darkened(0.5)), "kit: no base given falls back to the darkened main colour")
+	kd.free()
+	var outs := TeamKit.outfits(Team.new(), Team.new())
+	_check((outs[0]["base"] as Color).is_equal_approx(TeamKit.BASE_HOME) and (outs[1]["base"] as Color).is_equal_approx(TeamKit.BASE_AWAY), "TeamKit: home base is black, away base is white")
+	_check(TeamKit.delta_e(outs[0]["base"], outs[1]["base"]) > 60.0, "TeamKit: the two base layers are far apart")
 	_settle(k, SoldierModel.IDLE)
 	k.set_ground(&"snow", 1.0)
 	for i in 120:
@@ -129,8 +139,9 @@ func _run() -> void:
 	for c in arr[Mesh.ARRAY_COLOR]:
 		ids[int(round((c as Color).a * 10.0))] = true
 	for id in ids:
-		_check(id >= 0 and id <= 6, "mesh material id %d is valid" % id)
-	_check(ids.has(1) and ids.has(2) and ids.has(5) and ids.has(6) and ids.has(0), "body mesh has main, trim, vest, visor and neutral parts")
+		_check(id >= 0 and id <= 7, "mesh material id %d is valid" % id)
+	_check(ids.has(1) and ids.has(2) and ids.has(5) and ids.has(6) and ids.has(0) and ids.has(3) and ids.has(7), "body mesh has main, trim, vest, visor, trousers, base and neutral parts")
+	_check(ids.size() <= 8, "ids stay in range")
 	# baked AO: vertex colours are not flat (some parts are darker than others)
 	var lo_v := 9.0
 	var hi_v := 0.0

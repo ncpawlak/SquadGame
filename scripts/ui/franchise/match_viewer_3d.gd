@@ -169,7 +169,7 @@ func _build_world() -> void:
 		for c: MatchEngine.Combatant in engine.squads[i]:
 			var a := SoldierActor.new()
 			a.callsign = c.soldier.tag()
-			a.set_outfit(_kits[i]["main"], _kits[i]["trim"])
+			a.set_outfit(_kits[i]["main"], _kits[i]["trim"], _kits[i].get("base", Color(0, 0, 0, 0)))
 			a.set_ring_color(_rings[i])
 			_actor_root.add_child(a)
 			a.snap_to(c.pos)
@@ -345,8 +345,8 @@ func _on_match_end_final() -> void:
 	victory.setup(r, engine, _rings)   # the vivid ring colours: a grey kit with blue trim shows blue here
 	vstage = VictoryStage.new()
 	_world.add_child(vstage)
-	vstage.setup({"main": _kits[w]["main"], "trim": _kits[w]["trim"], "ring": _rings[w]},
-		{"main": _kits[mt]["main"], "trim": _kits[mt]["trim"], "ring": _rings[mt]}, low_quality, Fx.is_reduced())
+	vstage.setup({"main": _kits[w]["main"], "trim": _kits[w]["trim"], "base": _kits[w].get("base", Color(0, 0, 0, 0)), "ring": _rings[w]},
+		{"main": _kits[mt]["main"], "trim": _kits[mt]["trim"], "base": _kits[mt].get("base", Color(0, 0, 0, 0)), "ring": _rings[mt]}, low_quality, Fx.is_reduced())
 	if arena3d.sun != null:
 		arena3d.sun.light_cull_mask = 1   # the stage has its own lights
 	victory.beat_started.connect(_on_victory_beat)

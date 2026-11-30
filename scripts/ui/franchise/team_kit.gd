@@ -12,6 +12,10 @@ extends RefCounted
 ## likewise. The first candidate that passes both rules wins, otherwise the closest one. Trim is the team's other
 ## colour, replaced by white or near-black if it would vanish against the main.
 
+## Base layer (trousers, undersuit sleeves, gloves, belt): off-black for HOME, off-white for AWAY, so the two sides also
+## read apart by their lower half. Slightly lifted so black keeps shape in shadow and white does not blow out.
+const BASE_HOME := Color(0.15, 0.15, 0.17)
+const BASE_AWAY := Color(0.86, 0.87, 0.89)
 const MIN_DELTA_E := 30.0
 const MIN_TRIM_DELTA_E := 22.0
 const MIN_DELTA_L := 28.0
@@ -42,7 +46,7 @@ static func outfits(home: Team, away: Team) -> Array:
 			a_main = c
 			from_alt = i >= 2
 	var a_other := kit(away.color2) if from_alt else kit(away.color)
-	return [{"main": h_main, "trim": h_trim}, {"main": a_main, "trim": _trim(a_main, a_other)}]
+	return [{"main": h_main, "trim": h_trim, "base": BASE_HOME}, {"main": a_main, "trim": _trim(a_main, a_other), "base": BASE_AWAY}]
 
 
 ## Ground-ring colours [home, away]: the main kit, lifted for dark floors, unless the main is a washed-out grey or white

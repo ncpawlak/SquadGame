@@ -2,7 +2,7 @@
 ## One primitive: a LOFT, a stack of convex rings joined into a tube (a box is a 4-sided loft, a limb a 6 to 8 sided
 ## one). Vertex colour RGB is the base colour times a baked ambient-occlusion term (ring gradient, face direction and an
 ## optional position function); vertex colour ALPHA is the material id the soldier shader recolours (see
-## soldier_kit.gdshader): 0 fixed colour, 1 main kit, 2 trim, 3 trousers, 4 boots, 5 vest, 6 visor.
+## soldier_kit.gdshader): 0 fixed colour, 1 main kit, 2 trim, 3 trousers, 4 boots, 5 vest, 6 visor, 7 base layer.
 class_name SoldierMeshKit
 extends RefCounted
 
@@ -13,6 +13,7 @@ const ID_LEG := 3
 const ID_BOOT := 4
 const ID_VEST := 5
 const ID_VISOR := 6
+const ID_BASE := 7    # base layer: undersuit sleeves, gloves, belt (trousers use ID_LEG, which carries the weather tint)
 
 enum Axis { Y, Z, X }
 

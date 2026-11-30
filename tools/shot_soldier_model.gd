@@ -7,8 +7,8 @@ extends SceneTree
 const STATES := [&"idle", &"run", &"aim", &"crouch", &"peek", &"reload", &"hit", &"death", &"celebrate"]
 ## seconds each state runs before the picture (reload: mid magazine swap)
 const WAIT := {&"idle": 1.2, &"run": 1.05, &"aim": 1.2, &"crouch": 1.2, &"peek": 1.2, &"reload": 0.85, &"hit": 0.6, &"death": 1.5, &"celebrate": 0.9}
-const HOME := [Color(0.16, 0.36, 0.86), Color(0.95, 0.78, 0.15)]
-const AWAY := [Color(0.88, 0.2, 0.18), Color(0.93, 0.93, 0.93)]
+const HOME := [Color(0.16, 0.36, 0.86), Color(0.95, 0.78, 0.15), Color(0.15, 0.15, 0.17)]
+const AWAY := [Color(0.88, 0.2, 0.18), Color(0.93, 0.78, 0.2), Color(0.86, 0.87, 0.89)]
 
 var _models: Array[PlaceholderSoldierModel] = []
 var _cam: Camera3D
@@ -88,7 +88,7 @@ func _set_row(kit: Array, low: bool) -> void:
 		m.scale = Vector3.ONE * SoldierActor.BODY_SCALE
 		m.position = Vector3((i - 2) * 3.0, 0, 0) if i < 5 else Vector3((i - 7) * 3.0 + 1.5, 0, -4.0)
 		root.add_child(m)
-		m.set_outfit(kit[0], kit[1])
+		m.set_outfit(kit[0], kit[1], kit[2])
 		m.set_quality(low)
 		var st: StringName = STATES[i]
 		var firing := st == &"aim" or st == &"peek"
