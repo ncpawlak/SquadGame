@@ -65,8 +65,10 @@ func _through_viewer(m: ScheduledMatch, mode: String) -> String:
 	v.low_quality = true
 	v.setup(m)
 	v.set_anchors_preset(Control.PRESET_FULL_RECT)
-	var out := {"r": null}
-	v.finished.connect(func(r): out["r"] = r)
+	var out := {"r": null, "n": 0}
+	v.finished.connect(func(r):
+		out["r"] = r
+		out["n"] += 1)
 	root.add_child(v)
 	await process_frame
 	var dt := 1.0 / 60.0
@@ -94,12 +96,34 @@ func _through_viewer(m: ScheduledMatch, mode: String) -> String:
 				if v.engine.game_number() == 2 and guard % 50 == 0 and not v._hold:
 					v.sim_to_end()
 		v.advance(dt)
+		if v.victory != null:
+			# the victory screen: run it (full length in watch_5x, skipped in the other modes), then Continue
+			frames += 1
+			v.victory._process(dt)
+			if v._vstage_live:
+				v.vstage.update(dt)
+			if mode == "watch_5x" and frames == 900:
+				v.victory._advance()   # past the end of the leaders slide: Continue
+			elif mode != "watch_5x" and frames == 20:
+				v.victory._advance()   # first press skips to the leaders slide
+				v.victory._advance()   # too early to continue: ignored
+			elif mode != "watch_5x" and frames == 120:
+				v.victory._advance()
+			if frames > 1000:
+				break
+			continue
 		if v._hold and v.hud.card.visible:
 			frames += 1
 			if frames > 3:  # let the card sit a moment, then press Continue
 				frames = 0
 				v.continue_from_card()
 	var res: MatchResult = out["r"]
+	if v.victory != null:
+		v.victory._advance()   # extra presses after Continue must not finish the match twice
+		v.continue_from_card()
+	_check(out["n"] == 1, "finished fired exactly once (%s, %d)" % [mode, out["n"]])
+	var instant := mode == "sim_to_end" or mode == "sim_after_card"
+	_check((v.victory == null) == instant, "%s: victory screen %s" % [mode, "skipped by Sim to End" if instant else "played"])
 	m.set_live_result(res)  # the hub does this: takes the warm-up off again
 	v.queue_free()
 	await process_frame

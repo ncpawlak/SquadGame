@@ -18,6 +18,8 @@ extends Control
 signal finished(result: MatchResult)
 ## Emitted when the viewer's quality switch is toggled, so the owner can persist it.
 signal quality_changed(low: bool)
+## Audio hooks from the victory screen (&"slam", &"whoosh", &"flash", &"mvp_reveal", &"count_tick", &"ready", &"continue").
+signal victory_cue(name: StringName)
 
 const SPEEDS := [1.0, 2.0, 3.0, 5.0]
 const SPARK_POOL := 40
@@ -57,6 +59,10 @@ var _hit_flags := {}
 var _fire_until := {}  # soldier id -> _clock until which he counts as firing (camera framing)
 var _celebrate := [0.0, 0.0]
 var _hill_state := -9
+var victory: BroadcastVictory
+var vstage: VictoryStage
+var _instant_final := false   # Sim to End: show the plain final card, not the victory screen
+var _vstage_live := false     # the victory stage owns the camera
 
 var _svc: SubViewportContainer
 var _vp: SubViewport
@@ -112,6 +118,7 @@ func _ready() -> void:
 	hud.left_index = 1  # "AWAY @ HOME": away on the left, home on the right (the camera is on the -z sideline)
 	hud.setup(engine, match_ref)
 	hud.card_continued.connect(func(_kind): continue_from_card())
+	hud.final_handler = _on_match_end_final
 	_build_rosters()
 	_build_controls()
 	_paused_label = UiKit.label("PAUSED", 20, UiKit.ACCENT)
@@ -222,8 +229,62 @@ func sim_to_end() -> void:
 	engine.record = true
 	_push_all(true)
 	cam.snap()
+	_instant_final = true
 	hud.push_events([{"t": "match_end"}])
+	_instant_final = false
 	_hold = true
+
+
+## The match ended: play the victory screen (Sim to End shows the plain final card instead).
+func _on_match_end_final() -> void:
+	if _instant_final:
+		hud.open_classic_final()
+		return
+	_hold = true
+	hud.visible = false
+	for col in _roster_cols:
+		col.visible = false
+	_bar.visible = false
+	_paused_label.visible = false
+	var r := engine.result()
+	var w := r.winner_index
+	var mt := 0
+	var mc: MatchEngine.Combatant = _by_id.get(r.mvp_id)
+	if mc != null:
+		mt = mc.team
+	victory = BroadcastVictory.new()
+	add_child(victory)
+	victory.setup(r, engine, _rings)   # the vivid ring colours: a grey kit with blue trim shows blue here
+	vstage = VictoryStage.new()
+	_world.add_child(vstage)
+	vstage.setup({"main": _kits[w]["main"], "trim": _kits[w]["trim"], "ring": _rings[w]},
+		{"main": _kits[mt]["main"], "trim": _kits[mt]["trim"], "ring": _rings[mt]}, low_quality, Fx.is_reduced())
+	if arena3d.sun != null:
+		arena3d.sun.light_cull_mask = 1   # the stage has its own lights
+	victory.beat_started.connect(_on_victory_beat)
+	victory.cue.connect(func(n): victory_cue.emit(n))
+	victory.continued.connect(continue_from_card)
+	victory.start()
+
+
+func _on_victory_beat(beat: int) -> void:
+	var r := engine.result()
+	match beat:
+		BroadcastVictory.Beat.CELEBRATION:
+			var winners: Array = []
+			var losers: Array = []
+			for i in 2:
+				for c: MatchEngine.Combatant in _squads[i]:
+					(winners if i == r.winner_index else losers).append(actors[c.soldier.id])
+			for a: SoldierActor in winners + losers:
+				a.emphasised = false
+			vstage.begin_celebration(winners, losers, cam.camera.global_transform)
+			_vstage_live = true
+		BroadcastVictory.Beat.MVP:
+			var mc: MatchEngine.Combatant = _by_id.get(r.mvp_id)
+			if mc != null:
+				vstage.begin_mvp(mc.soldier.tag())
+				_vstage_live = true
 
 
 ## Dismiss the open intermission / final card (what its Continue button does).
@@ -302,13 +363,18 @@ func _process(delta: float) -> void:
 				_set_celebrating(i, false)
 	_update_sparks(delta)
 	_update_hill()
-	cam.update(delta, _cam_soldiers())
+	if _vstage_live:
+		vstage.update(delta)
+	else:
+		cam.update(delta, _cam_soldiers())
 	_update_rings()
 	hud.update(delta)
 	_refresh_rows()
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if victory != null:
+		return   # the victory screen has the keys until the match is closed
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	var handled := true
