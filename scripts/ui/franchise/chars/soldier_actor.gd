@@ -1,0 +1,238 @@
+## One soldier in the 3D viewer. Feed it a snapshot per engine tick with push_snapshot(); it interpolates, faces,
+## picks an animation state and drives the model (placeholder or a pack). Engine coords (Vector2, metres) map to
+## the floor plane: x -> x, y -> z.
+##
+## Snapshot (Dictionary, all keys optional except pos):
+##   pos: Vector2          where he is after this tick
+##   prev_pos: Vector2     where he was before it (default: pos)
+##   hp: float             max_hp: float (default 100)
+##   alive: bool           (default true)
+##   posture: StringName   a MatchEngine.POSTURE_* value ("advancing", "bounding", "ducked", "peeking",
+##                         "flanking", "falling back", "point")
+##   reload_ticks: int     > 0 while reloading
+##   firing: bool          fired this tick
+##   target_pos: Vector2   what he shoots at; Vector2.INF or absent = none
+##   hit_recently: bool    took damage recently (flinch on the rising edge)
+class_name SoldierActor
+extends Node3D
+
+const ENGINE_TICK := 0.5
+const HIT_TIME := 0.35
+const SPAWN_TIME := 0.4
+const RUN_SPEED_MIN := 0.4      # m/s below which he counts as standing
+const CHEST := 1.15
+
+var callsign := "":
+	set(v):
+		callsign = v
+		if _label:
+			_label.text = v
+var team_color := Color.WHITE
+## Seconds of viewer time per engine tick: 0.5 / viewer speed. Set with set_playback_speed().
+var tick_seconds := ENGINE_TICK
+## Set true by the viewer for a goal / round / match win; overrides everything but death and hit.
+var celebrating := false
+var show_nameplate := true:
+	set(v):
+		show_nameplate = v
+		if _plate:
+			_plate.visible = v
+
+var model: SoldierModel
+var fx := ShotFx.new()
+var state: StringName = SoldierModel.IDLE   # current animation state (read-only for callers)
+
+var _from := Vector3.ZERO
+var _to := Vector3.ZERO
+var _elapsed := 0.0
+var _snap: Dictionary = {}
+var _alive := true
+var _hit_left := 0.0
+var _was_hit := false
+var _spawn_left := 0.0
+var _yaw := 0.0
+var _speed := 0.0
+var _fire_left := 0.0
+var _target: Variant = null
+var _plate: Node3D
+var _label: Label3D
+var _bar_fill: MeshInstance3D
+var _bar_mat := StandardMaterial3D.new()
+var _bar_w := 0.7
+
+func _init() -> void:
+	add_child(fx)
+	_build_nameplate()
+	set_model(PlaceholderSoldierModel.new())
+
+func set_playback_speed(speed: float) -> void:
+	tick_seconds = ENGINE_TICK / maxf(speed, 0.1)
+
+func set_team_color(c: Color) -> void:
+	team_color = c
+	if model:
+		model.set_team_color(c)
+	if _label:
+		_label.modulate = c.lightened(0.5)
+
+## The model seam: replace the placeholder with any SoldierModel (e.g. a pack-backed one). Frees the old one.
+func set_model(m: SoldierModel) -> void:
+	if model:
+		remove_child(model)
+		model.queue_free()
+	model = m
+	add_child(model)
+	model.set_team_color(team_color)
+	if _plate:
+		_plate.position.y = model.head_height() + 0.45
+
+## Teleport (spawn, round reset) without interpolating.
+func snap_to(p: Vector2) -> void:
+	_from = Vector3(p.x, 0, p.y)
+	_to = _from
+	position = _from
+	_elapsed = tick_seconds
+
+func push_snapshot(s: Dictionary) -> void:
+	var was_alive := _alive
+	_snap = s
+	_alive = bool(s.get("alive", true))
+	var p: Vector2 = s.get("pos", Vector2.ZERO)
+	var pp: Vector2 = s.get("prev_pos", p)
+	_to = Vector3(p.x, 0, p.y)
+	_from = Vector3(pp.x, 0, pp.y)
+	if _from.distance_to(_to) > 8.0:     # respawn / teleport, don't slide across the map
+		_from = _to
+	_elapsed = 0.0
+	var t: Variant = s.get("target_pos", Vector2.INF)
+	if t is Vector2 and (t as Vector2).x < INF:
+		_target = Vector3(t.x, 0, t.y)
+	else:
+		_target = null
+	var hit := bool(s.get("hit_recently", false))
+	if hit and not _was_hit and _alive:
+		_hit_left = HIT_TIME
+	_was_hit = hit
+	if _alive and not was_alive:
+		_spawn_left = SPAWN_TIME
+	_set_hp(float(s.get("hp", 100.0)) / maxf(float(s.get("max_hp", 100.0)), 1.0))
+
+func _process(delta: float) -> void:
+	_elapsed += delta
+	var t := clampf(_elapsed / maxf(tick_seconds, 0.01), 0.0, 1.0)
+	var prev := position
+	position = _from.lerp(_to, t)
+	var moved := position - prev
+	var inst := moved.length() / maxf(delta, 0.0001)
+	_speed = lerpf(_speed, inst if t < 1.0 else 0.0, 1.0 - exp(-14.0 * delta))
+	_hit_left = maxf(_hit_left - delta, 0.0)
+	_spawn_left = maxf(_spawn_left - delta, 0.0)
+	var firing := _alive and bool(_snap.get("firing", false)) and t < 1.0
+	state = _resolve_state()
+	_face(delta, moved)
+	var blend := 0.08 if state == SoldierModel.HIT else (0.12 if state == SoldierModel.DEATH else 0.2)
+	model.set_state(state, firing, _speed, blend)
+	model.advance(delta)
+	var pop := 1.0
+	if _spawn_left > 0.0:
+		pop = 1.0 + 0.25 * sin(PI * _spawn_left / SPAWN_TIME)
+	model.scale = Vector3.ONE * pop
+	_do_fire(delta, firing)
+
+func _resolve_state() -> StringName:
+	if not _alive:
+		return SoldierModel.DEATH
+	if _hit_left > 0.0:
+		return SoldierModel.HIT
+	if celebrating:
+		return SoldierModel.CELEBRATE
+	if int(_snap.get("reload_ticks", 0)) > 0:
+		return SoldierModel.RELOAD
+	var posture: StringName = _snap.get("posture", &"advancing")
+	if posture == &"ducked":
+		return SoldierModel.CROUCH
+	if posture == &"peeking":
+		return SoldierModel.PEEK
+	if _speed > RUN_SPEED_MIN:
+		return SoldierModel.RUN
+	if bool(_snap.get("firing", false)):
+		return SoldierModel.AIM
+	return SoldierModel.IDLE
+
+func _face(delta: float, moved: Vector3) -> void:
+	if not _alive:
+		rotation.y = _yaw
+		return
+	var dir := Vector3.ZERO
+	var shooting := bool(_snap.get("firing", false)) or state == SoldierModel.PEEK or state == SoldierModel.CROUCH
+	if _target != null and shooting:
+		dir = (_target as Vector3) - position
+	elif moved.length() > 0.0005 and _speed > RUN_SPEED_MIN:
+		dir = moved
+	elif _target != null:
+		dir = (_target as Vector3) - position
+	dir.y = 0.0
+	if dir.length() > 0.05:
+		var want := atan2(-dir.x, -dir.z)
+		_yaw = lerp_angle(_yaw, want, 1.0 - exp(-12.0 * delta))
+	rotation.y = _yaw
+
+func _do_fire(delta: float, firing: bool) -> void:
+	if not firing:
+		_fire_left = 0.0
+		return
+	_fire_left -= delta
+	if _fire_left <= 0.0:
+		_fire_left = clampf(tick_seconds * 0.3, 0.05, 0.2)
+		var end: Variant = null
+		if _target != null:
+			var tp: Vector3 = _target
+			end = Vector3(tp.x, CHEST, tp.z) + Vector3(randf_range(-0.3, 0.3), randf_range(-0.2, 0.2), randf_range(-0.3, 0.3))
+		fx.fire(model.get_muzzle(), end)
+
+func _build_nameplate() -> void:
+	_plate = Node3D.new()
+	_plate.position.y = 2.3
+	add_child(_plate)
+	_label = Label3D.new()
+	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_label.no_depth_test = true
+	_label.pixel_size = 0.006
+	_label.font_size = 40
+	_label.outline_size = 12
+	_label.outline_modulate = Color(0, 0, 0, 0.9)
+	_label.position.y = 0.16
+	_label.text = callsign
+	_plate.add_child(_label)
+	var bg := MeshInstance3D.new()
+	var qb := QuadMesh.new()
+	qb.size = Vector2(_bar_w + 0.06, 0.13)
+	bg.mesh = qb
+	var bgm := StandardMaterial3D.new()
+	bgm.albedo_color = Color(0, 0, 0, 0.7)
+	_unshaded(bgm, 0)
+	bg.material_override = bgm
+	_plate.add_child(bg)
+	_bar_fill = MeshInstance3D.new()
+	var qf := QuadMesh.new()
+	qf.size = Vector2(_bar_w, 0.08)
+	_bar_fill.mesh = qf
+	_unshaded(_bar_mat, 1)
+	_bar_fill.material_override = _bar_mat
+	_plate.add_child(_bar_fill)
+	_set_hp(1.0)
+
+func _unshaded(m: StandardMaterial3D, prio: int) -> void:
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	m.no_depth_test = true
+	m.render_priority = 10 + prio
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+## Fill the HP bar left-aligned: shrink the quad's width and shift it, in quad space (works under billboarding).
+func _set_hp(r: float) -> void:
+	r = clampf(r, 0.0, 1.0)
+	_bar_mat.albedo_color = Color(0.9, 0.2, 0.15).lerp(Color(0.25, 0.9, 0.3), r)
+	var q := _bar_fill.mesh as QuadMesh
+	q.size = Vector2(maxf(_bar_w * r, 0.001), 0.08)
+	q.center_offset = Vector3(-(1.0 - r) * _bar_w * 0.5, 0, 0.001)
