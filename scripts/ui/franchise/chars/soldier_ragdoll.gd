@@ -13,9 +13,8 @@ const LAYER_WORLD := 1 << 18
 const SETTLE_AFTER := 2.0
 const PROP_RADIUS := 5.0
 const MAX_PROP_BOXES := 8
-## Prop footprint boxes are built and work, but with them the headless viewer3d test segfaults at process exit (all its
-## checks pass first; a standalone ragdoll with boxes exits cleanly), so they stay off until that is understood.
-const USE_PROP_COLLIDERS := false
+## Prop footprint boxes (see pack_props). Off switch if a field ever needs it.
+const USE_PROP_COLLIDERS := true
 
 ## Ragdolls that are still simulating, oldest first.
 static var live: Array = []
@@ -44,7 +43,7 @@ static func simulating_count() -> int:
 
 
 ## Builds a ragdoll from `m`'s current pose. `shot_local` is the bullet direction in the model's frame (x right, z back).
-static func spawn(m: PlaceholderSoldierModel, shot_local: Vector3, headshot: bool, prop_boxes := []) -> SoldierRagdoll:
+static func spawn(m: Node3D, shot_local: Vector3, headshot: bool, prop_boxes := []) -> SoldierRagdoll:
 	var alive: Array = []
 	for r in live:
 		if is_instance_valid(r) and not (r as SoldierRagdoll)._frozen:
@@ -61,7 +60,8 @@ static func spawn(m: PlaceholderSoldierModel, shot_local: Vector3, headshot: boo
 	return r
 
 
-func _build(m: PlaceholderSoldierModel, dir: Vector3, headshot: bool, prop_boxes: Array) -> void:
+func _build(model: Node3D, dir: Vector3, headshot: bool, prop_boxes: Array) -> void:
+	var m = model   # untyped on purpose: no type dependency on PlaceholderSoldierModel (which preloads this script)
 	_scale = m.global_transform.basis.get_scale().x
 	_build_world(m.global_position, prop_boxes)
 	var s := _scale

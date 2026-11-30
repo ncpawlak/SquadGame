@@ -168,7 +168,7 @@ func _build_world() -> void:
 	_world.add_child(_actor_root)
 	_spark_root = Node3D.new()
 	_world.add_child(_spark_root)
-	var ragdoll_props: Array = []   # prop footprints for ragdoll colliders: SoldierRagdoll.pack_props(engine.arena.props), (off while SoldierRagdoll.USE_PROP_COLLIDERS is false)
+	var ragdoll_props := SoldierRagdoll.pack_props(engine.arena.props)
 	for i in 2:
 		for c: MatchEngine.Combatant in engine.squads[i]:
 			var a := SoldierActor.new()
