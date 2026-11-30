@@ -24,6 +24,9 @@ enum Quality { HIGH, LOW }
 
 ## Web builds are single-threaded and draw-call bound, so they default to LOW.
 static var default_quality: int = Quality.LOW if OS.has_feature("web") else Quality.HIGH
+## Optional model library for the field props (see scripts/ui/franchise/arena3d/props). null = every prop is built
+## procedurally, exactly as before. Kinds the library has no model for fall back to the procedural prop.
+static var prop_library: PropLibrary = null
 
 const FLOOR_SHADER := preload("res://scripts/ui/franchise/arena3d/arena3d_floor.gdshader")
 const PROPS_SHADER := preload("res://scripts/ui/franchise/arena3d/arena3d_props.gdshader")
@@ -60,6 +63,7 @@ var _crowd_nodes: Array[Node] = []
 var _rain: GPUParticles3D
 var _snow: GPUParticles3D
 var _with_env := true
+var _prop_set: PropSet
 ## True when the camera is on the -z sideline (view rotated 180 degrees): logo decals and the sun turn with it.
 var _far_side := false
 
@@ -155,6 +159,8 @@ func set_quality(q: int) -> void:
 		sun.shadow_enabled = high
 	for n in _crowd_nodes:
 		n.visible = high
+	if _prop_set != null:
+		_prop_set.set_quality(q)
 	if _rain != null:
 		_rain.amount = RAIN_AMOUNT[q] * (2 if weather.level == 2 else 1)
 	if _snow != null:
@@ -364,9 +370,13 @@ func _build_props_and_venue() -> void:
 	var solid := Arena3DBatch.new()
 	var glass := Arena3DBatch.new()
 	var lamps := Arena3DBatch.new()
+	if prop_library != null:
+		_prop_set = PropSet.new(prop_library, _noise_tex, float(_props_mat.get_shader_parameter("snow")), float(_props_mat.get_shader_parameter("wet")))
 	# ArenaMap already holds the mirrored half re-skinned through ArenaMap.mirror_skin, so drawing
 	# each prop by its stored kind gives the "different object on the other side" look.
 	for p in arena.props:
+		if _prop_set != null and _prop_set.try_add(p["k"], p["rect"], arena.surface, p.get("color", "")):
+			continue
 		Arena3DProps.add(solid, glass, p["k"], p["rect"], arena.surface, p.get("color", ""))
 	var crowd := {"xf": [], "shirt": [], "skin": []}
 	Arena3DVenue.build(solid, lamps, crowd, arena.surface)
@@ -378,6 +388,8 @@ func _build_props_and_venue() -> void:
 		gi.name = "Glass"
 		gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(gi)
+	if _prop_set != null:
+		add_child(_prop_set.root)
 	var li := lamps.commit(_lamp_mat)
 	li.name = "Lamps"
 	li.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
