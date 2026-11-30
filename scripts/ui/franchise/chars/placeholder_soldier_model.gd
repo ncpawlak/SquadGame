@@ -29,6 +29,12 @@ var _team_mat := StandardMaterial3D.new()
 var _dark_mat := StandardMaterial3D.new()
 var _skin_mat := StandardMaterial3D.new()
 var _gun_mat := StandardMaterial3D.new()
+var _leg_mat := StandardMaterial3D.new()   # trousers: tinted wet / snowy in a weather patch
+var _boot_mat := StandardMaterial3D.new()
+var _ground := &""
+var _ground_amt := 0.0     # 0..1, eased toward its target
+var _ground_goal := 0.0
+var _dark_col := Color(0.2, 0.2, 0.22)
 
 var _body: Node3D       # pivots at the hips; crouch, lean, fall act here
 var _torso: MeshInstance3D
@@ -43,6 +49,8 @@ func _init() -> void:
 	_gun_mat.albedo_color = Color(0.12, 0.12, 0.14)
 	_team_mat.albedo_color = Color.WHITE
 	_dark_mat.albedo_color = Color(0.2, 0.2, 0.22)
+	_leg_mat.albedo_color = Color(0.2, 0.2, 0.22)
+	_boot_mat.albedo_color = Color(0.12, 0.12, 0.14)
 	_visor_mat.albedo_color = Color(0.08, 0.1, 0.12)
 	_visor_mat.metallic = 0.6
 	_visor_mat.roughness = 0.25
@@ -99,10 +107,10 @@ func _build() -> void:
 		_body.add_child(hip)
 		var leg := BoxMesh.new()
 		leg.size = Vector3(0.18, 0.85, 0.2)
-		_mesh(hip, leg, _dark_mat, Vector3(0, -0.42, 0))
+		_mesh(hip, leg, _leg_mat, Vector3(0, -0.42, 0))
 		var boot := BoxMesh.new()
 		boot.size = Vector3(0.2, 0.14, 0.32)
-		_mesh(hip, boot, _gun_mat, Vector3(0, -0.8, -0.05))
+		_mesh(hip, boot, _boot_mat, Vector3(0, -0.8, -0.05))
 		_legs.append(hip)
 	_rifle = Node3D.new()
 	_rifle.position = Vector3(0.18, 0.62, -0.18)
@@ -121,6 +129,7 @@ func head_height() -> float:
 func set_team_color(color: Color) -> void:
 	_team_mat.albedo_color = color
 	_dark_mat.albedo_color = color.darkened(0.65)
+	_dark_col = color.darkened(0.65)
 
 func set_state(state: StringName, firing: bool, speed: float, blend: float) -> void:
 	if state != _state:
@@ -130,6 +139,12 @@ func set_state(state: StringName, firing: bool, speed: float, blend: float) -> v
 	_firing = firing
 	_speed = speed
 
+## Weather ground cue: kind &"rain" / &"snow" (or &"" for none) and how deep in a patch he is (0..1).
+func set_ground(kind: StringName, amount: float) -> void:
+	if kind != &"":
+		_ground = kind
+	_ground_goal = amount if kind != &"" else 0.0
+
 func get_muzzle() -> Node3D:
 	return _muzzle
 
@@ -138,7 +153,10 @@ func advance(delta: float) -> void:
 	var k := 1.0 - exp(-_rate * delta)
 	for key in _target:
 		_pose[key] = lerpf(_pose[key], _target[key], k)
-	_phase += delta * (4.0 + minf(_speed, 8.0) * 1.3)
+	_ground_amt = lerpf(_ground_amt, _ground_goal, 1.0 - exp(-4.0 * delta))
+	_tint_legs()
+	# Heavier stride in a patch: slower cadence.
+	_phase += delta * (4.0 + minf(_speed, 8.0) * 1.3) * (1.0 - 0.3 * _ground_amt)
 	if _firing:
 		# Fake recoil kick, about 6 shots a second.
 		_recoil = maxf(_recoil, 0.0)
@@ -147,14 +165,26 @@ func advance(delta: float) -> void:
 	_recoil = maxf(_recoil - delta * 9.0, 0.0)
 	_apply_pose()
 
+func _tint_legs() -> void:
+	var a := _ground_amt
+	if _ground == &"snow":
+		_leg_mat.albedo_color = _dark_col.lerp(Color(0.88, 0.92, 0.97), 0.75 * a)
+		_boot_mat.albedo_color = Color(0.12, 0.12, 0.14).lerp(Color(0.95, 0.97, 1.0), 0.9 * a)
+		_leg_mat.roughness = 1.0
+	else:  # rain: dark, soaked, glossy, with a muddy blue cast
+		_leg_mat.albedo_color = _dark_col.lerp(Color(0.04, 0.07, 0.11), 0.65 * a)
+		_boot_mat.albedo_color = Color(0.12, 0.12, 0.14).lerp(Color(0.05, 0.08, 0.12), 0.7 * a)
+		_leg_mat.roughness = lerpf(1.0, 0.15, a)
+	_boot_mat.roughness = _leg_mat.roughness
+
 func _apply_pose() -> void:
 	var crouch: float = _pose["crouch"]
 	var fall: float = _pose["fall"]
 	var stride: float = _pose["stride"]
 	var hop := absf(sin(_t * 9.0)) * 0.35 * float(_pose["hop"])
 	var bob := absf(sin(_phase)) * 0.07 * stride
-	_body.position = Vector3(0, 0.9 - crouch * 0.38 + bob + hop - fall * 0.7, 0)
-	var lean: float = _pose["lean"]
+	_body.position = Vector3(0, 0.9 - (crouch + 0.07 * _ground_amt) * 0.38 + bob + hop - fall * 0.7, 0)
+	var lean: float = float(_pose["lean"]) + 0.14 * _ground_amt * clampf(_speed, 0.0, 1.0)
 	_body.rotation = Vector3(-lean - fall * 1.45, 0.0, 0.0)
 	_body.position.x = -float(_pose["side"]) * 0.32          # peek: sidestep out of cover, leaning
 	_body.rotation.z = float(_pose["side"]) * 0.28 + fall * 0.25

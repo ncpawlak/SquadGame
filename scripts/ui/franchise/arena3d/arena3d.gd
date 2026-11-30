@@ -193,6 +193,7 @@ func _make_materials() -> void:
 	_floor_mat.set_shader_parameter("noise_tex", _noise_tex)
 	_floor_mat.set_shader_parameter("patch_tex", _patch_texture())
 	_floor_mat.set_shader_parameter("weather", 0 if w.is_clear() else (1 if w.kind == Weather.RAIN else 2))
+	_floor_mat.set_shader_parameter("level", w.level)
 	_floor_mat.set_shader_parameter("wetness", (0.5 if w.level == 1 else 0.9) if w.kind == Weather.RAIN and not w.is_clear() else 0.0)
 	_floor_mat.set_shader_parameter("half_size", ArenaMap.HALF)
 

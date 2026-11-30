@@ -19,9 +19,9 @@ func _main() -> void:
 	var args := OS.get_cmdline_user_args()
 	var cmd := args[0] if args.size() > 0 else "shots"
 	var size_arg := ""
-	if cmd == "shots" or cmd == "facing" or cmd == "side":
+	if cmd == "shots" or cmd == "facing" or cmd == "side" or cmd == "weather":
 		out = args[1] if args.size() > 1 else out
-		size_arg = args[2] if args.size() > 2 else ""
+		size_arg = args[2] if args.size() > 2 and cmd != "weather" else ""
 	else:
 		size_arg = args[1] if args.size() > 1 else ""
 	DirAccess.make_dir_recursive_absolute(out)
@@ -36,7 +36,9 @@ func _main() -> void:
 		await process_frame
 	hub = app.screen
 	for i in 20: await process_frame
-	if cmd == "side":
+	if cmd == "weather":
+		await _weather_shots(args[2] if args.size() > 2 else "")
+	elif cmd == "side":
 		await _side()
 	elif cmd == "facestat":
 		await _facestat()
@@ -321,3 +323,60 @@ func _side() -> void:
 	for f in 20: await process_frame
 	await _save_crop("side_broadcast_follow_run", me)
 	await _finish()
+
+
+## Start watching a fixture whose weather is (kind, level) (kind &"" = clear).
+func _watch_weather(kind: StringName, level: int, low := false) -> void:
+	var m: ScheduledMatch = hub.season.matches_for_week(1)[0]
+	for s in range(1, 20000):
+		m.match_seed = s
+		var w := m.weather()
+		if kind == &"" and w.is_clear():
+			break
+		if kind != &"" and w.kind == kind and w.level == level and (level == 1 or w.coverage > 0.3):
+			break
+	hub.season.settings.viewer_3d = true
+	hub.season.settings.viewer_low_quality = low
+	hub.watch_match(m)
+	await process_frame
+	viewer = hub.viewer
+	viewer.set_speed(5.0)
+	for i in 10: await process_frame
+
+
+## Broadcast + close-follow shots for light/inclement rain and snow, and a clear match. `only` = e.g. "rain2".
+func _weather_shots(only: String) -> void:
+	var cases := [["clear", &"", 0], ["rain1", &"rain", 1], ["rain2", &"rain", 2], ["snow1", &"snow", 1], ["snow2", &"snow", 2]]
+	for c in cases:
+		if only != "" and only != c[0]:
+			continue
+		await _watch_weather(c[1], c[2])
+		await _until(func(): return viewer.engine.clock_s() > 15.0)
+		for i in 20: await process_frame
+		await _save("wx_%s_broadcast" % c[0])
+		# one soldier on the deepest patch cell, running, followed up close
+		viewer.paused = true
+		var w: Weather = viewer.engine.weather
+		var best := Vector2.ZERO
+		var best_d := -1.0
+		for y in Weather.ROWS:
+			for x in Weather.COLS:
+				var d := w.cell_depth(x, y)
+				var p := Vector2(x + 0.5 - ArenaMap.HALF.x, y + 0.5 - ArenaMap.HALF.y)
+				if d > best_d and absf(p.x) < 30.0 and absf(p.y) < 20.0:
+					best_d = d
+					best = p
+		var ids: Array = viewer.actors.keys()
+		var me: SoldierActor = viewer.actors[ids[0]]
+		for k in range(1, 10):
+			viewer.actors[ids[k]].snap_to(Vector2(-40 + k * 3, -27))
+		viewer.select_soldier(ids[0])
+		me.snap_to(best + Vector2(-3, 0))
+		viewer.cam.snap()
+		var kind: StringName = w.kind if not w.is_clear() else &""
+		for tick in 4:
+			var from := best + Vector2(-3 + tick * 1.5, 0)
+			me.push_snapshot({"pos": from + Vector2(1.5, 0), "prev_pos": from, "posture": &"bounding", "ground": kind, "ground_depth": 1.0})
+			for f in 30: await process_frame
+		await _save_crop("wx_%s_follow" % c[0], me)
+		await _finish()
