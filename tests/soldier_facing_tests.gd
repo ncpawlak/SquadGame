@@ -46,6 +46,7 @@ func _run() -> void:
 		_check(_forward(c).dot(d2) > 0.95, "slow run at 240 fps %s: forward %s" % [name, _forward(c)])
 		c.queue_free()
 	_pose_checks()
+	_aim_checks()
 	print("Soldier facing: %s" % ("PASS" if _fail == 0 else "FAIL"))
 	quit(1 if _fail > 0 else 0)
 
@@ -105,3 +106,108 @@ func _pose_checks() -> void:
 		if st == SoldierModel.DEATH:
 			_check((m._body.get_child(1) as Node3D).global_position.y < 0.5, "death: head is down")
 		m.queue_free()
+
+
+## Engaged soldiers keep the weapon on the enemy whatever way the legs go: toward, away, left, right and the diagonals,
+## the rifle's forward vector is within a few degrees of the direction to the target on firing ticks; running away
+## fast with nothing to shoot he turns and runs, and the moment he fires again he turns back; retargeting swings
+## smoothly (the head first) and not-engaged soldiers still face their travel.
+func _aim_checks() -> void:
+	var target := Vector2(0, -20)
+	var travels := {"toward": Vector2(0, -1), "away": Vector2(0, 1), "left": Vector2(-1, 0), "right": Vector2(1, 0),
+		"diag back-right": Vector2(1, 1).normalized(), "diag fwd-left": Vector2(-1, -1).normalized()}
+	for name in travels:
+		var d: Vector2 = travels[name]
+		var a := SoldierActor.new()
+		root.add_child(a)
+		a.snap_to(Vector2.ZERO)
+		var worst := 0.0
+		var worst_pitch := 0.0
+		var worst_face := 0.0
+		var samples := 0
+		for tick in 7:
+			var from := d * 1.0 * tick
+			a.push_snapshot({"pos": from + d, "prev_pos": from, "posture": &"advancing", "firing": true, "target_pos": target,
+				"aim_pos": target})
+			for f in 30:
+				a._process(1.0 / 60.0)
+				if tick >= 3 and f % 5 == 4:
+					var muzzle: Vector3 = a.model.get_muzzle().global_position
+					var want := Vector3(target.x, 1.44, target.y) - muzzle
+					var fwd: Vector3 = -(a.model._rifle as Node3D).global_transform.basis.z
+					var h := Vector2(fwd.x, fwd.z).angle_to(Vector2(want.x, want.z))
+					worst = maxf(worst, absf(rad_to_deg(h)))
+					worst_pitch = maxf(worst_pitch, absf(rad_to_deg(asin(clampf(fwd.y, -1, 1)) - asin(clampf(want.normalized().y, -1, 1)))))
+					var body := -a.global_transform.basis.z
+					var to_t := Vector3(target.x - a.position.x, 0, target.y - a.position.z).normalized()
+					worst_face = maxf(worst_face, rad_to_deg(acos(clampf(body.dot(to_t), -1, 1))))
+					samples += 1
+		_check(worst < 3.0, "moving %s, firing: rifle points at the target within %.1f degrees (limit 3)" % [name, worst])
+		_check(worst_pitch < 8.0, "moving %s, firing: rifle elevation is within %.1f degrees of the line to the target" % [name, worst_pitch])
+		_check(worst_face < 4.0, "moving %s, firing: the body faces the target (%.1f degrees off)" % [name, worst_face])
+		_check(a.state == SoldierModel.RUN or a.state == SoldierModel.WALK, "moving %s with the rifle up jogs or walks, never sprints (%s)" % [name, a.state])
+		a.queue_free()
+	# engaged but not firing between bursts: he keeps facing the enemy, no flipping back to his travel
+	for name in ["toward", "away", "left", "right"]:
+		var d2: Vector2 = travels[name]
+		var b := SoldierActor.new()
+		root.add_child(b)
+		b.snap_to(Vector2.ZERO)
+		var flips := 0
+		var last := 0.0
+		for tick in 6:
+			b.push_snapshot({"pos": d2 * 0.9 * (tick + 1), "prev_pos": d2 * 0.9 * tick, "posture": &"advancing", "target_pos": target, "aim_pos": target, "firing": tick == 0})
+			for f in 30:
+				b._process(1.0 / 60.0)
+				if tick >= 2:
+					var to_t2 := Vector3(target.x - b.position.x, 0, target.y - b.position.z).normalized()
+					var off := rad_to_deg(acos(clampf((-b.global_transform.basis.z).dot(to_t2), -1, 1)))
+					last = off
+					if off > 8.0:
+						flips += 1
+		_check(flips == 0, "moving %s between bursts (engaged, not firing): keeps facing the enemy (last %.1f degrees off)" % [name, last])
+		b.queue_free()
+	# running away fast with nothing to shoot: turns and runs; firing again turns him back round
+	var c := SoldierActor.new()
+	root.add_child(c)
+	c.snap_to(Vector2.ZERO)
+	for tick in 6:
+		c.push_snapshot({"pos": Vector2(0, 1.3 * (tick + 1)), "prev_pos": Vector2(0, 1.3 * tick), "posture": &"falling back", "aim_pos": target})
+		for f in 30:
+			c._process(1.0 / 60.0)
+	_check((-c.global_transform.basis.z).z > 0.9, "running away fast with no shot to take: he turns and runs (facing %s)" % (-c.global_transform.basis.z))
+	_check(c.state == SoldierModel.SPRINT, "and sprints with the rifle low (%s)" % c.state)
+	c.push_snapshot({"pos": Vector2(0, 1.3 * 7), "prev_pos": Vector2(0, 1.3 * 6), "posture": &"falling back", "aim_pos": target, "target_pos": target, "firing": true})
+	for f in 25:
+		c._process(1.0 / 60.0)
+	_check((-c.global_transform.basis.z).z < -0.9, "when he fires he turns round and shoots, backpedalling")
+	_check(c.state == SoldierModel.RUN or c.state == SoldierModel.WALK, "backpedalling with the rifle up (%s)" % c.state)
+	c.queue_free()
+	# not engaged: faces his travel, sprint stays lowered (as before)
+	var e := SoldierActor.new()
+	root.add_child(e)
+	e.snap_to(Vector2.ZERO)
+	for tick in 5:
+		e.push_snapshot({"pos": Vector2(1.6 * (tick + 1), 0), "prev_pos": Vector2(1.6 * tick, 0), "posture": &"bounding", "aim_pos": Vector2.INF})
+		for f in 30:
+			e._process(1.0 / 60.0)
+	_check((-e.global_transform.basis.z).x > 0.95 and e.state == SoldierModel.SPRINT, "not engaged: he faces his travel and sprints")
+	e.queue_free()
+	# retargeting swings smoothly, the head first
+	var g := SoldierActor.new()
+	root.add_child(g)
+	g.snap_to(Vector2.ZERO)
+	g.push_snapshot({"pos": Vector2.ZERO, "prev_pos": Vector2.ZERO, "posture": &"point", "target_pos": Vector2(0, -20), "aim_pos": Vector2(0, -20), "firing": true})
+	for f in 60:
+		g._process(1.0 / 60.0)
+	g.push_snapshot({"pos": Vector2.ZERO, "prev_pos": Vector2.ZERO, "posture": &"point", "target_pos": Vector2(20, 0), "aim_pos": Vector2(20, 0), "firing": true})
+	g._process(1.0 / 60.0)
+	g._process(1.0 / 60.0)
+	g._process(1.0 / 60.0)
+	var swing := rad_to_deg(acos(clampf((-g.global_transform.basis.z).dot(Vector3(1, 0, 0)), -1, 1)))
+	_check(swing > 45.0, "retarget: no instant snap, still %.0f degrees from the new enemy after 3 frames" % swing)
+	_check(absf(g.model._head_yaw) > 0.3, "retarget: the head is already turning (%.2f rad)" % g.model._head_yaw)
+	for f in 60:
+		g._process(1.0 / 60.0)
+	_check((-g.global_transform.basis.z).x > 0.98, "and he is on the new enemy a second later")
+	g.queue_free()

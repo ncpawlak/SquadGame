@@ -138,9 +138,11 @@ func _run() -> void:
 	var arr := (k._torso.mesh as ArrayMesh).surface_get_arrays(0)
 	for c in arr[Mesh.ARRAY_COLOR]:
 		ids[int(round((c as Color).a * 10.0))] = true
+	for c in ((k._head.get_child(0) as MeshInstance3D).mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_COLOR]:
+		ids[int(round((c as Color).a * 10.0))] = true
 	for id in ids:
 		_check(id >= 0 and id <= 7, "mesh material id %d is valid" % id)
-	_check(ids.has(1) and ids.has(2) and ids.has(5) and ids.has(6) and ids.has(0) and ids.has(3) and ids.has(7), "body mesh has main, trim, vest, visor, trousers, base and neutral parts")
+	_check(ids.has(1) and ids.has(2) and ids.has(5) and ids.has(6) and ids.has(0) and ids.has(3) and ids.has(7), "body and head meshes have main, trim, vest, visor, trousers, base and neutral parts")
 	_check(ids.size() <= 8, "ids stay in range")
 	# baked AO: vertex colours are not flat (some parts are darker than others)
 	var lo_v := 9.0
