@@ -41,6 +41,10 @@ var _beat := -1
 var _u := 1.0                # screen scale: virtual 900-high layout -> pixels
 var _stats: Array = []       # rows: {label, value, fmt, bar, best, bad}
 var _why := ""
+var _best_key := ""
+var _best_led := false
+var _best_tied := false
+var _best_rank := 1
 var _leaders: Array = [[], []]   # per team index: rows {id, tag, k, d, a, dmg, impact, mvp}
 var _portrait: Portrait
 var _mini: Array = []        # [{node, team, idx}]
@@ -182,7 +186,7 @@ func _build_stats() -> void:
 		return
 	var b: Dictionary = result.box[mvp.soldier.id]
 	var koth := not result.game_of(MatchEngine.MODE_KOTH).is_empty()
-	var maxes := {"kills": 1.0, "deaths": 1.0, "assists": 1.0, "damage": 1.0, "headshots": 1.0, "saves": 1.0, "hill_s": 1.0, "impact": 1.0}
+	var maxes := {"kills": 0.0, "deaths": 0.0, "assists": 0.0, "damage": 0.0, "headshots": 0.0, "saves": 0.0, "hill_s": 0.0, "impact": 0.0}
 	for id in result.box:
 		var ln: Dictionary = result.box[id]
 		for k in ["kills", "deaths", "assists", "damage", "headshots", "saves", "hill_s"]:
@@ -201,8 +205,8 @@ func _build_stats() -> void:
 	if koth:
 		rows.append(["HILL TIME", float(b.get("hill_s", 0.0)), "secs", maxes["hill_s"], "hill_s"])
 	rows.append(["IMPACT", MatchResult.impact(b), "n", maxes["impact"], ""])
-	# Best stat: the first of kills, damage, assists, headshots, saves, hill time he leads the match in, else his
-	# highest share of a match-best.
+	# Best stat: the first of kills, damage, assists, headshots, saves, hill time he leads the match in (ties count as
+	# leading), else the one where he ranks best among the ten.
 	var order := ["kills", "damage", "assists", "headshots", "saves"]
 	if koth:
 		order.append("hill_s")
@@ -212,31 +216,64 @@ func _build_stats() -> void:
 			best_key = key
 			break
 	if best_key == "":
-		var best_share := -1.0
+		var best_rank := 99
 		for key in order:
-			var share: float = float(b.get(key, 0)) / float(maxes[key])
-			if share > best_share:
-				best_share = share
+			var rk := _rank_of(key, float(b.get(key, 0)))
+			if rk < best_rank and float(b.get(key, 0)) > 0.0:
+				best_rank = rk
 				best_key = key
+		if best_key == "":
+			best_key = "kills"
+	_best_key = best_key
+	var v := float(b.get(best_key, 0))
+	_best_led = v > 0.0 and v >= maxes[best_key]
+	_best_rank = _rank_of(best_key, v)
+	_best_tied = _best_led and _count_equal(best_key, v) > 1
 	for r in rows:
-		_stats.append({"label": r[0], "value": r[1], "fmt": r[2], "bar": clampf(r[1] / maxf(r[3], 0.001), 0.0, 1.0),
-			"best": r[4] != "" and r[4] == best_key, "bad": r[0] == "DEATHS"})
-	var n := int(b.get(best_key, 0))
-	match best_key:
-		"kills":
-			_why = "Led the match with %d kills" % n
-		"damage":
-			_why = "Dealt a match-high %d damage" % n
-		"assists":
-			_why = "Set up the team with %d assists, the most in the match" % n
-		"headshots":
-			_why = "%d headshots, the most in the match" % n
-		"saves":
-			_why = "%d saves for the squad, the most in the match" % n
-		_:
-			_why = "Held the hill for %s" % MatchEngine._fmt_secs(float(b.get("hill_s", 0.0)))
+		_stats.append({"label": r[0], "key": r[4], "value": r[1], "fmt": r[2], "bar": clampf(r[1] / maxf(r[3], 0.001), 0.0, 1.0),
+			"best": r[4] != "" and r[4] == best_key, "bad": r[0] == "DEATHS",
+			"led": r[0] != "DEATHS" and r[0] != "HIT %" and r[1] > 0.0 and r[1] >= r[3]})
+	_why = _why_line(best_key, b)
 	if mvp_team != winner:
 		_why = "In defeat: " + _why.substr(0, 1).to_lower() + _why.substr(1)
+
+
+## 1 = most in the match (ties share the rank).
+func _rank_of(key: String, v: float) -> int:
+	var ahead := 0
+	for id in result.box:
+		if float(result.box[id].get(key, 0)) > v:
+			ahead += 1
+	return ahead + 1
+
+
+func _count_equal(key: String, v: float) -> int:
+	var n := 0
+	for id in result.box:
+		if is_equal_approx(float(result.box[id].get(key, 0)), v):
+			n += 1
+	return n
+
+
+static func _ordinal(n: int) -> String:
+	return "%d%s" % [n, "th" if n % 100 in [11, 12, 13] else ["th", "st", "nd", "rd", "th", "th", "th", "th", "th", "th"][n % 10]]
+
+
+## One true sentence about the best stat: leading, tied for the lead, or his rank.
+func _why_line(key: String, b: Dictionary) -> String:
+	var n := int(b.get(key, 0))
+	var things := {"kills": "kills", "damage": "damage", "assists": "assists", "headshots": "headshots", "saves": "saves"}
+	var noun: String = things.get(key, "")
+	if key == "hill_s":
+		var held := MatchEngine._fmt_secs(float(b.get("hill_s", 0.0)))
+		if _best_led:
+			return ("Joint-longest on the hill: %s" if _best_tied else "Held the hill longest: %s") % held
+		return "%s most hill time in the match: %s" % [_ordinal(_best_rank), held]
+	if _best_led and _best_tied:
+		return "Tied for the match lead with %d %s" % [n, noun]
+	if _best_led:
+		return "Led the match with %d %s" % [n, noun]
+	return "%d %s, %s most in the match" % [n, noun, _ordinal(_best_rank)]
 
 
 func _build_leaders(by_id: Dictionary) -> void:

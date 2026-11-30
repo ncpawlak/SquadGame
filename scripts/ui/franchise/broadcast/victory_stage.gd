@@ -12,6 +12,7 @@ extends Node3D
 
 const ORIGIN := Vector3(2000.0, 0.0, 0.0)
 const STAGE_LAYER := 2
+const CONFETTI_SHADER := preload("res://scripts/ui/franchise/broadcast/confetti.gdshader")
 const CELEB_SPOTS := [-6.0, -3.0, 0.0, 3.0, 6.0]
 
 var cam: Camera3D
@@ -111,20 +112,16 @@ func _make_confetti(at: Vector3, kit: Dictionary) -> void:
 		pm.initial_velocity_min = 0.5
 		pm.initial_velocity_max = 2.5
 		pm.gravity = Vector3(0, sp[3], 0)
-		pm.angular_velocity_min = -280.0
-		pm.angular_velocity_max = 280.0
 		pm.angle_min = 0.0
 		pm.angle_max = 360.0
-		pm.particle_flag_rotate_y = true
 		pm.color_initial_ramp = tex
 		pm.turbulence_enabled = false
 		ps.process_material = pm
 		var bm := BoxMesh.new()
 		bm.size = sp[2]
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.vertex_color_use_as_albedo = true
-		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var mat := ShaderMaterial.new()
+		mat.shader = CONFETTI_SHADER
+		mat.set_shader_parameter("flutter", 0.0 if reduced else 1.0)
 		bm.material = mat
 		ps.draw_pass_1 = bm
 		ps.position = at
