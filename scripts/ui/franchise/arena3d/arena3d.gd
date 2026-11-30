@@ -16,9 +16,11 @@ extends Node3D
 ##   var a := Arena3D.build(ArenaMap.for_team("BOS"), weather, {"away": "MIA"})
 ##   add_child(a)                       # brings its own sun + sky (opts.environment = false to skip)
 ##   a.set_hill_color(team_color)       # tint the hill ring by its holder (Color.WHITE-ish when contested)
-##   a.set_quality(Arena3D.Quality.LOW) # shadows, crowd and particle density
+##   a.set_quality(Arena3D.Quality.LOW) # shadows, crowd, cones, grade, vignette and particle density
 ## Renderer: the project uses GL Compatibility (project.godot), so there are no SDFGI/SSR/SSAO/volumetric
-## effects here; everything is plain spatial shaders, StandardMaterial3D and GPUParticles3D.
+## effects here; everything is plain spatial shaders, StandardMaterial3D and GPUParticles3D. Ambient occlusion is
+## baked into the venue's vertex colours; the look is a warm key light, soft shadows, depth fog, a colour grade
+## (Environment adjustments) and a vignette over the 3D picture. The venue itself lives in Arena3DVenue (venue_*.gd).
 
 enum Quality { HIGH, LOW }
 
@@ -30,6 +32,8 @@ static var prop_library: PropLibrary = null
 
 const FLOOR_SHADER := preload("res://scripts/ui/franchise/arena3d/arena3d_floor.gdshader")
 const PROPS_SHADER := preload("res://scripts/ui/franchise/arena3d/arena3d_props.gdshader")
+const VIGNETTE_SHADER := preload("res://scripts/ui/franchise/arena3d/venue_vignette.gdshader")
+const GROUND_SHADER := preload("res://scripts/ui/franchise/arena3d/venue_ground.gdshader")
 const LOGO_DIR := "res://assets/logos/"
 const SURFACE_COLORS := {
 	"asphalt": Color(0.2, 0.21, 0.23), "concrete": Color(0.52, 0.52, 0.5),
@@ -59,7 +63,9 @@ var _zone_mats: Array[StandardMaterial3D] = []
 var _hill_ring_mat: StandardMaterial3D
 var _hill_fill_mat: StandardMaterial3D
 var _hill_color := Color(1.0, 0.85, 0.2)
-var _crowd_nodes: Array[Node] = []
+var _venue: Arena3DVenue
+var _vignette: CanvasLayer
+var _env: Environment
 var _rain: GPUParticles3D
 var _snow: GPUParticles3D
 var _with_env := true
@@ -151,14 +157,22 @@ func set_team_colors(c0: Color, c1: Color) -> void:
 		_zone_mats[i].albedo_color = Color(c.r, c.g, c.b, 0.3)
 
 
-## HIGH: sun shadows, crowd, full particle counts. LOW: no shadows, no crowd, ~30% of the particles.
+## HIGH: sun shadows, animated crowd, light cones, colour grade, vignette, window-lit skyline, full particle counts.
+## LOW: no shadows, a cheap crowd band, no cones, no grade pass, no vignette, plain skyline, lighter floor shader,
+## ~30% of the particles.
 func set_quality(q: int) -> void:
 	quality = q
 	var high := q == Quality.HIGH
 	if sun != null:
 		sun.shadow_enabled = high
-	for n in _crowd_nodes:
-		n.visible = high
+	if _venue != null:
+		_venue.set_quality(q)
+	if _vignette != null:
+		_vignette.visible = high
+	if _env != null:
+		_env.adjustment_enabled = high
+	if _floor_mat != null:
+		_floor_mat.set_shader_parameter("low_quality", not high)
 	if _prop_set != null:
 		_prop_set.set_quality(q)
 	if _rain != null:
@@ -206,6 +220,7 @@ func _make_materials() -> void:
 	_floor_mat.set_shader_parameter("level", w.level)
 	_floor_mat.set_shader_parameter("wetness", (0.5 if w.level == 1 else 0.9) if w.kind == Weather.RAIN and not w.is_clear() else 0.0)
 	_floor_mat.set_shader_parameter("half_size", ArenaMap.HALF)
+	_floor_mat.set_shader_parameter("start_x", ArenaMap.START_X)
 
 	_props_mat = ShaderMaterial.new()
 	_props_mat.shader = PROPS_SHADER
@@ -248,18 +263,29 @@ func _build_ground() -> void:
 	f.mesh = pm
 	f.material_override = _floor_mat
 	add_child(f)
-	# Ground out to the horizon, under the stands and apron.
+	# Ground out to the horizon, under the stands and apron, fading into the haze with distance.
 	var g := MeshInstance3D.new()
 	g.name = "Ground"
 	var gm := PlaneMesh.new()
-	gm.size = Vector2(900, 700)
+	gm.size = Vector2(1400, 1100)
 	g.mesh = gm
-	var m := StandardMaterial3D.new()
 	var base: Color = SURFACE_COLORS.get(arena.surface, SURFACE_COLORS["concrete"])
-	m.albedo_color = Color(0.17, 0.28, 0.17) if arena.surface == "turf" else base.darkened(0.45)
-	m.roughness = 1.0
+	var rain := weather.kind == Weather.RAIN and not weather.is_clear()
+	var snow := weather.kind == Weather.SNOW and not weather.is_clear()
+	var m := ShaderMaterial.new()
+	m.shader = GROUND_SHADER
+	var gcol := Color(0.17, 0.3, 0.16) if arena.surface == "turf" else (Color(0.72, 0.6, 0.42) if arena.surface == "sand" else base.darkened(0.4))
+	if snow:
+		gcol = gcol.lerp(Color(0.88, 0.9, 0.95), 0.75)
+	elif rain:
+		gcol = gcol.darkened(0.2)
+	m.set_shader_parameter("ground_col", gcol)
+	m.set_shader_parameter("haze_color", _haze_color(rain, snow))
+	m.set_shader_parameter("haze_k", 0.0022 if not (rain or snow) else (0.0045 if weather.level <= 1 else 0.0075))
+	m.set_shader_parameter("noise_tex", _noise_tex)
 	g.material_override = m
 	g.position.y = -0.04
+	g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(g)
 	# Lit apron right round the field.
 	var a := MeshInstance3D.new()
@@ -369,7 +395,6 @@ func _box_node(pos: Vector3, size: Vector3, mat: Material) -> MeshInstance3D:
 func _build_props_and_venue() -> void:
 	var solid := Arena3DBatch.new()
 	var glass := Arena3DBatch.new()
-	var lamps := Arena3DBatch.new()
 	if prop_library != null:
 		_prop_set = PropSet.new(prop_library, _noise_tex, float(_props_mat.get_shader_parameter("snow")), float(_props_mat.get_shader_parameter("wet")))
 	# ArenaMap already holds the mirrored half re-skinned through ArenaMap.mirror_skin, so drawing
@@ -378,8 +403,6 @@ func _build_props_and_venue() -> void:
 		if _prop_set != null and _prop_set.try_add(p["k"], p["rect"], arena.surface, p.get("color", "")):
 			continue
 		Arena3DProps.add(solid, glass, p["k"], p["rect"], arena.surface, p.get("color", ""))
-	var crowd := {"xf": [], "shirt": [], "skin": []}
-	Arena3DVenue.build(solid, lamps, crowd, arena.surface)
 	var mi := solid.commit(_props_mat)
 	mi.name = "Props"
 	add_child(mi)
@@ -390,80 +413,70 @@ func _build_props_and_venue() -> void:
 		add_child(gi)
 	if _prop_set != null:
 		add_child(_prop_set.root)
-	var li := lamps.commit(_lamp_mat)
-	li.name = "Lamps"
-	li.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(li)
-	_build_crowd(crowd)
+	_venue = Arena3DVenue.new()
+	var rain := weather.kind == Weather.RAIN and not weather.is_clear()
+	var snow := weather.kind == Weather.SNOW and not weather.is_clear()
+	add_child(_venue.build({
+		"surface": arena.surface, "home": home, "away": away, "team_colors": team_colors,
+		"weather_kind": "rain" if rain else ("snow" if snow else ""), "weather_level": weather.level,
+		"props_mat": _props_mat, "haze": _haze_color(rain, snow), "quality": quality}))
 
 
-## The crowd: two MultiMeshes (shirts, heads) over the same seat transforms; hidden in LOW quality.
-func _build_crowd(crowd: Dictionary) -> void:
-	var xfs: Array = crowd["xf"]
-	if xfs.is_empty():
-		return
-	var torso := Arena3DBatch.new()
-	torso.box(Transform3D(), Vector3(0, 0.0, 0), Vector3(0.5, 0.75, 0.34), Color.WHITE)
-	var head := Arena3DBatch.new()
-	head.sphere(Transform3D(), Vector3(0, 0.95, 0), Vector3(0.13, 0.15, 0.13), Color.WHITE)
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 1.0
-	for part in [[torso, "shirt", "CrowdShirts"], [head, "skin", "CrowdHeads"]]:
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = true
-		mm.mesh = (part[0] as Arena3DBatch).commit(mat).mesh
-		mm.instance_count = xfs.size()
-		var cols: Array = crowd[part[1]]
-		for i in xfs.size():
-			mm.set_instance_transform(i, xfs[i])
-			mm.set_instance_color(i, (cols[i] as Color).srgb_to_linear())
-		var mmi := MultiMeshInstance3D.new()
-		mmi.name = part[2]
-		mmi.multimesh = mm
-		mmi.material_override = mat
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(mmi)
-		_crowd_nodes.append(mmi)
+## Horizon / fog colour for the weather: the skyline and the ground fade into it.
+func _haze_color(rain: bool, snow: bool) -> Color:
+	if rain:
+		return Color(0.5, 0.54, 0.58)
+	if snow:
+		return Color(0.78, 0.81, 0.86)
+	return Color(0.72, 0.8, 0.9)
 
 
+## Sky, one warm key light with soft shadows, sky ambient, depth fog and a light colour grade. The same grade is
+## used in every weather (only the numbers shift) so clear, rain and snow read as one broadcast look.
+## GL Compatibility has no SSAO / SSIL: ambient occlusion is baked into the venue's vertex colours instead.
 func _build_environment() -> void:
 	var w := weather
 	var rain := w.kind == Weather.RAIN and not w.is_clear()
 	var snow := w.kind == Weather.SNOW and not w.is_clear()
 	var sky_mat := ProceduralSkyMaterial.new()
 	var env := Environment.new()
+	_env = env
 	sun = DirectionalLight3D.new()
 	sun.name = "Sun"
-	sun.rotation_degrees = Vector3(-52, -38 + (180.0 if _far_side else 0.0), 0)
+	sun.rotation_degrees = Vector3(-48, -38 + (180.0 if _far_side else 0.0), 0)
+	env.fog_light_color = _haze_color(rain, snow)
 	if rain:
 		sky_mat.sky_top_color = Color(0.3, 0.34, 0.4)
 		sky_mat.sky_horizon_color = Color(0.52, 0.56, 0.6)
-		sky_mat.ground_horizon_color = Color(0.4, 0.43, 0.46)
+		sky_mat.ground_horizon_color = Color(0.5, 0.54, 0.58)
 		sky_mat.ground_bottom_color = Color(0.2, 0.22, 0.25)
-		sun.light_energy = 0.55 if w.level == 1 else 0.4
-		sun.light_color = Color(0.78, 0.83, 0.92)
-		env.fog_light_color = Color(0.5, 0.54, 0.58)
+		sun.light_energy = 0.6 if w.level == 1 else 0.45
+		sun.light_color = Color(0.82, 0.86, 0.94)
 		env.fog_density = 0.0016 if w.level == 1 else 0.0028
+		env.adjustment_saturation = 0.96
+		env.adjustment_contrast = 1.07
 	elif snow:
 		sky_mat.sky_top_color = Color(0.55, 0.6, 0.68)
 		sky_mat.sky_horizon_color = Color(0.82, 0.85, 0.89)
-		sky_mat.ground_horizon_color = Color(0.7, 0.73, 0.77)
+		sky_mat.ground_horizon_color = Color(0.78, 0.81, 0.86)
 		sky_mat.ground_bottom_color = Color(0.45, 0.48, 0.52)
-		sun.light_energy = 0.75 if w.level == 1 else 0.55
-		sun.light_color = Color(0.92, 0.94, 1.0)
-		env.fog_light_color = Color(0.78, 0.81, 0.86)
+		sun.light_energy = 0.7 if w.level == 1 else 0.55
+		sun.light_color = Color(0.96, 0.95, 1.0)
 		env.fog_density = 0.0016 if w.level == 1 else 0.0026
+		env.adjustment_saturation = 1.05
+		env.adjustment_contrast = 1.12
 	else:
-		sky_mat.sky_top_color = Color(0.22, 0.42, 0.78)
-		sky_mat.sky_horizon_color = Color(0.68, 0.78, 0.9)
-		sky_mat.ground_horizon_color = Color(0.6, 0.66, 0.72)
-		sky_mat.ground_bottom_color = Color(0.3, 0.33, 0.36)
-		sun.light_energy = 1.25
-		sun.light_color = Color(1.0, 0.96, 0.88)
-		env.fog_light_color = Color(0.68, 0.77, 0.88)
-		env.fog_density = 0.0007
+		sky_mat.sky_top_color = Color(0.2, 0.4, 0.76)
+		sky_mat.sky_horizon_color = Color(0.62, 0.75, 0.92)
+		sky_mat.ground_horizon_color = Color(0.72, 0.8, 0.9)
+		sky_mat.ground_bottom_color = Color(0.32, 0.35, 0.38)
+		sun.light_energy = 1.15
+		sun.light_color = Color(1.0, 0.92, 0.78)    # warm key
+		env.fog_density = 0.0006
+		env.adjustment_saturation = 1.18
+		env.adjustment_contrast = 1.12
+	sky_mat.sky_curve = 0.12
+	sky_mat.ground_curve = 0.05
 	sky_mat.sun_angle_max = 0.0
 	sky_mat.sun_curve = 0.0
 	var sky := Sky.new()
@@ -471,21 +484,37 @@ func _build_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 1.0
+	env.ambient_light_energy = 0.7
 	env.fog_enabled = true
+	env.fog_sky_affect = 0.5
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_white = 6.0
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 0.98
 	world_environment = WorldEnvironment.new()
 	world_environment.name = "WorldEnvironment"
 	world_environment.environment = env
 	add_child(world_environment)
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 170.0
-	sun.directional_shadow_split_1 = 0.25
+	sun.directional_shadow_max_distance = 150.0
+	sun.directional_shadow_split_1 = 0.3
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 1.2
+	sun.shadow_blur = 1.8
 	add_child(sun)
+	# Vignette over the 3D picture (the HUD is not in this viewport).
+	_vignette = CanvasLayer.new()
+	_vignette.name = "Vignette"
+	_vignette.layer = -1
+	var vr := ColorRect.new()
+	vr.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vm := ShaderMaterial.new()
+	vm.shader = VIGNETTE_SHADER
+	vr.material = vm
+	_vignette.add_child(vr)
+	add_child(_vignette)
 
 
 func _build_weather_fx() -> void:

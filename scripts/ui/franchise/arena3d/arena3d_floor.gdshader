@@ -11,6 +11,8 @@ uniform int weather = 0;
 uniform int level = 1;               // weather level: 1 light, 2 inclement             // 0 clear, 1 rain, 2 snow
 uniform float wetness = 0.0;         // whole-floor damp look in rain
 uniform vec2 half_size = vec2(48.0, 30.0);
+uniform float start_x = 35.0;       // |x| where each start zone begins
+uniform bool low_quality = false;    // LOW tier: skips the finest grit sample
 
 varying vec3 wpos;
 
@@ -22,50 +24,93 @@ float hash21(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 
+// Anti-aliased line of width w centred on d = 0.
+float line_mask(float d, float w) {
+	float aa = max(fwidth(d), 0.002);
+	return 1.0 - smoothstep(w * 0.5 - aa, w * 0.5 + aa, abs(d));
+}
+
 void fragment() {
 	vec2 p = wpos.xz;
 	float big = texture(noise_tex, p * 0.018).r;
 	float mid = texture(noise_tex, p * 0.12).r;
 	float fine = texture(noise_tex, p * 1.3).r;
+	float grit = low_quality ? 0.5 : texture(noise_tex, p * 4.1 + 17.0).r;
 	vec3 col = base_col;
 	float rough = 0.9;
+	vec3 paint_col = vec3(0.93, 0.93, 0.9);
 	if (surface == 0) {
-		// Asphalt: speckle, big patched areas, hairline cracks.
-		col *= 0.78 + 0.34 * fine;
-		col *= 0.85 + 0.3 * big;
+		// Asphalt: aggregate speckle, oil stains, sealed repair patches, tar seams every 5 m, hairline cracks.
+		col *= 0.8 + 0.26 * fine + 0.18 * (grit - 0.5);
+		col *= 0.86 + 0.3 * big;
 		float crack = 1.0 - smoothstep(0.0, 0.012, abs(mid - 0.5));
 		col *= 1.0 - 0.45 * crack;
-		float patch_a = smoothstep(0.62, 0.66, big);
-		col = mix(col, col * 0.7, patch_a);
+		col = mix(col, col * 0.62, smoothstep(0.62, 0.7, big));
+		vec2 cell = floor(p / vec2(7.0, 5.0));
+		float seal = step(0.86, hash21(cell + 11.0));
+		col = mix(col, col * 0.72, seal);
+		float seam = line_mask(abs(mod(p.y + 2.5, 5.0) - 2.5), 0.07) * 0.5 + line_mask(abs(mod(p.x + 3.5, 7.0) - 3.5), 0.05) * 0.3;
+		col *= 1.0 - 0.38 * seam;
 		rough = 0.85;
+		paint_col = vec3(0.92, 0.92, 0.86);
 	} else if (surface == 1) {
-		// Concrete slabs with expansion joints every 6 m and a per-slab tone.
+		// Concrete slabs every 6 m: per-slab tone, stains, chipped joints with a pale lip, hairline cracks.
 		vec2 cell = floor(p / 6.0);
 		vec2 f = fract(p / 6.0);
 		float tone = hash21(cell);
-		col *= 0.88 + 0.16 * tone;
-		col *= 0.88 + 0.24 * fine * (0.6 + 0.4 * mid);
-		col *= 0.9 + 0.2 * big;
+		col *= 0.86 + 0.18 * tone;
+		col *= 0.88 + 0.22 * fine * (0.6 + 0.4 * mid) + 0.1 * (grit - 0.5);
+		col *= 0.88 + 0.24 * big;
+		col = mix(col, col * vec3(0.8, 0.78, 0.74), smoothstep(0.58, 0.68, big) * 0.6);
 		vec2 e = min(f, 1.0 - f) * 6.0;
-		float joint = 1.0 - smoothstep(0.02, 0.07, min(e.x, e.y));
-		col *= 1.0 - 0.5 * joint;
+		float edge_d = min(e.x, e.y);
+		float joint = 1.0 - smoothstep(0.02, 0.08, edge_d);
+		float lip = smoothstep(0.06, 0.14, edge_d) - smoothstep(0.14, 0.32, edge_d);
+		col *= 1.0 - 0.55 * joint;
+		col *= 1.0 + 0.07 * lip;
+		float crack = 1.0 - smoothstep(0.0, 0.01, abs(mid - 0.46));
+		col *= 1.0 - 0.3 * crack * step(0.4, tone);
 		rough = 0.8;
+		paint_col = vec3(0.96, 0.86, 0.22);
 	} else if (surface == 2) {
-		// Mown turf: 3 m stripes along x, blade-level noise, worn patches.
+		// Mown turf: 3 m stripes along x, blade-level noise, worn dirt, a lighter blade-tip sheen on the bright stripes.
 		float stripe = mod(floor(p.x / 3.0), 2.0);
-		col *= 0.92 + 0.14 * stripe;
-		col *= 0.78 + 0.4 * fine;
+		float blade = 0.7 + 0.5 * fine;
+		col *= mix(0.86, 1.1, stripe);
+		col *= blade * (0.9 + 0.2 * (grit - 0.5) + 0.1);
 		col *= 0.9 + 0.2 * mid;
-		col = mix(col, vec3(0.34, 0.27, 0.15) * 0.55, smoothstep(0.66, 0.72, big) * 0.5);
+		col = mix(col, vec3(0.38, 0.29, 0.16) * 0.6, smoothstep(0.7, 0.76, big) * 0.3);
+		col += vec3(0.04, 0.06, 0.01) * stripe * fine;
 		rough = 0.95;
+		paint_col = vec3(0.95, 0.96, 0.92);
 	} else {
-		// Sand: ripples, grain, slightly damp hollows.
-		float rip = sin((p.x * 0.7 + p.y * 2.4) * 1.6 + big * 14.0);
-		col *= 0.93 + 0.05 * rip;
-		col *= 0.88 + 0.22 * fine;
+		// Sand: rippled dunes, sparkly grain, damp hollows.
+		float warp = big * 14.0 + mid * 3.0;
+		float rip = sin((p.x * 0.7 + p.y * 2.4) * 1.6 + warp);
+		float rip2 = sin((p.x * 1.9 - p.y * 1.1) * 2.3 + warp * 1.7);
+		col *= 0.93 + 0.07 * rip + 0.03 * rip2;
+		col *= 0.88 + 0.2 * fine + 0.08 * (grit - 0.5);
 		col *= 0.92 + 0.14 * mid;
+		col = mix(col, col * vec3(0.82, 0.76, 0.68), smoothstep(0.6, 0.7, big) * 0.5);
+		col += vec3(0.05, 0.045, 0.03) * smoothstep(0.82, 0.95, grit);
 		rough = 1.0;
+		paint_col = vec3(0.97, 0.95, 0.9);
 	}
+
+	// Painted markings: boundary line 0.6 m inside the hoarding, 6 m tick marks, and a chevron band inside each start
+	// zone. Worn and chipped by the noise; snow and puddles below cover them like everything else.
+	vec2 q = abs(p);
+	float bx = half_size.x - 0.6;
+	float bz = half_size.y - 0.6;
+	float border = max(line_mask(q.x - bx, 0.22) * step(q.y, bz + 0.12), line_mask(q.y - bz, 0.22) * step(q.x, bx + 0.12));
+	float tick_x = line_mask(abs(mod(p.x + 3.0, 6.0) - 3.0), 0.14) * step(bz - 1.2, q.y) * step(q.y, bz - 0.2);
+	float tick_z = line_mask(abs(mod(p.y + 3.0, 6.0) - 3.0), 0.14) * step(bx - 1.2, q.x) * step(q.x, bx - 0.2);
+	float zx = q.x - start_x;
+	float band = step(0.45, zx) * step(zx, 1.65) * step(q.y, bz - 0.3);
+	float chev = band * step(0.5, fract((zx + q.y) * 0.55)) * 0.55;
+	float paint = clamp(max(max(border, tick_x * 0.85), max(tick_z * 0.85, chev)), 0.0, 1.0);
+	float wear = 0.5 + 0.5 * smoothstep(0.2, 0.55, 0.65 * fine + 0.35 * grit);
+	col = mix(col, paint_col, paint * 0.9 * wear);
 
 	// Damp floor in rain.
 	col *= 1.0 - 0.12 * wetness;
