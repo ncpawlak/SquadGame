@@ -16,6 +16,9 @@
 ##   ground: StringName    &"rain" / &"snow" while he stands in a slowing weather patch, else &""
 ##   ground_depth: float   how deep the patch is there (0..1)
 ##   threat_pos: Vector2   where he last saw the enemy (faced while ducked and no target)
+##   aim_pos: Vector2      what he keeps his rifle on while engaged (a visible target, else a recent threat);
+##                         Vector2.INF = not engaged. Absent: the target (if any) is used. While engaged he faces it
+##                         whatever way he moves (backpedal, strafe, diagonals); not engaged he faces his travel.
 ##   cover_rect: Rect2     the prop he hides behind (absent = none), with cover_h its height in metres: a low cover is
 ##                         peeked over (pop up and duck), a tall one is leaned round (the side comes from the geometry)
 ## A kill is announced separately with notify_kill() just before the snapshot that has alive = false.
@@ -85,6 +88,10 @@ var _lean_default := 1.0
 var _kill_from := Vector2.INF
 var _kill_head := false
 var _just_died := false
+var _aim_at: Variant = null       # engaged: where the rifle points, whatever the legs do
+var _aiming := false              # facing the aim point this frame (false: facing travel)
+var _fleeing := false             # engaged but running away fast with no shot to take: turned to his travel
+var _since_shot := 9.0
 var _kick: GPUParticles3D
 var _kick_kind: StringName = &""
 var _label: Label3D
@@ -172,6 +179,11 @@ func push_snapshot(s: Dictionary) -> void:
 		_target = Vector3(t.x, 0, t.y)
 	else:
 		_target = null
+	var av: Variant = s.get("aim_pos", null)
+	if av is Vector2:
+		_aim_at = Vector3((av as Vector2).x, 0, (av as Vector2).y) if (av as Vector2).x < INF else null
+	else:
+		_aim_at = _target   # older callers: the target is what he aims at
 	var tv: Variant = s.get("threat_pos", Vector2.INF)
 	if tv is Vector2 and (tv as Vector2).x < INF:
 		_threat = Vector3((tv as Vector2).x, 0, (tv as Vector2).y)
@@ -211,15 +223,18 @@ func _process(delta: float) -> void:
 	_update_ring(delta)
 	_spawn_left = maxf(_spawn_left - delta, 0.0)
 	var firing := _alive and bool(_snap.get("firing", false)) and t < 1.0
+	_since_shot = 0.0 if firing else _since_shot + delta
+	var sight: Variant = _sight()
+	_update_aiming(sight)
 	state = _resolve_state()
-	_face(delta, moved)
+	_face(delta, moved, sight)
 	var blend := 0.08 if state == SoldierModel.HIT else (0.12 if state == SoldierModel.DEATH else 0.2)
 	if _just_died:
 		_just_died = false
 		model.begin_death(_death_direction(), _kill_head, ragdoll_fx)
 		_kill_from = Vector2.INF
 		_kill_head = false
-	model.set_hint(_hint(moved))
+	model.set_hint(_hint(sight))
 	model.set_state(state, firing, _speed, blend)
 	model.advance(delta)
 	var pop := 1.0
@@ -287,8 +302,9 @@ func _resolve_state() -> StringName:
 	if posture == &"peeking":
 		return SoldierModel.PEEK
 	if _speed > RUN_SPEED_MIN:
-		return _gait(posture)
-	if bool(_snap.get("firing", false)):
+		var g := _gait(posture)
+		return SoldierModel.RUN if (g == SoldierModel.SPRINT and _aiming) else g   # no sprinting with the rifle up
+	if bool(_snap.get("firing", false)) or _aiming:
 		return SoldierModel.AIM
 	return SoldierModel.IDLE
 
@@ -315,12 +331,11 @@ func _death_direction() -> Vector2:
 
 ## Per-frame context for the model: which way he leans out round cover (and whether it is a low cover he pops over),
 ## his velocity in his own frame (strafing, backpedalling) and where the target is relative to him (the scope follows it).
-func _hint(_moved: Vector3) -> Dictionary:
+func _hint(sight: Variant) -> Dictionary:
 	var h := {}
 	var b := Basis(Vector3.UP, _yaw)
 	if _cover_h > 0.0:
 		h["over"] = _cover_h <= LOW_COVER
-		var sight: Variant = _target if _target != null else _threat
 		var side := _lean_default
 		if sight != null:
 			var fwd := ((sight as Vector3) - position)
@@ -337,20 +352,57 @@ func _hint(_moved: Vector3) -> Dictionary:
 	if _speed > RUN_SPEED_MIN and mv.length() > 0.01:
 		var l := b.inverse() * mv.normalized()
 		h["move"] = Vector2(l.x, l.z)
-	if _target != null and _alive:
-		var chest := Vector3((_target as Vector3).x, CHEST, (_target as Vector3).z) - (position + Vector3(0, CHEST * 0.9, 0))
+	h["engaged"] = _aiming
+	if sight != null and _aiming:
+		var chest := Vector3((sight as Vector3).x, CHEST, (sight as Vector3).z) - (position + Vector3(0, CHEST * 0.9, 0))
 		h["aim"] = b.inverse() * chest
 	return h
 
 
-func _face(delta: float, moved: Vector3) -> void:
+## What he is looking at: the engaged aim point, or (ducked / peeking) the last known threat.
+func _sight() -> Variant:
+	if not _alive:
+		return null
+	if _aim_at != null:
+		return _aim_at
+	var posture: StringName = _snap.get("posture", &"advancing")
+	if _threat != null and (posture == &"ducked" or posture == &"peeking"):
+		return _threat
+	return null
+
+
+## Decides whether the weapon leads (face the aim point, legs go wherever the sim sends them) or the travel does. Engaged,
+## he always aims, backpedalling, strafing or running toward it, unless he is running away fast from an enemy behind him
+## with no shot to take (then he turns and runs); the moment he fires again he turns back and shoots.
+func _update_aiming(sight: Variant) -> void:
+	_aiming = false
+	if sight == null:
+		_fleeing = false
+		return
+	var posture: StringName = _snap.get("posture", &"advancing")
+	var travel := _to - _from
+	travel.y = 0.0
+	if posture == &"ducked" or posture == &"peeking" or _speed <= RUN_SPEED_MIN or travel.length() < 0.01:
+		_fleeing = false
+		_aiming = true
+		return
+	var to_sight := (sight as Vector3) - position
+	to_sight.y = 0.0
+	var ang := absf(angle_difference(atan2(-travel.x, -travel.z), atan2(-to_sight.x, -to_sight.z)))
+	if _fleeing:
+		if ang < 1.4 or _since_shot < 0.25:
+			_fleeing = false
+	elif ang > 1.9 and _speed >= RUSH_SPEED and _since_shot > 0.8:
+		_fleeing = true
+	_aiming = not _fleeing
+
+
+func _face(delta: float, moved: Vector3, sight: Variant) -> void:
 	if not _alive:
 		rotation.y = _yaw
 		return
 	var dir := Vector3.ZERO
-	var shooting := bool(_snap.get("firing", false)) or state == SoldierModel.PEEK or state == SoldierModel.CROUCH
-	var sight: Variant = _target if _target != null else _threat
-	if sight != null and shooting:
+	if _aiming and sight != null:
 		dir = (sight as Vector3) - position
 	elif moved.length() > 0.0005 and _speed > RUN_SPEED_MIN:
 		# Direction of this tick's whole move, not the per-frame step: a frame step is tiny at high fps or low
@@ -361,7 +413,7 @@ func _face(delta: float, moved: Vector3) -> void:
 	dir.y = 0.0
 	if dir.length() > 0.05:
 		var want := atan2(-dir.x, -dir.z)
-		_yaw = lerp_angle(_yaw, want, 1.0 - exp(-12.0 * delta))
+		_yaw = lerp_angle(_yaw, want, 1.0 - exp(-10.0 * delta))
 	rotation.y = _yaw
 
 func _do_fire(delta: float, firing: bool) -> void:

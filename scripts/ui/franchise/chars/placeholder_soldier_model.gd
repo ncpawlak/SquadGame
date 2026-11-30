@@ -70,6 +70,8 @@ var _over := false
 var _mv := Vector2(0, -1)      # movement direction in the model's frame (x right, y back), smoothed
 var _mv_raw := Vector2(0, -1)
 var _aim := Vector3.ZERO
+var _engaged := false          # an enemy is being aimed at: rifle up, no free arm
+var _head_yaw := 0.0
 var _aim_yaw := 0.0
 var _aim_pitch := 0.0
 # death
@@ -214,6 +216,10 @@ func set_hint(h: Dictionary) -> void:
 			_mv_raw = _mv_raw.lerp(m.normalized(), 0.25)
 			_mv = _mv_raw.normalized() if _mv_raw.length() > 0.2 else m.normalized()
 	_aim = h.get("aim", Vector3.ZERO)
+	var eng := bool(h.get("engaged", false))
+	if eng != _engaged:
+		_engaged = eng
+		changed = true
 	if changed:
 		_retarget()
 
@@ -262,6 +268,10 @@ func _retarget() -> void:
 	if _state == PEEK and _over:
 		t["crouch"] = 0.3   # over a low cover: popped up behind it
 		t["side"] = 0.0
+	if _engaged and (_state == IDLE or _state == WALK or _state == RUN or _state == SPRINT):
+		t["rifle"] = 1.0   # rifle up on the enemy whatever the legs are doing
+		t["free"] = 0.0
+		t["lean"] = minf(float(t["lean"]), 0.12)
 	_target = t
 
 
@@ -311,9 +321,11 @@ func advance(delta: float) -> void:
 	if _aim.length() > 0.01:
 		_aim_yaw = lerpf(_aim_yaw, clampf(atan2(-_aim.x, -_aim.z), -0.5, 0.5), aim_k)
 		_aim_pitch = lerpf(_aim_pitch, clampf(atan2(_aim.y, Vector2(_aim.x, _aim.z).length()), -0.3, 0.3), aim_k)
+		_head_yaw = lerpf(_head_yaw, clampf(atan2(-_aim.x, -_aim.z), -1.1, 1.1), 1.0 - exp(-16.0 * delta))   # the head leads
 	else:
 		_aim_yaw = lerpf(_aim_yaw, 0.0, aim_k)
 		_aim_pitch = lerpf(_aim_pitch, 0.0, aim_k)
+		_head_yaw = lerpf(_head_yaw, 0.0, aim_k)
 	if _dying:
 		_dt += delta
 		_advance_death(delta)
@@ -448,7 +460,7 @@ func _apply_pose() -> void:
 	var pos := Vector3(_lean_side * side * 0.3, BASE_Y - (crouch + 0.07 * _ground_amt) * 0.38 + bob + hop + breathe, 0)
 	var rot := Vector3(-lean, 0.0, -_lean_side * side * 0.28)
 	var dp := {}
-	var head_rot := Vector3(lean * 0.55, _aim_yaw * 0.6 * float(_pose["rifle"] > 0.5), _lean_side * side * 0.2)
+	var head_rot := Vector3(lean * 0.55, _head_yaw * float(_pose["rifle"] > 0.5), _lean_side * side * 0.2)
 	if _dying:
 		dp = _death_params()
 		var f: float = dp["fall"]
@@ -482,6 +494,11 @@ func _pose_legs(crouch: float, stride: float, side: float, hopv: float, dp: Dict
 	var step: float = _pose["step"]
 	var lift: float = _pose["lift"]
 	var wl: float = dp.get("wl", 0.0)
+	# feet point along the travel direction (folded so a backpedal keeps them forward): the hips follow part of the way
+	var heading := atan2(_mv.x, -_mv.y)
+	if absf(heading) > PI * 0.5:
+		heading -= signf(heading) * PI
+	var toe_yaw := -clampf(heading * 0.6, -0.8, 0.8) * stride
 	for i in 2:
 		var sx := -1.0 if i == 0 else 1.0
 		var fz := -blade if i == 0 else blade * 0.7     # left foot forward (-Z), right foot back
@@ -516,7 +533,7 @@ func _pose_legs(crouch: float, stride: float, side: float, hopv: float, dp: Dict
 		_knees[i].rotation = Vector3(r["bend"], 0.0, 0.0)
 		# boots stay level with the floor (plus the toe-off), whatever the shin does
 		var shin_b: Basis = (r["basis"] as Basis) * Basis(Vector3.RIGHT, float(r["bend"]))
-		var bb := shin_b.inverse() * (inv * Basis(Vector3.RIGHT, toe))
+		var bb := shin_b.inverse() * (inv * Basis(Vector3.UP, toe_yaw) * Basis(Vector3.RIGHT, toe))
 		if wl > 0.0:
 			bb = bb.orthonormalized().slerp(Basis(Vector3.RIGHT, -0.35), wl)
 		_boots[i].basis = bb
@@ -525,7 +542,7 @@ func _pose_legs(crouch: float, stride: float, side: float, hopv: float, dp: Dict
 func _rifle_xform(up: float) -> Transform3D:
 	var w := clampf(up, 0.0, 1.0)
 	var pos := RIFLE_LOW.lerp(RIFLE_UP, w)
-	var pitch := lerpf(-0.7, 0.0, w) + _aim_pitch * w
+	var pitch := lerpf(-0.7, 0.0, w) + (_aim_pitch + float(_pose["lean"]) * (1.0 - 0.8 * clampf(_mv.y, 0.0, 1.0) * float(_pose["stride"]))) * w   # stays level on the target when he leans
 	var roll := 0.0
 	var yaw := _aim_yaw * w * w
 	if up > 1.0:

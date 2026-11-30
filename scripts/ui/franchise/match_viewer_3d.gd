@@ -579,6 +579,7 @@ func _push_all(snap: bool) -> void:
 			var snapshot := {
 				"pos": c.pos, "prev_pos": c.pos if snap else c.prev_pos, "hp": c.hp, "alive": c.alive,
 				"posture": c.posture, "reload_ticks": c.reload_ticks, "firing": _hit_flags.has(id) and c.alive,
+				"aim_pos": _aim_point(c),
 				"target_pos": tp, "hit_recently": hit and c.alive, "threat_pos": c.threat_pos if c.alive else Vector2.INF,
 				"ground": _ground_kind(c), "ground_depth": engine.weather.depth_at(c.pos)}
 			if c.alive and c.cover_spot != Vector2.INF and (c.posture == MatchEngine.POSTURE_PEEK or c.posture == MatchEngine.POSTURE_DUCK):
@@ -587,6 +588,19 @@ func _push_all(snap: bool) -> void:
 					snapshot["cover_rect"] = cov["rect"]
 					snapshot["cover_h"] = cov["h"]
 			a.push_snapshot(snapshot)
+
+
+## What a soldier keeps his rifle on: a visible target, else the last known threat while the contact is recent
+## (the sim's CONTACT_MEMORY); Vector2.INF when he is not engaged. Read only.
+func _aim_point(c: MatchEngine.Combatant) -> Vector2:
+	if not c.alive:
+		return Vector2.INF
+	if c.target != null and c.target.alive and c.visible.has(c.target):
+		return c.target.pos
+	var tick := int(roundf(engine.clock_s() / MatchEngine.TICK_SECONDS))
+	if c.threat_pos != Vector2.INF and tick - c.threat_tick <= MatchEngine.CONTACT_MEMORY:
+		return c.threat_pos
+	return Vector2.INF
 
 
 ## The nearest prop to a cover spot (the thing he hides behind): {rect, h} with its height in metres, or {}.
