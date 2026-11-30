@@ -41,7 +41,14 @@ extends RefCounted
 ## match with a visual-only RNG, and cached per match so a match always shows the same intro.
 
 const MAX_CARDS := 3
+## Cards kept when the intro also plays both star spotlights.
+const STAR_CARD_CAP := 2
 const MEMORY := 8
+## Lines on a star's spotlight.
+const STAR_MAX_LINES := 4
+const STAR_REASON_WATCH := &"watch"
+const STAR_REASON_TOP := &"top"
+const STAR_TITLES := {&"watch": "PLAYER TO WATCH", &"top": "STAR OF THE NIGHT"}
 const KIND_WATCH := &"watch"
 const KIND_RECORD := &"record"
 const KIND_STAKES := &"stakes"
@@ -87,7 +94,7 @@ static func reset_memory() -> void:
 ## `remember`: record the pick in the rotation memory and cache it per match (the viewer does; tests choose).
 static func build(season: Season, m: ScheduledMatch, remember := false) -> Dictionary:
 	var facts := {"opening": _opening(season, m), "teams": [], "matchup": {"series": "", "last_meeting": "", "rivalry": ""},
-		"fives": [_five(season, m.home), _five(season, m.away)], "cards": []}
+		"fives": [_five(season, m.home), _five(season, m.away)], "cards": [], "stars": []}
 	var rows: Array = [null, null]
 	if season != null:
 		rows = _table_rows(season, [m.home, m.away])
@@ -101,7 +108,43 @@ static func build(season: Season, m: ScheduledMatch, remember := false) -> Dicti
 			facts["cards"] = pick(candidates(season, m, facts), m, remember)
 			if remember:
 				_cache[key] = facts["cards"]
+	facts["stars"] = stars(season, m)
+	facts["cards"] = _fit_cards(facts["cards"], facts["stars"])
 	return facts
+
+
+## The star spotlight takes the time of a fact card: with two stars the intro keeps two cards, and a PLAYER TO WATCH card
+## about a star the spotlight already shows is dropped first (never below two cards).
+static func _fit_cards(cards: Array, star_list: Array) -> Array:
+	var out: Array = cards.duplicate()
+	var star_ids: Array = star_list.map(func(s): return s["id"])
+	if out.size() > 2:
+		var dup := -1
+		for i in out.size():
+			if out[i]["kind"] == KIND_WATCH and star_ids.has(out[i]["soldier_id"]):
+				dup = i
+		if dup >= 0 and _droppable(out, dup):
+			out.remove_at(dup)
+	var cap := STAR_CARD_CAP if star_list.size() >= 2 else MAX_CARDS
+	while out.size() > cap:
+		var drop := -1
+		for i in range(out.size() - 1, -1, -1):
+			if _droppable(out, i):
+				drop = i
+				break
+		if drop < 0:
+			break
+		out.remove_at(drop)
+	return out
+
+
+## A card can go unless it is the leading playoff stakes or the only card about a particular team.
+static func _droppable(cards: Array, i: int) -> bool:
+	if i == 0 and cards[0]["kind"] == KIND_STAKES:
+		return false
+	var rest := cards.duplicate()
+	rest.remove_at(i)
+	return rest.any(func(c): return c["team"] >= 0) or not cards.any(func(c): return c["team"] >= 0)
 
 
 static func _key(m: ScheduledMatch) -> String:
@@ -722,3 +765,110 @@ static func _projection(season: Season, m: ScheduledMatch, facts: Dictionary) ->
 		rows.append({"abbrev": t.abbrev, "top": "%d-%d" % [w, games - w], "sub": "OVR %d  (#%d)" % [t.team_ovr(), ovr_rank(season, t)]})
 	return _card(KIND_PROJECTION, "versus", "PROJECTION", ["%s %s   vs   %s %s" % [rows[0]["abbrev"], rows[0]["top"], rows[1]["abbrev"], rows[1]["top"]], "A model estimate from team OVR, not a result"],
 		-1, -1, "", {"away": rows[0], "home": rows[1], "projection": true}, "Team.team_ovr model over Season.regular_matches")
+
+
+# --- star spotlight -------------------------------------------------------------------------------------
+
+## The stars of the intro's spotlight beat, in playing order: the away star first, the home star last (one per team that
+## has a player). The PLAYER TO WATCH (best season K/D of either lineup, see _player_to_watch) is his team's star and
+## carries that tag; every other star is the highest-rated starter of his club ("STAR OF THE NIGHT"). Rows:
+##   {id, team (0 home / 1 away), tag, name, role, reason, title, ovr, pot, dev, age, lines (3 to 4), source}
+## Every line is read from the data (season line, last games, record or milestone chase, last season, contract year,
+## rating rank, role); a club with no season data yet gets last season's line and its ratings instead.
+static func stars(season: Season, m: ScheduledMatch) -> Array:
+	var ptw := {}
+	var rec := {}
+	var mile := {}
+	if season != null:
+		ptw = _player_to_watch(season, m)
+		rec = _record_watch(season, m)
+		mile = _milestone(season, m)
+	var out: Array = []
+	for ti in [1, 0]:
+		var t: Team = m.home if ti == 0 else m.away
+		var so: Soldier = null
+		var reason := STAR_REASON_TOP
+		if not ptw.is_empty() and int(ptw["team"]) == ti:
+			for s: Soldier in t.starters():
+				if s.id == int(ptw["soldier_id"]):
+					so = s
+					reason = STAR_REASON_WATCH
+		if so == null:
+			so = top_rated(t)
+		if so == null:
+			continue
+		var slot := t.slot_of(so)
+		var line_rec: Dictionary = rec if not rec.is_empty() and int(rec["soldier_id"]) == so.id else {}
+		var line_ms: Dictionary = mile if not mile.is_empty() and int(mile["soldier_id"]) == so.id else {}
+		out.append({"id": so.id, "team": ti, "tag": so.tag(), "name": so.full_name(), "role": t.scheme.label_for_slot(slot) if slot != &"" else "",
+			"reason": reason, "title": STAR_TITLES[reason], "ovr": t.ovr_in_slot(so, slot) if slot != &"" else so.best_ovr(),
+			"pot": so.potential_text(), "dev": so.dev, "age": so.age,
+			"lines": _star_lines(season, so, t, slot, line_rec, line_ms), "source": "Soldier.season_lines + box scores + Records / PlayerLegacy + Team.lineup"})
+	return out
+
+
+## The highest-rated starter of a club (OVR in his slot; ties go to the better best-role OVR, then the lower id), or the best
+## player on the roster when no lineup is set. null for an empty roster.
+static func top_rated(t: Team) -> Soldier:
+	var best: Soldier = null
+	var best_key := Vector3i(-1, -1, 0)
+	var pool: Array = t.starters()
+	if pool.is_empty():
+		pool = t.roster
+	for so: Soldier in pool:
+		var slot := t.slot_of(so)
+		var key := Vector3i(t.ovr_in_slot(so, slot) if slot != &"" else so.best_ovr(), so.best_ovr(), -so.id)
+		if best == null or key > best_key:
+			best = so
+			best_key = key
+	return best
+
+
+static func _stat_label(id: String) -> String:
+	for stat: Dictionary in StatRegistry.PLAYER:
+		if stat["id"] == id:
+			return String(stat["label"]).to_lower()
+	return id
+
+
+static func _kd_text(line: Dictionary) -> String:
+	return "%.2f" % (float(line["kills"]) / maxf(1.0, float(line["deaths"])))
+
+
+static func _star_lines(season: Season, so: Soldier, t: Team, slot: StringName, rec: Dictionary, mile: Dictionary) -> Array:
+	var lines: Array = []
+	var cur: Dictionary = {}
+	var prev: Dictionary = {}
+	if season != null:
+		cur = so.season_lines.get(season.year, {})
+		prev = so.season_lines.get(season.year - 1, {})
+	var n := int(cur.get("matches", 0))
+	if n >= 1:
+		lines.append("%s K/D this season: %d kills, %d deaths in %d %s" % [_kd_text(cur), cur["kills"], cur["deaths"], n, "match" if n == 1 else "matches"])
+		var recent_l := recent_lines(season, so, t, 3)
+		if not recent_l.is_empty():
+			var k := 0
+			var d := 0
+			var a := 0
+			for b in recent_l:
+				k += int(b["kills"])
+				d += int(b["deaths"])
+				a += int(b["assists"])
+			lines.append("Last %d: %d kills, %d deaths, %d assists" % [recent_l.size(), k, d, a])
+	if not rec.is_empty():
+		lines.append("%d more %s to break the season record (%d)" % [rec["need"], _stat_label(String(rec["stat"])), rec["record"]])
+	elif not mile.is_empty():
+		lines.append("%s, %s" % [mile["lines"][0], mile["lines"][1]])
+	if n < 1 and int(prev.get("matches", 0)) >= 1:
+		lines.append("Last season: %s K/D, %d kills in %d matches" % [_kd_text(prev), prev["kills"], prev["matches"]])
+	if so.contract != null and so.contract.years <= 1:
+		lines.append("Final year of his contract")
+	if slot != &"":
+		var ahead := 0
+		for o: Soldier in t.starters():
+			if t.ovr_in_slot(o, t.slot_of(o)) > t.ovr_in_slot(so, slot):
+				ahead += 1
+		lines.append("Highest-rated starter on %s" % t.abbrev if ahead == 0 else "#%d-rated starter on %s" % [ahead + 1, t.abbrev])
+		lines.append("Plays %s in the %s scheme" % [t.scheme.label_for_slot(slot), t.scheme.display_name])
+	lines.append("Age %d, %d OVR at his best role" % [so.age, so.best_ovr()])
+	return lines.slice(0, STAR_MAX_LINES)

@@ -91,11 +91,23 @@ func _check_intro() -> void:
 	facts["matchup"]["rivalry"] = "Battle of the Coastal Powerhouses"
 	facts["matchup"]["series"] = "IND lead the series 12-9, and have won 4 straight"
 	facts["matchup"]["last_meeting"] = "IND won 2-1 in the 2030 Week 12"
+	var h_star: Soldier = _match.home.starters()[0]
+	var a_star: Soldier = _match.away.starters()[0]
+	var long_stat := "9.99 K/D this season: 321 kills, 32 deaths in 20 matches and then some more words to wrap"
+	facts["stars"] = [
+		{"id": a_star.id, "team": 1, "tag": "ANOTHERLONGONE", "name": "Alexander Longestfirstnameinleague-Hyphenated", "role": "Right Flex Anchor", "reason": &"watch", "title": "PLAYER TO WATCH", "ovr": 99, "pot": "B/A", "dev": 4, "age": 19,
+			"lines": [long_stat, "Last 3: 30 kills, 3 deaths, 12 assists", "495 career kills, 5 from 500 career kills", "Highest-rated starter on IND"]},
+		{"id": h_star.id, "team": 0, "tag": "X", "name": "Al Li", "role": "Anchor", "reason": &"top", "title": "STAR OF THE NIGHT", "ovr": 61, "pot": "?", "dev": 1, "age": 35,
+			"lines": ["Plays Anchor in the Balanced scheme", "Age 35, 61 OVR at his best role", "Final year of his contract"]},
+	]
 	var teams := [_match.home, _match.away]
 	var it := BroadcastIntro.new()
 	it.setup(facts, teams, [Color("#1669a4"), Color("#d97732")], _soldiers())
 	var ba: Array = it._beat_at
-	var beats: Array = [["open", ba[0] + 2.45], ["matchup", ba[1] + 3.0], ["fives", ba[2] + 3.0], ["finish clash", ba[4] + 0.9], ["finish bar", ba[4] + 1.2]]
+	var beats: Array = [["open", ba[0] + 2.45], ["matchup", ba[1] + 3.0], ["fives", ba[2] + 3.0], ["finish clash", ba[BroadcastIntro.Beat.FINISH] + 0.9], ["finish bar", ba[BroadcastIntro.Beat.FINISH] + 1.2]]
+	for si in it.star_count():
+		beats.append(["star %d early" % si, it.star_start(si) + 0.9])
+		beats.append(["star %d" % si, it.star_start(si) + 2.9])
 	for i in it._cards.size():
 		beats.append(["card %s (%s)" % [it._cards[i]["kind"], it._cards[i]["template"]], it.card_start(i) + minf(it.card_duration(i) * 0.5, 2.0)])
 	_run_beats("intro", it, beats)

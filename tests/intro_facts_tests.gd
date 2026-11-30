@@ -25,6 +25,9 @@ func _run() -> void:
 	_check(none["cards"].is_empty(), "no season: no cards")
 	_check(none["opening"]["when"] == "" and none["matchup"]["series"] == "" and none["matchup"]["rivalry"] == "", "no season: no week, series or rivalry")
 	_check(none["fives"][0].size() == m0.home.scheme.slot_ids().size(), "no season: both fives are still there")
+	_check(none["stars"].size() == 2 and none["stars"][1]["team"] == 0, "no season: both stars are still chosen (ratings only)")
+	for st: Dictionary in none["stars"]:
+		_check(st["lines"].size() >= 3 and not st["lines"].any(func(l): return String(l).contains("this season")), "no season: %s has rating lines only" % st["tag"])
 	# --- week 1 of the first season: nothing played, no last season
 	var f1 := IntroFacts.build(_season, m0)
 	var c1 := IntroFacts.candidates(_season, m0, f1)
@@ -82,6 +85,7 @@ func _run() -> void:
 	_check(st_cards.size() == 1 and st_cards[0]["lines"][0] == "Derby Week: test", "a storyline naming this match becomes a story card with its own text")
 	_check_all(_season, plain, f_story)
 	_season.storylines.active.erase(story)
+	_stars_always(teams, week)
 	# --- rotation over 40 consecutive matches
 	_rotation(teams, week)
 	# --- playoffs
@@ -125,6 +129,40 @@ func _run() -> void:
 	print("card kinds never produced in these situations: %s" % [every.filter(func(k): return not _kinds_checked.has(k))])
 	print("Intro facts tests: %d passed, %d failed" % [_passes, _fails])
 	quit(1 if _fails > 0 else 0)
+
+
+## A star is always chosen when rosters exist: every pairing of clubs, a club whose lineup was never set, and no season.
+func _stars_always(teams: Array, week: int) -> void:
+	var n := 0
+	var bad := 0
+	for a: Team in teams:
+		for b: Team in teams:
+			if a == b:
+				continue
+			var fx := _fixture(a, b, week, Season.STAGE_REGULAR, 7 + n)
+			var st: Array = IntroFacts.build(_season, fx)["stars"]
+			n += 1
+			if st.size() != 2 or st[0]["team"] != 1 or st[1]["team"] != 0 or st[0]["lines"].size() < 3 or st[1]["lines"].size() < 3:
+				bad += 1
+	_check(bad == 0, "a star for each club in all %d pairings (%d without)" % [n, bad])
+	var t0: Team = teams[0]
+	var saved := t0.lineup.duplicate()
+	t0.lineup.clear()
+	var fb := IntroFacts.build(_season, _fixture(t0, teams[1], week, Season.STAGE_REGULAR, 3))
+	_check(fb["stars"].size() == 2 and fb["stars"][1]["id"] == IntroFacts.top_rated(t0).id, "a club without a lineup still gets its best roster player as the star")
+	t0.lineup = saved
+	# with both stars the intro keeps two cards, and a star's own PLAYER TO WATCH card is not shown twice
+	var dup_seen := false
+	var m3: ScheduledMatch = _season.matches_for_week(week)[0]
+	for sd in 40:
+		var ff := IntroFacts.build(_season, _fixture(m3.home, m3.away, week, Season.STAGE_REGULAR, 500 + sd))
+		_check(ff["cards"].size() <= IntroFacts.STAR_CARD_CAP and ff["cards"].size() >= 2, "two stars: two cards (%d)" % ff["cards"].size())
+		_check(ff["cards"].any(func(c): return c["team"] >= 0), "two stars: still a team-specific card")
+		for c: Dictionary in ff["cards"]:
+			if c["kind"] == IntroFacts.KIND_WATCH:
+				if ff["stars"].any(func(x): return x["id"] == c["soldier_id"]):
+					dup_seen = dup_seen or ff["cards"].size() > 2   # only a pair of cards keeps it (nothing to give up)
+	_check(not dup_seen, "a PLAYER TO WATCH card about a spotlight star is dropped whenever a third card is there to give up")
 
 
 func _rotation(teams: Array, week: int) -> void:
@@ -189,8 +227,105 @@ func _check_all(season: Season, m: ScheduledMatch, f: Dictionary) -> void:
 	_check_matchup(season, m, f)
 	_check_fives(season, m, f)
 	_check_picked(f)
+	_check_stars(season, m, f)
+	_check_length(m, f)
 	for c: Dictionary in IntroFacts.candidates(season, m, f):
 		_check_card(season, m, c)
+
+
+## The star spotlight: one star per team (away first, home last), the PLAYER TO WATCH when there is one, and every line
+## true against the data (rebuilt here from the raw soldier and season records).
+func _check_stars(season: Season, m: ScheduledMatch, f: Dictionary) -> void:
+	var stars: Array = f["stars"]
+	_check(stars.size() == 2, "spotlight: a star for each team (%d)" % stars.size())
+	if stars.size() != 2:
+		return
+	_check(stars[0]["team"] == 1 and stars[1]["team"] == 0, "spotlight: the away star first, the home star last")
+	var ptw: Array = IntroFacts.candidates(season, m, f).filter(func(c): return c["kind"] == IntroFacts.KIND_WATCH)
+	for st: Dictionary in stars:
+		var t: Team = m.home if st["team"] == 0 else m.away
+		var so := _soldier(m, st["id"])
+		var slot := _slot_of(t, so)
+		_check(so != null and so in t.starters() and slot != &"", "spotlight: %s is a starter of %s" % [st["tag"], t.abbrev])
+		_check(st["ovr"] == t.ovr_in_slot(so, slot) and st["tag"] == so.tag() and st["name"] == so.full_name() and st["age"] == so.age and st["dev"] == so.dev and st["pot"] == so.potential_text(), "spotlight: %s ratings are his own" % st["tag"])
+		_check(st["role"] == t.scheme.label_for_slot(slot), "spotlight: %s role" % st["tag"])
+		if st["reason"] == IntroFacts.STAR_REASON_WATCH:
+			_check(not ptw.is_empty() and ptw[0]["soldier_id"] == st["id"] and st["title"] == "PLAYER TO WATCH", "spotlight: %s is the player to watch" % st["tag"])
+		else:
+			_check(st["title"] == "STAR OF THE NIGHT" and not (not ptw.is_empty() and ptw[0]["team"] == st["team"]), "spotlight: %s is no player to watch and carries the star tag" % st["tag"])
+			for o: Soldier in t.starters():
+				_check(t.ovr_in_slot(o, t.slot_of(o)) <= st["ovr"], "spotlight: nobody on %s outrates %s" % [t.abbrev, st["tag"]])
+		if not ptw.is_empty():
+			_check(stars.any(func(x): return x["id"] == ptw[0]["soldier_id"]), "spotlight: the player to watch is one of the stars")
+		var lines: Array = st["lines"]
+		_check(lines.size() >= 3 and lines.size() <= IntroFacts.STAR_MAX_LINES, "spotlight: %s has 3 to 4 lines (%d)" % [st["tag"], lines.size()])
+		var ok := _star_expected(season, so, t, slot)
+		for l in lines:
+			_check(ok.has(l), "spotlight: %s line is true: %s" % [st["tag"], l])
+			if String(l).contains("this season"):
+				_check(int(so.season_lines.get(season.year, {}).get("matches", 0)) >= 1, "spotlight: no 'this season' claim without a played match (%s)" % l)
+			if String(l).begins_with("Last season"):
+				_check(int(so.season_lines.get(season.year, {}).get("matches", 0)) < 1, "spotlight: last season is quoted only when there is no current data")
+
+
+## Every line the spotlight may show for this soldier, rebuilt from the raw data.
+func _star_expected(season: Season, so: Soldier, t: Team, slot: StringName) -> Array:
+	var ok: Array = []
+	var cur: Dictionary = so.season_lines.get(season.year, {})
+	var prev: Dictionary = so.season_lines.get(season.year - 1, {})
+	var n := int(cur.get("matches", 0))
+	if n >= 1:
+		ok.append("%.2f K/D this season: %d kills, %d deaths in %d %s" % [float(cur["kills"]) / maxf(1.0, float(cur["deaths"])), cur["kills"], cur["deaths"], n, "match" if n == 1 else "matches"])
+		var k := 0
+		var d := 0
+		var a := 0
+		var played: Array = []
+		for mm: ScheduledMatch in season.regular_matches() + season.playoff_matches:
+			if mm.is_played() and mm.involves(t) and not mm.result.box.get(so.id, {}).is_empty():
+				played.append(mm.result.box[so.id])
+		var last3: Array = played.slice(maxi(0, played.size() - 3))
+		for b in last3:
+			k += int(b["kills"])
+			d += int(b["deaths"])
+			a += int(b["assists"])
+		if not last3.is_empty():
+			ok.append("Last %d: %d kills, %d deaths, %d assists" % [last3.size(), k, d, a])
+	for stat: Dictionary in StatRegistry.PLAYER:
+		if stat["id"] in IntroFacts.RECORD_STATS and not cur.is_empty():
+			var seasons := Records.player_seasons(season, stat)
+			if not seasons.is_empty():
+				var rv := int(seasons[0]["value"])
+				var have := int(cur.get(stat["id"], 0))
+				if have > 0 and have < rv:
+					ok.append("%d more %s to break the season record (%d)" % [rv - have + 1, String(stat["label"]).to_lower(), rv])
+	for ms: Dictionary in PlayerLegacy.MILESTONES:
+		if ms["kind"] in [&"kills", &"matches"]:
+			var have2 := int(so.career.get(String(ms["kind"]), 0))
+			var away := int(ms["target"]) - have2
+			if away > 0:
+				ok.append("%d %s, %d from %s" % [have2, "career kills" if ms["kind"] == &"kills" else "career games", away, ms["name"]])
+	if n < 1 and int(prev.get("matches", 0)) >= 1:
+		ok.append("Last season: %.2f K/D, %d kills in %d matches" % [float(prev["kills"]) / maxf(1.0, float(prev["deaths"])), prev["kills"], prev["matches"]])
+	if so.contract != null and so.contract.years <= 1:
+		ok.append("Final year of his contract")
+	var ahead := 0
+	for o: Soldier in t.starters():
+		if t.ovr_in_slot(o, t.slot_of(o)) > t.ovr_in_slot(so, slot):
+			ahead += 1
+	ok.append("Highest-rated starter on %s" % t.abbrev if ahead == 0 else "#%d-rated starter on %s" % [ahead + 1, t.abbrev])
+	ok.append("Plays %s in the %s scheme" % [t.scheme.label_for_slot(slot), t.scheme.display_name])
+	ok.append("Age %d, %d OVR at his best role" % [so.age, so.best_ovr()])
+	return ok
+
+
+## The whole intro (with its two spotlights) runs 22 to 27 seconds, the star windows ahead of the cards.
+func _check_length(m: ScheduledMatch, f: Dictionary) -> void:
+	var it := BroadcastIntro.new()
+	it.setup(f, [m.home, m.away], [Color.RED, Color.BLUE], {})
+	_check(it.duration() >= 22.0 and it.duration() <= 27.5, "intro length %.1f s is 22 to 27 s" % it.duration())
+	var w: Array = it.star_windows()
+	_check(w.size() == 2 and w[1]["t1"] <= it.card_start(0) + 0.001, "star windows come before the cards")
+	it.free()
 
 
 func _check_picked(f: Dictionary) -> void:
