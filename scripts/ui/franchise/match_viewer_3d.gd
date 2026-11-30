@@ -286,6 +286,7 @@ func _start_intro() -> void:
 	istage = IntroStage.new()
 	_world.add_child(istage)
 	istage.begin(intro.duration(), intro.finish_at(), cam.camera.global_transform, cam.camera.fov, Fx.is_reduced())
+	istage.attach_spotlight(arena3d, actors, _rings, intro.star_windows(), low_quality)   # the star spotlight beats
 	intro.cue.connect(func(n): victory_cue.emit(n))
 	intro.finished.connect(_end_intro)
 	intro.start()

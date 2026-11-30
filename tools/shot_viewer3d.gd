@@ -675,10 +675,13 @@ func _intro_shots(only: String) -> void:
 			kinds.append(cd["kind"])
 		print("INTRO %s: %s at %s, cards %s, length %.1f s" % [c[0], m.away.abbrev, m.home.abbrev, kinds, it.duration()])
 		var shots: Array = [["1_open", 1.9], ["2_matchup", ba[1] + 2.0], ["3_fives", ba[2] + 2.8]]
+		for k in it.star_count():
+			shots.append(["3s_star%d_a" % k, it.star_start(k) + 0.9])   # the beam just on
+			shots.append(["3s_star%d_b" % k, it.star_start(k) + 2.8])   # all the lines in
 		for k in ncards:
 			shots.append(["4_card%d" % k, it.card_start(k) + 1.2])
-		shots.append(["5_clash", ba[4] + 0.85])
-		shots.append(["5_game1", ba[4] + 1.2])
+		shots.append(["5_clash", ba[BroadcastIntro.Beat.FINISH] + 0.85])
+		shots.append(["5_game1", ba[BroadcastIntro.Beat.FINISH] + 1.2])
 		for sh in shots:
 			it.seek(sh[1])
 			for i in 5: await process_frame
@@ -765,11 +768,11 @@ func _size_shots(only: String) -> void:
 		for i in 6: await process_frame
 		var it: BroadcastIntro = viewer.intro
 		var ba: Array = it._beat_at
-		for sh in [["intro_open", ba[0] + 2.15], ["intro_matchup", ba[1] + 3.0], ["intro_fives", ba[2] + 3.0], ["intro_card", it.card_start(0) + 1.2], ["intro_finish", ba[4] + 1.2]]:
+		for sh in [["intro_open", ba[0] + 2.15], ["intro_matchup", ba[1] + 3.0], ["intro_fives", ba[2] + 3.0], ["intro_star", it.star_start(it.star_count() - 1) + 2.8], ["intro_card", it.card_start(0) + 1.2], ["intro_finish", ba[BroadcastIntro.Beat.FINISH] + 1.2]]:
 			it.seek(sh[1])
 			for i in 5: await process_frame
 			await _canvas_save(sv, "%s_%s" % [tag, sh[0]])
-		it.seek(ba[5] - 0.05)
+		it.seek(ba[-1] - 0.05)
 		for i in 90: await process_frame
 		await _canvas_save(sv, "%s_hud" % tag)
 		# finish the match instantly and play the victory screen
@@ -802,3 +805,4 @@ func _size_shots(only: String) -> void:
 		sv.queue_free()
 		await process_frame
 		await process_frame
+

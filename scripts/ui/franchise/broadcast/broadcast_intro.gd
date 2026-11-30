@@ -1,9 +1,11 @@
 class_name BroadcastIntro
 extends Control
-## Pro-sport broadcast intro drawn over the 3D viewer before a watched match (about 12 to 16 s, skippable):
+## Pro-sport broadcast intro drawn over the 3D viewer before a watched match (about 22 to 27 s, skippable):
 ##   OPEN (LIVE sting, week and phase, venue, away at home)  ->  MATCHUP (logos, records, table spot, OVR and rank,
-##   series and rivalry)  ->  FIVES (both starting fives)  ->  CARDS (player to watch / record watch / stakes /
-##   storyline: only those the data supports)  ->  FINISH (logos clash, flash, "GAME 1 - TEAM DEATHMATCH").
+##   series and rivalry)  ->  FIVES (both starting fives)  ->  STAR (a spotlight on one star per team, the away star
+##   first and the home star last: the arena lights dim, a beam hits his spawn ring, his portrait, ratings and true stat
+##   lines slide in; see IntroSpotlight and IntroStarView)  ->  CARDS (record watch / stakes / storyline: only those the
+##   data supports)  ->  FINISH (logos clash, flash, "GAME 1 - TEAM DEATHMATCH").
 ## Slanted wipes in the kit colours join the beats. Space / Enter / click skips to the end of the finish.
 ##
 ## Pure view over IntroFacts data: it never touches the engine. The 3D flyover is IntroStage's job; the host drives it
@@ -14,20 +16,24 @@ signal beat_started(beat: int)
 signal cue(name: StringName)
 signal finished
 
-enum Beat { OPEN, MATCHUP, FIVES, CARDS, FINISH }
+enum Beat { OPEN, MATCHUP, FIVES, STAR, CARDS, FINISH }
 
 const OPEN_S := 2.6
-const MATCHUP_S := 4.2
-const FIVES_S := 4.8
+const MATCHUP_S := 3.6
+const FIVES_S := 4.0
+const STAR_S := 4.0   # each star's spotlight
 const FINISH_S := 1.7
 ## A fact card is held for CARD_BASE plus CARD_PER_WORD per word of text, between CARD_MIN and CARD_MAX; if the cards
-## together would run past CARDS_BUDGET they are scaled down (never below CARD_FLOOR), so the intro stays under about 26 s.
+## together would run past the budget they are scaled down (never below CARD_FLOOR), so the intro stays under about 27 s.
+## The budget gives way to the star spotlights: CARDS_BUDGET with none, CARDS_BUDGET_ONE_STAR with one, CARDS_BUDGET_STARS with two.
 const CARD_BASE := 1.4
 const CARD_PER_WORD := 0.3
 const CARD_MIN := 3.4
 const CARD_MAX := 6.5
 const CARD_FLOOR := 3.0
 const CARDS_BUDGET := 13.5
+const CARDS_BUDGET_ONE_STAR := 9.5
+const CARDS_BUDGET_STARS := 7.0
 const WIPE_S := 0.55
 const NAVY := Color("#070b14")
 const PANEL := Color("#0d1424")
@@ -48,6 +54,8 @@ var _c := BroadcastCanvas.new()   # drawing front: forwards to draw_* and can re
 var _card_dur: Array = []     # seconds each fact card is held
 var _beat_at: Array = []     # start second of each Beat, then the total length
 var _cards: Array = []
+var _stars: Array = []       # IntroFacts.stars rows, playing order (away first, home last)
+var _star_nodes: Array = []  # Portrait or null per star
 var _logo_psl: Texture2D
 var _five_nodes: Array = []  # [{node, team, idx}]
 var _card_nodes: Array = []  # Portrait or null per card
@@ -61,18 +69,24 @@ func setup(p_facts: Dictionary, p_teams: Array, hud_colors: Array, soldiers: Dic
 	teams = p_teams
 	colors = hud_colors
 	_cards = facts["cards"]
+	_stars = facts.get("stars", [])
 	reduced = Fx.is_reduced()
 	UiKit.install_fonts()
 	var psl := "res://assets/branding/psl_logo.png"
 	if ResourceLoader.exists(psl):
 		_logo_psl = load(psl)
-	_card_dur = _card_durations(_cards)
+	var budget := CARDS_BUDGET
+	if _stars.size() >= 2:
+		budget = CARDS_BUDGET_STARS
+	elif _stars.size() == 1:
+		budget = CARDS_BUDGET_ONE_STAR
+	_card_dur = _card_durations(_cards, budget)
 	var cards_total := 0.0
 	for d in _card_dur:
 		cards_total += d
 	var at := 0.0
 	_beat_at = []
-	for d in [OPEN_S, MATCHUP_S, FIVES_S, cards_total, FINISH_S]:
+	for d in [OPEN_S, MATCHUP_S, FIVES_S, STAR_S * _stars.size(), cards_total, FINISH_S]:
 		_beat_at.append(at)
 		at += d
 	_beat_at.append(at)
@@ -89,6 +103,16 @@ func setup(p_facts: Dictionary, p_teams: Array, hud_colors: Array, soldiers: Dic
 			p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			add_child(p)
 			_five_nodes.append({"node": p, "team": ti, "idx": k})
+	for st: Dictionary in _stars:
+		var sti: int = st["team"]
+		var so3: Soldier = soldiers.get(st["id"])
+		var pn: Portrait = null
+		if so3 != null:
+			pn = Portrait.new(so3, int(IntroStarView.PORTRAIT), colors[sti], teams[sti])
+			pn.visible = false
+			pn.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			add_child(pn)
+		_star_nodes.append(pn)
 	for c: Dictionary in _cards:
 		var nodes: Array = []
 		var ids: Array = []
@@ -110,7 +134,7 @@ func setup(p_facts: Dictionary, p_teams: Array, hud_colors: Array, soldiers: Dic
 
 
 ## Hold time of each card by how much there is to read, scaled down together when they would not fit the budget.
-static func _card_durations(cards: Array) -> Array:
+static func _card_durations(cards: Array, budget := CARDS_BUDGET) -> Array:
 	var out: Array = []
 	var total := 0.0
 	for c: Dictionary in cards:
@@ -121,9 +145,9 @@ static func _card_durations(cards: Array) -> Array:
 		var d := clampf(CARD_BASE + CARD_PER_WORD * words, CARD_MIN, CARD_MAX)
 		out.append(d)
 		total += d
-	if total > CARDS_BUDGET and total > 0.0:
+	if total > budget and total > 0.0:
 		for i in out.size():
-			out[i] = maxf(out[i] * CARDS_BUDGET / total, CARD_FLOOR)
+			out[i] = maxf(out[i] * budget / total, CARD_FLOOR)
 	return out
 
 
@@ -137,6 +161,23 @@ func card_start(i: int) -> float:
 
 func card_duration(i: int) -> float:
 	return _card_dur[i]
+
+
+## Second at which star `i` (0 = the first spotlight) starts.
+func star_start(i: int) -> float:
+	return _beat_at[Beat.STAR] + STAR_S * i
+
+
+func star_count() -> int:
+	return _stars.size()
+
+
+## The spotlight windows for the 3D side: [{t0, t1, id, team}] in intro seconds.
+func star_windows() -> Array:
+	var out: Array = []
+	for i in _stars.size():
+		out.append({"t0": star_start(i), "t1": star_start(i) + STAR_S, "id": _stars[i]["id"], "team": _stars[i]["team"]})
+	return out
 
 
 ## Total length in seconds.
@@ -186,11 +227,18 @@ func _cues() -> void:
 	if not _cue_fired.has("sting"):
 		_cue_fired["sting"] = true
 		_emit_cue(&"sting")
-	for i in range(1, 5):
-		var k := "b%d" % i
-		if not _cue_fired.has(k) and _t >= _beat_at[i] - WIPE_S * 0.5:
+	for w in _wipes():
+		var k := "w%d" % int(float(w["at"]) * 100.0)
+		if not _cue_fired.has(k) and _t >= float(w["at"]) - WIPE_S * 0.5:
 			_cue_fired[k] = true
 			_emit_cue(&"whoosh")
+	for si in _stars.size():
+		var ks := "spot%d" % si
+		if not _cue_fired.has(ks) and _t >= star_start(si) + IntroSpotlight.IGNITE_AT:
+			_cue_fired[ks] = true
+			_emit_cue(&"spot")
+			if not reduced:
+				_emit_cue(&"flash")
 	for ci in _cards.size():
 		var k2 := "card%d" % ci
 		if not _cue_fired.has(k2) and _t >= card_start(ci):
@@ -234,6 +282,11 @@ func next_beat() -> void:
 		for i in _cards.size():
 			if _t < card_start(i) + _card_dur[i] - 0.05 and i + 1 < _cards.size():
 				_t = card_start(i + 1)
+				return
+	if _beat == Beat.STAR:
+		for i in _stars.size():
+			if _t < star_start(i) + STAR_S - 0.05 and i + 1 < _stars.size():
+				_t = star_start(i + 1)
 				return
 	if _beat < Beat.FINISH:
 		_t = _beat_at[_beat + 1]
@@ -330,12 +383,27 @@ func _layout_nodes() -> void:
 		p.visible = on
 		if on:
 			var a := _ease_out(_ramp(tb, 0.35 + m["idx"] * 0.22 + (0.1 if m["team"] == 0 else 0.0), 0.45))
-			var out := _ramp(_t, _beat_at[Beat.CARDS] - WIPE_S, WIPE_S)
+			var out := _ramp(_t, _beat_at[Beat.STAR] - WIPE_S, WIPE_S)
 			var x0 := _fives_x(m["team"])
 			var ox := (1.0 - a) * (-60.0 if m["team"] == 1 else 60.0)
 			p.size = Vector2(84, 84) * _u
 			p.position = _px(Vector2(x0 + 40.0 + ox, _fives_y(m["idx"]) + 6.0))
 			p.modulate.a = a * (1.0 - out)
+	for si in _star_nodes.size():
+		var pn: Portrait = _star_nodes[si]
+		if pn == null:
+			continue
+		var wt0 := star_start(si)
+		var son: bool = _beat == Beat.STAR and _t >= wt0 and _t < wt0 + STAR_S
+		pn.visible = son
+		if son:
+			var slt := _t - wt0
+			var pr := IntroStarView.portrait_rect()
+			var pa := IntroStarView.alpha(slt, STAR_S) * _ease_out(_ramp(slt, 0.5, 0.4))
+			var sl := (1.0 - _ease_out(_ramp(slt, 0.5, 0.4))) * (0.0 if reduced else 90.0)
+			pn.size = pr.size * _u
+			pn.position = _px(pr.position + Vector2(-sl, 0.0))
+			pn.modulate.a = pa
 	for i in _card_nodes.size():
 		var t0: float = card_start(i)
 		var on2: bool = _beat == Beat.CARDS and _t >= t0 and _t < t0 + float(_card_dur[i])
@@ -385,6 +453,8 @@ func _draw() -> void:
 		dim = 0.35 + 0.2 * _ramp(_t, 0.0, 1.0)
 	elif _beat == Beat.FINISH:
 		dim = 0.5 * (1.0 - _ramp(_t - _beat_at[Beat.FINISH], 0.9, 0.7))
+	elif _beat == Beat.STAR:
+		dim = 0.1   # the 3D scene is the picture: the arena lights are down already
 	_c.bleed_rect(_full(), Color(0.02, 0.03, 0.07, dim))
 	var bars := _ease_out(_ramp(_t, 0.0, 0.5)) * 64.0 * (1.0 - _ramp(_t, _beat_at[-1] - 0.5, 0.5))
 	_c.bleed_rect(Rect2(_full().position.x, _full().position.y, _full().size.x, bars), NAVY)
@@ -396,6 +466,8 @@ func _draw() -> void:
 			_draw_matchup(vw)
 		Beat.FIVES:
 			_draw_fives(vw)
+		Beat.STAR:
+			_draw_star(vw)
 		Beat.CARDS:
 			_draw_cards(vw)
 		Beat.FINISH:
@@ -406,16 +478,30 @@ func _draw() -> void:
 	_c.reset_transform()
 
 
-func _draw_wipes(vw: float) -> void:
-	_c.bleed = true
-	for i in range(1, 5):
-		if i == Beat.CARDS and _cards.is_empty():
+## Where the slanted wipes run: [{at (second the screen is covered), col}] - one into each beat that has content, and one
+## into the second star.
+func _wipes() -> Array:
+	var out: Array = []
+	for i in range(1, Beat.FINISH + 1):
+		if (i == Beat.CARDS and _cards.is_empty()) or (i == Beat.STAR and _stars.is_empty()):
 			continue
-		var t0: float = _beat_at[i] - WIPE_S * 0.5
+		var col: Color = colors[i % 2]
+		if i == Beat.STAR:
+			col = colors[int(_stars[0]["team"])]
+		out.append({"at": _beat_at[i], "col": col})
+	for k in range(1, _stars.size()):
+		out.append({"at": star_start(k), "col": colors[int(_stars[k]["team"])]})
+	return out
+
+
+func _draw_wipes(_vw: float) -> void:
+	_c.bleed = true
+	for w in _wipes():
+		var t0: float = float(w["at"]) - WIPE_S * 0.5
 		if _t < t0 or _t > t0 + WIPE_S:
 			continue
 		var p := (_t - t0) / WIPE_S
-		var col: Color = colors[i % 2]
+		var col: Color = w["col"]
 		var f := _full()
 		var band := f.size.x * 0.95
 		var x0 := lerpf(f.position.x - band - 140.0, f.end.x + 20.0, p)
@@ -423,6 +509,20 @@ func _draw_wipes(vw: float) -> void:
 		_c.poly(_para(x0 + band * 0.9, x0 + band * 0.9 + 60.0, f.position.y, f.end.y, 140.0), Color(AMBER, 0.95))
 		_c.poly(_para(x0 - 50.0, x0 - 24.0, f.position.y, f.end.y, 140.0), Color(1, 1, 1, 0.9))
 	_c.bleed = false
+
+
+func _draw_star(_vw: float) -> void:
+	if _stars.is_empty():
+		return
+	var tb: float = _t - _beat_at[Beat.STAR]
+	var idx := clampi(int(tb / STAR_S), 0, _stars.size() - 1)
+	var lt := tb - idx * STAR_S
+	var st: Dictionary = _stars[idx]
+	IntroStarView.draw(self, st, lt, STAR_S, colors[int(st["team"])])
+	# the light flash as the beam comes on
+	if not reduced and lt >= IntroSpotlight.IGNITE_AT:
+		var f := 1.0 - _ramp(lt, IntroSpotlight.IGNITE_AT, 0.35)
+		_c.bleed_rect(_full(), Color(1, 1, 1, 0.55 * f * f))
 
 
 func _draw_open(vw: float) -> void:
@@ -547,7 +647,7 @@ func _draw_matchup(vw: float) -> void:
 
 func _draw_fives(vw: float) -> void:
 	var tb: float = _t - _beat_at[Beat.FIVES]
-	var out := _ramp(_t, _beat_at[Beat.CARDS] - WIPE_S, WIPE_S)
+	var out := _ramp(_t, _beat_at[Beat.STAR] - WIPE_S, WIPE_S)
 	var ha := _ease_out(_ramp(tb, 0.1, 0.4))
 	var hw := 520.0 * ha
 	_c.poly(_para(vw * 0.5 - 260.0, vw * 0.5 - 260.0 + hw, 66.0, 130.0, 14.0), Color(AMBER, 1.0 - out))

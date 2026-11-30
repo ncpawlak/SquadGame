@@ -9,6 +9,8 @@ extends Node3D
 var cam: Camera3D
 var reduced := false
 
+var spot: IntroSpotlight   # the star spotlight beats (null when the intro has none)
+
 var _keys: Array = []   # [{t, pos, look, fov}]
 var _total := 1.0
 var _t := 0.0
@@ -49,9 +51,21 @@ func begin(total: float, finish_t: float, end_xf: Transform3D, end_fov: float, r
 	cam.current = true
 
 
+## The star spotlight beats: `windows` [{t0, t1, id, team}] in intro seconds, `actors` soldier id -> SoldierActor, `rings`
+## the two team colours. While a window is on, the spotlight owns the camera and the arena lights.
+func attach_spotlight(arena: Arena3D, actors: Dictionary, rings: Array, windows: Array, low_quality: bool) -> void:
+	spot = IntroSpotlight.new()
+	spot.setup(arena, actors, rings, windows, low_quality, reduced)
+	add_child(spot)
+
+
 ## Puts the camera where the path is `t` seconds into the intro (the overlay's clock, so skipping stays in step).
 func seek(t: float) -> void:
 	_t = t
+	if spot != null and spot.update(t):
+		cam.global_transform = spot.cam_xf
+		cam.fov = spot.cam_fov
+		return
 	_apply(clampf(_t / _total, 0.0, 1.0))
 
 
