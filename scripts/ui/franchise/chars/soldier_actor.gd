@@ -47,6 +47,7 @@ var show_nameplate := true:
 
 var model: SoldierModel
 var _trim_color := Color.WHITE
+var _base_color := Color(0, 0, 0, 0)   # base layer; alpha 0 = none given (the model derives one from the main colour)
 var fx := ShotFx.new()
 var state: StringName = SoldierModel.IDLE   # current animation state (read-only for callers)
 
@@ -98,11 +99,12 @@ func set_team_color(c: Color) -> void:
 		_label.modulate = c.lightened(0.5)
 
 ## Two-colour outfit: `main` kit and `trim` accent. The main colour also tints the nameplate, muzzle flash and tracers.
-func set_outfit(main: Color, trim: Color) -> void:
+func set_outfit(main: Color, trim: Color, base := Color(0, 0, 0, 0)) -> void:
 	team_color = main
 	_trim_color = trim
+	_base_color = base
 	if model:
-		model.set_outfit(main, trim)
+		model.set_outfit(main, trim, base)
 	if _label:
 		_label.modulate = main.lightened(0.5)
 	if _ring_mat:
@@ -116,7 +118,7 @@ func set_model(m: SoldierModel) -> void:
 		model.queue_free()
 	model = m
 	add_child(model)
-	model.set_outfit(team_color, _trim_color)
+	model.set_outfit(team_color, _trim_color, _base_color)
 	if _plate:
 		_plate.position.y = model.head_height() * BODY_SCALE + 0.45
 

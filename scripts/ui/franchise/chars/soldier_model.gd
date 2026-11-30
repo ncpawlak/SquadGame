@@ -27,7 +27,7 @@ func set_team_color(_color: Color) -> void:
 
 ## Two-colour outfit: `main` is the kit (jersey / torso / sleeves), `trim` the accent (helmet, shoulders, a vest
 ## stripe...). A pack-backed model implements this by tinting its main and trim materials. Default: main only.
-func set_outfit(main: Color, _trim: Color) -> void:
+func set_outfit(main: Color, _trim: Color, _base := Color(0, 0, 0, 0)) -> void:
 	set_team_color(main)
 
 ## Cross-fade to `state`. `firing` is an overlay (weapon up, recoil) that applies on top of any state.
@@ -46,4 +46,8 @@ func advance(_delta: float) -> void:
 ## Weather ground cue: `kind` is &"rain" or &"snow" while he stands in a slowing patch (else &""), `amount` 0..1.
 ## Models show a heavier stride, a lean and wet / snowy legs. Optional: the default does nothing.
 func set_ground(_kind: StringName, _amount: float) -> void:
+	pass
+
+## Low quality tier: models may swap to cheaper geometry. Optional: the default does nothing.
+func set_quality(_low: bool) -> void:
 	pass

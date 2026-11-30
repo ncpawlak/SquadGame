@@ -1,5 +1,9 @@
-## Primitive-mesh stand-in for the soldier: capsule body, sphere head, box legs and a rifle bar. Animations are
-## faked by blending a handful of pose parameters (crouch, lean, rifle height, fall...) so every state is visible.
+## Procedural low-poly soldier: helmet, goggles, plate-carrier vest with a separate chest harness, backpack, gloved arms,
+## knee pads, boots and a scoped rifle with a magazine that really gets swapped. Built from a few rigid mesh parts
+## (soldier_parts.gd) on a small skeleton; arms and legs are solved with two-bone IK so the hands stay on the rifle
+## grips, the stock sits in the shoulder and the boots stay planted whatever the crouch, lean or stride.
+## Pose parameters (crouch, lean, rifle, ...) still describe each state; the live pose chases them (the cross-fade).
+## Model faces -Z; origin at the feet.
 class_name PlaceholderSoldierModel
 extends SoldierModel
 
@@ -16,6 +20,17 @@ const POSES := {
 	&"celebrate": {"crouch": 0.0, "lean": -0.05, "side": 0.0, "rifle": 2.0, "fall": 0.0, "hop": 1.0, "stride": 0.0},
 }
 
+const SHADER := preload("res://scripts/ui/franchise/chars/soldier_kit.gdshader")
+const BASE_Y := 0.92            # hip height of a standing soldier
+const RELOAD_PERIOD := 1.7      # seconds for one full magazine swap while the reload state lasts
+# Rifle pose keys in body space: low ready (w = 0) and shouldered (w = 1): position and pitch (positive tips the muzzle up).
+const RIFLE_LOW := Vector3(0.17, 0.5, -0.3)
+const RIFLE_UP := Vector3(0.19, 0.74, -0.3)
+const GRIP_R := Vector3(0.0, -0.1, 0.045)       # pistol grip centre in rifle space
+const GRIP_L := Vector3(0.0, -0.06, -0.26)      # foregrip / handguard hold point
+const MAG_WELL := Vector3(0.0, -0.05, -0.02)    # magazine top in rifle space
+const POUCH := Vector3(-0.02, 0.3, -0.26)       # magazine pouch on the vest front, body space
+
 var _target: Dictionary = POSES[&"idle"]
 var _pose: Dictionary = POSES[&"idle"].duplicate()
 var _rate := 8.0
@@ -24,131 +39,124 @@ var _firing := false
 var _speed := 0.0
 var _phase := 0.0
 var _t := 0.0
+var _state_t := 0.0
 var _recoil := 0.0
-var _team_mat := StandardMaterial3D.new()
-var _trim_mat := StandardMaterial3D.new()   # helmet, both sleeves (with shoulder pads) and boots: the two-tone silhouette
-var _dark_mat := StandardMaterial3D.new()
-var _skin_mat := StandardMaterial3D.new()
-var _gun_mat := StandardMaterial3D.new()
-var _leg_mat := StandardMaterial3D.new()   # trousers: tinted wet / snowy in a weather patch
-var _boot_mat := StandardMaterial3D.new()
+var _mat := ShaderMaterial.new()
 var _boot_base := Color(0.12, 0.12, 0.14)   # boots wear the trim colour; weather tints blend from it
 var _ground := &""
 var _ground_amt := 0.0     # 0..1, eased toward its target
 var _ground_goal := 0.0
 var _dark_col := Color(0.2, 0.2, 0.22)
+var _low := false
+var _parts: Array = []   # [MeshInstance3D, part name, side]
 
 var _body: Node3D       # pivots at the hips; crouch, lean, fall act here
 var _torso: MeshInstance3D
-var _legs: Array[Node3D] = []
-var _arms: Array[Node3D] = []
-var _visor_mat := StandardMaterial3D.new()
-var _rifle: Node3D      # pivot at the chest
+var _legs: Array[Node3D] = []     # thigh pivots at the hips (left, right)
+var _knees: Array[Node3D] = []    # shin pivots
+var _boots: Array[Node3D] = []    # boot pivots at the ankles
+var _arms: Array[Node3D] = []     # shoulder pivots (left -X, right +X); child 1 the elbow, child 2 the hand marker
+var _elbows: Array[Node3D] = []
+var _rifle: Node3D      # pivot at the middle of the receiver
+var _mag: MeshInstance3D
 var _muzzle: Marker3D
 
+
 func _init() -> void:
-	_skin_mat.albedo_color = Color(0.85, 0.7, 0.58)
-	_gun_mat.albedo_color = Color(0.12, 0.12, 0.14)
-	_team_mat.albedo_color = Color.WHITE
-	_trim_mat.albedo_color = Color.WHITE
-	_dark_mat.albedo_color = Color(0.2, 0.2, 0.22)
-	_leg_mat.albedo_color = Color(0.2, 0.2, 0.22)
-	_boot_mat.albedo_color = _boot_base
-	_visor_mat.albedo_color = Color(0.08, 0.1, 0.12)
-	_visor_mat.metallic = 0.6
-	_visor_mat.roughness = 0.25
+	_mat.shader = SHADER
+	_mat.set_shader_parameter("leg_col", _dark_col)
+	_mat.set_shader_parameter("boot_col", _boot_base)
 	_build()
 
-func _mesh(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3) -> MeshInstance3D:
+
+func _part(parent: Node3D, part: String, pos := Vector3.ZERO, side := 1) -> MeshInstance3D:
 	var m := MeshInstance3D.new()
-	m.mesh = mesh
-	m.material_override = mat
+	m.mesh = SoldierParts.mesh(part, 1 if _low else 0, side)
+	m.material_override = _mat
 	m.position = pos
 	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(m)
+	_parts.append([m, part, side])
 	return m
+
 
 func _build() -> void:
 	_body = Node3D.new()
-	_body.position = Vector3(0, 0.9, 0)
+	_body.position = Vector3(0, BASE_Y, 0)
 	add_child(_body)
-	var cap := CapsuleMesh.new()
-	cap.radius = 0.26
-	cap.height = 0.85
-	_torso = _mesh(_body, cap, _team_mat, Vector3(0, 0.42, 0))
-	var head := SphereMesh.new()
-	head.radius = 0.17
-	head.height = 0.34
-	_mesh(_body, head, _skin_mat, Vector3(0, 1.05, 0))
-	var helmet := SphereMesh.new()
-	helmet.radius = 0.19
-	helmet.height = 0.2
-	_mesh(_body, helmet, _trim_mat, Vector3(0, 1.14, 0))
-	var visor := BoxMesh.new()
-	visor.size = Vector3(0.3, 0.09, 0.12)
-	_mesh(_body, visor, _visor_mat, Vector3(0, 1.07, -0.13))
-	var vest := BoxMesh.new()
-	vest.size = Vector3(0.56, 0.5, 0.4)
-	_mesh(_body, vest, _dark_mat, Vector3(0, 0.5, 0))
-	var pack := BoxMesh.new()
-	pack.size = Vector3(0.36, 0.45, 0.2)
-	_mesh(_body, pack, _gun_mat, Vector3(0, 0.5, 0.3))
+	_torso = _part(_body, "body")                         # child 0
+	var head := Marker3D.new()                            # child 1: the head, for the lean / fall checks
+	head.position = SoldierParts.HEAD
+	_body.add_child(head)
 	for sx in [-1.0, 1.0]:
 		var shoulder := Node3D.new()
-		shoulder.position = Vector3(0.34 * sx, 0.78, 0)
+		shoulder.position = Vector3(SoldierParts.SHOULDER.x * sx, SoldierParts.SHOULDER.y, 0)
 		_body.add_child(shoulder)
-		var arm := BoxMesh.new()
-		arm.size = Vector3(0.14, 0.55, 0.14)
-		_mesh(shoulder, arm, _trim_mat, Vector3(0, -0.27, 0))
-		var pad := BoxMesh.new()   # shoulder pad in the trim colour
-		pad.size = Vector3(0.2, 0.09, 0.2)
-		_mesh(shoulder, pad, _trim_mat, Vector3(0.02 * sx, 0.06, 0))
-		var hand := BoxMesh.new()
-		hand.size = Vector3(0.13, 0.13, 0.13)
-		_mesh(shoulder, hand, _skin_mat, Vector3(0, -0.58, 0))
+		_part(shoulder, "arm_up")                         # child 0
+		var elbow := Node3D.new()                         # child 1
+		elbow.position = Vector3(0, -SoldierParts.UPPER, 0)
+		shoulder.add_child(elbow)
+		_part(elbow, "forearm")
+		var hand := Marker3D.new()                        # child 2: follows the glove (set in _apply_pose)
+		shoulder.add_child(hand)
 		_arms.append(shoulder)
+		_elbows.append(elbow)
 	for sx in [-1.0, 1.0]:
 		var hip := Node3D.new()
-		hip.position = Vector3(0.12 * sx, 0.0, 0)
+		hip.position = Vector3(SoldierParts.HIP_X * sx, SoldierParts.HIP_Y, 0)
 		_body.add_child(hip)
-		var leg := BoxMesh.new()
-		leg.size = Vector3(0.18, 0.85, 0.2)
-		_mesh(hip, leg, _leg_mat, Vector3(0, -0.42, 0))
-		var boot := BoxMesh.new()
-		boot.size = Vector3(0.2, 0.14, 0.32)
-		_mesh(hip, boot, _boot_mat, Vector3(0, -0.8, -0.05))
+		_part(hip, "thigh", Vector3.ZERO, int(sx))
+		var knee := Node3D.new()
+		knee.position = Vector3(0, -SoldierParts.THIGH, 0)
+		hip.add_child(knee)
+		_part(knee, "shin", Vector3.ZERO, int(sx))
+		var boot := Node3D.new()
+		boot.position = Vector3(0, -SoldierParts.SHIN, 0)
+		knee.add_child(boot)
+		_part(boot, "boot", Vector3.ZERO, int(sx))
 		_legs.append(hip)
+		_knees.append(knee)
+		_boots.append(boot)
 	_rifle = Node3D.new()
-	_rifle.position = Vector3(0.18, 0.62, -0.18)
+	_rifle.position = RIFLE_LOW
 	_body.add_child(_rifle)
-	var bar := BoxMesh.new()
-	bar.size = Vector3(0.08, 0.1, 0.85)
-	_mesh(_rifle, bar, _gun_mat, Vector3(0, 0, -0.25))
+	_part(_rifle, "rifle")
 	_muzzle = Marker3D.new()
 	_muzzle.position = Vector3(0, 0, -0.7)
 	_rifle.add_child(_muzzle)
+	_mag = _part(_body, "mag")
 	_apply_pose()
+
 
 func head_height() -> float:
 	return 1.85 - 0.9 * float(_pose["crouch"]) * 0.45
 
-func set_outfit(main: Color, trim: Color) -> void:
+
+func set_outfit(main: Color, trim: Color, base := Color(0, 0, 0, 0)) -> void:
 	set_team_color(main)
-	_trim_mat.albedo_color = trim
+	if base.a > 0.0:
+		_dark_col = base
+	_mat.set_shader_parameter("base_col", _dark_col)
+	_mat.set_shader_parameter("trim_col", trim)
 	_boot_base = trim
+	_tint_legs()
+
 
 func set_team_color(color: Color) -> void:
-	_team_mat.albedo_color = color
-	_dark_mat.albedo_color = color.darkened(0.65)
-	_dark_col = color.darkened(0.65)
+	_mat.set_shader_parameter("main_col", color)
+	_mat.set_shader_parameter("vest_col", color.darkened(0.28))
+	_dark_col = color.darkened(0.5)
+
 
 func set_state(state: StringName, firing: bool, speed: float, blend: float) -> void:
 	if state != _state:
 		_state = state
+		_state_t = 0.0
 		_target = POSES.get(state, POSES[&"idle"])
 		_rate = 1.0 / maxf(blend, 0.02) * 2.2
 	_firing = firing
 	_speed = speed
+
 
 ## Weather ground cue: kind &"rain" / &"snow" (or &"" for none) and how deep in a patch he is (0..1).
 func set_ground(kind: StringName, amount: float) -> void:
@@ -156,11 +164,33 @@ func set_ground(kind: StringName, amount: float) -> void:
 		_ground = kind
 	_ground_goal = amount if kind != &"" else 0.0
 
+
 func get_muzzle() -> Node3D:
 	return _muzzle
 
+
+## LOW quality swaps every part for its cheap mesh (about 270 instead of 1100 triangles). The rig is the same.
+func set_quality(low: bool) -> void:
+	if low == _low:
+		return
+	_low = low
+	for p in _parts:
+		(p[0] as MeshInstance3D).mesh = SoldierParts.mesh(p[1], 1 if low else 0, p[2])
+
+
+func triangle_count() -> int:
+	var n := 0
+	for p in _parts:
+		n += SoldierParts.triangles((p[0] as MeshInstance3D).mesh)
+	return n
+
+
 func advance(delta: float) -> void:
 	_t += delta
+	_state_t += delta
+	var par := get_parent()
+	if par is SoldierActor:   # the viewer's Low tier turns the actor's ground_fx off: use the cheap meshes with it
+		set_quality(not (par as SoldierActor).ground_fx)
 	var k := 1.0 - exp(-_rate * delta)
 	for key in _target:
 		_pose[key] = lerpf(_pose[key], _target[key], k)
@@ -176,55 +206,221 @@ func advance(delta: float) -> void:
 	_recoil = maxf(_recoil - delta * 9.0, 0.0)
 	_apply_pose()
 
+
 func _tint_legs() -> void:
 	var a := _ground_amt
+	var rough := 1.0
 	if _ground == &"snow":
-		_leg_mat.albedo_color = _dark_col.lerp(Color(0.88, 0.92, 0.97), 0.75 * a)
-		_boot_mat.albedo_color = _boot_base.lerp(Color(0.95, 0.97, 1.0), 0.7 * a)
-		_leg_mat.roughness = 1.0
+		_mat.set_shader_parameter("leg_col", _dark_col.lerp(Color(0.88, 0.92, 0.97), 0.75 * a))
+		_mat.set_shader_parameter("boot_col", _boot_base.lerp(Color(0.95, 0.97, 1.0), 0.7 * a))
 	else:  # rain: dark, soaked, glossy, with a muddy blue cast
-		_leg_mat.albedo_color = _dark_col.lerp(Color(0.04, 0.07, 0.11), 0.65 * a)
-		_boot_mat.albedo_color = _boot_base.lerp(Color(0.05, 0.08, 0.12), 0.5 * a)
-		_leg_mat.roughness = lerpf(1.0, 0.15, a)
-	_boot_mat.roughness = _leg_mat.roughness
+		_mat.set_shader_parameter("leg_col", _dark_col.lerp(Color(0.04, 0.07, 0.11), 0.65 * a))
+		_mat.set_shader_parameter("boot_col", _boot_base.lerp(Color(0.05, 0.08, 0.12), 0.5 * a))
+		rough = lerpf(1.0, 0.15, a)
+	_mat.set_shader_parameter("leg_rough", rough)
+
+
+# --- IK --------------------------------------------------------------------------------------------------------
+
+## Two-bone chain from `origin` to `target` (same space) with segment lengths `l1`, `l2` and the middle joint pushed
+## toward `pole`. Returns {basis: upper segment basis (its -Y runs along the segment), bend: rotation about the upper's
+## local X that turns the lower segment (also hanging along -Y)}.
+static func _ik(origin: Vector3, target: Vector3, l1: float, l2: float, pole: Vector3) -> Dictionary:
+	var d := target - origin
+	var dist := clampf(d.length(), absf(l1 - l2) + 0.02, l1 + l2 - 0.005)
+	var dh := d.normalized() if d.length() > 1e-5 else Vector3.DOWN
+	var perp := pole - dh * pole.dot(dh)
+	if perp.length() < 1e-4:
+		perp = dh.cross(Vector3.RIGHT)
+	perp = perp.normalized()
+	var cos_a := clampf((l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist), -1.0, 1.0)
+	var ang := acos(cos_a)
+	var joint := origin + dh * (l1 * cos_a) + perp * (l1 * sin(ang))
+	var wrist := origin + dh * dist
+	var u := (joint - origin).normalized()
+	var f := (wrist - joint).normalized()
+	var xa := dh.cross(perp).normalized()       # hinge axis: perpendicular to the bend plane
+	var ya := -u
+	var za := xa.cross(ya)
+	var b := Basis(xa, ya, za)
+	var fl := b.inverse() * f
+	return {"basis": b, "bend": atan2(-fl.z, -fl.y)}
+
+
+static func _smooth(x: float) -> float:
+	x = clampf(x, 0.0, 1.0)
+	return x * x * (3.0 - 2.0 * x)
+
+
+# --- pose ------------------------------------------------------------------------------------------------------
 
 func _apply_pose() -> void:
 	var crouch: float = _pose["crouch"]
 	var fall: float = _pose["fall"]
 	var stride: float = _pose["stride"]
-	var hop := absf(sin(_t * 9.0)) * 0.35 * float(_pose["hop"])
+	var side: float = _pose["side"]
+	var hopv: float = _pose["hop"]
+	var hop := absf(sin(_t * 9.0)) * 0.35 * hopv
 	var bob := absf(sin(_phase)) * 0.07 * stride
-	_body.position = Vector3(0, 0.9 - (crouch + 0.07 * _ground_amt) * 0.38 + bob + hop - fall * 0.7, 0)
+	var breathe := sin(_t * 2.2) * 0.006 * (1.0 - stride)
 	var lean: float = float(_pose["lean"]) + 0.14 * _ground_amt * clampf(_speed, 0.0, 1.0)
-	_body.rotation = Vector3(-lean - fall * 1.45, 0.0, 0.0)
-	_body.position.x = -float(_pose["side"]) * 0.32          # peek: sidestep out of cover, leaning
-	_body.rotation.z = float(_pose["side"]) * 0.28 + fall * 0.25
-	var swing := sin(_phase) * 0.75 * stride
-	_legs[0].rotation.x = swing
-	_legs[1].rotation.x = -swing
+	_body.position = Vector3(-side * 0.32, BASE_Y - (crouch + 0.07 * _ground_amt) * 0.38 + bob + hop - fall * 0.7 + breathe, 0)
+	_body.rotation = Vector3(-lean - fall * 1.45, 0.0, side * 0.28 + fall * 0.25)
 	var up: float = _pose["rifle"]
 	if _firing and _state != RELOAD and _state != DEATH:
 		up = maxf(up, 1.0)
-	# up: -0.2 reload (held low), 0.2 low carry, 1 shouldered, 2 overhead (celebrate)
-	# Rifle pitch: positive x tips the muzzle up, so a low carry is a downward tilt.
-	var pitch := lerpf(-0.7, 0.0, clampf(up, 0.0, 1.0))
+	_pose_legs(crouch, fall, stride, side, hopv, up)
+	_pose_rifle_and_arms(up, fall, hopv)
+
+
+## Feet are targets in model space (planted on the floor), converted into body space so the legs follow the body.
+func _pose_legs(crouch: float, fall: float, stride: float, side: float, hopv: float, up: float) -> void:
+	var inv := _body.basis.inverse()
+	var blade := clampf(up, 0.0, 1.0) * 0.14 + crouch * 0.12     # left foot forward, right back when ready to shoot
+	for i in 2:
+		var sx := -1.0 if i == 0 else 1.0
+		var fz := -blade if i == 0 else blade * 0.7     # left foot forward (-Z), right foot back
+		var fx := 0.15 * sx * (1.0 + 0.5 * side + 0.35 * crouch)
+		var fy := SoldierParts.ANKLE_H
+		var toe := 0.0
+		if stride > 0.01:
+			var p := fposmod(_phase / TAU + 0.5 * float(i), 1.0)
+			var s := 0.36
+			var swing := 0.38
+			var z := 0.0
+			var lift := 0.0
+			if p < swing:
+				var q := p / swing
+				z = lerpf(s, -s, _smooth(q))        # +z is behind: the swing foot comes from behind to the front
+				lift = sin(PI * q) * 0.2
+				toe = -0.45 * sin(PI * q)
+			else:
+				var q2 := (p - swing) / (1.0 - swing)
+				z = lerpf(-s, s, q2)               # stance: the foot slides back under the body
+			fz = lerpf(fz, z, stride)
+			fy += lift * stride
+			toe *= stride
+		var hop := absf(sin(_t * 9.0)) * 0.35 * hopv
+		fy += hop * 0.6 + fall * 0.1
+		var dead_splay := fall * (0.08 * sx)
+		var ankle_model := Vector3(fx + dead_splay, fy, fz + fall * 0.15 * sx)
+		var tgt := inv * (ankle_model - _body.position)
+		var hip := _legs[i].position
+		# Knee forward; when lying flat the knees point at the ground, which is the same plane.
+		var r := _ik(hip, tgt, SoldierParts.THIGH, SoldierParts.SHIN, Vector3(0.12 * sx, 0.0, -1.0))
+		_legs[i].basis = r["basis"]
+		_knees[i].rotation = Vector3(r["bend"], 0.0, 0.0)
+		# boots stay level with the floor (plus the toe-off), whatever the shin does
+		var shin_b: Basis = (r["basis"] as Basis) * Basis(Vector3.RIGHT, float(r["bend"]))
+		var level := inv * Basis(Vector3.RIGHT, toe)
+		if fall > 0.0:
+			level = Basis(Vector3.RIGHT, -0.2 * fall) * inv
+		_boots[i].basis = shin_b.inverse() * level
+
+
+func _rifle_xform(up: float, hopv: float) -> Transform3D:
+	var w := clampf(up, 0.0, 1.0)
+	var pos := RIFLE_LOW.lerp(RIFLE_UP, w)
+	var pitch := lerpf(-0.7, 0.0, w)
+	var roll := 0.0
+	var yaw := 0.0
 	if up > 1.0:
-		pitch = (up - 1.0) * 1.4
-	# Arms hang along -Y from the shoulder, so a POSITIVE rotation about X swings the hand toward the front (-Z).
-	# Both reach for the rifle when it is up; swing when running with it low.
-	var reach := lerpf(0.5, 1.45, clampf(up, 0.0, 1.0))
-	if up > 1.0:
-		reach = 1.45 + (up - 1.0) * 1.6   # celebrate: hands overhead
-	var armswing := sin(_phase) * 0.6 * stride * (1.0 - clampf(up, 0.0, 1.0))
-	var cheer := -1.3 if up > 1.0 else 1.0   # arms[0] is the left shoulder (-X), arms[1] the right (+X)
-	_arms[0].rotation = Vector3(reach + armswing, 0.0, 0.15 * cheer)
-	_arms[1].rotation = Vector3(reach - armswing - _recoil * 0.1, 0.0, -0.15 * cheer)
-	if up <= 1.0 and up > -0.3:
-		# Yaw about Y: positive swings a forward-reaching arm toward -X. The right hand (rifle side, +X) angles in
-		# to the grip, the left (support) hand crosses to the foregrip.
-		var grip := clampf(up, 0.0, 1.0)
-		_arms[1].rotation.y = 0.3 * grip
-		_arms[0].rotation.y = -0.5 * grip
-	_rifle.rotation = Vector3(pitch + _recoil * 0.12, 0.0, 0.0)
+		# celebrate: rifle thrust overhead in the right hand
+		var k := up - 1.0
+		pos = RIFLE_UP.lerp(Vector3(0.36, 1.3, -0.08), k)
+		pitch = lerpf(0.0, 1.35, k) + sin(_t * 9.0) * 0.08 * hopv
+		roll = -0.1 * k
 	if _state == RELOAD:
-		_rifle.rotation = Vector3(0.9 + sin(_t * 10.0) * 0.1, 0.0, sin(_t * 10.0) * 0.5)
+		# canted and held a little higher so the left hand can reach the mag well
+		pos = Vector3(0.14, 0.62, -0.28)
+		pitch = 0.3
+		roll = -0.45
+		yaw = 0.05
+	elif _state == DEATH:
+		pitch = -0.2
+	pos += Vector3(0, 0, _recoil * 0.035)
+	pitch += _recoil * 0.07
+	var b := Basis.from_euler(Vector3(pitch, yaw, roll))
+	return Transform3D(b, pos)
+
+
+func _pose_rifle_and_arms(up: float, fall: float, hopv: float) -> void:
+	var rx := _rifle_xform(up, hopv)
+	var swayz := 0.0
+	if float(_pose["stride"]) > 0.01:
+		# carried rifle bounces with the stride
+		rx.origin += Vector3(sin(_phase * 0.5) * 0.015, absf(sin(_phase)) * 0.03, 0) * float(_pose["stride"])
+		swayz = sin(_phase) * 0.04 * float(_pose["stride"])
+		rx.basis = rx.basis * Basis(Vector3.BACK, swayz)
+	_rifle.transform = rx
+	var grip_r := rx * GRIP_R
+	var grip_l := rx * GRIP_L
+	var mag_attached := true
+	var mag_xf := rx * Transform3D(Basis.IDENTITY, MAG_WELL)
+	var celebrate := up > 1.0
+	if celebrate:
+		# left fist punches the air
+		grip_l = Vector3(-0.42, 1.45 + sin(_t * 9.0 + 1.0) * 0.08, -0.12)
+	if _state == RELOAD:
+		var ph := fposmod(_state_t, RELOAD_PERIOD) / RELOAD_PERIOD
+		var well := rx * (MAG_WELL + Vector3(0, -0.1, 0))
+		var low_well := well + Vector3(-0.04, -0.2, 0.06)
+		var hold := POUCH
+		if ph < 0.12:
+			grip_l = grip_l.lerp(well, _smooth(ph / 0.12))
+		elif ph < 0.3:
+			var q := _smooth((ph - 0.12) / 0.18)
+			grip_l = well.lerp(low_well, q * 0.6).lerp(hold, q * 0.4 + 0.0)
+			mag_attached = q < 0.25
+		elif ph < 0.5:
+			grip_l = hold
+			mag_attached = false
+		elif ph < 0.72:
+			var q2 := _smooth((ph - 0.5) / 0.22)
+			grip_l = hold.lerp(well, q2)
+			mag_attached = false
+		elif ph < 0.8:
+			grip_l = well + Vector3(0, 0.0, 0.0)
+			mag_attached = true
+		else:
+			grip_l = well.lerp(rx * GRIP_L, _smooth((ph - 0.8) / 0.2))
+			mag_attached = true
+		if not mag_attached:
+			mag_xf = Transform3D(Basis.from_euler(Vector3(0.1, 0, 0.1)), grip_l + Vector3(0, 0.07, 0))
+		if ph >= 0.12 and ph < 0.17:
+			mag_attached = true
+		elif ph >= 0.72 and ph < 0.8:
+			var q3 := _smooth((ph - 0.72) / 0.08)
+			mag_xf = Transform3D(Basis.from_euler(Vector3(0.1, 0, 0.1)), grip_l + Vector3(0, 0.07, 0)).interpolate_with(rx * Transform3D(Basis.IDENTITY, MAG_WELL), q3)
+			mag_attached = false
+	_mag.transform = mag_xf
+	for i in 2:
+		var sx := -1.0 if i == 0 else 1.0
+		var target := grip_l if i == 0 else grip_r
+		var sh := _arms[i].position
+		# the hand is a little beyond the wrist: aim the wrist a hand's length short of the grip
+		var dir := (target - sh).normalized()
+		var wrist := target - dir * SoldierParts.HAND
+		var pole := Vector3(0.55 * sx, -1.0, 0.5)
+		if celebrate:
+			pole = Vector3(1.0 * sx, -0.3, 0.4)
+		elif fall > 0.1:
+			pole = Vector3(sx, 0.0, 0.2)
+		var r := _ik(sh, wrist, SoldierParts.UPPER, SoldierParts.FORE, pole)
+		_arms[i].basis = r["basis"]
+		_elbows[i].rotation = Vector3(r["bend"], 0.0, 0.0)
+		# hand marker: wrist plus the glove, in shoulder space
+		var hand_pos: Vector3 = _elbows[i].position + (Basis(Vector3.RIGHT, float(r["bend"])) * Vector3(0, -(SoldierParts.FORE + SoldierParts.HAND), 0))
+		(_arms[i].get_child(2) as Node3D).position = hand_pos
+	if fall > 0.1:
+		# fallen: arms flop outward and the rifle slips out of the hands
+		var k := clampf(fall, 0.0, 1.0)
+		for i in 2:
+			var sx2 := -1.0 if i == 0 else 1.0
+			var r2 := _ik(_arms[i].position, _arms[i].position + Vector3(0.45 * sx2, -0.15, -0.45), SoldierParts.UPPER, SoldierParts.FORE, Vector3(sx2, -0.5, 0.3))
+			_arms[i].basis = (_arms[i].basis as Basis).slerp(r2["basis"], k)
+			_elbows[i].rotation = Vector3(lerpf(_elbows[i].rotation.x, float(r2["bend"]), k), 0.0, 0.0)
+			(_arms[i].get_child(2) as Node3D).position = _elbows[i].position + (Basis(Vector3.RIGHT, _elbows[i].rotation.x) * Vector3(0, -(SoldierParts.FORE + SoldierParts.HAND), 0))
+		_rifle.position = _rifle.position.lerp(Vector3(0.45, 0.0, -0.5), k * 0.8)
+		_rifle.rotation = _rifle.rotation.lerp(Vector3(-0.1, 0.5, 1.2), k * 0.8)
+		_mag.transform = _rifle.transform * Transform3D(Basis.IDENTITY, MAG_WELL)
