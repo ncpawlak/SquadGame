@@ -35,6 +35,16 @@ func _main() -> void:
 		return
 	if args.size() > 1:
 		out = args[1]
+	if cmd == "legs":
+		out = ProjectSettings.globalize_path(out)
+		DirAccess.make_dir_recursive_absolute(out)
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		DisplayServer.window_set_size(Vector2i(CW, CH))
+		var kits0 := _kits()
+		_stage()
+		await _legs_sheet(kits0)
+		quit(0)
+		return
 	out = ProjectSettings.globalize_path(out)
 	DirAccess.make_dir_recursive_absolute(out)
 	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
@@ -422,3 +432,21 @@ func _save_crop(name: String, a: Node3D, factor := 3.0) -> void:
 	crop.resize(int(crop.get_width() * factor), int(crop.get_height() * factor), Image.INTERPOLATE_LANCZOS)
 	crop.save_png("%s/%s.png" % [out, name])
 	print("saved ", name)
+
+
+## Close-ups of knees, shins, ankles and boots: front, 3/4, side and back at HERO and GAME, standing and mid-stride.
+func _legs_sheet(kits: Dictionary) -> void:
+	var k: Array = kits.values()[0]
+	_cam.look_at_from_position(Vector3(0, 0.75, 3.4), Vector3(0, 0.55, 0), Vector3.UP)
+	var sheet := Image.create(CW * 5, CH * 3, false, Image.FORMAT_RGBA8)
+	var row := 0
+	for case in [[0, &"idle", 0.0], [1, &"idle", 0.0], [0, &"run", 2.4]]:
+		for v in VIEWS.size():
+			_clear()
+			var m := _soldier(case[0], k[1], false, VIEWS[v][1])
+			m.set_state(case[1], false, case[2], 0.1)
+			for i in 40:
+				m.advance(1.0 / 60.0)
+			_blit(sheet, await _grab(), v, row)
+		row += 1
+	sheet.save_png("%s/legs_closeup.png" % out)

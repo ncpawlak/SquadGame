@@ -244,34 +244,33 @@ static func _thigh(k: M, lod: int, side: float) -> void:
 static func _shin(k: M, lod: int) -> void:
 	var S := _sides(lod)
 	if lod == LOW:
-		k.loft(M.Axis.Y, [[0.0, 0.08, 0.085, 0, 0], [-0.4, 0.06, 0.065, 0, 0]], 4, W, M.ID_LEG, Vector2(0.95, 0.8), 0)
+		k.loft(M.Axis.Y, [[0.0, 0.08, 0.085, 0, 0], [-0.26, 0.064, 0.068, 0, 0], [-0.33, 0.09, 0.095, 0, 0]], 4, W, M.ID_LEG, Vector2(0.95, 0.8), 0)
 		k.put(Vector3(0, -0.02, -0.09), Vector3(0.14, 0.15, 0.06), W, M.ID_TRIM, Vector2(0.85, 1), 2)
 		return
-	k.loft(M.Axis.Y, [[0.0, 0.08, 0.085, 0, 0], [-0.12, 0.078, 0.083, 0, 0], [-0.4, 0.062, 0.066, 0, 0]], S, W, M.ID_LEG, Vector2(1.0, 0.75), 0)
+	# trousers bloused over the boot tops
+	k.loft(M.Axis.Y, [[0.0, 0.08, 0.085, 0, 0], [-0.12, 0.078, 0.083, 0, 0], [-0.26, 0.066, 0.07, 0, 0], [-0.32, 0.092, 0.097, 0, 0]], S, W, M.ID_LEG, Vector2(1.0, 0.72), 0)
 	k.put(Vector3(0, -0.02, -0.095), Vector3(0.145, 0.17, 0.07), W, M.ID_TRIM, Vector2(0.85, 1), 1, true, 0.025)    # knee pad
 	k.put(Vector3(0, 0.035, -0.115), Vector3(0.1, 0.04, 0.03), W, M.ID_TRIM, Vector2(1, 1.1), 0, false, 0.01)
 	k.strut(Vector3(-0.085, -0.09, 0.0), Vector3(-0.085, -0.09, -0.08), 0.03, 0.02, WEB, 0, 0)
 	k.strut(Vector3(0.085, -0.09, 0.0), Vector3(0.085, -0.09, -0.08), 0.03, 0.02, WEB, 0, 0)
-	k.put(Vector3(0, -0.2, 0.07), Vector3(0.1, 0.03, 0.05), WEB, 0, Vector2(1, 1), 0)                                # gaiter strap
 
 
 static func _boot(k: M, lod: int, _side: float) -> void:
 	var S := _sides(lod)
 	if lod == LOW:
-		k.put(Vector3(0, -0.035, -0.08), Vector3(0.17, 0.16, 0.36), W, M.ID_BOOT, Vector2(0.75, 1), 2)
+		k.put(Vector3(0, -0.02, -0.08), Vector3(0.17, 0.2, 0.36), W, M.ID_BOOT, Vector2(0.75, 1), 2)
 		return
-	# shaft, collar, upper (side profile), toe cap, sole and heel, laces
-	k.loft(M.Axis.Y, [[0.17, 0.08, 0.085, 0, 0], [-0.02, 0.09, 0.095, 0, 0]], S, W, M.ID_BOOT, Vector2(1.0, 0.8), 1)
-	k.loft(M.Axis.Y, [[0.17, 0.088, 0.093, 0, 0], [0.15, 0.088, 0.093, 0, 0]], S, WEB, M.ID_FIXED, Vector2(1, 1), 0)   # collar
-	k.profile([Vector2(0.1, -0.075), Vector2(0.1, 0.0), Vector2(0.02, 0.04), Vector2(-0.14, 0.0), Vector2(-0.27, -0.05), Vector2(-0.28, -0.075)],
-		-0.088, 0.088, W, M.ID_BOOT, Vector2(0.75, 1.0), 1)
-	k.put(Vector3(0, -0.095, -0.09), Vector3(0.185, 0.045, 0.43), SOLE, 0, Vector2(0.8, 1), 1, false, 0.012)              # sole
-	k.put(Vector3(0, -0.075, 0.1), Vector3(0.17, 0.06, 0.07), SOLE, 0, Vector2(0.8, 1), 0, false, 0.01)                   # heel block
-	k.put(Vector3(0, -0.05, -0.26), Vector3(0.17, 0.07, 0.06), SOLE, 0, Vector2(0.85, 1), 0, false, 0.012)                # toe cap
-	for i in 4:
-		var t := float(i) / 3.0
-		k.put(Vector3(0, lerpf(0.13, 0.03, t) + 0.0, lerpf(-0.09, -0.1, t) - 0.0), Vector3(0.1, 0.014, 0.012), LACE, 0, Vector2(1, 1), 0)
-	k.put(Vector3(0, 0.07, -0.08), Vector3(0.05, 0.14, 0.02), WEB, 0, Vector2(1, 1), 0)                                   # tongue
+	# shaft rising into the bloused trousers, collar, upper (side profile), toe cap, sole and heel, laces
+	k.loft(M.Axis.Y, [[0.2, 0.084, 0.09, 0, 0], [-0.03, 0.094, 0.1, 0, 0]], S, W, M.ID_BOOT, Vector2(1.05, 0.72), 3)
+	k.loft(M.Axis.Y, [[0.2, 0.089, 0.095, 0, 0], [0.175, 0.089, 0.095, 0, 0]], S, WEB, M.ID_FIXED, Vector2(1, 1), 0)   # collar
+	k.profile([Vector2(0.105, -0.075), Vector2(0.105, 0.015), Vector2(0.07, 0.06), Vector2(-0.07, 0.04), Vector2(-0.18, 0.025), Vector2(-0.245, -0.01), Vector2(-0.255, -0.075)],
+		-0.09, 0.09, W, M.ID_BOOT, Vector2(0.75, 1.0), 1)
+	k.put(Vector3(0, -0.095, -0.075), Vector3(0.19, 0.045, 0.4), SOLE, 0, Vector2(0.8, 1), 1, false, 0.012)              # sole
+	k.put(Vector3(0, -0.07, 0.1), Vector3(0.175, 0.07, 0.06), SOLE, 0, Vector2(0.8, 1), 0, false, 0.01)                   # heel block
+	k.put(Vector3(0, -0.045, -0.235), Vector3(0.175, 0.08, 0.05), SOLE, 0, Vector2(0.85, 1), 0, false, 0.012)             # toe cap
+	for lace in [[0.15, -0.095], [0.11, -0.097], [0.07, -0.097], [0.035, -0.1], [0.018, -0.13]]:
+		k.put(Vector3(0, lace[0], lace[1]), Vector3(0.1, 0.014, 0.012), LACE, 0, Vector2(1, 1), 0)
+	k.put(Vector3(0, 0.09, -0.098), Vector3(0.045, 0.2, 0.014), WEB, 0, Vector2(1, 1), 0)                                 # tongue
 
 
 # ------------------------------------------------------------------------------------------------------ rifle

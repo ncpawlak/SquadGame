@@ -6,7 +6,7 @@ Files: `scripts/ui/franchise/chars/soldier_v2_mesh.gd` (builder: chamfered boxes
 `soldier_v2_kit.gdshader` (kit colours plus the camo option). Tool: `tools/shot_soldier_design.gd` (sheets | field | perf).
 Try it: `SoldierActor.set_model(SoldierV2Model.create(SoldierV2Parts.GAME, camo))`; `set_detail(0/1/2)`, `set_camo(bool)`.
 
-Triangles per soldier (one model, all parts): HERO 4432, GAME 1580, LOW 358 (HERO 4000 / GAME 1500 / LOW 400 asked).
+Triangles per soldier (one model, all parts): HERO 4484, GAME 1620, LOW 374 (HERO 4000 / GAME 1500 / LOW 400 asked).
 Draw calls: 14 per soldier at every level (same as now). Frame time, 10 GAME soldiers on a real field, DET-style rain-free match at 5x:
 current soldier 3.03 ms High / 2.83 ms Low; v2 GAME 2.97 ms High / 2.58 ms Low (draw calls 382 / 328 vs 381 / 322).
 
