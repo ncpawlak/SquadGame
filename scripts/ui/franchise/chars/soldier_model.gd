@@ -47,3 +47,7 @@ func advance(_delta: float) -> void:
 ## Models show a heavier stride, a lean and wet / snowy legs. Optional: the default does nothing.
 func set_ground(_kind: StringName, _amount: float) -> void:
 	pass
+
+## Low quality tier: models may swap to cheaper geometry. Optional: the default does nothing.
+func set_quality(_low: bool) -> void:
+	pass
