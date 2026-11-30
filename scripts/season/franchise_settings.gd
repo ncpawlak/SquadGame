@@ -8,6 +8,10 @@ extends RefCounted
 var trade_difficulty: int = Trades.Difficulty.NORMAL
 var reduce_animations: bool = false
 var fantasy_draft: bool = false
+## Match viewer: the 3D broadcast view (true) or the 2D tactical map. The web build defaults to the light 2D map.
+var viewer_3d: bool = not OS.has_feature("web")
+## 3D viewer quality: true = no shadows or crowd, thinner particles.
+var viewer_low_quality: bool = OS.has_feature("web")
 
 
 func to_dict() -> Dictionary:
@@ -15,6 +19,8 @@ func to_dict() -> Dictionary:
 		"trade_difficulty": trade_difficulty,
 		"reduce_animations": reduce_animations,
 		"fantasy_draft": fantasy_draft,
+		"viewer_3d": viewer_3d,
+		"viewer_low_quality": viewer_low_quality,
 	}
 
 
@@ -23,6 +29,8 @@ static func from_dict(d: Dictionary) -> FranchiseSettings:
 	s.trade_difficulty = clampi(int(d.get("trade_difficulty", s.trade_difficulty)), 0, Trades.Difficulty.HARD)
 	s.reduce_animations = bool(d.get("reduce_animations", s.reduce_animations))
 	s.fantasy_draft = bool(d.get("fantasy_draft", s.fantasy_draft))
+	s.viewer_3d = bool(d.get("viewer_3d", s.viewer_3d))
+	s.viewer_low_quality = bool(d.get("viewer_low_quality", s.viewer_low_quality))
 	return s
 
 

@@ -168,7 +168,9 @@ func _face(delta: float, moved: Vector3) -> void:
 	if _target != null and shooting:
 		dir = (_target as Vector3) - position
 	elif moved.length() > 0.0005 and _speed > RUN_SPEED_MIN:
-		dir = moved
+		# Direction of this tick's whole move, not the per-frame step: a frame step is tiny at high fps or low
+		# speed and fell under the 0.05 m turn threshold below, leaving the soldier stuck facing his old heading.
+		dir = _to - _from if _to.distance_to(_from) > 0.05 else moved
 	elif _target != null:
 		dir = (_target as Vector3) - position
 	dir.y = 0.0
