@@ -401,7 +401,15 @@ func _push_all(snap: bool) -> void:
 			a.push_snapshot({
 				"pos": c.pos, "prev_pos": c.pos if snap else c.prev_pos, "hp": c.hp, "alive": c.alive,
 				"posture": c.posture, "reload_ticks": c.reload_ticks, "firing": _hit_flags.has(id) and c.alive,
-				"target_pos": tp, "hit_recently": hit and c.alive})
+				"target_pos": tp, "hit_recently": hit and c.alive,
+				"ground": _ground_kind(c), "ground_depth": engine.weather.depth_at(c.pos)})
+
+
+## &"rain" / &"snow" while the soldier stands in a patch the sim slows him in (reads Weather, never changes it).
+func _ground_kind(c: MatchEngine.Combatant) -> StringName:
+	if engine.weather.slow_at(c.pos) < 1.0:
+		return engine.weather.kind
+	return &""
 
 
 func _snap_all() -> void:
@@ -485,7 +493,7 @@ func _apply_quality() -> void:
 	arena3d.set_quality(Arena3D.Quality.LOW if low_quality else Arena3D.Quality.HIGH)
 	_vp.msaa_3d = Viewport.MSAA_DISABLED if low_quality else Viewport.MSAA_2X
 	for a in actors.values():
-		a.fx.visible = true
+		a.ground_fx = not low_quality
 	if _quality_btn:
 		_quality_btn.text = "Quality: Low" if low_quality else "Quality: High"
 
@@ -521,7 +529,7 @@ func _refresh_rows() -> void:
 	var r := engine.result()
 	for id in _rows:
 		var b: Dictionary = r.box[id]
-		(_rows[id] as RosterRow).refresh(_by_id[id], b["kills"], b["deaths"])
+		(_rows[id] as RosterRow).refresh(_by_id[id], b["kills"], b["deaths"], actors[id]._ground)
 	# Top performers panel: clickable rows laid over its drawn ones.
 	var rows: Array = hud.performers._rows
 	for i in _perf_hits.size():
@@ -603,6 +611,7 @@ class RosterRow extends Control:
 	var hp := 1.0
 	var alive := true
 	var kd := ""
+	var ground: StringName = &""
 
 	func setup(c: MatchEngine.Combatant, col: Color) -> void:
 		id = c.soldier.id
@@ -611,10 +620,12 @@ class RosterRow extends Control:
 		custom_minimum_size = Vector2(172, 34)
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
-	func refresh(c: MatchEngine.Combatant, k: int, d: int) -> void:
+	func refresh(c: MatchEngine.Combatant, k: int, d: int, g: StringName) -> void:
 		var h := clampf(c.hp / 100.0, 0.0, 1.0) if c.alive else 0.0
 		var t := "%d-%d" % [k, d]
-		if not is_equal_approx(h, hp) or c.alive != alive or t != kd:
+		var gk: StringName = g if c.alive else &""
+		if not is_equal_approx(h, hp) or c.alive != alive or t != kd or gk != ground:
+			ground = gk
 			hp = h
 			alive = c.alive
 			kd = t
@@ -632,7 +643,10 @@ class RosterRow extends Control:
 		draw_rect(Rect2(0, 0, 5, size.y), Color(color, a))
 		if selected:
 			draw_rect(r, Color(1.0, 0.75, 0.2), false, 2.0)
-		draw_string(UiKit.font_heavy, Vector2(12, 17), tag, HORIZONTAL_ALIGNMENT_LEFT, 100, 15, Color(1, 1, 1, a))
+		draw_string(UiKit.font_heavy, Vector2(12, 17), tag, HORIZONTAL_ALIGNMENT_LEFT, 88, 15, Color(1, 1, 1, a))
+		if ground != &"":  # slowed by a weather patch
+			draw_string(UiKit.font_bold, Vector2(104, 16), "SLOW", HORIZONTAL_ALIGNMENT_LEFT, -1, 10,
+				Color(0.55, 0.8, 1.0) if ground == &"rain" else Color(0.9, 0.95, 1.0))
 		draw_string(UiKit.font_bold, Vector2(0, 17), kd, HORIZONTAL_ALIGNMENT_RIGHT, size.x - 8, 13, Color(0.84, 0.86, 0.9, a))
 		draw_rect(Rect2(12, 24, size.x - 20, 5), Color(0, 0, 0, 0.6))
 		var bar := UiKit.GOOD if hp > 0.6 else (UiKit.ACCENT if hp > 0.3 else UiKit.BAD)

@@ -37,3 +37,8 @@ func get_muzzle() -> Node3D:
 ## Called every frame by the actor. Procedural models animate here; AnimationPlayer models can ignore it.
 func advance(_delta: float) -> void:
 	pass
+
+## Weather ground cue: `kind` is &"rain" or &"snow" while he stands in a slowing patch (else &""), `amount` 0..1.
+## Models show a heavier stride, a lean and wet / snowy legs. Optional: the default does nothing.
+func set_ground(_kind: StringName, _amount: float) -> void:
+	pass

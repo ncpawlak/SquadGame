@@ -13,6 +13,8 @@
 ##   firing: bool          fired this tick
 ##   target_pos: Vector2   what he shoots at; Vector2.INF or absent = none
 ##   hit_recently: bool    took damage recently (flinch on the rising edge)
+##   ground: StringName    &"rain" / &"snow" while he stands in a slowing weather patch, else &""
+##   ground_depth: float   how deep the patch is there (0..1)
 class_name SoldierActor
 extends Node3D
 
@@ -32,6 +34,8 @@ var team_color := Color.WHITE
 var tick_seconds := ENGINE_TICK
 ## Set true by the viewer for a goal / round / match win; overrides everything but death and hit.
 var celebrating := false
+## Splash / snow-kick particles at the feet in a weather patch. The viewer turns this off on the Low quality tier.
+var ground_fx := true
 var show_nameplate := true:
 	set(v):
 		show_nameplate = v
@@ -55,6 +59,10 @@ var _speed := 0.0
 var _fire_left := 0.0
 var _target: Variant = null
 var _plate: Node3D
+var _ground: StringName = &""
+var _ground_depth := 0.0
+var _kick: GPUParticles3D
+var _kick_kind: StringName = &""
 var _label: Label3D
 var _bar_fill: MeshInstance3D
 var _bar_mat := StandardMaterial3D.new()
@@ -109,6 +117,8 @@ func push_snapshot(s: Dictionary) -> void:
 		_target = Vector3(t.x, 0, t.y)
 	else:
 		_target = null
+	_ground = s.get("ground", &"")
+	_ground_depth = float(s.get("ground_depth", 1.0))
 	var hit := bool(s.get("hit_recently", false))
 	if hit and not _was_hit and _alive:
 		_hit_left = HIT_TIME
@@ -126,6 +136,7 @@ func _process(delta: float) -> void:
 	var inst := moved.length() / maxf(delta, 0.0001)
 	_speed = lerpf(_speed, inst if t < 1.0 else 0.0, 1.0 - exp(-14.0 * delta))
 	_hit_left = maxf(_hit_left - delta, 0.0)
+	_update_ground()
 	_spawn_left = maxf(_spawn_left - delta, 0.0)
 	var firing := _alive and bool(_snap.get("firing", false)) and t < 1.0
 	state = _resolve_state()
@@ -138,6 +149,50 @@ func _process(delta: float) -> void:
 		pop = 1.0 + 0.25 * sin(PI * _spawn_left / SPAWN_TIME)
 	model.scale = Vector3.ONE * pop
 	_do_fire(delta, firing)
+
+## Weather patch cue: the model's heavy stride and wet / snowy legs, and splashes or snow kicked up at the feet.
+func _update_ground() -> void:
+	var on := _ground != &"" and _alive
+	model.set_ground(_ground if on else &"", _ground_depth)
+	var kick := on and ground_fx and _speed > 0.8
+	if kick and (_kick == null or _kick_kind != _ground):
+		_make_kick()
+	if _kick != null:
+		_kick.emitting = kick
+
+func _make_kick() -> void:
+	if _kick != null:
+		_kick.queue_free()
+	_kick_kind = _ground
+	var snow := _ground == &"snow"
+	_kick = GPUParticles3D.new()
+	_kick.amount = 20
+	_kick.lifetime = 0.55
+	_kick.local_coords = false   # drops stay where they were kicked up
+	_kick.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var pm := ParticleProcessMaterial.new()
+	pm.direction = Vector3(0, 1, 0)
+	pm.spread = 55.0
+	pm.initial_velocity_min = 1.0
+	pm.initial_velocity_max = 2.6 if not snow else 1.6
+	pm.gravity = Vector3(0, -9.0 if not snow else -3.5, 0)
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	pm.emission_sphere_radius = 0.22
+	pm.scale_min = 0.6
+	pm.scale_max = 1.4
+	_kick.process_material = pm
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.06 if not snow else 0.075
+	mesh.height = mesh.radius * 2.0
+	mesh.radial_segments = 6
+	mesh.rings = 3
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(0.72, 0.86, 1.0, 0.9) if not snow else Color(0.97, 0.98, 1.0)
+	mesh.material = mat
+	_kick.draw_pass_1 = mesh
+	_kick.position.y = 0.08
+	add_child(_kick)
 
 func _resolve_state() -> StringName:
 	if not _alive:
