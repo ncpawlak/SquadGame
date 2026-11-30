@@ -300,6 +300,7 @@ func _process(delta: float) -> void:
 	_update_sparks(delta)
 	_update_hill()
 	cam.update(delta, _cam_soldiers())
+	_update_rings()
 	hud.update(delta)
 	_refresh_rows()
 
@@ -412,6 +413,15 @@ func _push_all(snap: bool) -> void:
 				"posture": c.posture, "reload_ticks": c.reload_ticks, "firing": _hit_flags.has(id) and c.alive,
 				"target_pos": tp, "hit_recently": hit and c.alive,
 				"ground": _ground_kind(c), "ground_depth": engine.weather.depth_at(c.pos)})
+
+
+## Ground rings: sized to stay readable as the camera pulls back (1.4 to 2.1 m across), the followed soldier's emphasised.
+func _update_rings() -> void:
+	var sc := clampf(float(cam.get_state()["distance"]) / 60.0, 0.75, 1.1)
+	for id in actors:
+		var a: SoldierActor = actors[id]
+		a.ring_scale = sc
+		a.emphasised = _view == View.FOLLOW and id == _selected
 
 
 ## &"rain" / &"snow" while the soldier stands in a patch the sim slows him in (reads Weather, never changes it).

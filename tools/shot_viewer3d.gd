@@ -19,9 +19,9 @@ func _main() -> void:
 	var args := OS.get_cmdline_user_args()
 	var cmd := args[0] if args.size() > 0 else "shots"
 	var size_arg := ""
-	if cmd == "shots" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits":
+	if cmd == "shots" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings":
 		out = args[1] if args.size() > 1 else out
-		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" else ""
+		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" else ""
 	else:
 		size_arg = args[1] if args.size() > 1 else ""
 	DirAccess.make_dir_recursive_absolute(out)
@@ -36,7 +36,9 @@ func _main() -> void:
 		await process_frame
 	hub = app.screen
 	for i in 20: await process_frame
-	if cmd == "kits":
+	if cmd == "rings":
+		await _ring_shots()
+	elif cmd == "kits":
 		await _kit_shots(args[2] if args.size() > 2 else "")
 	elif cmd == "weather":
 		await _weather_shots(args[2] if args.size() > 2 else "")
@@ -93,14 +95,14 @@ func _until(cond: Callable, max_frames := 6000) -> bool:
 
 
 ## Saves a 3x zoomed crop (400x300 -> 1200x900) centred on `a`.
-func _save_crop(name: String, a: Node3D) -> void:
+func _save_crop(name: String, a: Node3D, factor := 4.0) -> void:
 	await RenderingServer.frame_post_draw
 	var img := root.get_viewport().get_texture().get_image()
 	var ndc: Vector3 = viewer.cam.to_ndc(a.global_position + Vector3(0, 1.0, 0))
 	var c := Vector2((ndc.x * 0.5 + 0.5) * img.get_width(), (0.5 - ndc.y * 0.5) * img.get_height())
 	var r := Rect2i(Vector2i(c) - Vector2i(150, 110), Vector2i(300, 220)).intersection(Rect2i(Vector2i.ZERO, img.get_size()))
 	var crop := img.get_region(r)
-	crop.resize(crop.get_width() * 4, crop.get_height() * 4, Image.INTERPOLATE_LANCZOS)
+	crop.resize(int(crop.get_width() * factor), int(crop.get_height() * factor), Image.INTERPOLATE_LANCZOS)
 	crop.save_png("%s/%s.png" % [out, name])
 	print("saved ", name, " at ", c)
 
@@ -436,3 +438,36 @@ func _kit_shots(only: String) -> void:
 		viewer.queue_free()
 		await process_frame
 		await process_frame
+
+
+## Ground rings: broadcast in rain, a cluster of mixed-HP soldiers (full, hurt, critical, dead) close up, and follow.
+func _ring_shots() -> void:
+	await _watch_weather(&"rain", 2)
+	await _until(func(): return viewer.engine.clock_s() > 12.0)
+	for i in 20: await process_frame
+	await _save("ring_rain_broadcast")
+	viewer.paused = true
+	var ids: Array = viewer.actors.keys()
+	var cluster := Vector2(0, 8)
+	for k in ids.size():
+		viewer.actors[ids[k]].snap_to(Vector2(-40 + k * 3, -27))
+	var hps := [100.0, 70.0, 45.0, 22.0, 6.0, 100.0, 60.0, 30.0]
+	for k in hps.size():
+		var a: SoldierActor = viewer.actors[ids[k]]
+		var p := cluster + Vector2(cos(k * 0.8) * (1.3 + 0.5 * (k % 3)), sin(k * 0.8) * (1.3 + 0.5 * (k % 3)))
+		a.snap_to(p)
+		a.push_snapshot({"pos": p, "prev_pos": p, "hp": 100.0, "alive": true, "posture": &"point"})
+	for f in 30: await process_frame
+	for k in hps.size():
+		var a: SoldierActor = viewer.actors[ids[k]]
+		a.push_snapshot({"pos": Vector2(a.position.x, a.position.z), "prev_pos": Vector2(a.position.x, a.position.z), "hp": hps[k], "alive": true, "posture": &"point"})
+	viewer.actors[ids[8]].push_snapshot({"pos": Vector2(0, 8), "prev_pos": Vector2(0, 8), "hp": 0.0, "alive": false})
+	viewer.actors[ids[8]].snap_to(cluster + Vector2(2.5, 0.5))
+	viewer.select_soldier(ids[2])
+	viewer.cam.snap()
+	for f in 8: await process_frame
+	await _save_crop("ring_cluster_trail", viewer.actors[ids[2]], 3.0)
+	for f in 60: await process_frame
+	await _save_crop("ring_cluster", viewer.actors[ids[2]], 3.0)
+	await _save("ring_follow_full")
+	await _finish()
