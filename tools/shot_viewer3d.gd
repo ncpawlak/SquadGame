@@ -534,8 +534,15 @@ func _victory_shots(only: String) -> void:
 		await _save("vic_%s_1b_final" % tag)
 		v.seek(3.2)
 		var t0 := Time.get_ticks_msec()
-		while Time.get_ticks_msec() - t0 < 2200: await process_frame
+		while Time.get_ticks_msec() - t0 < 1500: await process_frame
 		await _save("vic_%s_2_celebration" % tag)
+		# confetti: three frames 120 ms apart, cropped to the upper middle where the pieces fall
+		for k in 3:
+			t0 = Time.get_ticks_msec()
+			while Time.get_ticks_msec() - t0 < 120: await process_frame
+			await RenderingServer.frame_post_draw
+			var cimg := root.get_viewport().get_texture().get_image().get_region(Rect2i(300, 80, 700, 330))
+			cimg.save_png("%s/vic_%s_2c%d_confetti.png" % [out, tag, k])
 		v.seek(6.4)
 		t0 = Time.get_ticks_msec()
 		while Time.get_ticks_msec() - t0 < 900: await process_frame

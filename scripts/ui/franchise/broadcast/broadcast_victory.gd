@@ -41,6 +41,10 @@ var _beat := -1
 var _u := 1.0                # screen scale: virtual 900-high layout -> pixels
 var _stats: Array = []       # rows: {label, value, fmt, bar, best, bad}
 var _why := ""
+var _best_key := ""
+var _best_led := false
+var _best_tied := false
+var _best_rank := 1
 var _leaders: Array = [[], []]   # per team index: rows {id, tag, k, d, a, dmg, impact, mvp}
 var _portrait: Portrait
 var _mini: Array = []        # [{node, team, idx}]
@@ -182,7 +186,7 @@ func _build_stats() -> void:
 		return
 	var b: Dictionary = result.box[mvp.soldier.id]
 	var koth := not result.game_of(MatchEngine.MODE_KOTH).is_empty()
-	var maxes := {"kills": 1.0, "deaths": 1.0, "assists": 1.0, "damage": 1.0, "headshots": 1.0, "saves": 1.0, "hill_s": 1.0, "impact": 1.0}
+	var maxes := {"kills": 0.0, "deaths": 0.0, "assists": 0.0, "damage": 0.0, "headshots": 0.0, "saves": 0.0, "hill_s": 0.0, "impact": 0.0}
 	for id in result.box:
 		var ln: Dictionary = result.box[id]
 		for k in ["kills", "deaths", "assists", "damage", "headshots", "saves", "hill_s"]:
@@ -201,8 +205,8 @@ func _build_stats() -> void:
 	if koth:
 		rows.append(["HILL TIME", float(b.get("hill_s", 0.0)), "secs", maxes["hill_s"], "hill_s"])
 	rows.append(["IMPACT", MatchResult.impact(b), "n", maxes["impact"], ""])
-	# Best stat: the first of kills, damage, assists, headshots, saves, hill time he leads the match in, else his
-	# highest share of a match-best.
+	# Best stat: the first of kills, damage, assists, headshots, saves, hill time he leads the match in (ties count as
+	# leading), else the one where he ranks best among the ten.
 	var order := ["kills", "damage", "assists", "headshots", "saves"]
 	if koth:
 		order.append("hill_s")
@@ -212,31 +216,64 @@ func _build_stats() -> void:
 			best_key = key
 			break
 	if best_key == "":
-		var best_share := -1.0
+		var best_rank := 99
 		for key in order:
-			var share: float = float(b.get(key, 0)) / float(maxes[key])
-			if share > best_share:
-				best_share = share
+			var rk := _rank_of(key, float(b.get(key, 0)))
+			if rk < best_rank and float(b.get(key, 0)) > 0.0:
+				best_rank = rk
 				best_key = key
+		if best_key == "":
+			best_key = "kills"
+	_best_key = best_key
+	var v := float(b.get(best_key, 0))
+	_best_led = v > 0.0 and v >= maxes[best_key]
+	_best_rank = _rank_of(best_key, v)
+	_best_tied = _best_led and _count_equal(best_key, v) > 1
 	for r in rows:
-		_stats.append({"label": r[0], "value": r[1], "fmt": r[2], "bar": clampf(r[1] / maxf(r[3], 0.001), 0.0, 1.0),
-			"best": r[4] != "" and r[4] == best_key, "bad": r[0] == "DEATHS"})
-	var n := int(b.get(best_key, 0))
-	match best_key:
-		"kills":
-			_why = "Led the match with %d kills" % n
-		"damage":
-			_why = "Dealt a match-high %d damage" % n
-		"assists":
-			_why = "Set up the team with %d assists, the most in the match" % n
-		"headshots":
-			_why = "%d headshots, the most in the match" % n
-		"saves":
-			_why = "%d saves for the squad, the most in the match" % n
-		_:
-			_why = "Held the hill for %s" % MatchEngine._fmt_secs(float(b.get("hill_s", 0.0)))
+		_stats.append({"label": r[0], "key": r[4], "value": r[1], "fmt": r[2], "bar": clampf(r[1] / maxf(r[3], 0.001), 0.0, 1.0),
+			"best": r[4] != "" and r[4] == best_key, "bad": r[0] == "DEATHS",
+			"led": r[0] != "DEATHS" and r[0] != "HIT %" and r[1] > 0.0 and r[1] >= r[3]})
+	_why = _why_line(best_key, b)
 	if mvp_team != winner:
 		_why = "In defeat: " + _why.substr(0, 1).to_lower() + _why.substr(1)
+
+
+## 1 = most in the match (ties share the rank).
+func _rank_of(key: String, v: float) -> int:
+	var ahead := 0
+	for id in result.box:
+		if float(result.box[id].get(key, 0)) > v:
+			ahead += 1
+	return ahead + 1
+
+
+func _count_equal(key: String, v: float) -> int:
+	var n := 0
+	for id in result.box:
+		if is_equal_approx(float(result.box[id].get(key, 0)), v):
+			n += 1
+	return n
+
+
+static func _ordinal(n: int) -> String:
+	return "%d%s" % [n, "th" if n % 100 in [11, 12, 13] else ["th", "st", "nd", "rd", "th", "th", "th", "th", "th", "th"][n % 10]]
+
+
+## One true sentence about the best stat: leading, tied for the lead, or his rank.
+func _why_line(key: String, b: Dictionary) -> String:
+	var n := int(b.get(key, 0))
+	var things := {"kills": "kills", "damage": "damage", "assists": "assists", "headshots": "headshots", "saves": "saves"}
+	var noun: String = things.get(key, "")
+	if key == "hill_s":
+		var held := MatchEngine._fmt_secs(float(b.get("hill_s", 0.0)))
+		if _best_led:
+			return ("Joint-longest on the hill: %s" if _best_tied else "Held the hill longest: %s") % held
+		return "%s most hill time in the match: %s" % [_ordinal(_best_rank), held]
+	if _best_led and _best_tied:
+		return "Tied for the match lead with %d %s" % [n, noun]
+	if _best_led:
+		return "Led the match with %d %s" % [n, noun]
+	return "%d %s, %s most in the match" % [n, noun, _ordinal(_best_rank)]
 
 
 func _build_leaders(by_id: Dictionary) -> void:
@@ -499,30 +536,38 @@ func _draw_mvp(vw: float) -> void:
 	# right: stat panel
 	var sp := _ease_out(_ramp(tb, 0.6, 0.7))
 	var rx := vw - 590.0 + (1.0 - sp) * 600.0
-	draw_colored_polygon(_para(rx, rx + 540.0, 200.0, 780.0, 26.0), Color(NAVY, 0.9 * sp))
-	draw_colored_polygon(_para(rx, rx + 12.0, 200.0, 780.0, 26.0), Color(col, sp))
-	_text("MATCH STATS", Vector2(rx + 46.0, 246.0), 30, Color(chip_col, sp), UiKit.font_heavy)
+	draw_colored_polygon(_para(rx, rx + 540.0, 190.0, 808.0, 26.0), Color(NAVY, 0.9 * sp))
+	draw_colored_polygon(_para(rx, rx + 12.0, 190.0, 808.0, 26.0), Color(col, sp))
+	_text("MATCH STATS", Vector2(rx + 46.0, 232.0), 30, Color(chip_col, sp), UiKit.font_heavy)
+	_draw_legend(rx + 46.0, 252.0, sp, col, chip_col)
 	var prog := _count_progress()
-	var row_h := 56.0
+	var row_h := 54.0
 	for i in _stats.size():
 		var st: Dictionary = _stats[i]
 		var a := _ease_out(_ramp(tb, 0.9 + i * 0.1, 0.4))
-		var y := 262.0 + i * row_h + (1.0 - a) * 24.0
+		var y := 276.0 + i * row_h + (1.0 - a) * 24.0
 		var x := rx + 46.0
 		var best: bool = st["best"]
+		var bad: bool = st["bad"]
 		if best:
 			var pulse := 0.6 if reduced else 0.6 + 0.25 * sin(_t * 5.0)
 			draw_colored_polygon(_para(rx + 20.0, rx + 530.0, y + 4.0, y + row_h - 6.0, 16.0), Color(AMBER, 0.22 * a * pulse))
 			draw_colored_polygon(_para(rx + 20.0, rx + 28.0, y + 4.0, y + row_h - 6.0, 16.0), Color(AMBER, a))
-		_text(st["label"], Vector2(x + 14.0, y + 38.0), 26, Color(0.8, 0.85, 0.93, a), UiKit.font_bold)
+		var label_col := Color("#fca5a5") if bad else Color(0.8, 0.85, 0.93)
+		_text(st["label"], Vector2(x + 14.0, y + 38.0), 26, Color(label_col, a), UiKit.font_bold)
 		var v: float = float(st["value"]) * prog
 		_text(_fmt_stat(v, st), Vector2(x + 168.0, y + 40.0), 38, Color(chip_col if best else Color.WHITE, a), UiKit.font_heavy, HORIZONTAL_ALIGNMENT_RIGHT, 150.0)
+		# bar: share of the best value among all ten players (hit % out of 100); amber = led the match, red = deaths
 		var bx := x + 346.0
-		draw_rect(Rect2(bx, y + 22.0, 120.0, 8.0), Color(1, 1, 1, 0.10 * a))
-		var bc: Color = Color("#ef4444") if st["bad"] else (chip_col if best else col.lightened(0.15))
-		draw_rect(Rect2(bx, y + 22.0, 120.0 * float(st["bar"]) * prog, 8.0), Color(bc, a))
+		var bw := 124.0
+		draw_rect(Rect2(bx, y + 20.0, bw, 12.0), Color(1, 1, 1, 0.12 * a))
+		var bc: Color = Color("#ef4444") if bad else (AMBER if (st["led"] or best) else col.lightened(0.15))
+		var fill: float = bw * float(st["bar"]) * prog
+		draw_rect(Rect2(bx, y + 20.0, fill, 12.0), Color(bc, a))
+		if float(st["bar"]) >= 0.999 and prog > 0.97:
+			draw_rect(Rect2(bx + bw - 4.0, y + 15.0, 4.0, 22.0), Color(1, 1, 1, a))   # full bar: the match best
 		if best and a > 0.9 and prog > 0.95:
-			_text("BEST", Vector2(bx + 50.0, y + 16.0), 16, Color(AMBER, a), UiKit.font_heavy)
+			_text("BEST", Vector2(bx + 40.0, y + 14.0), 16, Color(AMBER, a), UiKit.font_heavy)
 	var wy := _ease_out(_ramp(tb, COUNT_AT + COUNT_S + 0.1, 0.55))
 	if wy > 0.01:
 		var tw: float = UiKit.font_bold.get_string_size(_why, HORIZONTAL_ALIGNMENT_LEFT, -1, 34).x + 120.0
@@ -531,6 +576,18 @@ func _draw_mvp(vw: float) -> void:
 		draw_colored_polygon(_para(lx, lx + tw, ly, ly + 56.0, 14.0), Color(NAVY, 0.92 * wy))
 		draw_colored_polygon(_para(lx, lx + 10.0, ly, ly + 56.0, 14.0), Color(chip_col, wy))
 		_text(_why, Vector2(lx + 50.0, ly + 40.0), 34, Color(1, 1, 1, wy), UiKit.font_bold)
+
+
+## "bar = share of the match best / amber = led the match / red = deaths, lower is better" under MATCH STATS.
+func _draw_legend(x: float, y: float, a: float, col: Color, chip_col: Color) -> void:
+	var f: Font = UiKit.font_bold
+	var items := [[col.lightened(0.15), "SHARE OF MATCH BEST"], [AMBER, "LED THE MATCH"], [Color("#ef4444"), "DEATHS (LOWER = BETTER)"]]
+	var cx := x
+	for it in items:
+		draw_rect(Rect2(cx, y + 2.0, 12.0, 12.0), Color(it[0], a))
+		var w: float = f.get_string_size(it[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
+		_text(it[1], Vector2(cx + 18.0, y + 14.0), 14, Color(0.72, 0.78, 0.88, a), f)
+		cx += 18.0 + w + 16.0
 
 
 func _fmt_stat(v: float, st: Dictionary) -> String:
