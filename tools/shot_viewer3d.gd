@@ -19,9 +19,9 @@ func _main() -> void:
 	var args := OS.get_cmdline_user_args()
 	var cmd := args[0] if args.size() > 0 else "shots"
 	var size_arg := ""
-	if cmd == "shots" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf":
+	if cmd == "shots" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro":
 		out = args[1] if args.size() > 1 else out
-		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" and cmd != "victory" and cmd != "vperf" else ""
+		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" and cmd != "victory" and cmd != "vperf" and cmd != "intro" else ""
 	else:
 		size_arg = args[1] if args.size() > 1 else ""
 	DirAccess.make_dir_recursive_absolute(out)
@@ -36,7 +36,11 @@ func _main() -> void:
 		await process_frame
 	hub = app.screen
 	for i in 20: await process_frame
-	if cmd == "vperf":
+	if cmd == "intro":
+		await _intro_shots(args[2] if args.size() > 2 else "")
+	elif cmd == "iperf":
+		await _intro_perf()
+	elif cmd == "vperf":
 		await _victory_perf()
 	elif cmd == "victory":
 		await _victory_shots(args[2] if args.size() > 2 else "")
@@ -602,5 +606,117 @@ func _victory_perf() -> void:
 		for t in times:
 			sum += t
 		print("VPERF %s: frames %d avg %.2f ms (%.0f fps) p95 %.2f ms max %.2f ms draw_calls %d" % ["LOW" if low else "HIGH", times.size(), sum / times.size(), 1000.0 * times.size() / sum, times[int(times.size() * 0.95)], times[-1], calls])
+		viewer.queue_free()
+		await process_frame
+
+
+func _teams_by_abbrev() -> Dictionary:
+	var by := {}
+	for t: Team in hub.season.league.teams:
+		by[t.abbrev] = t
+	return by
+
+
+func _fixture(home: Team, away: Team, week: int, stage: StringName, seed_value: int) -> ScheduledMatch:
+	var m := ScheduledMatch.new()
+	m.home = home
+	m.away = away
+	m.week = week
+	m.stage = stage
+	m.match_seed = seed_value
+	return m
+
+
+## Storyboard of the broadcast intro for a named-rivalry game, a playoff game, a plain game, a clash-prone pair in rain.
+func _intro_shots(only: String) -> void:
+	var season: Season = hub.season
+	app.visible = false
+	var by := _teams_by_abbrev()
+	var cases: Array = []
+	if only == "" or only == "named" or only == "plain" or only == "rain":
+		for i in 6:
+			season.sim_week()
+	var week := season.week
+	var rain_seed := 1
+	var probe := _fixture(by["CHI"], by["IND"], week, Season.STAGE_REGULAR, 1)
+	for sd in range(1, 4000):
+		probe.match_seed = sd
+		var w := probe.weather()
+		if w.kind == Weather.RAIN and w.level >= 1:
+			rain_seed = sd
+			break
+	cases.append(["named", _fixture(by["LOU"], by["IND"], week, Season.STAGE_REGULAR, 5)])
+	cases.append(["plain", season.matches_for_week(week)[0]])
+	cases.append(["rain_clash", _fixture(by["CHI"], by["IND"], week, Season.STAGE_REGULAR, rain_seed)])
+	if only == "" or only == "playoff":
+		season.sim_to_end_of_regular_season()
+		var po: Array = season.matches_for_week(season.regular_weeks + 1)
+		if not po.is_empty():
+			cases.append(["playoff", po[0]])
+	for c in cases:
+		if only != "" and only != c[0] and not (only == "named" and c[0] == "rain_clash"):
+			if only != "all":
+				continue
+		var m: ScheduledMatch = c[1]
+		viewer = MatchViewer3D.new()
+		viewer.season = season
+		viewer.intro_enabled = true
+		viewer.setup(m)
+		viewer.set_anchors_preset(Control.PRESET_FULL_RECT)
+		root.add_child(viewer)
+		for i in 6: await process_frame
+		var it: BroadcastIntro = viewer.intro
+		var ba: Array = it._beat_at
+		var ncards: int = it._cards.size()
+		var kinds: Array = []
+		for cd in it._cards:
+			kinds.append(cd["kind"])
+		print("INTRO %s: %s at %s, cards %s, length %.1f s" % [c[0], m.away.abbrev, m.home.abbrev, kinds, it.duration()])
+		var shots: Array = [["1_open", 1.9], ["2_matchup", ba[1] + 2.0], ["3_fives", ba[2] + 2.8]]
+		for k in ncards:
+			shots.append(["4_card%d" % k, ba[3] + k * BroadcastIntro.CARD_S + 0.95])
+		shots.append(["5_clash", ba[4] + 0.85])
+		shots.append(["5_game1", ba[4] + 1.2])
+		for sh in shots:
+			it.seek(sh[1])
+			for i in 5: await process_frame
+			await _save("intro_%s_%s" % [c[0], sh[0]])
+		viewer.queue_free()
+		await process_frame
+		await process_frame
+
+
+## Frame time while the intro plays (High and Low).
+func _intro_perf() -> void:
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
+	var season: Season = hub.season
+	app.visible = false
+	var by := _teams_by_abbrev()
+	for low in [false, true]:
+		viewer = MatchViewer3D.new()
+		viewer.low_quality = low
+		viewer.season = season
+		viewer.intro_enabled = true
+		viewer.setup(_fixture(by["CHI"], by["IND"], season.week, Season.STAGE_REGULAR, 7))
+		viewer.set_anchors_preset(Control.PRESET_FULL_RECT)
+		root.add_child(viewer)
+		for i in 5: await process_frame
+		var it: BroadcastIntro = viewer.intro
+		var times: Array = []
+		var calls := 0
+		var last := Time.get_ticks_usec()
+		while viewer.intro != null:
+			await process_frame
+			var now := Time.get_ticks_usec()
+			times.append((now - last) / 1000.0)
+			last = now
+			calls = maxi(calls, int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
+		times = times.slice(10)
+		times.sort()
+		var sum := 0.0
+		for t in times:
+			sum += t
+		print("IPERF %s: frames %d avg %.2f ms (%.0f fps) p95 %.2f ms max %.2f ms draw_calls %d" % ["LOW" if low else "HIGH", times.size(), sum / times.size(), 1000.0 * times.size() / sum, times[int(times.size() * 0.95)], times[-1], calls])
 		viewer.queue_free()
 		await process_frame

@@ -60,6 +60,13 @@ var _fire_until := {}  # soldier id -> _clock until which he counts as firing (c
 var _celebrate := [0.0, 0.0]
 var _hill_state := -9
 var victory: BroadcastVictory
+## The league season for the pre-match intro's facts (the hub sets it); null = no season context (fewer cards).
+var season: Season
+## Play the broadcast intro before the first tick (the hub turns it on from the franchise setting).
+var intro_enabled := false
+var intro: BroadcastIntro
+var istage: IntroStage
+var _hud_in := -1.0
 var vstage: VictoryStage
 var _instant_final := false   # Sim to End: show the plain final card, not the victory screen
 var _vstage_live := false     # the victory stage owns the camera
@@ -132,6 +139,8 @@ func _ready() -> void:
 	_push_all(true)
 	cam.snap()
 	cam.update(0.016, _cam_soldiers())
+	if intro_enabled:
+		_start_intro()
 
 
 func _build_world() -> void:
@@ -218,6 +227,8 @@ func set_speed(s: float) -> void:
 func sim_to_end() -> void:
 	if engine.finished or _done:
 		return
+	if intro != null:
+		_end_intro()   # Sim to End during the intro: no intro, straight to the result
 	hud.card.visible = false
 	_hold = false
 	paused = false
@@ -233,6 +244,83 @@ func sim_to_end() -> void:
 	hud.push_events([{"t": "match_end"}])
 	_instant_final = false
 	_hold = true
+
+
+## Lines the ten soldiers up on their spawn zones, facing the field, for the intro (nothing is stepped).
+func _line_up() -> void:
+	for ti in 2:
+		var zone := arena3d.spawn_rect(ti)
+		var x := zone.get_center().x
+		var k := 0
+		for c: MatchEngine.Combatant in _squads[ti]:
+			var p := Vector2(x, -10.0 + 5.0 * k)
+			var a: SoldierActor = actors[c.soldier.id]
+			a.snap_to(p)
+			a.push_snapshot({"pos": p, "prev_pos": p, "hp": 100.0, "alive": true, "posture": &"point", "target_pos": Vector2(0.0, p.y)})
+			k += 1
+
+
+## The broadcast intro: flyover, matchup, starting fives, the cards the data supports, then the hand-over to the broadcast.
+func _start_intro() -> void:
+	_hold = true
+	hud.visible = false
+	for col in _roster_cols:
+		col.visible = false
+	_bar.visible = false
+	_line_up()
+	cam.snap()
+	cam.update(0.016, _cam_soldiers())
+	var facts := IntroFacts.build(season, match_ref, true)
+	var soldiers := {}
+	for t: Team in teams:
+		for so: Soldier in t.roster:
+			soldiers[so.id] = so   # portraits for cards about players who are not starters too
+	for id in _by_id:
+		soldiers[id] = _by_id[id].soldier
+	intro = BroadcastIntro.new()
+	add_child(intro)
+	intro.setup(facts, teams, _rings, soldiers)
+	istage = IntroStage.new()
+	_world.add_child(istage)
+	istage.begin(intro.duration(), intro.finish_at(), cam.camera.global_transform, cam.camera.fov, Fx.is_reduced())
+	intro.cue.connect(func(n): victory_cue.emit(n))
+	intro.finished.connect(_end_intro)
+	intro.start()
+
+
+## Intro over (or cut short by Sim to End): back to the broadcast camera, HUD slides in, play starts.
+func _end_intro() -> void:
+	if intro == null:
+		return
+	intro.queue_free()
+	intro = null
+	if istage != null:
+		istage.queue_free()
+		istage = null
+	cam.camera.current = true
+	cam.snap()
+	hud.visible = true
+	for col in _roster_cols:
+		col.visible = true
+	_bar.visible = true
+	_hud_in = 0.0
+	_push_all(true)
+	_hold = false
+
+
+func _slide_hud_in(delta: float) -> void:
+	if _hud_in < 0.0:
+		return
+	_hud_in += delta
+	var u := clampf(_hud_in / 0.6, 0.0, 1.0)
+	var e := 1.0 - pow(1.0 - u, 3.0)
+	hud.position.y = lerpf(-110.0, 0.0, e)
+	hud.modulate.a = e
+	for col in _roster_cols:
+		col.modulate.a = e
+	_bar.modulate.a = e
+	if u >= 1.0:
+		_hud_in = -1.0
 
 
 ## The match ended: play the victory screen (Sim to End shows the plain final card instead).
@@ -363,18 +451,21 @@ func _process(delta: float) -> void:
 				_set_celebrating(i, false)
 	_update_sparks(delta)
 	_update_hill()
-	if _vstage_live:
+	if intro != null:
+		istage.seek(intro.time())
+	elif _vstage_live:
 		vstage.update(delta)
 	else:
 		cam.update(delta, _cam_soldiers())
 	_update_rings()
 	hud.update(delta)
+	_slide_hud_in(delta)
 	_refresh_rows()
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if victory != null:
-		return   # the victory screen has the keys until the match is closed
+	if victory != null or intro != null:
+		return   # the victory screen and the intro have the keys
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	var handled := true

@@ -11,6 +11,8 @@ var fantasy_draft: bool = false
 ## Match viewer: the 3D broadcast view (true) or the 2D tactical map. The web build defaults to the light 2D map.
 var viewer_3d: bool = not OS.has_feature("web")
 ## 3D viewer quality: true = no shadows or crowd, thinner particles.
+## Play the broadcast intro (teams, starting fives, storylines) before a watched 3D match.
+var viewer_intro: bool = true
 var viewer_low_quality: bool = OS.has_feature("web")
 
 
@@ -21,6 +23,7 @@ func to_dict() -> Dictionary:
 		"fantasy_draft": fantasy_draft,
 		"viewer_3d": viewer_3d,
 		"viewer_low_quality": viewer_low_quality,
+		"viewer_intro": viewer_intro,
 	}
 
 
@@ -31,6 +34,7 @@ static func from_dict(d: Dictionary) -> FranchiseSettings:
 	s.fantasy_draft = bool(d.get("fantasy_draft", s.fantasy_draft))
 	s.viewer_3d = bool(d.get("viewer_3d", s.viewer_3d))
 	s.viewer_low_quality = bool(d.get("viewer_low_quality", s.viewer_low_quality))
+	s.viewer_intro = bool(d.get("viewer_intro", s.viewer_intro))
 	return s
 
 
