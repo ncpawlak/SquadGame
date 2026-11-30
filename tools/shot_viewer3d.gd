@@ -19,9 +19,9 @@ func _main() -> void:
 	var args := OS.get_cmdline_user_args()
 	var cmd := args[0] if args.size() > 0 else "shots"
 	var size_arg := ""
-	if cmd == "shots" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes":
+	if cmd == "shots" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes" or cmd == "replay":
 		out = args[1] if args.size() > 1 else out
-		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" and cmd != "victory" and cmd != "vperf" and cmd != "intro" and cmd != "sizes" else ""
+		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" and cmd != "victory" and cmd != "vperf" and cmd != "intro" and cmd != "sizes" and cmd != "replay" else ""
 	else:
 		size_arg = args[1] if args.size() > 1 else ""
 	DirAccess.make_dir_recursive_absolute(out)
@@ -36,7 +36,11 @@ func _main() -> void:
 		await process_frame
 	hub = app.screen
 	for i in 20: await process_frame
-	if cmd == "sizes":
+	if cmd == "replay":
+		await _replay_shots(args[2] if args.size() > 2 else "")
+	elif cmd == "rperf":
+		await _replay_perf()
+	elif cmd == "sizes":
 		await _size_shots(args[2] if args.size() > 2 else "")
 	elif cmd == "intro":
 		await _intro_shots(args[2] if args.size() > 2 else "")
@@ -801,4 +805,129 @@ func _size_shots(only: String) -> void:
 		viewer.queue_free()
 		sv.queue_free()
 		await process_frame
+		await process_frame
+
+
+# --- round replay storyboard + perf --------------------------------------------------------------------------
+
+func _waitf(cond: Callable, max_frames := 4000) -> bool:
+	for i in max_frames:
+		if cond.call():
+			return true
+		await process_frame
+	return false
+
+
+## A viewer on a 3-game match (TDM, KOTH, sudden death) with replays on and no intro, speed 5.
+func _replay_viewer(low: bool, seed_value := -1) -> void:
+	app.visible = false
+	var by := _teams_by_abbrev()
+	var m := _fixture(by["CHI"], by["IND"], 1, &"regular", 5)
+	var seed_found := seed_value
+	if seed_found < 0:
+		for sd in range(1, 4000):
+			m.match_seed = sd
+			var r := MatchEngine.simulate(m.home, m.away, sd, m.field(), m.weather(), Market.crowd_edge(m.home))
+			if r.games.size() == 3 and r.games[2]["rounds"].size() >= 3 and m.weather().is_clear():
+				seed_found = sd
+				break
+	m.match_seed = seed_found
+	print("replay seed ", seed_found)
+	viewer = MatchViewer3D.new()
+	viewer.low_quality = low
+	viewer.replay_enabled = true
+	viewer.setup(m)
+	viewer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(viewer)
+	for i in 5: await process_frame
+	viewer.set_speed(5.0)
+
+
+## Runs the live match until a replay starts (continuing past cards), returns false if none came.
+func _to_next_replay() -> bool:
+	for i in 400000:
+		if viewer._rp != MatchViewer3D.Replay.NONE:
+			return true
+		if viewer.hud.card.visible and viewer.hud._card_kind == "intermission":
+			viewer.continue_from_card()
+		if viewer.engine.finished and viewer.victory != null:
+			return false
+		await process_frame
+	return false
+
+
+func _story(tag: String) -> void:
+	var st := "%s" % tag
+	print("REPLAY %s: %s | %s | %s" % [tag, viewer.last_plan.get("title"), viewer.last_plan.get("headline"), viewer.last_plan.get("desc")])
+	await _waitf(func(): return viewer._rp_ui != null and viewer._rp_ui.enter_p > 0.3)
+	await _save("rp_%s_1_enter" % st)
+	await _waitf(func(): return viewer._rp_stage != null and viewer._rp_stage.shot == &"track" and viewer._rp_ui.play_t > 1.0)
+	await _save("rp_%s_2_track" % st)
+	await _waitf(func(): return viewer._rp_stage != null and viewer._rp_stage.shot == &"push" and viewer._rp_stage.rate < 0.4 and viewer._rp_stage.shake_age > 5.0)
+	await _save("rp_%s_3_slowmo" % st)
+	await _waitf(func(): return viewer._rp_stage != null and viewer._rp_stage.shake_age < 0.2)
+	await _save("rp_%s_4_shake" % st)
+	await _waitf(func(): return viewer._rp_stage != null and viewer._rp_stage.shot == &"pull" and viewer._rp_stage.rt > viewer._rp_stage.key_time + 1.6)
+	await _save("rp_%s_5_pull" % st)
+	await _waitf(func(): return viewer._rp_ui != null and viewer._rp_ui.exit_p > 0.3)
+	await _save("rp_%s_6_exit" % st)
+	await _waitf(func(): return viewer._rp == MatchViewer3D.Replay.NONE)
+
+
+func _replay_shots(only: String) -> void:
+	await _replay_viewer(false)
+	var n := 0
+	while true:
+		var got: bool = await _to_next_replay()
+		if not got:
+			break
+		n += 1
+		var plan: Dictionary = viewer.last_plan
+		var game := viewer.engine.game_number()
+		var tag := ""
+		if String(plan.get("scope")) == "round":
+			tag = "sd_round%d" % viewer._rec.round_no
+		else:
+			tag = "g%d_%s" % [game, String(MatchEngine.MODE_SHORT.get(viewer.engine.mode(), "")).to_lower()]
+		if only == "" or tag.begins_with(only) or only == "all":
+			await _story(tag)
+		else:
+			await _waitf(func(): return viewer._rp == MatchViewer3D.Replay.NONE, 20000)
+		if n >= 8:
+			break
+	viewer.queue_free()
+	await process_frame
+
+
+## Frame time while a replay plays (the whole PLAY phase, High and Low).
+func _replay_perf() -> void:
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
+	for low in [false, true]:
+		await _replay_viewer(low)
+		var all: Array = []
+		var replays := 0
+		while replays < 2:
+			var got: bool = await _to_next_replay()
+			if not got:
+				break
+			replays += 1
+			var times: Array = []
+			var last := Time.get_ticks_usec()
+			var calls := 0
+			while viewer._rp != MatchViewer3D.Replay.NONE:
+				await process_frame
+				var now := Time.get_ticks_usec()
+				times.append((now - last) / 1000.0)
+				last = now
+				calls = maxi(calls, int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
+			times = times.slice(5)
+			all.append_array(times)
+			print("RPERF %s replay %d: %d frames, draw_calls %d" % ["LOW" if low else "HIGH", replays, times.size(), calls])
+		all.sort()
+		var sum := 0.0
+		for t in all:
+			sum += t
+		print("RPERF %s: frames %d avg %.2f ms (%.0f fps) p95 %.2f ms max %.2f ms" % ["LOW" if low else "HIGH", all.size(), sum / maxf(all.size(), 1), 1000.0 * all.size() / maxf(sum, 0.001), all[int(all.size() * 0.95)], all[-1]])
+		viewer.queue_free()
 		await process_frame

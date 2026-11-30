@@ -13,6 +13,8 @@ var viewer_3d: bool = not OS.has_feature("web")
 ## 3D viewer quality: true = no shadows or crowd, thinner particles.
 ## Play the broadcast intro (teams, starting fives, storylines) before a watched 3D match.
 var viewer_intro: bool = true
+## Show the best play of each game (and sudden-death round) again, with slow motion, before the result card.
+var viewer_replay: bool = true
 var viewer_low_quality: bool = OS.has_feature("web")
 
 
@@ -24,6 +26,7 @@ func to_dict() -> Dictionary:
 		"viewer_3d": viewer_3d,
 		"viewer_low_quality": viewer_low_quality,
 		"viewer_intro": viewer_intro,
+		"viewer_replay": viewer_replay,
 	}
 
 
@@ -35,6 +38,7 @@ static func from_dict(d: Dictionary) -> FranchiseSettings:
 	s.viewer_3d = bool(d.get("viewer_3d", s.viewer_3d))
 	s.viewer_low_quality = bool(d.get("viewer_low_quality", s.viewer_low_quality))
 	s.viewer_intro = bool(d.get("viewer_intro", s.viewer_intro))
+	s.viewer_replay = bool(d.get("viewer_replay", s.viewer_replay))
 	return s
 
 

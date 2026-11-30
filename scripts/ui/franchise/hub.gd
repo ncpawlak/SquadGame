@@ -455,6 +455,7 @@ func watch_match(m: ScheduledMatch) -> void:
 		v3.low_quality = season.settings.viewer_low_quality
 		v3.season = season
 		v3.intro_enabled = season.settings.viewer_intro
+		v3.replay_enabled = season.settings.viewer_replay
 		v3.quality_changed.connect(func(low: bool): season.settings.viewer_low_quality = low)
 		viewer = v3
 	else:
@@ -3013,6 +3014,11 @@ func _settings_view(v: VBoxContainer) -> void:
 		"The broadcast intro before a watched 3D match: teams, starting fives, stakes and storylines. Space skips it.",
 		func():
 			season.settings.viewer_intro = not season.settings.viewer_intro
+			refresh())
+	add.call("Round Replay", "ON" if season.settings.viewer_replay else "OFF",
+		"After each game and sudden-death round, the best play is shown again with slow motion before the result. Space or a click skips it.",
+		func():
+			season.settings.viewer_replay = not season.settings.viewer_replay
 			refresh())
 	add.call("3D Viewer Quality", "LOW" if season.settings.viewer_low_quality else "HIGH",
 		"Low turns off shadows and the crowd and thins the weather particles. Also toggled with Q while watching.",
