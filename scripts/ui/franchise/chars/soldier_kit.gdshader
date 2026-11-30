@@ -10,8 +10,15 @@ uniform vec4 leg_col : source_color = vec4(0.2);
 uniform vec4 boot_col : source_color = vec4(0.1);
 uniform vec4 base_col : source_color = vec4(0.2);
 uniform float leg_rough = 1.0;
+uniform float fade = 1.0;    // dead bodies dissolve out with a screen-door dither (no transparency pass, no sorting)
 
 void fragment() {
+	if (fade < 0.999) {
+		float h = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
+		if (fade < h) {
+			discard;
+		}
+	}
 	int id = int(COLOR.a * 10.0 + 0.5);
 	vec3 tint = vec3(1.0);
 	float rough = 0.85;

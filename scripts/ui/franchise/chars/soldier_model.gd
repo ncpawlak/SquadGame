@@ -15,7 +15,10 @@ const RELOAD := &"reload"
 const HIT := &"hit"
 const DEATH := &"death"
 const CELEBRATE := &"celebrate"
-const ALL_STATES: Array[StringName] = [IDLE, RUN, AIM, CROUCH, PEEK, RELOAD, HIT, DEATH, CELEBRATE]
+## Locomotion gaits chosen by speed: WALK (slow), RUN (jog), SPRINT (fast: forward lean, pumping arms, rifle held low).
+const WALK := &"walk"
+const SPRINT := &"sprint"
+const ALL_STATES: Array[StringName] = [IDLE, WALK, RUN, SPRINT, AIM, CROUCH, PEEK, RELOAD, HIT, DEATH, CELEBRATE]
 
 ## Height of the top of the head, so the actor can float the nameplate above it.
 func head_height() -> float:
@@ -50,4 +53,22 @@ func set_ground(_kind: StringName, _amount: float) -> void:
 
 ## Low quality tier: models may swap to cheaper geometry. Optional: the default does nothing.
 func set_quality(_low: bool) -> void:
+	pass
+
+## Optional per-frame context, all keys optional (models ignore what they do not use):
+##   lean_side: float   -1 left / +1 right, the side he leans out to when peeking round cover
+##   over: bool         peeking over a low cover (pop up and duck) rather than leaning round its edge
+##   move: Vector2      ground velocity in the model's frame (x right, y back); a strafe or a backpedal shows in it
+##   aim: Vector3       direction from the soldier to his target in the model's frame (ZERO = no target)
+func set_hint(_hint: Dictionary) -> void:
+	pass
+
+## One shot was fired (recoil kick).
+func kick() -> void:
+	pass
+
+## The soldier has just been killed. `shot_local` is the direction the killing bullet travelled in the model's frame
+## (x right, y back: a front hit is (0, 1)), `headshot` a head hit, `ragdoll` allows the physics ragdoll (High tier).
+## Call before set_state(DEATH).
+func begin_death(_shot_local: Vector2, _headshot: bool, _ragdoll := false) -> void:
 	pass

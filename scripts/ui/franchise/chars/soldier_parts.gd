@@ -20,6 +20,7 @@ const UPPER := 0.35
 const FORE := 0.35
 const HAND := 0.08             # hand centre beyond the wrist
 const HEAD := Vector3(0.0, 1.0, 0.0)
+const NECK := Vector3(0.0, 0.86, 0.0)       # the head turns about this point
 
 const WHITE := Color(1, 1, 1)
 # Neutral gear is a mid grey so it stays apart from the off-black base layer of home soldiers (and from the off-white away one).
@@ -37,7 +38,7 @@ const GLASS := Color(0.08, 0.1, 0.12)
 static var _cache := {}
 
 
-## Mesh of `part` ("body", "arm_up", "forearm", "thigh", "shin", "boot", "rifle", "mag") at detail `lod` (0 or 1);
+## Mesh of `part` ("body", "head", "arm_up", "forearm", "thigh", "shin", "boot", "rifle", "mag") at detail `lod` (0 or 1);
 ## `side` is -1 / +1 for the parts that differ left and right (thigh, shin, boot).
 static func mesh(part: String, lod: int, side := 1) -> ArrayMesh:
 	var key := "%s_%d_%d" % [part, lod, side]
@@ -45,6 +46,7 @@ static func mesh(part: String, lod: int, side := 1) -> ArrayMesh:
 		var k := K.new()
 		match part:
 			"body": _body(k, lod, float(side))
+			"head": _head(k, lod, float(side))
 			"arm_up": _arm_up(k, lod, float(side))
 			"forearm": _forearm(k, lod, float(side))
 			"thigh": _thigh(k, lod, float(side))
@@ -91,9 +93,6 @@ static func _body(k: K, lod: int, _side: float) -> void:
 		k.loft(K.Axis.Y, [[0.1, 0.22, 0.15, 0, 0], [0.8, 0.28, 0.16, 0, 0]], 4, WHITE, K.ID_MAIN, Vector2(0.85, 1.0), 3)
 		k.box(Vector3(0, 0.5, -0.19), Vector3(0.34, 0.3, 0.07), GEAR, K.ID_FIXED, Vector2(0.85, 1))
 		k.box(Vector3(0, 0.45, 0.27), Vector3(0.34, 0.6, 0.2), PACK, K.ID_FIXED, Vector2(0.7, 1))
-		k.box(Vector3(0, 0.99, 0), Vector3(0.23, 0.24, 0.24), SKIN, K.ID_FIXED, Vector2(0.8, 1))
-		k.loft(K.Axis.Y, [[1.02, 0.14, 0.15, 0, 0], [1.14, 0.13, 0.14, 0, 0], [1.22, 0.05, 0.06, 0, 0]], 6, WHITE, K.ID_TRIM, Vector2(0.9, 1), 3)
-		k.box(Vector3(0, 1.04, -0.15), Vector3(0.25, 0.07, 0.04), GLASS, K.ID_VISOR)
 		return
 	# pelvis and belt
 	k.loft(K.Axis.Y, [[-0.13, 0.165, 0.12, 0, 0], [0.10, 0.18, 0.13, 0, 0]], 8, WHITE, K.ID_LEG, Vector2(0.7, 1), 2)
@@ -117,6 +116,15 @@ static func _body(k: K, lod: int, _side: float) -> void:
 	k.box(Vector3(0.14, 1.04, 0.32), Vector3(0.016, 0.45, 0.016), STRAP)
 	# neck and head
 	k.loft(K.Axis.Y, [[0.78, 0.075, 0.07, 0, 0], [0.9, 0.07, 0.065, 0, 0]], 6, SKIN_SH, K.ID_FIXED, Vector2(0.6, 1), 0)
+
+## Head and helmet, authored in body space; the rig hangs it on a neck pivot at NECK, so the mesh is offset by -NECK.
+static func _head(k: K, lod: int, _side: float) -> void:
+	k.ao_fn = _body_ao
+	if lod == 1:
+		k.box(Vector3(0, 0.99, 0), Vector3(0.23, 0.24, 0.24), SKIN, K.ID_FIXED, Vector2(0.8, 1))
+		k.loft(K.Axis.Y, [[1.02, 0.14, 0.15, 0, 0], [1.14, 0.13, 0.14, 0, 0], [1.22, 0.05, 0.06, 0, 0]], 6, WHITE, K.ID_TRIM, Vector2(0.9, 1), 3)
+		k.box(Vector3(0, 1.04, -0.15), Vector3(0.25, 0.07, 0.04), GLASS, K.ID_VISOR)
+		return
 	k.loft(K.Axis.Y, [[0.87, 0.085, 0.09, 0, -0.01], [0.95, 0.115, 0.115, 0, 0], [1.07, 0.12, 0.12, 0, 0]], 8, SKIN, K.ID_FIXED, Vector2(0.7, 1), 1)
 	k.loft(K.Axis.Y, [[0.9, 0.108, 0.113, 0, -0.005], [0.935, 0.116, 0.121, 0, 0]], 8, STRAP, K.ID_FIXED, Vector2(0.9, 1), 0)   # chin strap
 	# helmet (trim) with brow, ear guards, neck guard and NVG mount

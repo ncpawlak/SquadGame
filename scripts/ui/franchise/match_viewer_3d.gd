@@ -168,9 +168,11 @@ func _build_world() -> void:
 	_world.add_child(_actor_root)
 	_spark_root = Node3D.new()
 	_world.add_child(_spark_root)
+	var ragdoll_props: Array = []   # prop footprints for ragdoll colliders: SoldierRagdoll.pack_props(engine.arena.props), (off while SoldierRagdoll.USE_PROP_COLLIDERS is false)
 	for i in 2:
 		for c: MatchEngine.Combatant in engine.squads[i]:
 			var a := SoldierActor.new()
+			a.ragdoll_props = ragdoll_props
 			a.callsign = c.soldier.tag()
 			a.set_outfit(_kits[i]["main"], _kits[i]["trim"], _kits[i].get("base", Color(0, 0, 0, 0)))
 			a.set_ring_color(_rings[i])
@@ -509,6 +511,9 @@ func _consume_events() -> void:
 				_shot_fx(e)
 			"kill":
 				var v: MatchEngine.Combatant = _by_id[e["victim"]]
+				var killer: MatchEngine.Combatant = _by_id.get(e["killer"])
+				if killer != null and actors.has(v.soldier.id):
+					(actors[v.soldier.id] as SoldierActor).notify_kill(killer.pos, bool(e.get("headshot", false)))
 				cam.notify_event(&"kill", v.pos)
 				_burst(Vector3(v.pos.x, 1.4, v.pos.y), Color(1.0, 0.3, 0.2), 7, 3.0)
 			"hill":
@@ -571,11 +576,35 @@ func _push_all(snap: bool) -> void:
 				tp = c.target.pos
 			var hit: bool = c.hp < float(_prev_hp.get(id, c.hp)) - 0.01
 			_prev_hp[id] = c.hp
-			a.push_snapshot({
+			var snapshot := {
 				"pos": c.pos, "prev_pos": c.pos if snap else c.prev_pos, "hp": c.hp, "alive": c.alive,
 				"posture": c.posture, "reload_ticks": c.reload_ticks, "firing": _hit_flags.has(id) and c.alive,
-				"target_pos": tp, "hit_recently": hit and c.alive,
-				"ground": _ground_kind(c), "ground_depth": engine.weather.depth_at(c.pos)})
+				"target_pos": tp, "hit_recently": hit and c.alive, "threat_pos": c.threat_pos if c.alive else Vector2.INF,
+				"ground": _ground_kind(c), "ground_depth": engine.weather.depth_at(c.pos)}
+			if c.alive and c.cover_spot != Vector2.INF and (c.posture == MatchEngine.POSTURE_PEEK or c.posture == MatchEngine.POSTURE_DUCK):
+				var cov := _cover_prop(c.cover_spot)
+				if not cov.is_empty():
+					snapshot["cover_rect"] = cov["rect"]
+					snapshot["cover_h"] = cov["h"]
+			a.push_snapshot(snapshot)
+
+
+## The nearest prop to a cover spot (the thing he hides behind): {rect, h} with its height in metres, or {}.
+func _cover_prop(spot: Vector2) -> Dictionary:
+	var best := {}
+	var best_d := 3.0
+	for p in engine.arena.props:
+		var def: Dictionary = ArenaMap.KINDS.get(p["k"], {})
+		if def.is_empty():
+			continue
+		var r: Rect2 = p["rect"]
+		var d := (r.grow(0.01).get_center() - spot).length() - maxf(r.size.x, r.size.y) * 0.5
+		if d < best_d:
+			best_d = d
+			best = {"rect": r, "h": PropSpec.height_of(p["k"])}
+	if not best.is_empty() and float(best["h"]) <= 0.0:
+		best["h"] = 1.5
+	return best
 
 
 ## Ground rings: sized to stay readable as the camera pulls back (1.4 to 2.1 m across), the followed soldier's emphasised.
@@ -676,6 +705,7 @@ func _apply_quality() -> void:
 	_vp.msaa_3d = Viewport.MSAA_DISABLED if low_quality else Viewport.MSAA_2X
 	for a in actors.values():
 		a.ground_fx = not low_quality
+		a.ragdoll_fx = not low_quality
 	if _quality_btn:
 		_quality_btn.text = "Quality: Low" if low_quality else "Quality: High"
 
