@@ -33,6 +33,8 @@ var _gun_mat := StandardMaterial3D.new()
 var _body: Node3D       # pivots at the hips; crouch, lean, fall act here
 var _torso: MeshInstance3D
 var _legs: Array[Node3D] = []
+var _arms: Array[Node3D] = []
+var _visor_mat := StandardMaterial3D.new()
 var _rifle: Node3D      # pivot at the chest
 var _muzzle: Marker3D
 
@@ -41,6 +43,9 @@ func _init() -> void:
 	_gun_mat.albedo_color = Color(0.12, 0.12, 0.14)
 	_team_mat.albedo_color = Color.WHITE
 	_dark_mat.albedo_color = Color(0.2, 0.2, 0.22)
+	_visor_mat.albedo_color = Color(0.08, 0.1, 0.12)
+	_visor_mat.metallic = 0.6
+	_visor_mat.roughness = 0.25
 	_build()
 
 func _mesh(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3) -> MeshInstance3D:
@@ -68,6 +73,26 @@ func _build() -> void:
 	helmet.radius = 0.19
 	helmet.height = 0.2
 	_mesh(_body, helmet, _team_mat, Vector3(0, 1.14, 0))
+	var visor := BoxMesh.new()
+	visor.size = Vector3(0.3, 0.09, 0.12)
+	_mesh(_body, visor, _visor_mat, Vector3(0, 1.07, -0.13))
+	var vest := BoxMesh.new()
+	vest.size = Vector3(0.56, 0.5, 0.4)
+	_mesh(_body, vest, _dark_mat, Vector3(0, 0.5, 0))
+	var pack := BoxMesh.new()
+	pack.size = Vector3(0.36, 0.45, 0.2)
+	_mesh(_body, pack, _gun_mat, Vector3(0, 0.5, 0.3))
+	for sx in [-1.0, 1.0]:
+		var shoulder := Node3D.new()
+		shoulder.position = Vector3(0.34 * sx, 0.78, 0)
+		_body.add_child(shoulder)
+		var arm := BoxMesh.new()
+		arm.size = Vector3(0.14, 0.55, 0.14)
+		_mesh(shoulder, arm, _team_mat, Vector3(0, -0.27, 0))
+		var hand := BoxMesh.new()
+		hand.size = Vector3(0.13, 0.13, 0.13)
+		_mesh(shoulder, hand, _skin_mat, Vector3(0, -0.58, 0))
+		_arms.append(shoulder)
 	for sx in [-1.0, 1.0]:
 		var hip := Node3D.new()
 		hip.position = Vector3(0.12 * sx, 0.0, 0)
@@ -75,6 +100,9 @@ func _build() -> void:
 		var leg := BoxMesh.new()
 		leg.size = Vector3(0.18, 0.85, 0.2)
 		_mesh(hip, leg, _dark_mat, Vector3(0, -0.42, 0))
+		var boot := BoxMesh.new()
+		boot.size = Vector3(0.2, 0.14, 0.32)
+		_mesh(hip, boot, _gun_mat, Vector3(0, -0.8, -0.05))
 		_legs.append(hip)
 	_rifle = Node3D.new()
 	_rifle.position = Vector3(0.18, 0.62, -0.18)
@@ -141,6 +169,15 @@ func _apply_pose() -> void:
 	var pitch := lerpf(-0.7, 0.0, clampf(up, 0.0, 1.0))
 	if up > 1.0:
 		pitch = (up - 1.0) * 1.4
+	# Arms: both reach for the rifle when it is up; swing when running with it low.
+	var reach := lerpf(-0.5, -1.45, clampf(up, 0.0, 1.0))
+	if up > 1.0:
+		reach = -1.45 - (up - 1.0) * 1.6
+	var armswing := sin(_phase) * 0.6 * stride * (1.0 - clampf(up, 0.0, 1.0))
+	_arms[0].rotation = Vector3(reach + armswing, 0.0, 0.15 + (0.2 if up > 1.0 else 0.0))
+	_arms[1].rotation = Vector3(reach - armswing - _recoil * 0.1, 0.0, -0.15 + (-0.2 if up > 1.0 else 0.0))
+	if up <= 1.0 and up > -0.3:
+		_arms[1].rotation.y = 0.35 * clampf(up, 0.0, 1.0)   # support hand on the foregrip
 	_rifle.rotation = Vector3(pitch + _recoil * 0.12, 0.0, 0.0)
 	if _state == RELOAD:
 		_rifle.rotation = Vector3(0.9 + sin(_t * 10.0) * 0.1, 0.0, sin(_t * 10.0) * 0.5)
