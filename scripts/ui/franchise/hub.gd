@@ -453,6 +453,8 @@ func watch_match(m: ScheduledMatch) -> void:
 	if season.settings.viewer_3d:
 		var v3 := MatchViewer3D.new()
 		v3.low_quality = season.settings.viewer_low_quality
+		v3.season = season
+		v3.intro_enabled = season.settings.viewer_intro
 		v3.quality_changed.connect(func(low: bool): season.settings.viewer_low_quality = low)
 		viewer = v3
 	else:
@@ -3006,6 +3008,11 @@ func _settings_view(v: VBoxContainer) -> void:
 		"3D Broadcast is the live camera view. 2D Tactical Map is the lighter top-down map. Press to switch.",
 		func():
 			season.settings.viewer_3d = not season.settings.viewer_3d
+			refresh())
+	add.call("Match Intro", "ON" if season.settings.viewer_intro else "OFF",
+		"The broadcast intro before a watched 3D match: teams, starting fives, stakes and storylines. Space skips it.",
+		func():
+			season.settings.viewer_intro = not season.settings.viewer_intro
 			refresh())
 	add.call("3D Viewer Quality", "LOW" if season.settings.viewer_low_quality else "HIGH",
 		"Low turns off shadows and the crowd and thins the weather particles. Also toggled with Q while watching.",

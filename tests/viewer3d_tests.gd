@@ -23,7 +23,7 @@ func _run() -> void:
 	for want_games in [3, 2]:
 		m.match_seed = _seed_with_games(m, want_games)
 		var want := _signature(MatchEngine.simulate(m.home, m.away, m.match_seed, m.field(), m.weather(), Market.crowd_edge(m.home)))
-		for mode in ["watch_5x", "watch_mixed", "sim_to_end", "sim_after_card"]:
+		for mode in ["watch_5x", "watch_mixed", "sim_to_end", "sim_after_card", "intro_play", "intro_skip", "intro_sim"]:
 			var got := await _through_viewer(m, mode)
 			_check(got == want, "%d-game match through viewer (%s) equals MatchEngine.simulate" % [want_games, mode])
 			if got != want:
@@ -63,6 +63,7 @@ func _seed_with_games(m: ScheduledMatch, games: int) -> int:
 func _through_viewer(m: ScheduledMatch, mode: String) -> String:
 	var v := MatchViewer3D.new()
 	v.low_quality = true
+	v.intro_enabled = mode.begins_with("intro_")
 	v.setup(m)
 	v.set_anchors_preset(Control.PRESET_FULL_RECT)
 	var out := {"r": null, "n": 0}
@@ -73,11 +74,26 @@ func _through_viewer(m: ScheduledMatch, mode: String) -> String:
 	await process_frame
 	var dt := 1.0 / 60.0
 	var frames := 0
+	var intro_frames := 0
 	var guard := 0
 	while out["r"] == null and guard < 400000:
 		guard += 1
+		if v.intro != null:
+			# the broadcast intro: the engine must not step while it plays
+			intro_frames += 1
+			_check(v.engine.clock_s() == 0.0 and v.engine.game_number() == 0, "%s: engine untouched during the intro" % mode) if intro_frames % 100 == 1 else null
+			if mode == "intro_sim" and intro_frames == 40:
+				v.sim_to_end()
+			elif mode == "intro_skip" and intro_frames == 30:
+				v.intro._skip()
+			v.advance(dt)   # held: must not step
+			if v.intro != null:
+				v.intro._process(dt)
+				if v.intro != null and v.istage != null:
+					v.istage.seek(v.intro.time())
+			continue
 		match mode:
-			"watch_5x":
+			"watch_5x", "intro_play", "intro_skip", "intro_sim":
 				v.set_speed(5.0)
 			"watch_mixed":
 				if guard % 700 == 0:
@@ -102,12 +118,12 @@ func _through_viewer(m: ScheduledMatch, mode: String) -> String:
 			v.victory._process(dt)
 			if v._vstage_live:
 				v.vstage.update(dt)
-			if mode == "watch_5x" and frames == 900:
+			if mode in ["watch_5x", "intro_play"] and frames == 900:
 				v.victory._advance()   # past the end of the leaders slide: Continue
-			elif mode != "watch_5x" and frames == 20:
+			elif mode not in ["watch_5x", "intro_play"] and frames == 20:
 				v.victory._advance()   # first press skips to the leaders slide
 				v.victory._advance()   # too early to continue: ignored
-			elif mode != "watch_5x" and frames == 120:
+			elif mode not in ["watch_5x", "intro_play"] and frames == 120:
 				v.victory._advance()
 			if frames > 1000:
 				break
@@ -122,7 +138,7 @@ func _through_viewer(m: ScheduledMatch, mode: String) -> String:
 		v.victory._advance()   # extra presses after Continue must not finish the match twice
 		v.continue_from_card()
 	_check(out["n"] == 1, "finished fired exactly once (%s, %d)" % [mode, out["n"]])
-	var instant := mode == "sim_to_end" or mode == "sim_after_card"
+	var instant := mode == "sim_to_end" or mode == "sim_after_card" or mode == "intro_sim"
 	_check((v.victory == null) == instant, "%s: victory screen %s" % [mode, "skipped by Sim to End" if instant else "played"])
 	m.set_live_result(res)  # the hub does this: takes the warm-up off again
 	v.queue_free()
