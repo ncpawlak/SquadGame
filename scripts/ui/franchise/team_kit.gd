@@ -6,47 +6,105 @@ extends RefCounted
 ## publishing it through `UiKit.team_accent`, which `UiKit.accent_of` honours.
 ##
 ## CLASH RULE: the two main kits must differ by CIELAB delta-E (CIE76) >= MIN_DELTA_E (30, "clearly different
-## at a glance"; ~2.3 is just noticeable). Home never changes. If away's default main (color2) is too close to
-## home's main it tries, in order: away's other colour (kits swapped), then lighter and darker variants of both of
-## away's colours; the first candidate that clears the threshold wins, otherwise the one that is furthest from
-## home. Trim is the team's other colour, replaced by white or near-black if it would vanish against the main.
+## at a glance"; ~2.3 is just noticeable) AND by CIELAB lightness L* >= MIN_DELTA_L (28), so a matchup reads as one
+## light kit against one dark kit. Home never changes. Away tries, in order: its secondary (color2); that colour
+## pushed lighter or darker with its hue kept (away from home's lightness first); its primary; the primary pushed
+## likewise. The first candidate that passes both rules wins, otherwise the closest one. Trim is the team's other
+## colour, replaced by white or near-black if it would vanish against the main.
 
 const MIN_DELTA_E := 30.0
 const MIN_TRIM_DELTA_E := 22.0
+const MIN_DELTA_L := 28.0
+## Rings are tiny on screen, so two rings must be further apart than two kits.
+const RING_MIN_DELTA_E := 45.0
 
 
 ## [{main: Color, trim: Color}, {main, trim}] for [home, away].
 static func outfits(home: Team, away: Team) -> Array:
 	var h_main := kit(home.color)
 	var h_trim := _trim(h_main, kit(home.color2))
-	var a_main := kit(away.color2)
+	var a_default := kit(away.color2)
 	var a_alt := kit(away.color)
-	if delta_e(h_main, a_main) < MIN_DELTA_E:
-		var best := a_main
-		var best_d := delta_e(h_main, a_main)
-		var cands: Array[Color] = [a_alt]
-		for base in [a_main, a_alt]:
-			cands.append(_shift(base, 0.35))
-			cands.append(_shift(base, -0.4))
-		for c in cands:
-			var d := delta_e(h_main, c)
-			if d > best_d:
-				best = c
-				best_d = d
-			if d >= MIN_DELTA_E:
-				best = c
-				break
-		a_main = best
-	var a_other := kit(away.color) if a_main.is_equal_approx(kit(away.color2)) else kit(away.color2)
+	# Candidates in order: away's secondary; the same hue pushed lighter/darker; the primary; that pushed likewise.
+	var cands: Array[Color] = [a_default, _gap_variant(a_default, h_main), a_alt, _gap_variant(a_alt, h_main)]
+	var a_main := a_default
+	var from_alt := false
+	var best := -1.0
+	for i in cands.size():
+		var c := cands[i]
+		if _clear(h_main, c):
+			a_main = c
+			from_alt = i >= 2
+			break
+		var score := minf(delta_e(h_main, c) / MIN_DELTA_E, absf(_lab(h_main).x - _lab(c).x) / MIN_DELTA_L)
+		if score > best:  # nothing may pass: keep the closest
+			best = score
+			a_main = c
+			from_alt = i >= 2
+	var a_other := kit(away.color2) if from_alt else kit(away.color)
 	return [{"main": h_main, "trim": h_trim}, {"main": a_main, "trim": _trim(a_main, a_other)}]
 
 
-## A team colour made readable on dark panels while keeping its hue: floors on saturation and value, greys and
+## Ground-ring colours [home, away]: the main kit, lifted for dark floors, unless the main is a washed-out grey or white
+## (saturation < 0.25) and the trim is vivid, in which case the trim colour carries the team on the ring so the
+## rings are not all grey. If the two rings would look alike (delta-E < RING_MIN_DELTA_E) one team falls back to its main kit,
+## home first.
+## A ring colour that stays saturated: raise value (not white) until the colour is bright enough to show on dark floors.
+static func ring_tone(c: Color) -> Color:
+	var v := c
+	for i in 10:
+		if _lab(v).x >= 52.0 or v.v >= 1.0:
+			break
+		v = Color.from_hsv(v.h, v.s, minf(1.0, v.v + 0.07))
+	return v
+
+
+static func ring_colours(kits: Array) -> Array:
+	var opts: Array = []   # per team: [preferred, alternative]
+	for k in kits:
+		var main: Color = k["main"]
+		var trim: Color = k["trim"]
+		var m := ring_tone(main)
+		opts.append([ring_tone(trim), m] if main.s < 0.25 and trim.s >= 0.4 else [m, m])
+	# both preferred; else home on its main kit; else away on its main kit; else both mains
+	for combo in [[0, 0], [1, 0], [0, 1], [1, 1]]:
+		var h: Color = opts[0][combo[0]]
+		var a: Color = opts[1][combo[1]]
+		if delta_e(h, a) >= RING_MIN_DELTA_E:
+			return [h, a]
+	return [opts[0][1], opts[1][1]]
+
+
+static func _clear(home_main: Color, c: Color) -> bool:
+	return delta_e(home_main, c) >= MIN_DELTA_E and absf(_lab(home_main).x - _lab(c).x) >= MIN_DELTA_L
+
+
+## `c` with its hue kept and its lightness pushed away from home's until both rules pass (tries the direction that
+## widens the gap first, then the other); returns the closest it got if neither works.
+static func _gap_variant(c: Color, home_main: Color) -> Color:
+	var hl := _lab(home_main).x
+	var order := [-1, 1] if hl >= 50.0 else [1, -1]
+	var best := c
+	var best_gap := absf(_lab(c).x - hl)
+	for dir in order:
+		var v := c
+		for i in 16:
+			v = Color.from_hsv(v.h, v.s * (0.93 if dir > 0 else 1.0), minf(1.0, v.v + 0.07) if dir > 0 else maxf(0.14, v.v * 0.88))
+			if _clear(home_main, v):
+				return v
+			var gap := absf(_lab(v).x - hl)
+			if gap > best_gap:
+				best_gap = gap
+				best = v
+	return best
+
+
+## A team colour made readable on dark panels while keeping its hue and saturation: only a floor on value, greys and
 ## near-blacks lifted to a mid grey.
 static func kit(c: Color) -> Color:
 	if c.s < 0.12:
 		return Color.from_hsv(0.0, 0.0, clampf(c.v, 0.4, 0.95))
-	return Color.from_hsv(c.h, clampf(c.s, 0.45, 0.95), clampf(c.v, 0.55, 1.0))
+	return Color.from_hsv(c.h, minf(c.s, 0.95), clampf(c.v, 0.55, 1.0))
 
 
 ## The kit colour for text and bars on dark HUD panels: the same hue, lifted until its CIELAB lightness is at least

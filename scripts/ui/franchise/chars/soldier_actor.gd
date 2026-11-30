@@ -22,7 +22,10 @@ const ENGINE_TICK := 0.5
 const HIT_TIME := 0.35
 const SPAWN_TIME := 0.4
 const RUN_SPEED_MIN := 0.4      # m/s below which he counts as standing
-const CHEST := 1.15
+## Soldiers are drawn this much bigger than life so teams read at broadcast distance. The model, its muzzle (tracer
+## and flash origin), the nameplate height and the shot target height all scale together.
+const BODY_SCALE := 1.25
+const CHEST := 1.15 * BODY_SCALE
 
 var callsign := "":
 	set(v):
@@ -65,13 +68,23 @@ var _ground_depth := 0.0
 var _kick: GPUParticles3D
 var _kick_kind: StringName = &""
 var _label: Label3D
-var _bar_fill: MeshInstance3D
-var _bar_mat := StandardMaterial3D.new()
-var _bar_w := 0.7
+const RING_SHADER := preload("res://scripts/ui/franchise/chars/ground_ring.gdshader")
+const RING_SIZE := 2.85         # metres across at ring_scale 1 (1.5x the first version)
+const RING_DRAIN := 0.9         # trailing HP drain, fraction of full HP per second
+## Ground ring (see ground_ring.gdshader): the viewer sets the screen-up direction, a distance-based scale and the
+## followed soldier's emphasis.
+var ring_scale := 1.0
+var emphasised := false
+var _ring: MeshInstance3D
+var _ring_mat: ShaderMaterial
+var _hp := 1.0
+var _hp_trail := 1.0
+var _ring_alpha := 1.0
 
 func _init() -> void:
 	add_child(fx)
 	_build_nameplate()
+	_build_ring()
 	set_model(PlaceholderSoldierModel.new())
 
 func set_playback_speed(speed: float) -> void:
@@ -92,6 +105,8 @@ func set_outfit(main: Color, trim: Color) -> void:
 		model.set_outfit(main, trim)
 	if _label:
 		_label.modulate = main.lightened(0.5)
+	if _ring_mat:
+		_ring_mat.set_shader_parameter("kit", main)
 	fx.set_tint(main)
 
 ## The model seam: replace the placeholder with any SoldierModel (e.g. a pack-backed one). Frees the old one.
@@ -103,7 +118,7 @@ func set_model(m: SoldierModel) -> void:
 	add_child(model)
 	model.set_outfit(team_color, _trim_color)
 	if _plate:
-		_plate.position.y = model.head_height() + 0.45
+		_plate.position.y = model.head_height() * BODY_SCALE + 0.45
 
 ## Teleport (spawn, round reset) without interpolating.
 func snap_to(p: Vector2) -> void:
@@ -136,7 +151,10 @@ func push_snapshot(s: Dictionary) -> void:
 	_was_hit = hit
 	if _alive and not was_alive:
 		_spawn_left = SPAWN_TIME
-	_set_hp(float(s.get("hp", 100.0)) / maxf(float(s.get("max_hp", 100.0)), 1.0))
+	var hp_frac := clampf(float(s.get("hp", 100.0)) / maxf(float(s.get("max_hp", 100.0)), 1.0), 0.0, 1.0)
+	if _alive and not was_alive:
+		_hp_trail = hp_frac   # respawn: no drain trail
+	_hp = hp_frac
 
 func _process(delta: float) -> void:
 	_elapsed += delta
@@ -148,6 +166,7 @@ func _process(delta: float) -> void:
 	_speed = lerpf(_speed, inst if t < 1.0 else 0.0, 1.0 - exp(-14.0 * delta))
 	_hit_left = maxf(_hit_left - delta, 0.0)
 	_update_ground()
+	_update_ring(delta)
 	_spawn_left = maxf(_spawn_left - delta, 0.0)
 	var firing := _alive and bool(_snap.get("firing", false)) and t < 1.0
 	state = _resolve_state()
@@ -158,7 +177,7 @@ func _process(delta: float) -> void:
 	var pop := 1.0
 	if _spawn_left > 0.0:
 		pop = 1.0 + 0.25 * sin(PI * _spawn_left / SPAWN_TIME)
-	model.scale = Vector3.ONE * pop
+	model.scale = Vector3.ONE * pop * BODY_SCALE
 	_do_fire(delta, firing)
 
 ## Weather patch cue: the model's heavy stride and wet / snowy legs, and splashes or snow kicked up at the feet.
@@ -272,23 +291,6 @@ func _build_nameplate() -> void:
 	_label.position.y = 0.16
 	_label.text = callsign
 	_plate.add_child(_label)
-	var bg := MeshInstance3D.new()
-	var qb := QuadMesh.new()
-	qb.size = Vector2(_bar_w + 0.06, 0.13)
-	bg.mesh = qb
-	var bgm := StandardMaterial3D.new()
-	bgm.albedo_color = Color(0, 0, 0, 0.7)
-	_unshaded(bgm, 0)
-	bg.material_override = bgm
-	_plate.add_child(bg)
-	_bar_fill = MeshInstance3D.new()
-	var qf := QuadMesh.new()
-	qf.size = Vector2(_bar_w, 0.08)
-	_bar_fill.mesh = qf
-	_unshaded(_bar_mat, 1)
-	_bar_fill.material_override = _bar_mat
-	_plate.add_child(_bar_fill)
-	_set_hp(1.0)
 
 func _unshaded(m: StandardMaterial3D, prio: int) -> void:
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -297,10 +299,38 @@ func _unshaded(m: StandardMaterial3D, prio: int) -> void:
 	m.render_priority = 10 + prio
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 
-## Fill the HP bar left-aligned: shrink the quad's width and shift it, in quad space (works under billboarding).
-func _set_hp(r: float) -> void:
-	r = clampf(r, 0.0, 1.0)
-	_bar_mat.albedo_color = Color(0.9, 0.2, 0.15).lerp(Color(0.25, 0.9, 0.3), r)
-	var q := _bar_fill.mesh as QuadMesh
-	q.size = Vector2(maxf(_bar_w * r, 0.001), 0.08)
-	q.center_offset = Vector3(-(1.0 - r) * _bar_w * 0.5, 0, 0.001)
+func _build_ring() -> void:
+	_ring = MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2.ONE * RING_SIZE
+	_ring.mesh = pm
+	_ring_mat = ShaderMaterial.new()
+	_ring_mat.shader = RING_SHADER
+	_ring_mat.render_priority = 2
+	_ring.material_override = _ring_mat
+	_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ring.top_level = true   # stays flat and screen-aligned whatever way the soldier turns
+	add_child(_ring)
+
+## Ring colour when it should differ from the kit (dark kits get a lifted ring so it reads on a dark floor).
+func set_ring_color(c: Color) -> void:
+	_ring_mat.set_shader_parameter("kit", c)
+
+## Screen-up direction in world (x, z) for the arc's "top" (the viewer sets it from the camera side).
+func set_ring_up(up: Vector2) -> void:
+	_ring_mat.set_shader_parameter("view_up", up)
+
+func _update_ring(delta: float) -> void:
+	_hp_trail = maxf(_hp, _hp_trail - delta * RING_DRAIN) if _hp_trail > _hp else _hp
+	var want := 1.0 if _alive else 0.0
+	_ring_alpha = move_toward(_ring_alpha, want, delta * (6.0 if _alive else 4.0))
+	_ring.visible = _ring_alpha > 0.01
+	if not _ring.visible:
+		return
+	var pop := 1.0 + (0.3 * sin(PI * _spawn_left / SPAWN_TIME) if _spawn_left > 0.0 else 0.0)
+	_ring.global_position = Vector3(global_position.x, 0.12, global_position.z)
+	_ring.scale = Vector3.ONE * ring_scale * pop
+	_ring_mat.set_shader_parameter("hp", _hp if _alive else 0.0)
+	_ring_mat.set_shader_parameter("trail", _hp_trail if _alive else 0.0)
+	_ring_mat.set_shader_parameter("alpha", _ring_alpha)
+	_ring_mat.set_shader_parameter("emphasis", 1.0 if emphasised else 0.0)

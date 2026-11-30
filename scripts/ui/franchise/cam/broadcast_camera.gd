@@ -69,7 +69,7 @@ enum Mode { BROADCAST, TACTICAL, FOLLOW, CINEMATIC }
 ## 0 = read the aspect from the viewport; otherwise force it (tests).
 @export var aspect_override := 0.0
 ## Soldier height used so heads, not just feet, stay in frame.
-@export var soldier_height := 1.9
+@export var soldier_height := 2.4   # 1.9 m soldier drawn at 1.25x plus the nameplate
 
 var mode: int = Mode.BROADCAST
 var camera: Camera3D
