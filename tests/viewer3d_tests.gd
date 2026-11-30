@@ -46,7 +46,9 @@ func _kit_checks() -> void:
 	_check(TeamKit.delta_e(o[0]["main"], o[1]["main"]) >= TeamKit.MIN_DELTA_E, "kit: clashing away kit is nudged apart (dE %.1f)" % TeamKit.delta_e(o[0]["main"], o[1]["main"]))
 	a.color2 = Color("#4b9d3a")
 	o = TeamKit.outfits(h, a)
-	_check(o[1]["main"].is_equal_approx(TeamKit.kit(a.color2)), "kit: a clear away secondary is kept as the main kit")
+	var gap := absf(TeamKit._lab(o[0]["main"]).x - TeamKit._lab(o[1]["main"]).x)
+	_check(TeamKit.delta_e(o[0]["main"], o[1]["main"]) >= TeamKit.MIN_DELTA_E and gap >= TeamKit.MIN_DELTA_L, "kit: away main differs in colour (dE) and lightness (L* gap %.0f)" % gap)
+	_check(absf(o[1]["main"].h - TeamKit.kit(a.color2).h) < 0.02, "kit: the away secondary's hue is kept when only lightness is adjusted")
 	_check(TeamKit.delta_e(o[1]["main"], o[1]["trim"]) >= TeamKit.MIN_TRIM_DELTA_E, "kit: trim stands out from the main kit")
 
 

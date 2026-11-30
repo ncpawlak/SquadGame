@@ -26,12 +26,13 @@ var _phase := 0.0
 var _t := 0.0
 var _recoil := 0.0
 var _team_mat := StandardMaterial3D.new()
-var _trim_mat := StandardMaterial3D.new()   # helmet, shoulder pads, chest stripe
+var _trim_mat := StandardMaterial3D.new()   # helmet, both sleeves (with shoulder pads) and boots: the two-tone silhouette
 var _dark_mat := StandardMaterial3D.new()
 var _skin_mat := StandardMaterial3D.new()
 var _gun_mat := StandardMaterial3D.new()
 var _leg_mat := StandardMaterial3D.new()   # trousers: tinted wet / snowy in a weather patch
 var _boot_mat := StandardMaterial3D.new()
+var _boot_base := Color(0.12, 0.12, 0.14)   # boots wear the trim colour; weather tints blend from it
 var _ground := &""
 var _ground_amt := 0.0     # 0..1, eased toward its target
 var _ground_goal := 0.0
@@ -52,7 +53,7 @@ func _init() -> void:
 	_trim_mat.albedo_color = Color.WHITE
 	_dark_mat.albedo_color = Color(0.2, 0.2, 0.22)
 	_leg_mat.albedo_color = Color(0.2, 0.2, 0.22)
-	_boot_mat.albedo_color = Color(0.12, 0.12, 0.14)
+	_boot_mat.albedo_color = _boot_base
 	_visor_mat.albedo_color = Color(0.08, 0.1, 0.12)
 	_visor_mat.metallic = 0.6
 	_visor_mat.roughness = 0.25
@@ -89,9 +90,6 @@ func _build() -> void:
 	var vest := BoxMesh.new()
 	vest.size = Vector3(0.56, 0.5, 0.4)
 	_mesh(_body, vest, _dark_mat, Vector3(0, 0.5, 0))
-	var stripe := BoxMesh.new()   # chest band across the vest
-	stripe.size = Vector3(0.58, 0.09, 0.42)
-	_mesh(_body, stripe, _trim_mat, Vector3(0, 0.62, 0))
 	var pack := BoxMesh.new()
 	pack.size = Vector3(0.36, 0.45, 0.2)
 	_mesh(_body, pack, _gun_mat, Vector3(0, 0.5, 0.3))
@@ -101,7 +99,7 @@ func _build() -> void:
 		_body.add_child(shoulder)
 		var arm := BoxMesh.new()
 		arm.size = Vector3(0.14, 0.55, 0.14)
-		_mesh(shoulder, arm, _team_mat, Vector3(0, -0.27, 0))
+		_mesh(shoulder, arm, _trim_mat, Vector3(0, -0.27, 0))
 		var pad := BoxMesh.new()   # shoulder pad in the trim colour
 		pad.size = Vector3(0.2, 0.09, 0.2)
 		_mesh(shoulder, pad, _trim_mat, Vector3(0.02 * sx, 0.06, 0))
@@ -137,6 +135,7 @@ func head_height() -> float:
 func set_outfit(main: Color, trim: Color) -> void:
 	set_team_color(main)
 	_trim_mat.albedo_color = trim
+	_boot_base = trim
 
 func set_team_color(color: Color) -> void:
 	_team_mat.albedo_color = color
@@ -181,11 +180,11 @@ func _tint_legs() -> void:
 	var a := _ground_amt
 	if _ground == &"snow":
 		_leg_mat.albedo_color = _dark_col.lerp(Color(0.88, 0.92, 0.97), 0.75 * a)
-		_boot_mat.albedo_color = Color(0.12, 0.12, 0.14).lerp(Color(0.95, 0.97, 1.0), 0.9 * a)
+		_boot_mat.albedo_color = _boot_base.lerp(Color(0.95, 0.97, 1.0), 0.7 * a)
 		_leg_mat.roughness = 1.0
 	else:  # rain: dark, soaked, glossy, with a muddy blue cast
 		_leg_mat.albedo_color = _dark_col.lerp(Color(0.04, 0.07, 0.11), 0.65 * a)
-		_boot_mat.albedo_color = Color(0.12, 0.12, 0.14).lerp(Color(0.05, 0.08, 0.12), 0.7 * a)
+		_boot_mat.albedo_color = _boot_base.lerp(Color(0.05, 0.08, 0.12), 0.5 * a)
 		_leg_mat.roughness = lerpf(1.0, 0.15, a)
 	_boot_mat.roughness = _leg_mat.roughness
 

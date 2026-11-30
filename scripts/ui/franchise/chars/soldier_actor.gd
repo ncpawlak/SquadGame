@@ -309,6 +309,10 @@ func _build_ring() -> void:
 	_ring.top_level = true   # stays flat and screen-aligned whatever way the soldier turns
 	add_child(_ring)
 
+## Ring colour when it should differ from the kit (dark kits get a lifted ring so it reads on a dark floor).
+func set_ring_color(c: Color) -> void:
+	_ring_mat.set_shader_parameter("kit", c)
+
 ## Screen-up direction in world (x, z) for the arc's "top" (the viewer sets it from the camera side).
 func set_ring_up(up: Vector2) -> void:
 	_ring_mat.set_shader_parameter("view_up", up)

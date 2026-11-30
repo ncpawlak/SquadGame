@@ -152,6 +152,7 @@ func _build_world() -> void:
 			var a := SoldierActor.new()
 			a.callsign = c.soldier.tag()
 			a.set_outfit(_kits[i]["main"], _kits[i]["trim"])
+			a.set_ring_color(TeamKit.ui_colour(_kits[i]["main"]))
 			_actor_root.add_child(a)
 			a.snap_to(c.pos)
 			actors[c.soldier.id] = a

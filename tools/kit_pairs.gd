@@ -20,10 +20,10 @@ func _init() -> void:
 			var d0 := TeamKit.delta_e(TeamKit.kit(h.color), TeamKit.kit(a.color2))
 			rows.append([d0, h, a])
 	rows.sort_custom(func(x, y): return x[0] < y[0])
-	for i in 14:
+	for i in 30:
 		var r: Array = rows[i]
 		var o := TeamKit.outfits(r[1], r[2])
-		print("%s (home %s / %s) v %s (away %s / %s): default dE %.1f -> away main %s (dE %.1f)" % [
+		print("%s (home %s / %s) v %s (away %s / %s): default dE %.1f -> away main %s (dE %.1f, L* home %.0f away %.0f)" % [
 			r[1].abbrev, r[1].color.to_html(false), r[1].color2.to_html(false), r[2].abbrev, r[2].color.to_html(false),
-			r[2].color2.to_html(false), r[0], o[1]["main"].to_html(false), TeamKit.delta_e(o[0]["main"], o[1]["main"])])
+			r[2].color2.to_html(false), r[0], o[1]["main"].to_html(false), TeamKit.delta_e(o[0]["main"], o[1]["main"]), TeamKit._lab(o[0]["main"]).x, TeamKit._lab(o[1]["main"]).x])
 	quit(0)
