@@ -25,6 +25,11 @@ func head_height() -> float:
 func set_team_color(_color: Color) -> void:
 	pass
 
+## Two-colour outfit: `main` is the kit (jersey / torso / sleeves), `trim` the accent (helmet, shoulders, a vest
+## stripe...). A pack-backed model implements this by tinting its main and trim materials. Default: main only.
+func set_outfit(main: Color, _trim: Color) -> void:
+	set_team_color(main)
+
 ## Cross-fade to `state`. `firing` is an overlay (weapon up, recoil) that applies on top of any state.
 ## `speed` is the ground speed in m/s (RUN: scale the playback rate / stride with it). `blend` is the fade time.
 func set_state(_state: StringName, _firing: bool, _speed: float, _blend: float) -> void:

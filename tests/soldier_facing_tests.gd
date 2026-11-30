@@ -82,7 +82,7 @@ func _pose_checks() -> void:
 		var fwd := -m.global_transform.basis.z
 		for i in 2:
 			var sh: Node3D = m._arms[i]
-			var hand: Node3D = sh.get_child(1)
+			var hand: Node3D = sh.get_child(2)
 			var rel: Vector3 = hand.global_position - sh.global_position
 			var ahead := rel.dot(fwd)
 			match st:
@@ -93,7 +93,7 @@ func _pose_checks() -> void:
 		if st == SoldierModel.AIM or st == SoldierModel.PEEK:
 			var grip: Vector3 = m._rifle.global_position + fwd * -0.1
 			for i in 2:
-				var hd: Vector3 = (m._arms[i].get_child(1) as Node3D).global_position
+				var hd: Vector3 = (m._arms[i].get_child(2) as Node3D).global_position
 				_check(hd.distance_to(m._rifle.global_position + fwd * 0.4) < 0.5, "%s: hand %d is near the rifle (%.2f m)" % [st, i, hd.distance_to(m._rifle.global_position + fwd * 0.4)])
 			_check((m._muzzle.global_position - m.global_position).dot(fwd) > 0.5, "%s: muzzle is out in front" % st)
 		if st == SoldierModel.RUN or st == SoldierModel.AIM:

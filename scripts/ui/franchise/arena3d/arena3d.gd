@@ -60,11 +60,14 @@ var _crowd_nodes: Array[Node] = []
 var _rain: GPUParticles3D
 var _snow: GPUParticles3D
 var _with_env := true
+## True when the camera is on the -z sideline (view rotated 180 degrees): logo decals and the sun turn with it.
+var _far_side := false
 
 
 ## Builds the arena for `p_arena` (null = legacy field) under `p_weather` (null = clear).
 ## opts: home / away (team abbreviations for the zone logos; home defaults to the field's own team),
-## team_colors (Array of 2 Colors for the zone tints), quality (Arena3D.Quality), environment (bool, default true).
+## team_colors (Array of 2 Colors for the zone tints), quality (Arena3D.Quality), environment (bool, default true),
+## far_side (bool: the camera is on the -z sideline, so logos are painted upright for it and the sun is turned 180).
 static func build(p_arena: ArenaMap, p_weather: Weather = null, opts: Dictionary = {}) -> Arena3D:
 	var a := Arena3D.new()
 	a.name = "Arena3D"
@@ -74,6 +77,7 @@ static func build(p_arena: ArenaMap, p_weather: Weather = null, opts: Dictionary
 	a.away = opts.get("away", "")
 	a.quality = opts.get("quality", default_quality)
 	a._with_env = opts.get("environment", true)
+	a._far_side = opts.get("far_side", false)
 	var tc: Array = opts.get("team_colors", [])
 	if tc.size() >= 2:
 		a.team_colors.assign([tc[0], tc[1]])
@@ -306,7 +310,9 @@ func _build_zones() -> void:
 			lg.roughness = 0.9
 			var ratio := float(tex.get_width()) / maxf(1.0, float(tex.get_height()))
 			var h := minf(r.size.x * 0.8 / maxf(ratio, 1.0), 10.0)
-			_flat(Vector2(h * ratio, h), Vector3(r.get_center().x, 0.06, 0), lg, "Logo%d" % team)
+			var logo := _flat(Vector2(h * ratio, h), Vector3(r.get_center().x, 0.06, 0), lg, "Logo%d" % team)
+			if _far_side:
+				logo.rotation.y = PI
 
 
 func _build_hill() -> void:
@@ -418,7 +424,7 @@ func _build_environment() -> void:
 	var env := Environment.new()
 	sun = DirectionalLight3D.new()
 	sun.name = "Sun"
-	sun.rotation_degrees = Vector3(-52, -38, 0)
+	sun.rotation_degrees = Vector3(-52, -38 + (180.0 if _far_side else 0.0), 0)
 	if rain:
 		sky_mat.sky_top_color = Color(0.3, 0.34, 0.4)
 		sky_mat.sky_horizon_color = Color(0.52, 0.56, 0.6)

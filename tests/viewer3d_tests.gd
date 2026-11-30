@@ -28,8 +28,26 @@ func _run() -> void:
 			_check(got == want, "%d-game match through viewer (%s) equals MatchEngine.simulate" % [want_games, mode])
 			if got != want:
 				printerr("  want %s\n  got  %s" % [want.left(160), got.left(160)])
+	_kit_checks()
 	print("Viewer3D tests: %d passed, %d failed" % [_passes, _failures])
 	quit(1 if _failures > 0 else 0)
+
+
+## Kit colours: home keeps its primary, away wears its secondary, and a clash is nudged apart.
+func _kit_checks() -> void:
+	var h := Team.new()
+	h.color = Color("#1669a4")
+	h.color2 = Color("#f4f4f4")
+	var a := Team.new()
+	a.color = Color("#d97732")
+	a.color2 = Color("#1a6fa8")   # secondary almost the same blue as home's primary
+	var o := TeamKit.outfits(h, a)
+	_check(o[0]["main"].is_equal_approx(TeamKit.kit(h.color)), "kit: home wears its primary colour")
+	_check(TeamKit.delta_e(o[0]["main"], o[1]["main"]) >= TeamKit.MIN_DELTA_E, "kit: clashing away kit is nudged apart (dE %.1f)" % TeamKit.delta_e(o[0]["main"], o[1]["main"]))
+	a.color2 = Color("#4b9d3a")
+	o = TeamKit.outfits(h, a)
+	_check(o[1]["main"].is_equal_approx(TeamKit.kit(a.color2)), "kit: a clear away secondary is kept as the main kit")
+	_check(TeamKit.delta_e(o[1]["main"], o[1]["trim"]) >= TeamKit.MIN_TRIM_DELTA_E, "kit: trim stands out from the main kit")
 
 
 func _seed_with_games(m: ScheduledMatch, games: int) -> int:

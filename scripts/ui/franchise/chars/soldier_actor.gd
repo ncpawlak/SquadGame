@@ -43,6 +43,7 @@ var show_nameplate := true:
 			_plate.visible = v
 
 var model: SoldierModel
+var _trim_color := Color.WHITE
 var fx := ShotFx.new()
 var state: StringName = SoldierModel.IDLE   # current animation state (read-only for callers)
 
@@ -83,6 +84,16 @@ func set_team_color(c: Color) -> void:
 	if _label:
 		_label.modulate = c.lightened(0.5)
 
+## Two-colour outfit: `main` kit and `trim` accent. The main colour also tints the nameplate, muzzle flash and tracers.
+func set_outfit(main: Color, trim: Color) -> void:
+	team_color = main
+	_trim_color = trim
+	if model:
+		model.set_outfit(main, trim)
+	if _label:
+		_label.modulate = main.lightened(0.5)
+	fx.set_tint(main)
+
 ## The model seam: replace the placeholder with any SoldierModel (e.g. a pack-backed one). Frees the old one.
 func set_model(m: SoldierModel) -> void:
 	if model:
@@ -90,7 +101,7 @@ func set_model(m: SoldierModel) -> void:
 		model.queue_free()
 	model = m
 	add_child(model)
-	model.set_team_color(team_color)
+	model.set_outfit(team_color, _trim_color)
 	if _plate:
 		_plate.position.y = model.head_height() + 0.45
 

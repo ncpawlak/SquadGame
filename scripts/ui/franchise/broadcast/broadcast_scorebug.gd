@@ -112,7 +112,7 @@ func _draw() -> void:
 func _team_box(x: float, ti: int) -> void:
 	var t: Team = teams[ti]
 	var pts := _para(x, x + TEAM_W, 0.0, H)
-	draw_colored_polygon(pts, t.color.darkened(0.45))
+	draw_colored_polygon(pts, UiKit.accent_of(t).darkened(0.5))
 	var tex := UiKit.logo_tex(t.abbrev)
 	if tex != null:
 		# Cover-fit: scale so the logo fills the whole box, crop what overflows, nudge in a little for punch.
@@ -145,8 +145,8 @@ func _score_box(x: float, ti: int, is_left: bool, font_h: Font, font_d: Font) ->
 	var acc := UiKit.accent_of(t)
 	var wash := _para(x, x + SCORE_W, 0.0, H)
 	var cols := PackedColorArray()
-	var edge := Color(t.color, 0.38)
-	var clear := Color(t.color, 0.0)
+	var edge := Color(UiKit.accent_of(t), 0.38)
+	var clear := Color(UiKit.accent_of(t), 0.0)
 	var left_pts := [true, false, false, true]  # TL TR BR BL: which sit on the left of the box
 	for k in 4:
 		var on_left: bool = left_pts[k]

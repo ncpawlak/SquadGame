@@ -19,9 +19,9 @@ func _main() -> void:
 	var args := OS.get_cmdline_user_args()
 	var cmd := args[0] if args.size() > 0 else "shots"
 	var size_arg := ""
-	if cmd == "shots" or cmd == "facing" or cmd == "side" or cmd == "weather":
+	if cmd == "shots" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits":
 		out = args[1] if args.size() > 1 else out
-		size_arg = args[2] if args.size() > 2 and cmd != "weather" else ""
+		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" else ""
 	else:
 		size_arg = args[1] if args.size() > 1 else ""
 	DirAccess.make_dir_recursive_absolute(out)
@@ -36,7 +36,9 @@ func _main() -> void:
 		await process_frame
 	hub = app.screen
 	for i in 20: await process_frame
-	if cmd == "weather":
+	if cmd == "kits":
+		await _kit_shots(args[2] if args.size() > 2 else "")
+	elif cmd == "weather":
 		await _weather_shots(args[2] if args.size() > 2 else "")
 	elif cmd == "side":
 		await _side()
@@ -277,7 +279,8 @@ func _side() -> void:
 	viewer._world.add_child(side_cam)
 	viewer.hud.visible = false
 	viewer._bar.visible = false
-	viewer.get_node("Rosters").visible = false
+	viewer.get_node("RosterAway").visible = false
+	viewer.get_node("RosterHome").visible = false
 	viewer.cam.camera.current = false
 	side_cam.current = true
 	foe.snap_to(Vector2(10, 0))
@@ -380,3 +383,56 @@ func _weather_shots(only: String) -> void:
 			for f in 30: await process_frame
 		await _save_crop("wx_%s_follow" % c[0], me)
 		await _finish()
+
+
+const KIT_PAIRS := [["DET", "SDV"], ["ATL", "NSH"], ["CHI", "IND"], ["REN", "BOS"], ["NSH", "DEN"], ["BKN", "CHI"]]
+
+
+## Broadcast, tactical and follow shots for matchups whose default kits clash (home abbrev, away abbrev).
+func _kit_shots(only: String) -> void:
+	var by_abbrev := {}
+	for wk: Array in hub.season.schedule:
+		for m: ScheduledMatch in wk:
+			by_abbrev[m.home.abbrev] = m.home
+			by_abbrev[m.away.abbrev] = m.away
+	app.visible = false
+	for pr in KIT_PAIRS:
+		var tag: String = "%s_v_%s" % [pr[1], pr[0]]  # AWAY @ HOME
+		if only != "" and only != tag:
+			continue
+		var m := ScheduledMatch.new()
+		m.home = by_abbrev[pr[0]]
+		m.away = by_abbrev[pr[1]]
+		m.match_seed = 77
+		viewer = MatchViewer3D.new()
+		viewer.setup(m)
+		viewer.set_anchors_preset(Control.PRESET_FULL_RECT)
+		root.add_child(viewer)
+		for i in 5: await process_frame
+		viewer.set_speed(5.0)
+		await _until(func(): return viewer.engine.clock_s() > 14.0)
+		for i in 20: await process_frame
+		var k := TeamKit.outfits(m.home, m.away)
+		print("KIT %s: home main %s trim %s | away main %s trim %s | dE %.1f" % [tag, k[0]["main"].to_html(false), k[0]["trim"].to_html(false), k[1]["main"].to_html(false), k[1]["trim"].to_html(false), TeamKit.delta_e(k[0]["main"], k[1]["main"])])
+		await _save("kit_%s_broadcast" % tag)
+		viewer.set_view(MatchViewer3D.View.TACTICAL)
+		for i in 100: await process_frame
+		await _save("kit_%s_tactical" % tag)
+		viewer.select_soldier(viewer._best_soldier())
+		for i in 120: await process_frame
+		await _save("kit_%s_follow" % tag)
+		viewer.paused = true
+		var home_id: int = viewer.engine.squads[0][0].soldier.id
+		var away_id: int = viewer.engine.squads[1][0].soldier.id
+		viewer.cam.follow(home_id)
+		viewer.cam.follow_distance = 9.0
+		viewer.cam.snap()
+		for i in 15: await process_frame
+		await _save_crop("kit_%s_close_home" % tag, viewer.actors[home_id])
+		viewer.cam.follow(away_id)
+		viewer.cam.snap()
+		for i in 15: await process_frame
+		await _save_crop("kit_%s_close_away" % tag, viewer.actors[away_id])
+		viewer.queue_free()
+		await process_frame
+		await process_frame

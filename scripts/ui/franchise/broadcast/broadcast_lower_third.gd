@@ -102,7 +102,7 @@ func _draw() -> void:
 	draw_colored_polygon(PackedVector2Array([Vector2(panel_x + SLANT, y0), Vector2(W, y0), Vector2(W - SLANT, y1), Vector2(panel_x, y1)]), Color(NAVY, 0.94))
 	# team wash across the top-left of the body
 	var wash := PackedVector2Array([Vector2(panel_x + SLANT, y0), Vector2(W * 0.7, y0), Vector2(W * 0.7 - SLANT, y1), Vector2(panel_x, y1)])
-	draw_polygon(wash, PackedColorArray([Color(t.color, 0.55), Color(t.color, 0.0), Color(t.color, 0.0), Color(t.color, 0.45)]))
+	draw_polygon(wash, PackedColorArray([Color(acc, 0.55), Color(acc, 0.0), Color(acc, 0.0), Color(acc, 0.45)]))
 	# team accent edge at the bottom
 	draw_colored_polygon(PackedVector2Array([Vector2(panel_x + 2.0, y1 - 4.0), Vector2(W - SLANT - 2.0, y1 - 4.0), Vector2(W - SLANT - 4.0, y1), Vector2(panel_x, y1)]), acc)
 	# headline chip

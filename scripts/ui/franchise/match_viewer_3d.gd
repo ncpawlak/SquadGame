@@ -42,6 +42,7 @@ var actors := {}  # soldier id -> SoldierActor
 
 var _by_id := {}  # soldier id -> Combatant
 var _squads: Array = []
+var _kits: Array = []  # [{main, trim}] for [home, away], see TeamKit
 var _acc := 0.0
 var _clock := 0.0
 var _hold := false  # waiting on an intermission / final card
@@ -63,6 +64,7 @@ var _actor_root: Node3D
 var _spark_root: Node3D
 var _sparks: Array = []  # {node, age, life, base}
 var _spark_next := 0
+var _roster_cols: Array = []  # [away column (left), home column (right)]
 var _rows := {}  # soldier id -> RosterRow
 var _perf_hits: Array = []
 var _speed_btns: Array = []
@@ -84,6 +86,12 @@ func setup(m: ScheduledMatch) -> void:
 		for c in squad:
 			_by_id[c.soldier.id] = c
 	_rng.seed = m.match_seed ^ 0x5eed
+	_kits = TeamKit.outfits(m.home, m.away)
+	UiKit.team_accent = {teams[0].abbrev: TeamKit.ui_colour(_kits[0]["main"]), teams[1].abbrev: TeamKit.ui_colour(_kits[1]["main"])}
+
+
+func _exit_tree() -> void:
+	UiKit.team_accent = {}
 
 
 func _ready() -> void:
@@ -99,7 +107,7 @@ func _ready() -> void:
 	hud.own_cards = true
 	hud.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(hud)
-	hud.left_index = 0  # home on the left: the camera sees the sim un-mirrored, home at -x
+	hud.left_index = 1  # "AWAY @ HOME": away on the left, home on the right (the camera is on the -z sideline)
 	hud.setup(engine, match_ref)
 	hud.card_continued.connect(func(_kind): continue_from_card())
 	_build_rosters()
@@ -130,10 +138,10 @@ func _build_world() -> void:
 	_svc.add_child(_vp)
 	_world = Node3D.new()
 	_vp.add_child(_world)
-	var colors: Array = [UiKit.accent_of(teams[0]), UiKit.accent_of(teams[1])]
+	var colors: Array = [_kits[0]["main"], _kits[1]["main"]]
 	arena3d = Arena3D.build(engine.arena, engine.weather, {
 		"home": teams[0].abbrev, "away": teams[1].abbrev, "team_colors": colors,
-		"quality": Arena3D.Quality.LOW if low_quality else Arena3D.Quality.HIGH})
+		"quality": Arena3D.Quality.LOW if low_quality else Arena3D.Quality.HIGH, "far_side": true})
 	_world.add_child(arena3d)
 	_actor_root = Node3D.new()
 	_world.add_child(_actor_root)
@@ -143,12 +151,13 @@ func _build_world() -> void:
 		for c: MatchEngine.Combatant in engine.squads[i]:
 			var a := SoldierActor.new()
 			a.callsign = c.soldier.tag()
-			a.set_team_color(colors[i])
+			a.set_outfit(_kits[i]["main"], _kits[i]["trim"])
 			_actor_root.add_child(a)
 			a.snap_to(c.pos)
 			actors[c.soldier.id] = a
 			_prev_hp[c.soldier.id] = c.hp
 	cam = BroadcastCamera.new()
+	cam.sideline = -1.0  # camera on the -z sideline: +x (away) is screen-left, -x (home) screen-right
 	_world.add_child(cam)
 	cam.setup(arena3d.bounds(), ArenaMap.HILL.get_center())
 	cam.camera.current = true
@@ -501,13 +510,15 @@ func _apply_quality() -> void:
 # --- UI -----------------------------------------------------------------------------------------
 
 func _build_rosters() -> void:
-	var col := VBoxContainer.new()
-	col.name = "Rosters"
-	col.add_theme_constant_override("separation", 3)
-	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.position = Vector2(12, 128)
-	add_child(col)
-	for i in 2:
+	# "AWAY @ HOME": the away squad list on the left of the screen, the home one on the right.
+	for i in [1, 0]:
+		var col := VBoxContainer.new()
+		col.name = "RosterAway" if i == 1 else "RosterHome"
+		col.add_theme_constant_override("separation", 3)
+		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		col.position = Vector2(12, 128)
+		add_child(col)
+		_roster_cols.append(col)
 		var head := UiKit.label(" %s " % teams[i].abbrev, 15, UiKit.accent_of(teams[i]).lightened(0.3))
 		head.add_theme_stylebox_override("normal", UiKit.flat(Color(0.03, 0.05, 0.09, 0.85), 3))
 		head.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -518,11 +529,6 @@ func _build_rosters() -> void:
 			row.picked.connect(select_soldier)
 			col.add_child(row)
 			_rows[c.soldier.id] = row
-		if i == 0:
-			var gap := Control.new()
-			gap.custom_minimum_size.y = 8
-			gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			col.add_child(gap)
 
 
 func _refresh_rows() -> void:
@@ -599,6 +605,8 @@ func _layout() -> void:
 	_bar.reset_size()
 	_bar.position = Vector2((size.x - _bar.size.x) / 2.0, size.y - _bar.size.y - 2.0)
 	_paused_label.position = Vector2(size.x / 2.0 - 40.0, 150.0)
+	if _roster_cols.size() == 2:
+		_roster_cols[1].position = Vector2(size.x - 172.0 - 12.0, 128.0)
 
 
 ## One clickable squad-list row: team stripe, callsign, K-D and an HP bar. Dimmed while dead.

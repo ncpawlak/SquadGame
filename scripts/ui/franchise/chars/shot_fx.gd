@@ -18,6 +18,13 @@ func _init() -> void:
 	_flash_mat.albedo_color = Color(1.0, 0.85, 0.4, 0.95)
 	_tracer_mat.albedo_color = Color(1.0, 0.9, 0.55, 0.9)
 
+## Team tint: muzzle flash and tracer lean toward the team's kit colour (still bright, warm-biased).
+func set_tint(c: Color) -> void:
+	_flash_mat.albedo_color = Color(1.0, 0.85, 0.4).lerp(c.lightened(0.35), 0.5)
+	_flash_mat.albedo_color.a = 0.95
+	_tracer_mat.albedo_color = Color(1.0, 0.9, 0.55).lerp(c.lightened(0.45), 0.55)
+	_tracer_mat.albedo_color.a = 0.9
+
 ## Flash at `muzzle` (a node on the weapon) and, if `target` is not null, a tracer to that world point.
 func fire(muzzle: Node3D, target = null) -> void:
 	if muzzle == null:

@@ -26,6 +26,7 @@ var _phase := 0.0
 var _t := 0.0
 var _recoil := 0.0
 var _team_mat := StandardMaterial3D.new()
+var _trim_mat := StandardMaterial3D.new()   # helmet, shoulder pads, chest stripe
 var _dark_mat := StandardMaterial3D.new()
 var _skin_mat := StandardMaterial3D.new()
 var _gun_mat := StandardMaterial3D.new()
@@ -48,6 +49,7 @@ func _init() -> void:
 	_skin_mat.albedo_color = Color(0.85, 0.7, 0.58)
 	_gun_mat.albedo_color = Color(0.12, 0.12, 0.14)
 	_team_mat.albedo_color = Color.WHITE
+	_trim_mat.albedo_color = Color.WHITE
 	_dark_mat.albedo_color = Color(0.2, 0.2, 0.22)
 	_leg_mat.albedo_color = Color(0.2, 0.2, 0.22)
 	_boot_mat.albedo_color = Color(0.12, 0.12, 0.14)
@@ -80,13 +82,16 @@ func _build() -> void:
 	var helmet := SphereMesh.new()
 	helmet.radius = 0.19
 	helmet.height = 0.2
-	_mesh(_body, helmet, _team_mat, Vector3(0, 1.14, 0))
+	_mesh(_body, helmet, _trim_mat, Vector3(0, 1.14, 0))
 	var visor := BoxMesh.new()
 	visor.size = Vector3(0.3, 0.09, 0.12)
 	_mesh(_body, visor, _visor_mat, Vector3(0, 1.07, -0.13))
 	var vest := BoxMesh.new()
 	vest.size = Vector3(0.56, 0.5, 0.4)
 	_mesh(_body, vest, _dark_mat, Vector3(0, 0.5, 0))
+	var stripe := BoxMesh.new()   # chest band across the vest
+	stripe.size = Vector3(0.58, 0.09, 0.42)
+	_mesh(_body, stripe, _trim_mat, Vector3(0, 0.62, 0))
 	var pack := BoxMesh.new()
 	pack.size = Vector3(0.36, 0.45, 0.2)
 	_mesh(_body, pack, _gun_mat, Vector3(0, 0.5, 0.3))
@@ -97,6 +102,9 @@ func _build() -> void:
 		var arm := BoxMesh.new()
 		arm.size = Vector3(0.14, 0.55, 0.14)
 		_mesh(shoulder, arm, _team_mat, Vector3(0, -0.27, 0))
+		var pad := BoxMesh.new()   # shoulder pad in the trim colour
+		pad.size = Vector3(0.2, 0.09, 0.2)
+		_mesh(shoulder, pad, _trim_mat, Vector3(0.02 * sx, 0.06, 0))
 		var hand := BoxMesh.new()
 		hand.size = Vector3(0.13, 0.13, 0.13)
 		_mesh(shoulder, hand, _skin_mat, Vector3(0, -0.58, 0))
@@ -125,6 +133,10 @@ func _build() -> void:
 
 func head_height() -> float:
 	return 1.85 - 0.9 * float(_pose["crouch"]) * 0.45
+
+func set_outfit(main: Color, trim: Color) -> void:
+	set_team_color(main)
+	_trim_mat.albedo_color = trim
 
 func set_team_color(color: Color) -> void:
 	_team_mat.albedo_color = color
