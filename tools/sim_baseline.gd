@@ -57,6 +57,7 @@ func _run() -> void:
 		var legacy := i % 3 == 2
 		MatchEngine.legacy_movement = legacy
 		MatchEngine.legacy_combat = legacy
+		MatchEngine.legacy_fight = OS.get_environment("LEGACY_FIGHT") == "1"
 		Abilities.effects_enabled = i % 6 != 5
 		var home: Team = teams[rng.randi() % teams.size()] if i % 4 == 3 else a
 		var field := ArenaMap.for_team(home.abbrev)
@@ -84,6 +85,7 @@ func _run() -> void:
 				lines[lines.size() - 1] += " RECORD_MISMATCH"
 	MatchEngine.legacy_movement = false
 	MatchEngine.legacy_combat = false
+	MatchEngine.legacy_fight = false
 	Abilities.effects_enabled = true
 	print("%d matches simmed, engine time %.2f s (%.0f ms/match)" % [n, t_total / 1e6, t_total / 1000.0 / n])
 	if mode == "write":

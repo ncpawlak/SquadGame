@@ -27,16 +27,23 @@ func _init() -> void:
 	# legacy = old movement and old combat; movement = new movement only; all = new movement and new combat
 	# (line of sight at the trigger, 20-round magazines with 5-round bursts, reload tactics).
 	var stats := {}
-	for cfg in ["legacy", "movement", "all"]:
+	# "fightoff" = everything new except the Phase 1 fight behaviours (the state before the advanced AI work).
+	var cfgs := ["legacy", "movement", "fightoff", "all"] if OS.get_environment("FULL") != "" else ["legacy", "fightoff", "all"]
+	for cfg in cfgs:
 		MatchEngine.legacy_movement = cfg == "legacy"
-		MatchEngine.legacy_combat = cfg != "all"
+		MatchEngine.legacy_combat = cfg == "legacy" or cfg == "movement"
+		MatchEngine.legacy_fight = cfg == "fightoff"
 		var t0 := Time.get_ticks_msec()
 		stats[cfg] = _batch(pairs)
 		stats[cfg]["wall_s"] = (Time.get_ticks_msec() - t0) / 1000.0
 	MatchEngine.legacy_movement = false
 	MatchEngine.legacy_combat = false
-	_report(stats["legacy"], stats["movement"], n, "separation only")
-	_report(stats["legacy"], stats["all"], n, "separation + line of sight + ammo")
+	MatchEngine.legacy_fight = false
+	if OS.get_environment("FULL") != "":
+		_report(stats["legacy"], stats["movement"], n, "separation only")
+		_report(stats["legacy"], stats["fightoff"], n, "separation + line of sight + ammo")
+	_report(stats["fightoff"], stats["all"], n, "advanced AI phase 1 (fight behaviours off -> on)", "off", "on")
+	_report(stats["legacy"], stats["all"], n, "everything new (legacy -> now)")
 	quit(0)
 
 
@@ -110,8 +117,8 @@ static func pct(a: Array, q: float) -> float:
 	return float(b[mini(b.size() - 1, int(q * b.size()))])
 
 
-func _report(old: Dictionary, new: Dictionary, n: int, title: String) -> void:
-	print("== legacy vs %s: %d matches (%.0fs vs %.0fs wall) ==" % [title, n, old["wall_s"], new["wall_s"]])
+func _report(old: Dictionary, new: Dictionary, n: int, title: String, old_name := "legacy", new_name := "new") -> void:
+	print("== %s vs %s: %d matches (%.0fs vs %.0fs wall) ==" % [old_name, title, n, old["wall_s"], new["wall_s"]])
 	var rows := [
 		["kills / match", mean(old["kills"]), mean(new["kills"])],
 		["accuracy % (hits / rounds)", mean(old["acc"]), mean(new["acc"])],
@@ -125,7 +132,7 @@ func _report(old: Dictionary, new: Dictionary, n: int, title: String) -> void:
 	]
 	for r in rows:
 		var d: float = r[2] - r[1]
-		print("%-36s legacy %8.3f  new %8.3f  delta %+8.3f (%+.1f%%)" % [r[0], r[1], r[2], d, 100.0 * d / maxf(absf(r[1]), 0.0001)])
+		print("%-36s old %8.3f  new %8.3f  delta %+8.3f (%+.1f%%)" % [r[0], r[1], r[2], d, 100.0 * d / maxf(absf(r[1]), 0.0001)])
 	for i in GAP_BUCKETS.size():
 		var no: int = old["fav_n"][i]
 		var nn: int = new["fav_n"][i]

@@ -1,0 +1,378 @@
+extends SceneTree
+## Phase 1 of the advanced soldier AI (see MatchEngine "Fight behaviour"): engagement states, fire rate by distance,
+## strafe and fire, close quarters, and the rating curves behind them.
+##  - the rating curves are smooth and monotone (a better Reload / Grouping / Composure / Sway / Agility / Strength soldier
+##    acts earlier or better);
+##  - close-range fire rate: a soldier with an enemy a few metres away fires clearly more often than one at 30 m, and the
+##    legacy fight does not;
+##  - close quarters: an adjacent enemy is the preferred target, the soldier does not walk on past him, a badly hurt one
+##    breaks away (a tougher one fights on);
+##  - strafe and fire: planted soldiers side-step within the leash, and more often with Sway and Agility;
+##  - the switches work (legacy_fight == all four flags off), the fight is deterministic and a watched match equals the
+##    simmed one, every engagement state shows up, and no game goes near the stalemate guard.
+## Run: godot --headless --path . --script res://tests/sim_fight_tests.gd      MATCHES=<n> sweep size (default 24)
+
+var _failures := 0
+var _passes := 0
+var _teams: Array = []
+
+
+func _init() -> void:
+	Season.fixture_teams = 0
+	Season.backfill_careers = false
+	Season.seed_records = false
+	_teams = Season.new_franchise(777, 0).league.teams
+	_run.call_deferred()
+
+
+func _check(ok: bool, what: String) -> void:
+	if ok:
+		_passes += 1
+	else:
+		_failures += 1
+		printerr("FAIL: ", what)
+
+
+func _run() -> void:
+	_curves()
+	_flags_and_determinism()
+	_close_range_rate()
+	_close_quarters()
+	_strafe()
+	_sweep(int(OS.get_environment("MATCHES")) if OS.get_environment("MATCHES") != "" else 24)
+	MatchEngine.legacy_fight = false
+	print("Sim fight tests: %d passed, %d failed" % [_passes, _failures])
+	quit(1 if _failures > 0 else 0)
+
+
+func _soldier(id: int, over: Dictionary, base := 60) -> Soldier:
+	var s := Soldier.new()
+	s.id = id
+	s.first_name = "Test"
+	s.last_name = "S%d" % id
+	s.age = 26
+	s.stats = Stats.make_uniform(base)
+	for k in over:
+		s.stats[k] = over[k]
+	for g in Stats.UPGRADABLE_GROUPS:
+		s.group_caps[g] = 99
+	return s
+
+
+func _team(id: int, over := {}, base := 60) -> Team:
+	var t := Team.new()
+	t.id = id
+	t.name = "Team %d" % id
+	t.abbrev = "T%d" % id
+	for i in Team.ROSTER_SIZE:
+		t.roster.append(_soldier(id * 100 + i, over, base))
+	t.auto_lineup()
+	return t
+
+
+## An engine one step into a game on the legacy field, with every soldier but the first of each side removed, the two
+## placed `dist` apart on open ground in the middle of the map.
+func _duel(a: Team, b: Team, seed_value: int, dist: float, legacy := false) -> MatchEngine:
+	var e := MatchEngine.new()
+	MatchEngine.legacy_fight = legacy  # read once, when the match starts
+	e.start(a, b, seed_value, ArenaMap.legacy(), Weather.clear(), 0.0)
+	MatchEngine.legacy_fight = false
+	e.step()
+	for sq in e.squads:
+		for i in range(1, sq.size()):
+			sq[i].alive = false
+	var p := _open_pair(e.arena, dist)
+	e.squads[0][0].pos = p[0]
+	e.squads[0][0].prev_pos = p[0]
+	e.squads[1][0].pos = p[1]
+	e.squads[1][0].prev_pos = p[1]
+	return e
+
+
+## Two points `dist` apart with a clear line, outside both spawn zones, on a free spot of the field.
+func _open_pair(field: ArenaMap, dist: float) -> Array:
+	for y in range(-14, 15, 2):
+		for x in range(-14, 15, 2):
+			var p := Vector2(x, y)
+			var q := p + Vector2(dist, 0.0)
+			if not field.blocked(p) and not field.blocked(q) and field.line_of_sight(p, q) and field.walk_clear(p, q) \
+					and not ArenaMap.in_spawn_zone(0, p) and not ArenaMap.in_spawn_zone(1, q) \
+					and not ArenaMap.in_spawn_zone(0, q) and not ArenaMap.in_spawn_zone(1, p):
+				return [p, q]
+	return [Vector2(-dist / 2.0, 0.0), Vector2(dist / 2.0, 0.0)]
+
+
+## Keeps the duellists alive for `ticks` ticks and returns the first one's [bursts, ticks he could fire in (not reloading)].
+func _bursts_over(e: MatchEngine, ticks: int) -> Vector2:
+	var shooter: MatchEngine.Combatant = e.squads[0][0]
+	var id := shooter.soldier.id
+	var before: int = e.result().box[id]["bursts"]
+	var able := 0
+	for _t in ticks:
+		for sq in e.squads:
+			sq[0].hp = 100.0
+		if shooter.reload_ticks == 0:
+			able += 1
+		e.step()
+	return Vector2(int(e.result().box[id]["bursts"]) - before, able)
+
+
+func _curves() -> void:
+	var weak := _team(1, {}, 30)
+	var mid := _team(2, {}, 60)
+	var top := _team(3, {}, 95)
+	var fields := ["rate_mult", "close_gain", "react_floor", "commit_ticks", "strafe_duty", "strafe_speed", "cq_skill", "cq_target"]
+	var cs: Array = []
+	for t in [weak, mid, top]:
+		var e := MatchEngine.new()
+		e.start(t, _team(9, {}, 60), 5, ArenaMap.legacy(), Weather.clear(), 0.0)
+		cs.append(e.squads[0][0])
+	for f in fields:
+		_check(cs[0].get(f) < cs[1].get(f) and cs[1].get(f) < cs[2].get(f), "%s rises with ratings (%.2f < %.2f < %.2f)" % [f, cs[0].get(f), cs[1].get(f), cs[2].get(f)])
+	_check(cs[0].cq_break_hp > cs[1].cq_break_hp and cs[1].cq_break_hp > cs[2].cq_break_hp, "break-away HP falls with ratings (%.1f > %.1f > %.1f)" % [cs[0].cq_break_hp, cs[1].cq_break_hp, cs[2].cq_break_hp])
+	# Each behaviour is driven by its own ratings: Reload alone moves the fire rate, Sway alone the strafing, Composure the commitment.
+	var base := _combatant({})
+	_check(_combatant({Stats.RELOAD: 95}).rate_mult > base.rate_mult, "Reload raises the fire rate")
+	_check(_combatant({Stats.GROUPING: 95}).react_floor > base.react_floor, "Grouping sharpens the close-range reaction")
+	_check(_combatant({Stats.COMPOSURE: 95}).commit_ticks > base.commit_ticks, "Composure lengthens the commitment")
+	_check(_combatant({Stats.SWAY: 95}).strafe_duty > base.strafe_duty, "Sway raises the strafing")
+	_check(_combatant({Stats.AGILITY: 95}).strafe_duty > base.strafe_duty, "Agility raises the strafing")
+	_check(_combatant({Stats.STRENGTH: 95}).cq_break_hp < base.cq_break_hp, "Strength lets him fight on when hurt")
+	# Smooth: a 1-point rating step never moves a constant by more than a few percent of its range.
+	var prev := 0.0
+	var worst := 0.0
+	for r in range(30, 100):
+		var v: float = _combatant({Stats.RELOAD: r, Stats.GROUPING: r, Stats.COMPOSURE: r}).rate_mult
+		if r > 30:
+			worst = maxf(worst, absf(v - prev))
+			_check(v >= prev - 1e-6, "rate_mult never drops as ratings rise (at %d)" % r)
+		prev = v
+	_check(worst < 0.03, "rate_mult moves smoothly with ratings (largest 1-point step %.4f)" % worst)
+
+
+func _combatant(over: Dictionary) -> MatchEngine.Combatant:
+	var e := MatchEngine.new()
+	e.start(_team(1, over, 60), _team(2, {}, 60), 5, ArenaMap.legacy(), Weather.clear(), 0.0)
+	return e.squads[0][0]
+
+
+func _hash(r: MatchResult) -> String:
+	return "|".join([str(r.score), str(r.winner_index), str(r.games.size()), str(r.events), str(r.box)]).sha256_text()
+
+
+func _flags_and_determinism() -> void:
+	var a: Team = _teams[3]
+	var b: Team = _teams[9]
+	MatchEngine.legacy_fight = false
+	var r1 := MatchEngine.simulate(a, b, 777, ArenaMap.for_team(a.abbrev), Weather.roll(777, a.abbrev))
+	var r2 := MatchEngine.simulate(a, b, 777, ArenaMap.for_team(a.abbrev), Weather.roll(777, a.abbrev))
+	_check(_hash(r1) == _hash(r2), "the fight is deterministic for a seed")
+	var e := MatchEngine.new()
+	e.record = true
+	e.start(a, b, 777, ArenaMap.for_team(a.abbrev), Weather.roll(777, a.abbrev), 0.0)
+	while e.step():
+		pass
+	_check(_hash(e.result()) == _hash(r1), "a watched match (record on) equals the simmed result")
+	MatchEngine.legacy_fight = true
+	var off1 := MatchEngine.simulate(a, b, 777, ArenaMap.for_team(a.abbrev), Weather.roll(777, a.abbrev))
+	MatchEngine.legacy_fight = false
+	MatchEngine.fight_states = false
+	MatchEngine.fight_rate = false
+	MatchEngine.fight_strafe = false
+	MatchEngine.fight_cq = false
+	var off2 := MatchEngine.simulate(a, b, 777, ArenaMap.for_team(a.abbrev), Weather.roll(777, a.abbrev))
+	MatchEngine.fight_states = true
+	MatchEngine.fight_rate = true
+	MatchEngine.fight_strafe = true
+	MatchEngine.fight_cq = true
+	_check(_hash(off1) == _hash(off2), "legacy_fight equals all four behaviour flags off")
+	_check(_hash(off1) != _hash(r1), "switching the fight behaviours on changes the match")
+	# legacy_combat implies the old fight too.
+	MatchEngine.legacy_combat = true
+	MatchEngine.legacy_movement = true
+	var lc := MatchEngine.simulate(a, b, 777, ArenaMap.for_team(a.abbrev), Weather.roll(777, a.abbrev))
+	MatchEngine.legacy_fight = true
+	var lc2 := MatchEngine.simulate(a, b, 777, ArenaMap.for_team(a.abbrev), Weather.roll(777, a.abbrev))
+	MatchEngine.legacy_fight = false
+	MatchEngine.legacy_combat = false
+	MatchEngine.legacy_movement = false
+	_check(_hash(lc) == _hash(lc2), "the legacy combat model ignores the fight behaviours")
+
+
+func _close_range_rate() -> void:
+	var a := _team(1)
+	var b := _team(2)
+	var acc := {}
+	for key in ["close_on", "far_on", "close_off", "far_off"]:
+		acc[key] = Vector2.ZERO
+	for s in range(12):
+		acc["close_on"] += _bursts_over(_duel(a, b, 100 + s, 2.0), 60)
+		acc["far_on"] += _bursts_over(_duel(a, b, 100 + s, 30.0), 60)
+		acc["close_off"] += _bursts_over(_duel(a, b, 100 + s, 2.0, true), 60)
+		acc["far_off"] += _bursts_over(_duel(a, b, 100 + s, 30.0, true), 60)
+	var r := {}
+	for key in acc:
+		r[key] = acc[key].x / maxf(acc[key].y, 1.0)
+	print("close-range fire rate (bursts per tick able to fire, 12 duels x 60 ticks): 2 m %.3f vs 30 m %.3f (fight on); %.3f vs %.3f (legacy fight)" % [r["close_on"], r["far_on"], r["close_off"], r["far_off"]])
+	# The per-tick shot chance of a soldier on the move, by distance: falls steadily as the range grows (fight on), flat (legacy fight).
+	for legacy in [false, true]:
+		var e := _duel(a, b, 150, 20.0, legacy)
+		var me: MatchEngine.Combatant = e.squads[0][0]
+		me.prev_pos = me.pos + Vector2(1.0, 0.0)  # on the move: planted soldiers saturate the 0.9 cap close in
+		var chances: Array[float] = []
+		for d in [1.0, 2.5, 6.0, 12.0, 22.0, 35.0, 60.0]:
+			chances.append(e.shot_chance(me, e.squads[1][0], d))
+		print("shot chance by distance 1 / 2.5 / 6 / 12 / 22 / 35 / 60 m (%s): %s" % ["legacy fight" if legacy else "fight on", chances.map(func(v: float): return snappedf(v, 0.001))])
+		if legacy:
+			_check(chances[1] <= chances[4] * 1.01, "legacy fight: no boost at close range")
+		else:
+			_check(chances[1] > chances[3] and chances[3] > chances[4] and chances[4] > chances[6], "shot chance falls steadily with distance")
+			_check(chances[1] >= chances[4] * 1.6, "an enemy at 2.5 m gets at least 1.6x the shot chance of one at 22 m (%.3f vs %.3f)" % [chances[1], chances[4]])
+			_check(chances[2] > chances[3] * 1.1, "and 6 m more than 12 m")
+	_check(r["close_on"] > r["far_on"], "in a duel the close enemy still draws more bursts than the far one (%.3f vs %.3f)" % [r["close_on"], r["far_on"]])
+	_check(r["close_on"] > r["close_off"] * 2.0, "at 2 m the new fight fires well above the legacy rate (%.3f vs %.3f)" % [r["close_on"], r["close_off"]])
+	# Skill: sharp soldiers (Reload, Grouping, Composure) fire faster at 2 m than clumsy ones.
+	var sharp := Vector2.ZERO
+	var dull := Vector2.ZERO
+	for s in range(12):
+		sharp += _bursts_over(_duel(_team(3, {Stats.RELOAD: 95, Stats.GROUPING: 95, Stats.COMPOSURE: 95}), b, 200 + s, 2.0), 60)
+		dull += _bursts_over(_duel(_team(4, {Stats.RELOAD: 20, Stats.GROUPING: 20, Stats.COMPOSURE: 20}), b, 200 + s, 2.0), 60)
+	_check(sharp.x / maxf(sharp.y, 1.0) > dull.x / maxf(dull.y, 1.0) * 1.15, "a sharp soldier fires faster at 2 m than a clumsy one (%.3f vs %.3f)" % [sharp.x / sharp.y, dull.x / dull.y])
+
+
+func _close_quarters() -> void:
+	var a := _team(1)
+	var b := _team(2)
+	# Preferred target: B at 2 m and C at 12 m, both visible.
+	var e := _duel(a, b, 301, 2.0)
+	var me: MatchEngine.Combatant = e.squads[0][0]
+	var near: MatchEngine.Combatant = e.squads[1][0]
+	var far: MatchEngine.Combatant = e.squads[1][1]
+	far.alive = true
+	far.pos = me.pos + Vector2(12.0, 0.0) if not e.arena.blocked(me.pos + Vector2(12.0, 0.0)) else me.pos + Vector2(0.0, 12.0)
+	far.prev_pos = far.pos
+	me.visible = [near, far]
+	var picked_near := 0
+	for _i in 200:
+		if e._pick_target(me, e.squads[0]) == near:
+			picked_near += 1
+	_check(picked_near > 140, "an adjacent enemy is the preferred target (%d of 200)" % picked_near)
+	var e2 := _duel(a, b, 301, 2.0, true)
+	var me2: MatchEngine.Combatant = e2.squads[0][0]
+	var near2: MatchEngine.Combatant = e2.squads[1][0]
+	var far2: MatchEngine.Combatant = e2.squads[1][1]
+	far2.alive = true
+	far2.pos = far.pos
+	far2.prev_pos = far.pos
+	me2.visible = [near2, far2]
+	picked_near = 0
+	for _i in 200:
+		if e2._pick_target(me2, e2.squads[0]) == near2:
+			picked_near += 1
+	_check(picked_near < 130, "the legacy fight does not prefer him (%d of 200)" % picked_near)
+	# Never walks past: his goal is where he stands while the enemy is on top of him, even though his role goal is far away.
+	e = _duel(a, b, 302, 2.0)
+	me = e.squads[0][0]
+	me.visible = [e.squads[1][0]]
+	me.last_contact_tick = e._tick
+	me.hp = 100.0
+	var goal := e._goal(me, e.squads[0], e.squads[1])
+	_check(goal.is_equal_approx(me.pos), "he stands and fights an adjacent enemy instead of walking on (goal %s, pos %s)" % [goal, me.pos])
+	# Breaking away: a hurt, jumpy soldier backs off; a tough one stays.
+	var weak := _team(5, {Stats.COMPOSURE: 25, Stats.STRENGTH: 25, Stats.AGILITY: 25})
+	var tough := _team(6, {Stats.COMPOSURE: 98, Stats.STRENGTH: 98, Stats.AGILITY: 98})
+	for case in [[weak, true], [tough, false]]:
+		e = _duel(case[0], b, 303, 2.0)
+		me = e.squads[0][0]
+		me.visible = [e.squads[1][0]]
+		me.hp = 30.0
+		e._goal(me, e.squads[0], e.squads[1])
+		_check((e._tick < me.break_until) == case[1], "at 30 HP the %s soldier %s" % ["jumpy" if case[1] else "tough", "breaks away" if case[1] else "fights on"])
+	# The break-away moves him away from the enemy.
+	e = _duel(weak, b, 304, 2.0)
+	me = e.squads[0][0]
+	var foe: MatchEngine.Combatant = e.squads[1][0]
+	var d0 := me.pos.distance_to(foe.pos)
+	for _t in 3:
+		me.hp = 12.0
+		foe.hp = 100.0
+		e.step()
+	_check(me.pos.distance_to(foe.pos) > d0 + 0.5 or not me.alive, "a hurt soldier breaks away from the enemy on top of him (%.1f m -> %.1f m)" % [d0, me.pos.distance_to(foe.pos)])
+
+
+func _strafe() -> void:
+	var b := _team(2)
+	var steps := {}
+	for name in ["agile", "stiff"]:
+		var t := _team(7, {Stats.SWAY: 95, Stats.AGILITY: 95} if name == "agile" else {Stats.SWAY: 15, Stats.AGILITY: 15})
+		var n := 0
+		var worst := 0.0
+		for s in range(6):
+			var e := _duel(t, b, 400 + s, 14.0)
+			var me: MatchEngine.Combatant = e.squads[0][0]
+			var start := me.pos
+			var steps_here := 0
+			for _tk in 80:
+				for sq in e.squads:
+					sq[0].hp = 100.0
+				e.step()
+				if me.strafe_tick == e._tick:
+					steps_here += 1
+				worst = maxf(worst, me.pos.distance_to(start))
+			n += steps_here
+		steps[name] = n
+		_check(worst < 80.0, "strafing stays near where he stood")
+	print("strafe steps over 6 duels x 80 ticks: agile %d, stiff %d" % [steps["agile"], steps["stiff"]])
+	_check(steps["agile"] > 0, "soldiers strafe while fighting")
+	_check(steps["agile"] > steps["stiff"], "Sway and Agility raise the strafing (%d vs %d)" % [steps["agile"], steps["stiff"]])
+	# Leash: a planted soldier's strafing never carries him further than the leash plus a stride from the anchor.
+	var e := _duel(_team(8, {Stats.SWAY: 95, Stats.AGILITY: 95}), b, 410, 14.0)
+	var me: MatchEngine.Combatant = e.squads[0][0]
+	var farthest := 0.0
+	for _tk in 120:
+		for sq in e.squads:
+			sq[0].hp = 100.0
+		e.step()
+		if me.strafe_anchor != Vector2.INF:
+			farthest = maxf(farthest, me.pos.distance_to(me.strafe_anchor))
+	_check(farthest <= MatchEngine.STRAFE_LEASH_M + 2.0, "strafing stays within the leash of its anchor (%.1f m)" % farthest)
+
+
+func _sweep(n: int) -> void:
+	var fields: Array = [""] + ArenaMap.authored()
+	var seen := {}
+	var near_guard := 0
+	var games := 0
+	var violations := 0
+	var inside := 0
+	var t0 := Time.get_ticks_msec()
+	for i in n:
+		var a: Team = _teams[(i * 7) % _teams.size()]
+		var b: Team = _teams[(i * 7 + 3) % _teams.size()]
+		if a == b:
+			b = _teams[(i * 7 + 4) % _teams.size()]
+		var f: String = fields[i % fields.size()]
+		var field := ArenaMap.legacy() if f == "" else ArenaMap.for_team(f)
+		var e := MatchEngine.new()
+		e.start(a, b, 30000 + i * 11, field, Weather.roll(30000 + i * 11, a.abbrev), 0.0)
+		while e.step():
+			for c: MatchEngine.Combatant in e._everyone:
+				if c.alive:
+					seen[c.eng] = true
+					if c.eng == MatchEngine.ENG_RETREAT:
+						pass
+		violations += e.ammo_violations
+		for g: Dictionary in e.result().games:
+			games += 1
+			if float(g["duration_s"]) >= 0.9 * MatchEngine.ARENA_SAFETY_LIMIT_S:
+				near_guard += 1
+		for sq in e.squads:
+			for c: MatchEngine.Combatant in sq:
+				if c.alive and field.blocked(c.pos):
+					inside += 1
+	print("fight sweep: %d matches, %d games, %.1f s wall; engagement states seen %s" % [n, games, (Time.get_ticks_msec() - t0) / 1000.0, seen.keys()])
+	for st in [MatchEngine.ENG_ADVANCE, MatchEngine.ENG_ENGAGE, MatchEngine.ENG_HOLD, MatchEngine.ENG_REPOSITION]:
+		_check(seen.has(st), "engagement state '%s' shows up" % MatchEngine.ENG_NAMES[st])
+	_check(near_guard == 0, "no game goes near the stalemate guard (%d of %d)" % [near_guard, games])
+	_check(violations == 0, "nobody fires empty or while reloading (%d)" % violations)
+	_check(inside == 0, "nobody ends inside a prop (%d)" % inside)

@@ -193,6 +193,73 @@ const RETAKE_TICKS := 20
 ## Closer: a game is "late" once the leader has this share of the points (or hold time) needed to win.
 const LATE_SHARE := 0.6
 
+## --- Fight behaviour (Phase 1 of the advanced soldier AI): every tuning constant for it lives in this block ---
+## legacy_fight = true switches all four behaviours off (the engine then reproduces the previous fight exactly);
+## each behaviour also has its own flag so it can be compared alone. legacy_combat = true implies all of them off.
+static var legacy_fight := false
+static var fight_states := true
+static var fight_rate := true
+static var fight_strafe := true
+static var fight_cq := true
+## (These are static vars rather than consts only so tools/sim_ai_probe.gd can try values: SET=NAME=value,... )
+## All ratings go through one smooth curve: 0 at FIGHT_CURVE_LO, 1 at FIGHT_CURVE_HI (a 45 soldier is ~0.1, a 95 one 1).
+static var FIGHT_CURVE_LO := 0.2
+static var FIGHT_CURVE_HI := 0.95
+## 1 Engagement states. Once a soldier sees an enemy he is committed for COMMIT_MIN..MAX ticks (Composure), refreshed by
+## every sighting: he does not go hunting or run back to his role goal, he pushes the last known contact. A committed
+## soldier stops closing the distance at FIGHT_HOLD_M by role (instead of walking on to a shorter role standoff under fire).
+const ENG_ADVANCE := 0
+const ENG_ENGAGE := 1
+const ENG_HOLD := 2
+const ENG_REPOSITION := 3
+const ENG_RETREAT := 4
+const ENG_NAMES := ["advance", "engage", "hold", "reposition", "retreat"]
+static var COMMIT_MIN_TICKS := 6
+static var COMMIT_MAX_TICKS := 24
+static var FIGHT_HOLD_M := {Scheme.Role.FRONTMAN: 20.0, Scheme.Role.FLEX: 26.0, Scheme.Role.CENTER: 32.0}
+## A committed soldier in cover only bounds on toward his role goal this often compared with before.
+static var COMMIT_BOUND_MULT := 0.3
+## 2 Fire rate by distance. Every shot chance is scaled by RATE_BASE_MULT and by the soldier's own skill (Reload,
+## Grouping, Composure: RATE_SKILL_MIN..MAX); closer than CLOSE_FADE_M it rises smoothly to CLOSE_RANGE_MULT at melee
+## (strength of that boost 0.5..1.25 by skill), and an enemy within REACT_RANGE gets a floor on the shot chance
+## (REACT_FLOOR_MIN..MAX by skill: a slow soldier still hesitates, a sharp one answers at once).
+static var RATE_BASE_MULT := 1.3
+static var RATE_SKILL_MIN := 0.85
+static var RATE_SKILL_MAX := 1.2
+## Extra damping of the shot chance at long range (on top of LONG_RANGE_ENGAGE_MULT): nobody blazes away at 40 m+.
+static var FAR_RATE_MULT := 0.75
+static var CLOSE_RANGE_MULT := 2.0
+static var CLOSE_FADE_M := 22.0
+static var CLOSE_GAIN_MIN := 0.5
+static var CLOSE_GAIN_MAX := 1.25
+static var REACT_RANGE := 3.0
+static var REACT_FLOOR_MIN := 0.3
+static var REACT_FLOOR_MAX := 0.9
+## A planted shooter (engaged or holding, not moving) gets this accuracy bonus x (0.6..1.4 by Sway): standing a fight
+## out is worth more than walking through it.
+static var PLANT_ACC_BONUS := 0.3
+## 3 Strafe and fire. A committed soldier standing in the open steps side to side (alternating, kept within
+## STRAFE_LEASH_M of where he stood) in bursts of STRAFE_ON_TICKS; the share of time he does it rises with Sway and
+## Agility (STRAFE_DUTY_MIN..MAX). Steps run at STRAFE_SPEED_MULT of his speed (more with Agility). Firing while a
+## step is taken pays the Sway penalty; a strafing target is harder to hit (STRAFE_DODGE x his Agility).
+static var STRAFE_RANGE_MAX := 35.0
+static var STRAFE_ON_TICKS := 3
+static var STRAFE_DUTY_MIN := 0.1
+static var STRAFE_DUTY_MAX := 0.7
+static var STRAFE_SPEED_MULT := 0.55
+static var STRAFE_LEASH_M := 2.5
+static var STRAFE_DODGE := 0.14
+## 4 Close quarters. An enemy within CQ_RANGE is the preferred target (weight x CQ_TARGET_MULT, scaled by Composure),
+## the soldier never ducks or walks on past him, and a soldier hurt below his break HP (CQ_BREAK_HP_LOW at top
+## Composure/Strength/Agility up to CQ_BREAK_HP_HIGH at the bottom) breaks away for CQ_BREAK_TICKS ticks, backing off
+## from him (Agility makes the break faster; being shot at then sends him for cover as usual).
+static var CQ_RANGE := 3.0
+static var CQ_TARGET_MULT := 6.0
+static var CQ_BREAK_HP_LOW := 12.0
+static var CQ_BREAK_HP_HIGH := 55.0
+static var CQ_BREAK_TICKS := 4
+static var CQ_BREAK_SPEED_MULT := 0.9
+
 const RANGE_BASE_HIT := {&"short": 0.30, &"medium": 0.20, &"long": 0.11}
 const RANGE_STAT := {&"short": &"short_acc", &"medium": &"medium_acc", &"long": &"long_acc"}
 ## Stats reduced by pre-match fatigue.
@@ -285,6 +352,29 @@ class Combatant:
 	var abil: Dictionary = {}
 	## True from spawning or finishing a reload until his next burst (Gunslinger).
 	var fresh := true
+	## Fight behaviour (see FIGHT_*): state, commitment, nearest enemy in sight, strafe and break-away bookkeeping.
+	var eng := 0
+	var eng_until := -1
+	var near_d := INF
+	var strafe_ok := false
+	var strafe_dir := 1.0
+	var strafe_until := -1
+	var strafe_on := false
+	var strafe_tick := -100
+	var strafe_anchor := Vector2.INF
+	var break_until := -1
+	var break_ready := -1
+	var break_dir := Vector2.ZERO
+	## Rating-derived fight constants, fixed for the match (see setup_fight).
+	var rate_mult := 1.0
+	var close_gain := 1.0
+	var react_floor := 0.5
+	var commit_ticks := 12
+	var strafe_duty := 0.4
+	var strafe_speed := 0.5
+	var cq_skill := 0.5
+	var cq_break_hp := 30.0
+	var cq_target := 3.0
 
 	func setup(weather: Weather = null) -> void:
 		abil = Abilities.active_tiers(soldier)
@@ -299,6 +389,28 @@ class Combatant:
 		for key in b:
 			_behaviour[key] = b[key]
 			_flanked_behaviour[key] = b.get("flanked_" + String(key), b[key])
+		setup_fight()
+
+	## Smooth rating curve for the fight behaviours: 0 (weak) .. 1 (elite).
+	func curve(rating: float) -> float:
+		return smoothstep(MatchEngine.FIGHT_CURVE_LO, MatchEngine.FIGHT_CURVE_HI, rating / 100.0)
+
+	## Turns his ratings into the fight constants once, so no per-tick work is needed. Fire rate and close-range
+	## reaction: Reload, Grouping, Composure. Commitment: Composure. Strafe: Sway and Agility. Close quarters:
+	## Composure, Strength, Agility.
+	func setup_fight() -> void:
+		var co := curve(stat(Stats.COMPOSURE))
+		var fire := curve(stat(Stats.RELOAD)) * 0.4 + curve(stat(Stats.GROUPING)) * 0.3 + co * 0.3
+		rate_mult = lerpf(MatchEngine.RATE_SKILL_MIN, MatchEngine.RATE_SKILL_MAX, fire)
+		close_gain = lerpf(MatchEngine.CLOSE_GAIN_MIN, MatchEngine.CLOSE_GAIN_MAX, fire)
+		react_floor = lerpf(MatchEngine.REACT_FLOOR_MIN, MatchEngine.REACT_FLOOR_MAX, fire)
+		commit_ticks = roundi(lerpf(MatchEngine.COMMIT_MIN_TICKS, MatchEngine.COMMIT_MAX_TICKS, co))
+		var ag := curve(stat(Stats.AGILITY))
+		strafe_duty = lerpf(MatchEngine.STRAFE_DUTY_MIN, MatchEngine.STRAFE_DUTY_MAX, curve(stat(Stats.SWAY)) * 0.6 + ag * 0.4)
+		strafe_speed = MatchEngine.STRAFE_SPEED_MULT * (0.8 + 0.4 * ag)
+		cq_skill = co * 0.5 + curve(stat(Stats.STRENGTH)) * 0.3 + ag * 0.2
+		cq_break_hp = lerpf(MatchEngine.CQ_BREAK_HP_HIGH, MatchEngine.CQ_BREAK_HP_LOW, cq_skill)
+		cq_target = 1.0 + (MatchEngine.CQ_TARGET_MULT - 1.0) * (0.4 + 0.6 * co)
 
 	func stat(s: StringName) -> float:
 		return _stats[s]
@@ -341,6 +453,12 @@ var finished := false
 ## Match-day form per squad, in rating points (see TEAM_FORM_SD).
 var team_form: Array[float] = [0.0, 0.0]
 
+## Fight behaviours active in this match (the static flags read once in start(), so one match never mixes modes).
+var _f_states := false
+var _f_rate := false
+var _f_strafe := false
+var _f_cq := false
+
 var _rng := RandomNumberGenerator.new()
 var _result: MatchResult
 var _mode: StringName = MODE_TDM
@@ -377,6 +495,11 @@ static func simulate(team_a: Team, team_b: Team, seed_value: int, field: ArenaMa
 	while engine.step():
 		pass
 	return engine.result()
+
+
+## Switches every fight behaviour off (true) or on (false); the probe and the comparison tools use it.
+static func set_fight_legacy(value: bool) -> void:
+	legacy_fight = value
 
 
 static func mag_size() -> int:
@@ -433,6 +556,11 @@ func hill_state() -> int:
 ## `field` is the home team's field (team_a is home); the legacy field when omitted. `wx` is the
 ## match weather (clear when omitted).
 func start(team_a: Team, team_b: Team, seed_value: int, field: ArenaMap = null, wx: Weather = null, crowd_edge := 0.0) -> void:
+	var fight_on := not legacy_fight and not legacy_combat
+	_f_states = fight_on and fight_states
+	_f_rate = fight_on and fight_rate
+	_f_strafe = fight_on and fight_strafe
+	_f_cq = fight_on and fight_cq
 	arena = field if field != null else ArenaMap.legacy()
 	arena.ensure_built()
 	weather = wx if wx != null else Weather.clear()
@@ -663,6 +791,16 @@ func _reset_life(c: Combatant) -> void:
 	c.force_hunt_until = -1
 	c.lane_wait = 0.0
 	c.lane_ignore_until = -1
+	c.eng = ENG_ADVANCE
+	c.eng_until = -1
+	c.near_d = INF
+	c.strafe_ok = false
+	c.strafe_until = -1
+	c.strafe_on = false
+	c.strafe_tick = -100
+	c.strafe_anchor = Vector2.INF
+	c.break_until = -1
+	c.break_ready = -1
 
 
 # --- sudden death ------------------------------------------------------------------
@@ -1079,6 +1217,18 @@ func _goal(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 		c.cover_spot = Vector2.INF
 		return c.hill_spot
 	_update_threat(c)
+	var committed := false
+	if _f_states or _f_cq:
+		_update_fight(c)
+		if _f_cq and _tick < c.break_until:
+			# Breaking away from an enemy on top of him.
+			c.posture = POSTURE_FALLBACK
+			return c.pos + c.break_dir * 6.0
+		committed = _f_states and _tick < c.eng_until
+		if _f_cq and c.near_d < CQ_RANGE and not goer and not c.in_cover():
+			# An enemy is on top of him: stand and fight him, never walk past.
+			c.posture = POSTURE_ADVANCE
+			return c.pos
 	# On the way to the point he still moves cover to cover; only on the hill does he stop.
 	var want := c.hill_spot if goer else _role_goal(c, allies, enemies)
 	var contact := c.threat_pos != Vector2.INF and _tick - c.threat_tick <= CONTACT_MEMORY
@@ -1089,6 +1239,12 @@ func _goal(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 	var flank_run := c.role == Scheme.Role.FLEX and c.flank_progress < 1.0
 	var aw := c.stat(Stats.AWARENESS) / 100.0
 	if not contact:
+		if committed and not goer and not c.hunting and not flank_run and not c.falling_back:
+			# Committed to the fight: push the last known contact instead of drifting back to the role goal.
+			if c.pos.distance_squared_to(c.threat_pos) > 16.0:
+				c.posture = POSTURE_ADVANCE
+				return c.threat_pos
+			c.eng_until = -1
 		# A long lull: he reads it and goes looking (not Centers or Flexes holding the point's flanks).
 		if not c.hunting and not flank_run and not c.falling_back and (_mode != MODE_KOTH or c.role == Scheme.Role.FRONTMAN):
 			var quiet := _tick - c.last_contact_tick
@@ -1108,6 +1264,8 @@ func _goal(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 
 	var dist := c.pos.distance_to(c.threat_pos)
 	var standoff := 0.0 if goer else _standoff(c)
+	if committed and standoff > 0.0:
+		standoff = maxf(standoff, float(FIGHT_HOLD_M[c.role]))
 	if c.in_cover():
 		_rhythm(c, aw)
 		c.posture = POSTURE_PEEK if c.peeking else POSTURE_DUCK
@@ -1115,6 +1273,8 @@ func _goal(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 		var far := c.pos.distance_to(want) > AT_SPOT and (dist > standoff or c.falling_back)
 		# Someone sent to the point (or falling back) is in more of a hurry than a soldier fighting from range.
 		var urgency := 0.6 + aw * 0.4 if (goer or c.falling_back) else 0.15 + aw * 0.5
+		if committed and not goer and not c.falling_back:
+			urgency *= COMMIT_BOUND_MULT
 		if far and not c.peeking and _tick - c.plan_tick >= PLAN_EVERY and _rng.randf() < urgency:
 			c.plan_tick = _tick
 			if _choose_cover(c, allies, want, 1.0):
@@ -1129,13 +1289,17 @@ func _goal(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 	if _tick - c.plan_tick >= PLAN_EVERY:
 		c.plan_tick = _tick
 		var preplan := clampf((aw - 0.35) / 0.5, 0.0, 1.0)
-		if (legacy_combat or _tick >= c.cover_lock_until) and _rng.randf() < preplan and _choose_cover(c, allies, want, -4.0):
+		# A soldier committed to the fight who is already inside his hold range stays put instead of hopping on to more cover
+		# (this skips the preplan draw for him: the draw order differs from the old fight on purpose).
+		var settled := committed and standoff > 0.0 and dist <= standoff and not goer and not c.falling_back
+		if not settled and (legacy_combat or _tick >= c.cover_lock_until) and _rng.randf() < preplan and _choose_cover(c, allies, want, -4.0):
 			c.posture = POSTURE_BOUND
 			return c.cover_spot
 	c.posture = POSTURE_POINT if goer else (POSTURE_FLANK if flank_run else (POSTURE_FALLBACK if c.falling_back else POSTURE_ADVANCE))
 	# Out in the open: keep closing until inside standoff range, then stand and fight.
 	if dist > standoff or c.falling_back or goer:
 		return want
+	c.strafe_ok = _f_strafe and committed and dist <= STRAFE_RANGE_MAX
 	return c.pos
 
 
@@ -1171,6 +1335,11 @@ func _rhythm(c: Combatant, aw: float) -> void:
 		c.peeking = false
 		c.phase_end = _tick + 1
 		return
+	if _f_cq and c.near_d < CQ_RANGE:
+		# Never ducks away from an enemy on top of him.
+		c.peeking = true
+		c.phase_end = _tick + 1
+		return
 	if _tick < c.phase_end:
 		return
 	c.peeking = not c.peeking
@@ -1189,6 +1358,17 @@ func _move(c: Combatant, allies: Array, enemies: Array) -> void:
 	var goal := _goal(c, allies, enemies)
 	if c.in_cover():
 		_result.box[c.soldier.id]["cover_s"] += TICK_SECONDS
+	if _f_states:
+		_label_state(c, goal)
+	if _f_strafe or _f_cq:
+		if _tick < c.break_until:
+			if _retreat_step(c):
+				return
+		elif c.strafe_ok:
+			if _strafe_step(c):
+				return
+		else:
+			c.strafe_anchor = Vector2.INF
 	var aware := not legacy_movement
 	if aware:
 		goal = _adjust_goal(c, allies, goal)
@@ -1234,6 +1414,104 @@ func _move(c: Combatant, allies: Array, enemies: Array) -> void:
 		_track_jam(c, np, stride, dir)
 	_result.box[c.soldier.id]["distance"] += c.pos.distance_to(np)
 	c.pos = np
+
+
+# --- fight behaviour (engagement states, strafing, close quarters) ----------------------------
+## (None of this draws random numbers: the draw order of a match is the same with the behaviours on or off, only
+## the outcomes of the draws change.)
+
+## Nearest enemy in sight (live, with a line to him) and the commitment timer; starts a break-away when an enemy
+## is on top of a soldier who is hurt below his break HP.
+func _update_fight(c: Combatant) -> void:
+	c.strafe_ok = false
+	var nd := INF
+	var near: Combatant = null
+	for e: Combatant in c.visible:
+		if e.alive:
+			var d := c.pos.distance_squared_to(e.pos)
+			if d < nd:
+				nd = d
+				near = e
+	if near == null:
+		c.near_d = INF
+		return
+	if _f_states:
+		c.eng_until = _tick + c.commit_ticks
+	c.near_d = sqrt(nd)
+	if c.near_d < CQ_RANGE and not arena.line_of_sight(c.pos, near.pos):
+		c.near_d = INF
+		return
+	if _f_cq and c.near_d < CQ_RANGE and c.hp < c.cq_break_hp and _tick >= c.break_ready \
+			and not (_mode == MODE_KOTH and c.on_point()):
+		c.break_until = _tick + CQ_BREAK_TICKS
+		c.break_ready = c.break_until + 3 * CQ_BREAK_TICKS
+		var away := c.pos - near.pos
+		c.break_dir = away.normalized() if away.length_squared() > 1e-6 else Vector2.from_angle(c.steer_bias * 1.3 + c.rank)
+
+
+## The posture word for the viewer and the telemetry: what the fight looks like for him this tick.
+func _label_state(c: Combatant, goal: Vector2) -> void:
+	if _f_cq and _tick < c.break_until:
+		c.eng = ENG_RETREAT
+	elif c.visible.is_empty() and _tick >= c.eng_until:
+		c.eng = ENG_ADVANCE
+	elif c.in_cover():
+		c.eng = ENG_HOLD
+	elif goal.distance_squared_to(c.pos) > 0.25:
+		c.eng = ENG_REPOSITION if c.posture == POSTURE_BOUND else ENG_ADVANCE
+	else:
+		c.eng = ENG_ENGAGE
+
+
+## A short direct step (no path planning): returns false when the spot is not free or not walkable.
+func _direct_step(c: Combatant, dir: Vector2, stride: float) -> bool:
+	var np := c.pos + dir * stride
+	if not _spot_free(c, np) or not arena.walk_clear(c.pos, np):
+		return false
+	_result.box[c.soldier.id]["distance"] += stride
+	c.pos = np
+	return true
+
+
+func _step_rate(c: Combatant) -> float:
+	return (0.45 + c.stat(Stats.SPEED) / 100.0 * 0.9) * (1.0 - c.fatigue * 0.3) * weather.slow_at(c.pos)
+
+
+## Side step while fighting: alternating short sidesteps across the line to the threat, kept near where he stood.
+func _strafe_step(c: Combatant) -> bool:
+	if _tick >= c.strafe_until:
+		if c.strafe_on:
+			c.strafe_on = false
+			c.strafe_until = _tick + maxi(1, roundi(STRAFE_ON_TICKS * (1.0 - c.strafe_duty) / c.strafe_duty))
+		else:
+			c.strafe_on = true
+			c.strafe_until = _tick + STRAFE_ON_TICKS
+			c.strafe_dir = -c.strafe_dir
+			if c.strafe_anchor == Vector2.INF:
+				c.strafe_anchor = c.pos
+	if not c.strafe_on or c.threat_pos == Vector2.INF:
+		return false
+	var u := (c.threat_pos - c.pos).normalized()
+	var perp := Vector2(-u.y, u.x)
+	if c.strafe_anchor != Vector2.INF and absf((c.pos - c.strafe_anchor).dot(perp)) > STRAFE_LEASH_M \
+			and (c.pos - c.strafe_anchor).dot(perp) * c.strafe_dir > 0.0:
+		c.strafe_dir = -c.strafe_dir
+	var stride := _step_rate(c) * c.strafe_speed
+	var dir := perp * c.strafe_dir
+	if friendly_lane_owner(c, c.pos + dir * stride) != null or not _direct_step(c, dir, stride):
+		c.strafe_dir = -c.strafe_dir
+		return false
+	c.strafe_tick = _tick
+	return true
+
+
+## Break away from an enemy on top of him: backs off along the line away from him, bending round obstacles.
+func _retreat_step(c: Combatant) -> bool:
+	var stride := _step_rate(c) * CQ_BREAK_SPEED_MULT * (0.8 + 0.4 * c.curve(c.stat(Stats.AGILITY)))
+	for turn in [0.0, 0.6, -0.6, 1.2, -1.2]:
+		if _direct_step(c, c.break_dir.rotated(turn), stride):
+			return true
+	return false
 
 
 # --- separation and teammate awareness ----------------------------------------------------
@@ -1601,20 +1879,35 @@ func _act(c: Combatant, allies: Array, enemies: Array) -> void:
 	var dist := c.pos.distance_to(target.pos)
 	var band := _band(dist)
 
-	# Getting a shot off: shooter awareness vs target agility (harder to pin down).
-	var engage := BASE_ENGAGE * (1.0 + c.behaviour("engage_mod")) \
-		* (1.0 + (c.stat(Stats.AWARENESS) - 60.0) * 0.006 - (target.stat(Stats.AGILITY) - 60.0) * 0.004)
-	if c.in_cover():
-		engage *= PEEK_ENGAGE_MULT
-	if band == &"long":
-		engage *= LONG_RANGE_ENGAGE_MULT
 	c.soldier.add_usage(Stats.AWARENESS, 0.1)
-	if _rng.randf() > clampf(engage, 0.01, 0.90):
+	if _rng.randf() > shot_chance(c, target, dist):
 		return
 
 	_fire(c, allies, enemies, target, band, dist)
 	if c.mag <= 0:
 		_start_reload(c)
+
+
+## The chance per tick that a soldier standing as he is now gets a burst off at `target` `dist` metres away.
+## Getting a shot off: shooter awareness vs target agility (harder to pin down). Public: the tests read it.
+func shot_chance(c: Combatant, target: Combatant, dist: float) -> float:
+	var band := _band(dist)
+	var engage := BASE_ENGAGE * (1.0 + c.behaviour("engage_mod")) \
+		* (1.0 + (c.stat(Stats.AWARENESS) - 60.0) * 0.006 - (target.stat(Stats.AGILITY) - 60.0) * 0.004)
+	if c.in_cover() or (_f_rate and c.pos.distance_squared_to(c.prev_pos) < 0.01):
+		# Standing still to aim (in cover, or planted in the open when the fight behaviours are on) fires faster than on the move.
+		engage *= PEEK_ENGAGE_MULT
+	if band == &"long":
+		engage *= LONG_RANGE_ENGAGE_MULT
+	if _f_rate:
+		engage *= RATE_BASE_MULT * c.rate_mult
+		if band == &"long":
+			engage *= FAR_RATE_MULT
+		if dist < CLOSE_FADE_M:
+			engage *= 1.0 + (CLOSE_RANGE_MULT - 1.0) * c.close_gain * (1.0 - smoothstep(0.0, CLOSE_FADE_M, dist))
+		if dist < REACT_RANGE:
+			engage = maxf(engage, c.react_floor)
+	return clampf(engage, 0.01, 0.90)
 
 
 ## Starts a reload: 4.0 s at Reload 0, ~1.0 s at 99, in ticks (Reload already includes weather and fatigue).
@@ -1671,6 +1964,8 @@ func _pick_target(c: Combatant, allies: Array) -> Combatant:
 		var w := e.behaviour("exposure")
 		# Aware soldiers finish off wounded enemies.
 		w *= 1.0 + (1.0 - e.hp / 100.0) * awareness
+		if _f_cq and c.pos.distance_squared_to(e.pos) < CQ_RANGE * CQ_RANGE:
+			w *= c.cq_target  # an enemy on top of him is the one to deal with
 		# Good teammates focus fire with allies.
 		for a: Combatant in allies:
 			if a != c and a.alive and a.target == e:
@@ -1728,6 +2023,9 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 	if unsteady > 0.0:
 		p *= 1.0 + unsteady * (c.stat(Stats.SWAY) - 60.0) / 100.0
 		c.soldier.add_usage(Stats.SWAY, unsteady)
+	if _f_states and not moving and (c.eng == ENG_ENGAGE or c.eng == ENG_HOLD):
+		# Planted and aiming (in cover or standing his ground): steadier than the move, more so with Sway.
+		p *= 1.0 + PLANT_ACC_BONUS * (0.6 + 0.8 * c.curve(c.stat(Stats.SWAY)))
 	var outnumbered := _alive_count(allies) < _alive_count(enemies)
 	var composure_scale := 200.0 if outnumbered else 600.0
 	p *= 1.0 + (c.stat(Stats.COMPOSURE) - 60.0) / composure_scale
@@ -1737,6 +2035,9 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 	# A target slogging through a rain or snow patch dodges worse.
 	var agility := target.stat(Stats.AGILITY) * weather.slow_at(target.pos)
 	p *= 1.0 - agility / 100.0 * 0.15 * (1.0 - target.fatigue * 0.5)
+	# A target mid-strafe is harder to hit.
+	if _tick - target.strafe_tick <= 1:
+		p *= 1.0 - STRAFE_DODGE * clampf(target.stat(Stats.AGILITY) / 100.0, 0.2, 1.0)
 	# Fast movers are harder to track.
 	p *= 1.0 - (target.stat(Stats.SPEED) - 60.0) * 0.0015
 	# Caught mid-reload: target can't return fire or dodge as well.

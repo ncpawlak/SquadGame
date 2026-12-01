@@ -1,6 +1,7 @@
 extends SceneTree
 ## Engine speed benchmark: simulates a fixed set of matches (several fields, weather on/off) and prints ms/match.
 ## Each pass repeats the same matches; the fastest pass is reported (other processes only ever slow a pass down).
+## FIGHT=legacy switches the fight behaviours off.
 ##   godot --headless --path . --script res://tools/sim_bench.gd -- [matches=20] [passes=3]
 func _init() -> void:
 	_run.call_deferred()
@@ -25,10 +26,17 @@ func _run() -> void:
 	for j in jobs:
 		ArenaMap.for_team(j[0].abbrev).ensure_built()
 	var best := INF
+	var ticks := 0
+	if OS.get_environment("FIGHT") == "legacy":
+		MatchEngine.legacy_fight = true
 	for p in passes:
 		var t0 := Time.get_ticks_usec()
+		ticks = 0
 		for j in jobs:
-			MatchEngine.simulate(j[0], j[1], j[2], ArenaMap.for_team(j[0].abbrev), Weather.roll(j[2], j[0].abbrev))
+			var e := MatchEngine.new()
+			e.start(j[0], j[1], j[2], ArenaMap.for_team(j[0].abbrev), Weather.roll(j[2], j[0].abbrev), 0.0)
+			while e.step():
+				ticks += 1
 		best = minf(best, (Time.get_ticks_usec() - t0) / 1000.0 / n)
-	print("BENCH %.1f ms/match (best of %d passes, %d matches)" % [best, passes, n])
+	print("BENCH %.1f ms/match (best of %d passes, %d matches), %.0f ticks/match, %.3f ms per 1000 soldier-ticks of the match clock" % [best, passes, n, float(ticks) / n, best * n / maxf(ticks, 1) * 1000.0])
 	quit()

@@ -19,7 +19,7 @@ func _main() -> void:
 	var args := OS.get_cmdline_user_args()
 	var cmd := args[0] if args.size() > 0 else "shots"
 	var size_arg := ""
-	if cmd == "shots" or cmd == "cluster" or cmd == "combat" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes" or cmd == "replay":
+	if cmd == "shots" or cmd == "cluster" or cmd == "melee" or cmd == "combat" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes" or cmd == "replay":
 		out = args[1] if args.size() > 1 else out
 		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" and cmd != "victory" and cmd != "vperf" and cmd != "intro" and cmd != "sizes" and cmd != "replay" else ""
 	else:
@@ -60,6 +60,8 @@ func _main() -> void:
 		await _side()
 	elif cmd == "combat":
 		await _combat_shots(args[1] if args.size() > 1 else "shots/combat")
+	elif cmd == "melee":
+		await _melee_shots(args[1] if args.size() > 1 else "shots/melee")
 	elif cmd == "cluster":
 		await _cluster_shots(args[1] if args.size() > 1 else "shots/cluster")
 	elif cmd == "facestat":
@@ -130,6 +132,50 @@ func _save(name: String) -> void:
 	var img := root.get_viewport().get_texture().get_image()
 	img.save_png("%s/%s.png" % [out, name])
 	print("saved ", name, " ", img.get_size())
+
+
+## A close fight on purpose: one soldier from each side is put 2.5 m apart on open ground a minute into a watched match and
+## the fight is photographed as it plays out (they fire at each other, strafe, back away): `-- melee <out dir>`.
+func _melee_shots(dir: String) -> void:
+	out = dir
+	DirAccess.make_dir_recursive_absolute(out)
+	await _watch(3, false)
+	var frames := 0
+	while viewer.engine.clock_s() < 45.0 and not viewer.engine.finished and frames < 20000:
+		frames += 1
+		await process_frame
+		if viewer._hold and viewer.hud.card.visible and viewer.hud._card_kind == "intermission":
+			viewer.continue_from_card()
+	var eng: MatchEngine = viewer.engine
+	var a: MatchEngine.Combatant = null
+	var b: MatchEngine.Combatant = null
+	for c: MatchEngine.Combatant in eng.squads[0]:
+		if c.alive and a == null:
+			a = c
+	for c: MatchEngine.Combatant in eng.squads[1]:
+		if c.alive and b == null:
+			b = c
+	var spot := Vector2.ZERO
+	for y in range(-14, 15, 2):
+		for x in range(-14, 15, 2):
+			var p := Vector2(x, y)
+			if not eng.arena.blocked(p) and not eng.arena.blocked(p + Vector2(2.5, 0)) and eng.arena.line_of_sight(p, p + Vector2(2.5, 0)) 					and not ArenaMap.in_spawn_zone(0, p) and not ArenaMap.in_spawn_zone(1, p + Vector2(2.5, 0)):
+				spot = p
+	a.pos = spot
+	a.prev_pos = spot
+	b.pos = spot + Vector2(2.5, 0)
+	b.prev_pos = b.pos
+	viewer.actors[a.soldier.id].snap_to(a.pos)
+	viewer.actors[b.soldier.id].snap_to(b.pos)
+	viewer.select_soldier(a.soldier.id)
+	for i in 12:
+		for k in 4:
+			await process_frame
+		a.hp = maxf(a.hp, 60.0)
+		b.hp = maxf(b.hp, 60.0)
+		print("melee %d: %.1f m apart, A %s B %s (eng %d / %d, mag %d / %d)" % [i, a.pos.distance_to(b.pos), a.posture, b.posture, a.eng, b.eng, a.mag, b.mag])
+		await _save_crop("melee_%02d" % i, viewer.actors[a.soldier.id], 3.0)
+	await _finish()
 
 
 ## Screenshots of crowded moments in a watched match (three or more soldiers within 4 m of each other) to check
