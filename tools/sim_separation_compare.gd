@@ -12,6 +12,10 @@ func _init() -> void:
 	Season.fixture_teams = 0
 	Season.backfill_careers = false
 	Season.seed_records = false
+	# HOLD=front:flex:center overrides the fight hold distances (MatchEngine.FIGHT_HOLD_M) for the "all" config.
+	if OS.get_environment("HOLD") != "":
+		var h := OS.get_environment("HOLD").split(":")
+		MatchEngine.FIGHT_HOLD_M = {Scheme.Role.FRONTMAN: float(h[0]), Scheme.Role.FLEX: float(h[1]), Scheme.Role.CENTER: float(h[2])}
 	var n := int(OS.get_environment("MATCHES")) if OS.get_environment("MATCHES") != "" else 300
 	var base := int(OS.get_environment("SEED")) if OS.get_environment("SEED") != "" else 31337
 	var s := Season.new_franchise(777, 0)
