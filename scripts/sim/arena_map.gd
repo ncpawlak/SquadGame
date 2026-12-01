@@ -616,11 +616,22 @@ func _visible_nodes(p: Vector2) -> PackedInt32Array:
 	return out
 
 
+## Soldiers hug props and come back to the same exact spot, so the answer for an exact point is kept (the cell cache
+## cannot hold it); emptied when it grows large. Read-only for callers: the same array is handed out again.
+var _seen_exact: Dictionary = {}
+const SEEN_CACHE_MAX := 2048
+
+
 func _nodes_seen_from(p: Vector2) -> PackedInt32Array:
+	if _seen_exact.has(p):
+		return _seen_exact[p]
 	var out := PackedInt32Array()
 	for i in nodes.size():
 		if walk_clear(p, nodes[i]):
 			out.append(i)
+	if _seen_exact.size() >= SEEN_CACHE_MAX:
+		_seen_exact.clear()
+	_seen_exact[p] = out
 	return out
 
 
