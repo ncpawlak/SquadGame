@@ -595,7 +595,9 @@ var _week_matches: Array = []
 
 ## Step 1 of sim_week (split so the UI can show progress between steps): prepares the week
 ## and returns its fixtures. Follow with play_week_match for each, then finish_week.
-func begin_week() -> Array:
+## `serial_team`: the fixture of this team is not threaded (the caller will play or watch it itself, e.g. the
+## broadcast recap) - a threaded run cannot be taken back, because the engine records usage on the soldiers.
+func begin_week(serial_team: Team = null) -> Array:
 	if phase == PHASE_OFFSEASON:
 		return []
 	sync_team_statics()
@@ -603,6 +605,8 @@ func begin_week() -> Array:
 	_stamp_log()
 	_week_prepared = false
 	_week_matches = matches_for_week(week)
+	_par_started = false
+	_par_serial = serial_team
 	return _week_matches
 
 
@@ -610,7 +614,10 @@ func begin_week() -> Array:
 func play_week_match(m: ScheduledMatch) -> void:
 	var ctx := {"playoffs": m.stage != STAGE_REGULAR}
 	if not m.is_played():
-		m.play()
+		if not _par_started and _week_matches.has(m):
+			par_start()
+		if not _par_take(m):
+			m.play()
 		Progression.award_match_xp(m.result, year, ctx)
 		ledger.record_match(self, m)
 		PlayerGrade.record(self, m)
@@ -619,6 +626,183 @@ func play_week_match(m: ScheduledMatch) -> void:
 		ledger.record_match(self, m)
 		PlayerGrade.record(self, m)
 	m.needs_xp = false
+
+
+# --- parallel match simulation --------------------------------------------------------------------
+## The week's fixtures are independent and seeded, so begin_week hands the unplayed ones to worker threads
+## (WorkerThreadPool) and play_week_match collects each result on the main thread, in fixture order, where all
+## the league-state changes (XP, ledger, grades) still happen. Results are bit-identical to the serial path
+## (tests/parallel_sim_tests.gd). Only the pure engine run is threaded. What the engine reads that is shared is
+## either built here on the main thread first (weather climates, field objects, ability index) or only read
+## while the workers run (relationships, scheme and stat tables); what it writes is per soldier / per team /
+## per field, and no two fixtures of a week share any of them (checked in _par_start). Nothing is applied
+## until every worker has finished, so no worker ever sees a half-updated league.
+## Serial fallback: `parallel_sim = false`, fewer than three cores, a web build, fewer than two fixtures, or a
+## team appearing twice in the week.
+## Worker count is capped (`par_max_workers`): on the dev machine (i7-13700HX, 24 threads) 8 matches take
+## 7.4 s on 1 worker, 3.4 on 2, 2.8 on 4, but 4.7 on 6 and 5.4 on 8 - the GDScript engine contends on shared
+## refcounts and allocator, so more threads than ~4 only slow it down.
+
+## Master switch (tests and the web build turn it off; it also falls back by itself, see _par_enabled).
+static var parallel_sim := true
+## Most worker threads a week uses.
+static var par_max_workers := 4
+
+class SimJob extends RefCounted:
+	var m: ScheduledMatch
+	var field: ArenaMap
+	var wx: Weather
+	var crowd := 0.0
+	var result: MatchResult = null
+
+	func run() -> void:
+		result = MatchEngine.simulate(m.home, m.away, m.match_seed, field, wx, crowd)
+
+
+## A set of fixtures run by a few worker tasks that pull "units" (the fixtures of one field, in order) off a
+## shared counter, so two fixtures never touch one field's mutable caches at the same time.
+class SimBatch extends RefCounted:
+	var units: Array = []
+	var total := 0
+	var mutex := Mutex.new()
+	var next := 0
+	var finished := 0
+	var tasks: Array[int] = []
+	var joined := false
+
+	func work() -> void:
+		while true:
+			mutex.lock()
+			var i := next
+			next += 1
+			mutex.unlock()
+			if i >= units.size():
+				return
+			for j: SimJob in units[i]:
+				j.run()
+				mutex.lock()
+				finished += 1
+				mutex.unlock()
+
+	func done_count() -> int:
+		mutex.lock()
+		var n := finished
+		mutex.unlock()
+		return n
+
+	func wait() -> void:
+		if joined:
+			return
+		for t in tasks:
+			WorkerThreadPool.wait_for_task_completion(t)
+		joined = true
+
+
+var _par_batches: Array = []
+var _par_started := false
+var _par_serial: Team = null
+var _par_jobs := {}  # ScheduledMatch -> SimJob
+
+
+static func par_workers_for(cores: int, units: int) -> int:
+	return mini(mini(par_max_workers, cores - 1), units)
+
+
+static func _par_enabled() -> bool:
+	return parallel_sim and not OS.has_feature("web") and OS.get_processor_count() >= 3
+
+
+## Threaded fixtures of the current week that have not been collected yet.
+func par_pending() -> bool:
+	return not _par_jobs.is_empty()
+
+
+## True once every worker of the week has finished (the UI polls this between frames instead of blocking).
+func par_ready() -> bool:
+	for b: SimBatch in _par_batches:
+		if b.done_count() < b.total:
+			return false
+	return true
+
+
+## (finished, total) threaded fixtures.
+func par_progress() -> Vector2i:
+	var done := 0
+	var total := 0
+	for b: SimBatch in _par_batches:
+		total += b.total
+		done += b.done_count()
+	return Vector2i(done, total)
+
+
+## Starts the week's threaded run (once; no-op in serial mode). The UI calls it right after begin_week so the
+## workers overlap with its progress screen; play_week_match calls it itself otherwise. It is separate from
+## begin_week so that a week that is begun again (which re-prepares lineups and training) never has workers
+## running on the old state.
+func par_start() -> void:
+	if _par_started:
+		return
+	_par_started = true
+	_par_start(_week_matches, _par_serial)
+
+
+func _par_start(fixtures: Array, serial_team: Team = null) -> void:
+	if not _par_enabled():
+		return
+	var todo: Array = []
+	var teams := {}
+	for m: ScheduledMatch in fixtures:
+		if m.is_played() or _par_jobs.has(m):
+			continue
+		if serial_team != null and m.involves(serial_team):
+			continue
+		if teams.has(m.home) or teams.has(m.away):
+			return  # a team twice in one week: let the serial path keep its order
+		teams[m.home] = true
+		teams[m.away] = true
+		todo.append(m)
+	if todo.size() < 2:
+		return
+	Abilities.def(&"")  # builds the ability index on this thread
+	var by_field := {}
+	var batch := SimBatch.new()
+	for m: ScheduledMatch in todo:
+		var job := SimJob.new()
+		job.m = m
+		job.field = m.field()  # fills ArenaMap's static cache / reads its json here, not on a worker
+		job.wx = m.weather()   # fills Weather's climate table here
+		job.crowd = Market.crowd_edge(m.home)
+		WarmUp.begin(m.home, m.away)
+		_par_jobs[m] = job
+		if not by_field.has(job.field):
+			by_field[job.field] = []
+			batch.units.append(by_field[job.field])
+		by_field[job.field].append(job)
+		batch.total += 1
+	for i in par_workers_for(OS.get_processor_count(), batch.units.size()):
+		batch.tasks.append(WorkerThreadPool.add_task(batch.work, false, "sim week"))
+	_par_batches.append(batch)
+
+
+## Blocks until every worker of the week is done.
+func par_wait_all() -> void:
+	for b: SimBatch in _par_batches:
+		b.wait()
+
+
+## Gives the finished engine result of `m` to the match (as if `m.play()` had run). False when `m` has no
+## threaded job (serial week, already played): the caller plays it itself.
+func _par_take(m: ScheduledMatch) -> bool:
+	var job: SimJob = _par_jobs.get(m)
+	if job == null:
+		return false
+	par_wait_all()
+	_par_jobs.erase(m)
+	WarmUp.end(m.home, m.away)
+	m.result = job.result
+	if _par_jobs.is_empty():
+		_par_batches.clear()
+	return true
 
 
 ## Step 3 of sim_week: injuries, morale, news, awards and trades, then advances the week.
