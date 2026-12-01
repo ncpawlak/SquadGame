@@ -228,6 +228,60 @@ func _run() -> void:
 	_check(not (noact.model as PlaceholderSoldierModel).has_ragdoll(), "actor.ragdoll_fx = false uses the authored fall")
 	noact.queue_free()
 
+	# --- detail by camera distance: hysteresis, pose kept, Low quality, forced HERO, camo
+	var lod := _actor()
+	var lm: SoldierV2Model = lod.model
+	var cam_at := func(d: float) -> Vector3: return Vector3(0, 0, d)
+	var steps := [[20.0, 1, "GAME just outside HERO range"], [16.0, 0, "HERO inside 17 m"], [19.0, 0, "stays HERO at 19 m (hysteresis)"], [22.0, 1, "back to GAME past 21 m"],
+		[90.0, 1, "GAME at 90 m"], [100.0, 2, "LOW past 95 m"], [85.0, 2, "stays LOW at 85 m (hysteresis)"], [75.0, 1, "GAME again under 80 m"]]
+	for stp in steps:
+		lod.update_lod(cam_at.call(stp[0]))
+		_check(lm.detail == stp[1], "distance %.0f m: %s (detail %d)" % [stp[0], stp[2], lm.detail])
+	lod.queue_free()
+	var flick := _actor()
+	var fm: SoldierV2Model = flick.model
+	var changes := 0
+	var last: int = fm.detail
+	for i in 400:
+		flick.update_lod(Vector3(0, 0, 18.9 + sin(i * 0.37) * 1.6))   # wobbling right on the HERO threshold
+		if fm.detail != last:
+			changes += 1
+			last = fm.detail
+	_check(changes <= 2, "a soldier wobbling on a threshold switches at most twice, no flicker (%d switches)" % changes)
+	flick.queue_free()
+	var keep := _mover(1.0, &"advancing")
+	var km: SoldierV2Model = keep.model
+	var tris_before := km.triangle_count()
+	var phase_before: float = km._phase
+	var pose_before: Dictionary = km._pose.duplicate()
+	var state_before := keep.state
+	keep.update_lod(Vector3(0, 0, 5.0))
+	_check(km.triangle_count() > tris_before and km.detail == 0, "swapping to HERO changes only the meshes (%d -> %d triangles)" % [tris_before, km.triangle_count()])
+	_check(km._phase == phase_before and km._pose == pose_before and keep.state == state_before, "the stride phase, pose and state are untouched by the swap")
+	keep.ground_fx = false
+	keep._process(1.0 / 60.0)
+	_check(km.triangle_count() <= 450, "Low quality forces LOW whatever the distance (%d triangles)" % km.triangle_count())
+	keep.ground_fx = true
+	keep._process(1.0 / 60.0)
+	_check(km.detail == 0, "and back to the distance level on High")
+	keep.update_lod(Vector3(0, 0, 60.0), 0)
+	_check(km.detail == 0, "forcing HERO (intro, podium) ignores the distance")
+	keep.set_camo(true)
+	_check(float(km._mat.get_shader_parameter("camo")) > 0.5, "camo switches on live")
+	keep.set_model(SoldierV2Model.create(SoldierV2Parts.GAME))
+	_check(float((keep.model as SoldierV2Model)._mat.get_shader_parameter("camo")) > 0.5, "a replaced model keeps the uniform style")
+	keep.set_camo(false)
+	_check(float((keep.model as SoldierV2Model)._mat.get_shader_parameter("camo")) < 0.5, "and camo switches off again (solid is the default)")
+	keep.queue_free()
+	_check(not _actor().camo, "solid kits are the default")
+
+	# --- the uniform style setting: default solid, saved and restored
+	var fs := FranchiseSettings.new()
+	_check(not fs.viewer_camo, "uniform style defaults to Solid")
+	fs.viewer_camo = true
+	_check(FranchiseSettings.from_dict(fs.to_dict()).viewer_camo, "uniform style survives save and load")
+	_check(not FranchiseSettings.from_dict({}).viewer_camo, "an old save without the key loads as Solid")
+
 	print("Soldier animation: %s" % ("PASS" if _fail == 0 else "FAIL (%d)" % _fail))
 	quit(1 if _fail > 0 else 0)
 

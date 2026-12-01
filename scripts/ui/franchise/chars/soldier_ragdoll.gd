@@ -66,9 +66,12 @@ func _build(model: Node3D, dir: Vector3, headshot: bool, prop_boxes: Array) -> v
 	_build_world(m.global_position, prop_boxes)
 	var s := _scale
 	var torso := _body_for(m._body, [m._torso], 12.0)
-	_set_shape(torso, _box(Vector3(0.5, 0.72, 0.34)), Transform3D(Basis.IDENTITY, Vector3(0, 0.45, 0.02)))
+	var dims: Dictionary = m.ragdoll_dims()
+	_set_shape(torso, _box(dims["torso"][0]), Transform3D(Basis.IDENTITY, dims["torso"][1]))
+	if not (dims["pack"] as Array).is_empty():
+		_add_shape(torso, _box(dims["pack"][0]), Transform3D(Basis.IDENTITY, dims["pack"][1]))
 	var head := _body_for(m._head, [m._head.get_child(0)], 3.5)
-	_set_shape(head, _sphere(0.15), Transform3D(Basis.IDENTITY, Vector3(0, 0.14, 0)))
+	_set_shape(head, _sphere(dims["head"][0]), Transform3D(Basis.IDENTITY, dims["head"][1]))
 	var rifle := _body_for(m._rifle, [m._rifle.get_child(0), m._mag], 3.0)
 	_set_shape(rifle, _box(Vector3(0.07, 0.14, 0.95)), Transform3D(Basis.IDENTITY, Vector3(0, 0, -0.2)))
 	var arms: Array = []
@@ -77,14 +80,14 @@ func _build(model: Node3D, dir: Vector3, headshot: bool, prop_boxes: Array) -> v
 	var shins: Array = []
 	for i in 2:
 		var ua := _body_for(m._arms[i], [m._arms[i].get_child(0)], 1.6)
-		_set_shape(ua, _capsule(0.065, 0.34), Transform3D(Basis.IDENTITY, Vector3(0, -0.17, 0)))
+		_set_shape(ua, _capsule(dims["upper"][0], dims["upper"][1]), Transform3D(Basis.IDENTITY, Vector3(0, -dims["upper"][1] * 0.5, 0)))
 		var fa := _body_for(m._elbows[i], [m._elbows[i].get_child(0)], 1.2)
-		_set_shape(fa, _capsule(0.055, 0.4), Transform3D(Basis.IDENTITY, Vector3(0, -0.2, 0)))
+		_set_shape(fa, _capsule(dims["fore"][0], dims["fore"][1]), Transform3D(Basis.IDENTITY, Vector3(0, -dims["fore"][1] * 0.5, 0)))
 		var th := _body_for(m._legs[i], [m._legs[i].get_child(0)], 3.0)
-		_set_shape(th, _capsule(0.1, 0.44), Transform3D(Basis.IDENTITY, Vector3(0, -0.22, 0)))
+		_set_shape(th, _capsule(dims["thigh"][0], dims["thigh"][1]), Transform3D(Basis.IDENTITY, Vector3(0, -dims["thigh"][1] * 0.5, 0)))
 		var sh := _body_for(m._knees[i], [m._knees[i].get_child(0), m._boots[i].get_child(0)], 2.2)
-		_set_shape(sh, _capsule(0.075, 0.4), Transform3D(Basis.IDENTITY, Vector3(0, -0.2, 0)))
-		_add_shape(sh, _box(Vector3(0.15, 0.12, 0.32)), Transform3D(Basis.IDENTITY, Vector3(0, -0.4, -0.07)))
+		_set_shape(sh, _capsule(dims["shin"][0], dims["shin"][1]), Transform3D(Basis.IDENTITY, Vector3(0, -dims["shin"][1] * 0.5, 0)))
+		_add_shape(sh, _box(dims["foot"][0]), Transform3D(Basis.IDENTITY, dims["foot"][1]))
 		arms.append(ua)
 		fores.append(fa)
 		thighs.append(th)

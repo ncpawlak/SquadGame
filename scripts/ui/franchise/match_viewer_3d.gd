@@ -18,6 +18,8 @@ extends Control
 signal finished(result: MatchResult)
 ## Emitted when the viewer's quality switch is toggled, so the owner can persist it.
 signal quality_changed(low: bool)
+## Emitted when the uniform style (solid kit / camo) is switched, so the owner can persist it.
+signal uniform_changed(camo: bool)
 ## Audio hooks from the victory screen (&"slam", &"whoosh", &"flash", &"mvp_reveal", &"count_tick", &"ready", &"continue").
 signal victory_cue(name: StringName)
 
@@ -36,6 +38,8 @@ var speed := 2.0
 var paused := false
 ## Cheaper rendering: no shadows or crowd, thinner particles, no MSAA. Set before adding to the tree.
 var low_quality := false
+## Uniform style: camouflage in the team colours (true) or solid kits (false, the default). Applied live (key U).
+var camo := false
 
 var hud: BroadcastHud
 var cam: BroadcastCamera
@@ -107,6 +111,7 @@ var _speed_btns: Array = []
 var _view_btns: Array = []
 var _pause_btn: Button
 var _quality_btn: Button
+var _camo_btn: Button
 var _sim_btn: Button
 var _bar: PanelContainer
 var _paused_label: Label
@@ -196,6 +201,7 @@ func _build_world() -> void:
 		for c: MatchEngine.Combatant in engine.squads[i]:
 			var a := SoldierActor.new()
 			a.ragdoll_props = ragdoll_props
+			a.set_camo(camo)
 			a.callsign = c.soldier.tag()
 			a.set_outfit(_kits[i]["main"], _kits[i]["trim"], _kits[i].get("base", Color(0, 0, 0, 0)))
 			a.set_ring_color(_rings[i])
@@ -382,8 +388,8 @@ func _start_victory() -> void:
 	victory.setup(r, engine, _rings)   # the vivid ring colours: a grey kit with blue trim shows blue here
 	vstage = VictoryStage.new()
 	_world.add_child(vstage)
-	vstage.setup({"main": _kits[w]["main"], "trim": _kits[w]["trim"], "base": _kits[w].get("base", Color(0, 0, 0, 0)), "ring": _rings[w]},
-		{"main": _kits[mt]["main"], "trim": _kits[mt]["trim"], "base": _kits[mt].get("base", Color(0, 0, 0, 0)), "ring": _rings[mt]}, low_quality, Fx.is_reduced())
+	vstage.setup({"main": _kits[w]["main"], "trim": _kits[w]["trim"], "base": _kits[w].get("base", Color(0, 0, 0, 0)), "camo": camo, "ring": _rings[w]},
+		{"main": _kits[mt]["main"], "trim": _kits[mt]["trim"], "base": _kits[mt].get("base", Color(0, 0, 0, 0)), "camo": camo, "ring": _rings[mt]}, low_quality, Fx.is_reduced())
 	if arena3d.sun != null:
 		arena3d.sun.light_cull_mask = 1   # the stage has its own lights
 	victory.beat_started.connect(_on_victory_beat)
@@ -453,6 +459,30 @@ func set_view(v: int) -> void:
 		UiKit.style_button(_view_btns[i], UiKit.ACCENT.darkened(0.45) if i == v else UiKit.PANEL_HI)
 
 
+func toggle_camo() -> void:
+	set_camo(not camo)
+	uniform_changed.emit(camo)
+
+
+func set_camo(on: bool) -> void:
+	camo = on
+	for a in actors.values():
+		(a as SoldierActor).set_camo(on)
+	if _camo_btn:
+		_camo_btn.text = "Uniform: Camo" if on else "Uniform: Solid"
+
+
+## Soldier detail by distance to the camera that is actually rendering (the broadcast, follow or replay camera), HERO for
+## the intro and the podium.
+func _update_lod() -> void:
+	var c := _vp.get_camera_3d()
+	if c == null:
+		return
+	var force := 0 if (intro != null or victory != null or _vstage_live) else -1
+	for a in actors.values():
+		(a as SoldierActor).update_lod(c.global_position, force)
+
+
 func toggle_quality() -> void:
 	low_quality = not low_quality
 	_apply_quality()
@@ -501,6 +531,7 @@ func _process(delta: float) -> void:
 	_replay_frame(delta)
 	_declutter_plates()
 	_update_rings()
+	_update_lod()
 	hud.update(delta)
 	_slide_hud_in(delta)
 	_refresh_rows()
@@ -542,6 +573,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			set_view(View.FOLLOW)
 		KEY_Q:
 			toggle_quality()
+		KEY_U:
+			toggle_camo()
 		_:
 			handled = false
 	if handled:
@@ -1087,6 +1120,8 @@ func _build_controls() -> void:
 	h.add_child(VSeparator.new())
 	_quality_btn = _btn("Quality: High", toggle_quality, 128)
 	h.add_child(_quality_btn)
+	_camo_btn = _btn("Uniform: Camo" if camo else "Uniform: Solid", toggle_camo, 128)
+	h.add_child(_camo_btn)
 	add_child(_bar)
 	set_view(View.BROADCAST)
 

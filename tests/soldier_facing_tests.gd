@@ -73,8 +73,13 @@ func _check(ok: bool, what: String) -> void:
 ## Pose against the model's front (-Z): hands in front of the shoulders and near the rifle when carrying / aiming,
 ## overhead when celebrating, and the lean tips the head forward.
 func _pose_checks() -> void:
+	for kind in ["placeholder", "v2"]:
+		_pose_checks_for(kind)
+
+
+func _pose_checks_for(kind: String) -> void:
 	for st in [SoldierModel.IDLE, SoldierModel.RUN, SoldierModel.AIM, SoldierModel.CROUCH, SoldierModel.PEEK, SoldierModel.RELOAD, SoldierModel.CELEBRATE, SoldierModel.HIT, SoldierModel.DEATH]:
-		var m := PlaceholderSoldierModel.new()
+		var m: PlaceholderSoldierModel = PlaceholderSoldierModel.new() if kind == "placeholder" else SoldierV2Model.create(SoldierV2Parts.HERO)
 		root.add_child(m)
 		var firing: bool = st == SoldierModel.AIM or st == SoldierModel.PEEK
 		m.set_state(st, firing, 5.0 if st == SoldierModel.RUN else 0.0, 0.05)

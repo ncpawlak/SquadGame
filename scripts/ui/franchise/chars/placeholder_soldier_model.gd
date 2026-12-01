@@ -38,7 +38,7 @@ const RIFLE_LOW := Vector3(0.17, 0.5, -0.3)
 const RIFLE_UP := Vector3(0.19, 0.74, -0.3)
 const RIFLE_SPRINT := Vector3(0.15, 0.42, -0.2)  # carried low on the right hip, muzzle down and forward
 const GRIP_R := Vector3(0.0, -0.1, 0.045)       # pistol grip centre in rifle space
-const GRIP_L := Vector3(0.0, -0.06, -0.26)      # foregrip / handguard hold point
+const GRIP_L := Vector3(0.0, -0.1, -0.26)       # foregrip hold point (the grip hangs under the handguard)
 const MAG_WELL := Vector3(0.0, -0.05, -0.02)    # magazine top in rifle space
 const POUCH := Vector3(-0.02, 0.3, -0.26)       # magazine pouch on the vest front, body space
 # Death timeline (seconds): authored fall, then lying, then the dissolve before the soldier is respawned or the next round.
@@ -282,6 +282,14 @@ func set_ground(kind: StringName, amount: float) -> void:
 	_ground_goal = amount if kind != &"" else 0.0
 
 
+## Collision shapes for the ragdoll (soldier_ragdoll.gd), in rig space: [size or radius, centre] per part. A model with other
+## proportions overrides this.
+func ragdoll_dims() -> Dictionary:
+	return {"torso": [Vector3(0.5, 0.72, 0.34), Vector3(0, 0.45, 0.02)], "pack": [],
+		"head": [0.15, Vector3(0, 0.14, 0)], "upper": [0.065, 0.34], "fore": [0.055, 0.4], "thigh": [0.1, 0.44], "shin": [0.075, 0.4],
+		"foot": [Vector3(0.15, 0.12, 0.32), Vector3(0, -0.4, -0.07)]}
+
+
 func get_muzzle() -> Node3D:
 	return _muzzle
 
@@ -306,8 +314,10 @@ func advance(delta: float) -> void:
 	_t += delta
 	_state_t += delta
 	var par := get_parent()
-	if par is SoldierActor:   # the viewer's Low tier turns the actor's ground_fx off: use the cheap meshes with it
-		set_quality(not (par as SoldierActor).ground_fx)
+	# The viewer's Low tier turns the actor's ground_fx off: use the cheap meshes with it. Duck-typed on purpose: no script
+	# dependency from the model back to SoldierActor (a cycle there crashes the engine at exit).
+	if par != null and par.has_method("update_lod"):
+		set_quality(not bool(par.get("ground_fx")))
 	var k := 1.0 - exp(-_rate * delta)
 	for key in _target:
 		_pose[key] = lerpf(_pose.get(key, 0.0), _target[key], k)
@@ -433,7 +443,7 @@ func _advance_death(delta: float) -> void:
 	var handover := 0.12 if _d_head else 0.24
 	if _d_ragdoll and not _low and _ragdoll == null and _dt >= handover and is_inside_tree():
 		var par := get_parent()
-		_ragdoll = RAGDOLL.spawn(self, Vector3(_d_dir.x, 0.0, _d_dir.y), _d_head, (par as SoldierActor).ragdoll_props if par is SoldierActor else [])
+		_ragdoll = RAGDOLL.spawn(self, Vector3(_d_dir.x, 0.0, _d_dir.y), _d_head, par.get("ragdoll_props") if par != null and par.has_method("update_lod") else [])
 		if _ragdoll != null:
 			_body.visible = false
 	# dissolve once he has lain there a while

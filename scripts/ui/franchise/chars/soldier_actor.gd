@@ -32,7 +32,18 @@ const RUN_SPEED_MIN := 0.4      # m/s below which he counts as standing
 const RUN_SPEED := 1.6          # jog from here (below: walk); the sim moves soldiers about 1.8 to 2.7 m/s
 const SPRINT_SPEED := 3.0       # sprint from here, or from RUSH_SPEED when the posture says he is rushing
 const RUSH_SPEED := 2.0
-const LOW_COVER := 1.4          # cover up to this high is peeked over
+const LOW_COVER := 1.4
+## Detail by camera distance (metres), with hysteresis so a soldier on a threshold never flickers: HERO up close (and for the
+## followed soldier), GAME on the field, LOW far away. Low quality is always LOW.
+const HERO_NEAR := 17.0
+const HERO_FAR := 21.0
+const HERO_FOLLOW := 45.0       # the followed soldier stays HERO out to here
+const LOW_FAR := 95.0
+const LOW_BACK := 80.0
+## The soldier model every actor starts with: the v2 soldier is the game's soldier. Set this to false to fall back to the
+## placeholder model, which stays in the repo (or call set_model() with it for one actor). A constant on purpose: a static
+## variable here crashed the engine at exit.
+const USE_V2 := true          # cover up to this high is peeked over
 ## Soldiers are drawn this much bigger than life so teams read at broadcast distance. The model, its muzzle (tracer
 ## and flash origin), the nameplate height and the shot target height all scale together.
 const BODY_SCALE := 1.25
@@ -54,6 +65,10 @@ var ground_fx := true
 var ragdoll_fx := true
 ## Prop footprints the ragdoll collides with, from SoldierRagdoll.pack_props() (shared between the actors; empty = floor only).
 var ragdoll_props: Array = []
+## Uniform style: camouflage (true) or solid kit. Set with set_camo().
+var camo := false
+## Detail level the model is on while High quality (0 HERO, 1 GAME, 2 LOW), see update_lod().
+var _lod := 1
 var show_nameplate := true:
 	set(v):
 		show_nameplate = v
@@ -113,7 +128,7 @@ func _init() -> void:
 	add_child(fx)
 	_build_nameplate()
 	_build_ring()
-	set_model(PlaceholderSoldierModel.new())
+	set_model(SoldierV2Model.create(SoldierV2Parts.GAME) if USE_V2 else PlaceholderSoldierModel.new())
 
 func set_playback_speed(speed: float) -> void:
 	tick_seconds = ENGINE_TICK / maxf(speed, 0.1)
@@ -146,8 +161,38 @@ func set_model(m: SoldierModel) -> void:
 	model = m
 	add_child(model)
 	model.set_outfit(team_color, _trim_color, _base_color)
+	model.set_camo(camo)
+	model.set_base_detail(_lod)
 	if _plate:
 		_plate.position.y = model.head_height() * BODY_SCALE + 0.45
+
+func set_camo(on: bool) -> void:
+	camo = on
+	if model:
+		model.set_camo(on)
+
+
+## Picks the model's detail level from the camera: HERO within HERO_NEAR (out to HERO_FAR once there, and for the followed
+## soldier), LOW beyond LOW_FAR (back to GAME under LOW_BACK), GAME between. `force` >= 0 fixes the level (intro, podium).
+## Only the meshes change (same skeleton), so pose and animation carry straight over.
+func update_lod(cam_pos: Vector3, force := -1) -> void:
+	var want := _lod
+	if force >= 0:
+		want = force
+	else:
+		var d := global_position.distance_to(cam_pos)
+		match _lod:
+			0:
+				want = 1 if d > (HERO_FOLLOW if emphasised else HERO_FAR) else 0
+			1:
+				want = 0 if d < HERO_NEAR or (emphasised and d < HERO_FOLLOW - 5.0) else (2 if d > LOW_FAR else 1)
+			_:
+				want = 1 if d < LOW_BACK else 2
+	if want != _lod:
+		_lod = want
+		if model:
+			model.set_base_detail(_lod)
+
 
 ## The killing shot: where the shooter stood and whether it was a headshot. Call before the snapshot that has alive = false;
 ## the fall (backward from the front, a slump from behind, a spin from the flank, a snap-back for a headshot) follows it.

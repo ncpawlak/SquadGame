@@ -269,6 +269,8 @@ func _build_stage(tag: String) -> void:
 	_hero.callsign = tag
 	_hero.show_nameplate = false
 	_hero.set_outfit(main, trim, kit.get("base", Color(0, 0, 0, 0)))
+	_hero.set_camo(bool(kit.get("camo", false)))
+	_hero.update_lod(Vector3.ZERO, 0)   # the podium soldier is always HERO
 	_hero.set_ring_color(glow)
 	add_child(_hero)   # world coordinates: the stage root is only an offset for the set pieces
 	_hero.snap_to(Vector2(ORIGIN.x, ORIGIN.z))

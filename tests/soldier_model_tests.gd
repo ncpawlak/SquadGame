@@ -23,15 +23,34 @@ func _settle(m: PlaceholderSoldierModel, st: StringName, firing := false, speed 
 		m.advance(1.0 / 60.0)
 
 
+## Both soldiers are tested: the v2 soldier (the game's) and the placeholder it replaced (the fallback).
+var _kind := "placeholder"
+
+
+func _mk() -> PlaceholderSoldierModel:
+	return SoldierV2Model.create(SoldierV2Parts.GAME) if _kind == "v2" else PlaceholderSoldierModel.new()
+
+
 func _run() -> void:
+	for kind in ["v2", "placeholder"]:
+		_kind = kind
+		print("-- ", kind)
+		await _suite()
+	print("Soldier model: %s" % ("PASS" if _fail == 0 else "FAIL (%d)" % _fail))
+	quit(1 if _fail > 0 else 0)
+
+
+func _suite() -> void:
 	# --- triangle budgets
-	var m := PlaceholderSoldierModel.new()
+	var m := _mk()
 	root.add_child(m)
 	var hi := m.triangle_count()
 	m.set_quality(true)
 	var lo := m.triangle_count()
-	_check(hi > 700 and hi <= 1200, "HIGH soldier is within 1200 triangles (%d)" % hi)
-	_check(lo > 150 and lo <= 300, "LOW soldier is within 300 triangles (%d)" % lo)
+	var hi_max := 1700 if _kind == "v2" else 1200
+	var lo_max := 450 if _kind == "v2" else 300
+	_check(hi > 700 and hi <= hi_max, "HIGH (GAME) soldier is within %d triangles (%d)" % [hi_max, hi])
+	_check(lo > 150 and lo <= lo_max, "LOW soldier is within %d triangles (%d)" % [lo_max, lo])
 	m.set_quality(false)
 	_check(m.triangle_count() == hi, "switching back to HIGH restores the detailed meshes")
 	var draw_nodes := 0
@@ -43,7 +62,7 @@ func _run() -> void:
 	# --- every state in HIGH and LOW: pose and rig behave
 	for low in [false, true]:
 		for st in SoldierModel.ALL_STATES:
-			var s := PlaceholderSoldierModel.new()
+			var s := _mk()
 			root.add_child(s)
 			s.set_quality(low)
 			var firing: bool = st == SoldierModel.AIM or st == SoldierModel.PEEK
@@ -79,7 +98,7 @@ func _run() -> void:
 			s.queue_free()
 
 	# --- reload: the magazine leaves the well and comes back
-	var r := PlaceholderSoldierModel.new()
+	var r := _mk()
 	root.add_child(r)
 	r.set_state(SoldierModel.RELOAD, false, 0.0, 0.05)
 	var away_max := 0.0
@@ -96,7 +115,7 @@ func _run() -> void:
 	r.queue_free()
 
 	# --- death: head down and the soldier is lying near the floor; hit: leans back
-	var d := PlaceholderSoldierModel.new()
+	var d := _mk()
 	root.add_child(d)
 	_settle(d, SoldierModel.DEATH)
 	var head: Vector3 = (d._body.get_child(1) as Node3D).global_position
@@ -109,7 +128,7 @@ func _run() -> void:
 	d.queue_free()
 
 	# --- kit colours: two-colour outfit lands in the material, neutral gear stays neutral
-	var k := PlaceholderSoldierModel.new()
+	var k := _mk()
 	root.add_child(k)
 	var main := Color(0.1, 0.3, 0.8)
 	var trim := Color(0.9, 0.8, 0.1)
@@ -121,7 +140,7 @@ func _run() -> void:
 	_check((k._mat.get_shader_parameter("base_col") as Color).is_equal_approx(base), "kit: base layer (undersuit, gloves, belt) gets the base colour")
 	_check((k._mat.get_shader_parameter("leg_col") as Color).is_equal_approx(base), "kit: trousers wear the base colour")
 	_check(base.v > 0.1 and TeamKit.BASE_AWAY.v < 0.95, "kit: base is off-black / off-white, not pure")
-	var kd := PlaceholderSoldierModel.new()
+	var kd := _mk()
 	kd.set_outfit(main, trim)
 	_check((kd._mat.get_shader_parameter("base_col") as Color).is_equal_approx(main.darkened(0.5)), "kit: no base given falls back to the darkened main colour")
 	kd.free()
@@ -142,7 +161,7 @@ func _run() -> void:
 		ids[int(round((c as Color).a * 10.0))] = true
 	for id in ids:
 		_check(id >= 0 and id <= 7, "mesh material id %d is valid" % id)
-	_check(ids.has(1) and ids.has(2) and ids.has(5) and ids.has(6) and ids.has(0) and ids.has(3) and ids.has(7), "body and head meshes have main, trim, vest, visor, trousers, base and neutral parts")
+	_check(ids.has(1) and ids.has(2) and (ids.has(5) or _kind == "v2") and ids.has(6) and ids.has(0) and ids.has(3) and ids.has(7), "body and head meshes have main, trim, vest, visor, trousers, base and neutral parts")
 	_check(ids.size() <= 8, "ids stay in range")
 	# baked AO: vertex colours are not flat (some parts are darker than others)
 	var lo_v := 9.0
@@ -156,16 +175,16 @@ func _run() -> void:
 
 	# --- through the actor: low tier picks the cheap meshes, nameplate height unchanged
 	var a := SoldierActor.new()
+	if _kind != "v2":
+		a.set_model(PlaceholderSoldierModel.new())   # the fallback model
+		await process_frame   # let the replaced model's queue_free run before the test ends
 	root.add_child(a)
 	var pm: PlaceholderSoldierModel = a.model
 	a.ground_fx = false
 	a._process(1.0 / 60.0)
-	_check(pm.triangle_count() <= 300, "actor: Low quality (ground_fx off) uses the LOW meshes (%d)" % pm.triangle_count())
+	_check(pm.triangle_count() <= lo_max, "actor: Low quality (ground_fx off) uses the LOW meshes (%d)" % pm.triangle_count())
 	a.ground_fx = true
 	a._process(1.0 / 60.0)
 	_check(pm.triangle_count() > 700, "actor: High quality uses the detailed meshes (%d)" % pm.triangle_count())
 	_check(absf(pm.head_height() - 1.85) < 0.01, "head height for the nameplate is unchanged (%.2f)" % pm.head_height())
 	a.queue_free()
-
-	print("Soldier model: %s" % ("PASS" if _fail == 0 else "FAIL (%d)" % _fail))
-	quit(1 if _fail > 0 else 0)

@@ -16,6 +16,8 @@ var viewer_intro: bool = true
 ## Show the best play of each game (and sudden-death round) again, with slow motion, before the result card.
 var viewer_replay: bool = true
 var viewer_low_quality: bool = OS.has_feature("web")
+## Uniform style in the 3D viewer: false = solid team kits, true = camouflage in the team colours.
+var viewer_camo: bool = false
 
 
 func to_dict() -> Dictionary:
@@ -25,6 +27,7 @@ func to_dict() -> Dictionary:
 		"fantasy_draft": fantasy_draft,
 		"viewer_3d": viewer_3d,
 		"viewer_low_quality": viewer_low_quality,
+		"viewer_camo": viewer_camo,
 		"viewer_intro": viewer_intro,
 		"viewer_replay": viewer_replay,
 	}
@@ -37,6 +40,7 @@ static func from_dict(d: Dictionary) -> FranchiseSettings:
 	s.fantasy_draft = bool(d.get("fantasy_draft", s.fantasy_draft))
 	s.viewer_3d = bool(d.get("viewer_3d", s.viewer_3d))
 	s.viewer_low_quality = bool(d.get("viewer_low_quality", s.viewer_low_quality))
+	s.viewer_camo = bool(d.get("viewer_camo", s.viewer_camo))
 	s.viewer_intro = bool(d.get("viewer_intro", s.viewer_intro))
 	s.viewer_replay = bool(d.get("viewer_replay", s.viewer_replay))
 	return s
