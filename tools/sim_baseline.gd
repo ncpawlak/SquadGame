@@ -38,6 +38,7 @@ func _run() -> void:
 	var mode := String(args[0]) if args.size() > 0 else "compare"
 	var path := String(args[1]) if args.size() > 1 else "res://tests/baselines/engine_matches.txt"
 	var n := int(OS.get_environment("MATCHES")) if OS.get_environment("MATCHES") != "" else 240
+	# a MATCHES smaller than the baseline compares just that many from the start (quick check while working)
 	Season.fixture_teams = 0
 	Season.backfill_careers = false
 	Season.seed_records = false
@@ -99,7 +100,7 @@ func _run() -> void:
 		if w != lines[i]:
 			diffs += 1
 			printerr("DIFF match %d:\n  want %s\n  got  %s" % [i, w, lines[i]])
-	if want.size() != lines.size():
+	if want.size() != lines.size() and n >= want.size():
 		diffs += 1
 		printerr("size differs: want %d got %d" % [want.size(), lines.size()])
 	print("DIFFERENCES: %d of %d matches" % [diffs, lines.size()])

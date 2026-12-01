@@ -464,19 +464,33 @@ func next_waypoint(from: Vector2, to: Vector2) -> Vector2:
 
 ## Cheapest candidate node to head for (walkable from this exact spot), or -1.
 func _best_node(from: Vector2, candidates: PackedInt32Array, costs: PackedFloat32Array) -> int:
-	var best := INF
-	var best_node := -1
+	# The cheapest walkable candidate, the earliest in `candidates` among equal costs. Costs are cheap and the
+	# walk test is not, so take candidates in cost order and stop at the first walkable one (same pick as testing
+	# every candidate that beats the best so far).
+	var cand_cost := PackedFloat64Array()
+	var cand_node := PackedInt32Array()
 	for a in candidates:
-		var p := nodes[a]
-		var da := from.distance_to(p)
+		var da := from.distance_to(nodes[a])
 		# Standing on a node: route through its neighbours instead of back to it.
 		if da < ON_NODE:
 			continue
-		var cost := da + costs[a]
-		if cost < best and walk_clear(from, p):
-			best = cost
-			best_node = a
-	return best_node
+		cand_cost.append(da + costs[a])
+		cand_node.append(a)
+	var live := cand_cost.size()
+	while live > 0:
+		var best := INF
+		var at := -1
+		for i in cand_cost.size():
+			if cand_cost[i] < best:
+				best = cand_cost[i]
+				at = i
+		if at == -1:
+			return -1
+		if walk_clear(from, nodes[cand_node[at]]):
+			return cand_node[at]
+		cand_cost[at] = INF
+		live -= 1
+	return -1
 
 
 ## How close counts as standing on a nav node, and how far off a route edge still counts as on it.
