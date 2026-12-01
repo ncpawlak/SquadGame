@@ -286,6 +286,41 @@ func line_of_sight(a: Vector2, b: Vector2) -> bool:
 	return true
 
 
+## Where a shot from a to b stops: b, or the point where it first enters a sight-blocking prop.
+func sight_end(a: Vector2, b: Vector2) -> Vector2:
+	var best := 2.0
+	var box := _seg_box(a, b)
+	for r in walls:
+		if r.intersects(box, true):
+			var t := seg_entry(a, b, r)
+			if t >= 0.0 and t < best:
+				best = t
+	return b if best > 1.0 else a.lerp(b, best)
+
+
+## Fraction along a->b where the segment first enters rect r, or -1 if it misses.
+static func seg_entry(a: Vector2, b: Vector2, r: Rect2) -> float:
+	var lo := r.position
+	var hi := r.end
+	var d := b - a
+	var t0 := 0.0
+	var t1 := 1.0
+	for axis in 2:
+		var da: float = d[axis]
+		var pa: float = a[axis]
+		if absf(da) < 0.000001:
+			if pa < lo[axis] or pa > hi[axis]:
+				return -1.0
+		else:
+			var ta := (lo[axis] - pa) / da
+			var tb := (hi[axis] - pa) / da
+			t0 = maxf(t0, minf(ta, tb))
+			t1 = minf(t1, maxf(ta, tb))
+			if t0 > t1:
+				return -1.0
+	return t0
+
+
 ## A shot from a to b crosses low cover (the target is behind it).
 func through_cover(a: Vector2, b: Vector2) -> bool:
 	var box := _seg_box(a, b)
@@ -616,8 +651,12 @@ func _build_cover_spots() -> void:
 ## cover to cover. A spot must end up at least `gain` metres nearer the goal than `p` (negative allows a
 ## step back). Spots within 1.8 m of one in `taken` are penalised by `crowd_penalty` so squads spread out.
 ## Vector2.INF if nothing fits.
+## `reserve` (positions) with `reserve_r` hard-excludes spots too close to teammates or their spots, and `lanes`
+## (segments [from, to]) with `lane_half` excludes spots inside a friendly firing lane (the match engine's
+## soldier separation); both are off by default.
 func cover_toward(p: Vector2, goal: Vector2, threat: Vector2, radius: float, gain: float,
-		taken: Array = [], crowd_penalty := 0.0) -> Vector2:
+		taken: Array = [], crowd_penalty := 0.0, reserve: Array = [], reserve_r := 0.0,
+		lanes: Array = [], lane_half := 0.0) -> Vector2:
 	var best := Vector2.INF
 	var best_score := INF
 	var here := p.distance_to(goal)
@@ -627,6 +666,8 @@ func cover_toward(p: Vector2, goal: Vector2, threat: Vector2, radius: float, gai
 			continue
 		var gd := s.distance_to(goal)
 		if gd > here - gain:
+			continue
+		if (reserve_r > 0.0 or lane_half > 0.0) and _spot_reserved(s, reserve, reserve_r, lanes, lane_half):
 			continue
 		var score := gd + p.distance_to(s) * 0.4
 		for t: Vector2 in taken:
@@ -642,14 +683,28 @@ func cover_toward(p: Vector2, goal: Vector2, threat: Vector2, radius: float, gai
 
 ## Closest cover spot within `radius` of `p` that hides it from `threat` (behind a wall, or with a
 ## crate in between). Vector2.INF if none.
-func find_cover(p: Vector2, threat: Vector2, radius: float) -> Vector2:
+func find_cover(p: Vector2, threat: Vector2, radius: float, reserve: Array = [], reserve_r := 0.0,
+		lanes: Array = [], lane_half := 0.0) -> Vector2:
 	var best := Vector2.INF
 	var best_d := radius * radius
 	for s in cover_spots:
 		var d := p.distance_squared_to(s)
 		if d > best_d:
 			continue
+		if (reserve_r > 0.0 or lane_half > 0.0) and _spot_reserved(s, reserve, reserve_r, lanes, lane_half):
+			continue
 		if not line_of_sight(threat, s) or through_cover(threat, s):
 			best = s
 			best_d = d
 	return best
+
+
+static func _spot_reserved(s: Vector2, reserve: Array, reserve_r: float, lanes: Array, lane_half: float) -> bool:
+	var r2 := reserve_r * reserve_r
+	for t: Vector2 in reserve:
+		if s.distance_squared_to(t) < r2:
+			return true
+	for l: Array in lanes:
+		if Geometry2D.get_closest_point_to_segment(s, l[0], l[1]).distance_to(s) < lane_half:
+			return true
+	return false

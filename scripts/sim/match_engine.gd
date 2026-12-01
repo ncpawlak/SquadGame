@@ -23,8 +23,10 @@ extends RefCounted
 ## soldiers on the point alive and shooting straight.
 ##
 ## Shooting: each tick every soldier with an enemy in sight may get a shot off (Awareness vs target
-## Agility), then fires a burst: first bullet uses range accuracy, follow-ups use Grouping +
-## Strength (recoil). Endurance limits fatigue, which builds across the whole match. Reload sets
+## Agility), then fires a burst of ROUNDS_PER_BURST (5) bullets from a MAG_SIZE (20) round magazine: first bullet
+## uses range accuracy, follow-ups use Grouping + Strength (recoil). Nothing is fired without a clear line of
+## sight at that moment (tall props stop bullets; low cover only lowers the hit chance), and four bursts empty a
+## magazine: soldiers reload when it is low and they are ducked, in cover or out of contact. Endurance limits fatigue, which builds across the whole match. Reload sets
 ## reload time, Composure matters when outnumbered, Teamwork drives focus fire and a small
 ## squad-wide bonus, Strength also absorbs damage taken, Sway steadies aim on the move, tired or at
 ## long range, and Awareness decides when a soldier pushes and how well a flex flanks. Weekly fatigue (Soldier.fatigue) scales down
@@ -69,8 +71,25 @@ const CONTACT_ADVANCE_MULT := 0.5
 ## Per-tick chance of getting a shot off, before role/awareness/agility modifiers.
 const BASE_ENGAGE := 0.13
 const LONG_RANGE_ENGAGE_MULT := 0.75
-const MAG_SIZE := 25
-const BURST := 3
+## Ammo: a magazine holds MAG_SIZE rounds and every burst uses ROUNDS_PER_BURST of them (four bursts, then a reload).
+## Each of the burst's rounds is a bullet with its own hit roll, doing BULLET_DAMAGE_SCALE of the old 3-bullet
+## damage (3 / 5), so a burst hurts about as much as it used to.
+const MAG_SIZE := 20
+const ROUNDS_PER_BURST := 5
+const BULLET_DAMAGE_SCALE := 0.6
+## At or below this many rounds a soldier wants to reload as soon as it is safe (ducked, in cover or out of contact).
+const LOW_MAG := 5
+## Out of contact for this many ticks, a soldier with at most 2 bursts left tops up.
+const QUIET_RELOAD_TICKS := 3
+## Seconds to reload at Reload 0, and how much each Reload point takes off.
+const RELOAD_BASE_S := 5.5
+const RELOAD_STAT_S := 0.03
+## The old combat model (25-round magazine, 3-round bursts, no line-of-sight recheck at the moment of firing,
+## no reload tactics), kept for comparison like legacy_movement.
+const LEGACY_RELOAD_BASE_S := 4.0
+const LEGACY_RELOAD_STAT_S := 0.03
+const LEGACY_MAG_SIZE := 25
+const LEGACY_BURST := 3
 const SHORT_RANGE_MAX := 15.0
 const MEDIUM_RANGE_MAX := 40.0
 ## Shots that cross a crate hit this much less often.
@@ -119,6 +138,45 @@ const POSTURE_FALLBACK := &"falling back"
 const POSTURE_FLANK := &"flanking"
 ## Squared distance from the cover spot that counts as being in cover (telemetry).
 const COVER_REACHED_SQ := 2.25
+## --- Soldier separation and teammate awareness (see _separate, _lane_gate, _adjust_goal) ---
+## When true the engine runs the old movement (soldiers walk through each other and into a teammate's line of
+## fire); kept so the new behaviour can be compared against it (tools/sim_separation_compare.gd).
+static var legacy_movement := false
+## True runs the old combat model (see LEGACY_MAG_SIZE).
+static var legacy_combat := false
+## Minimum centre distance between two live soldiers (two body radii), teammates and enemies alike.
+const SEPARATION_M := 0.7
+## Friendly firing lane: the corridor from an engaging soldier to his target (full width 1.2 m).
+const LANE_HALF := 0.6
+## A mover keeps this far from a lane (a little wider than LANE_HALF so he ends up clear of it).
+const LANE_AVOID := 0.75
+## Ticks a mover waits for a lane to clear before he crosses anyway, by role (Frontmen lead, Centers can wait).
+const LANE_PATIENCE := {Scheme.Role.FRONTMAN: 3.0, Scheme.Role.FLEX: 4.0, Scheme.Role.CENTER: 8.0}
+## Ticks he then ignores lanes for, so a crossing is finished.
+const LANE_IGNORE_TICKS := 10
+## Steering around teammates: look this far ahead, keep this much personal space.
+const STEER_RANGE := 3.0
+const STEER_SPACE := 1.7
+## Ticks of being held up by a soldier before the jam breaker sidesteps (a lower-priority soldier yields first).
+const JAM_TICKS := 5
+const JAM_SIDESTEP_M := 1.8
+const NUDGE_TICKS := 6
+## Hill spots of two teammates stay at least this far apart.
+const HILL_SPOT_GAP := 1.6
+## A cover spot this close to a teammate (or his cover spot) is taken.
+const COVER_RESERVE_M := 1.6
+## Ticks of having no clear shot (a teammate in the way) before the shooter sidesteps.
+const SHOT_SIDESTEP_TICKS := 3
+## Ticks of "enemies listed as visible but no clear line to any of them" (they stepped behind a wall since the last
+## vision refresh) before a soldier stops sitting in cover and goes after them, so nobody stalemates behind a wall.
+const BLIND_HUNT_TICKS := 8
+## A soldier who gave up a cover spot because he lost contact does not run for cover again for this many ticks of
+## the next contact: cover behind a wall has no line to the enemy, so hiding there again and again is a stalemate.
+const COVER_LOCK_TICKS := 14
+## Stalemate breaker (arena games): with no kill for this many ticks everybody is sent after the enemy for
+## FORCE_HUNT_TICKS (out of cover, out of the spawn zone), repeated every FORCE_HUNT_TICKS while it lasts.
+const LULL_TICKS := 120
+const FORCE_HUNT_TICKS := 30
 const REPATH_TICKS := 4
 ## Vision (line of sight) is refreshed every this many ticks.
 const VISION_EVERY := 2
@@ -150,7 +208,7 @@ class Combatant:
 	var role: Scheme.Role
 	var hp := 100.0
 	var alive := true
-	var mag := MAG_SIZE
+	var mag := 20
 	var reload_ticks := 0
 	var fatigue := 0.0
 	var flank_progress := 0.0
@@ -197,6 +255,28 @@ class Combatant:
 	var waypoint := Vector2.ZERO
 	var waypoint_goal := Vector2.INF
 	var repath_tick := 0
+	## Separation / teammate awareness (unused in legacy_movement mode).
+	## Fixed per match: deterministic tie-break side (+1/-1) and yield priority (lower rank goes first).
+	var steer_bias := 1.0
+	var rank := 0
+	## Consecutive ticks held up by a soldier, who it was, and how often that has recently needed a sidestep.
+	var jam_ticks := 0
+	var jam_with: Combatant = null
+	var jam_count := 0
+	## Forced detour (sidestep, back-off or shift out of a firing lane) and when it ends.
+	var nudge_pos := Vector2.INF
+	var nudge_until := -1
+	## The enemy he is aiming at (even when a teammate blocks the shot) and when he last was; makes his firing lane.
+	var lane_target: Combatant = null
+	var lane_tick := -100
+	var shot_blocked := 0
+	## Consecutive acts with enemies listed as visible but none with a clear line.
+	var no_shot_ticks := 0
+	var cover_lock_until := -1
+	var force_hunt_until := -1
+	## Ticks spent waiting for a teammate's firing lane to clear, and until when he ignores lanes.
+	var lane_wait := 0.0
+	var lane_ignore_until := -1
 	## Match ratings (morale, chemistry and pre-match fatigue applied) and role behaviour, fixed for the match.
 	var _stats: Dictionary = {}
 	var _behaviour: Dictionary = {}
@@ -250,6 +330,8 @@ class Combatant:
 
 
 ## Emit visual events (shots, kills, respawns, game/round boundaries) for the match viewer.
+## Bursts fired with an empty magazine or mid-reload (must stay 0; the tests read it).
+var ammo_violations := 0
 var record := false
 ## Visual events since the viewer last drained them. Each has "t" (type) plus details.
 var visual_events: Array[Dictionary] = []
@@ -276,6 +358,7 @@ var crowd := 0.0
 var arena: ArenaMap
 ## The weather it is played in (clear unless start() is given some).
 var weather: Weather
+var _last_kill_tick := 0
 var _need_game := true
 var _need_round := false
 var _holder := -1
@@ -294,6 +377,10 @@ static func simulate(team_a: Team, team_b: Team, seed_value: int, field: ArenaMa
 	while engine.step():
 		pass
 	return engine.result()
+
+
+static func mag_size() -> int:
+	return LEGACY_MAG_SIZE if legacy_combat else MAG_SIZE
 
 
 static func mode_name(mode: StringName) -> String:
@@ -440,6 +527,8 @@ func _build_squad(team: Team, index: int) -> Array:
 		c.pos = ArenaMap.world(index, team.scheme.spawn_of(slot_id))
 		c.prev_pos = c.pos
 		squad.append(c)
+		c.steer_bias = 1.0 if (index + squad.size()) % 2 == 0 else -1.0
+		c.rank = (0 if c.role == Scheme.Role.FRONTMAN else (1 if c.role == Scheme.Role.FLEX else 2)) * 100 + index * 10 + squad.size()
 		_result.box[s.id] = {
 			"team": index, "slot": slot_id, "kills": 0, "deaths": 0, "assists": 0, "shots": 0,
 			"hits": 0, "headshots": 0, "damage": 0.0, "rounds_played": 0, "rounds_survived": 0,
@@ -470,6 +559,7 @@ func _begin_game() -> void:
 			goal = "first to %d rounds" % ROUNDS_TO_WIN
 	_result.events.append("=== GAME %d: %s (%s) ===" % [_game_number, mode_name(_mode), goal])
 	_tick = 0
+	_last_kill_tick = 0
 	_round_number = 0
 	_arena_score = [0.0, 0.0]
 	_game_over = false
@@ -518,6 +608,7 @@ func _begin_round() -> void:
 		_reset_life(c)
 		c.fatigue *= 0.6  # partial recovery between rounds
 		_result.box[c.soldier.id]["rounds_played"] += 1
+	_settle_spawns(_everyone)
 	_result.events.append("--- Round %d ---" % _round_number)
 	_emit({"t": "round_start", "round": _round_number})
 
@@ -533,7 +624,7 @@ func _pick_flank_side(c: Combatant) -> void:
 func _reset_life(c: Combatant) -> void:
 	c.hp = 100.0
 	c.alive = true
-	c.mag = MAG_SIZE
+	c.mag = mag_size()
 	c.fresh = true
 	c.reload_ticks = 0
 	c.flank_progress = 0.0
@@ -559,6 +650,19 @@ func _reset_life(c: Combatant) -> void:
 	c.posture = POSTURE_ADVANCE
 	c.waypoint_goal = Vector2.INF
 	c.repath_tick = 0
+	c.jam_ticks = 0
+	c.jam_with = null
+	c.jam_count = 0
+	c.nudge_pos = Vector2.INF
+	c.nudge_until = -1
+	c.lane_target = null
+	c.lane_tick = -100
+	c.shot_blocked = 0
+	c.no_shot_ticks = 0
+	c.cover_lock_until = -1
+	c.force_hunt_until = -1
+	c.lane_wait = 0.0
+	c.lane_ignore_until = -1
 
 
 # --- sudden death ------------------------------------------------------------------
@@ -575,6 +679,7 @@ func _tick_sudden_death() -> void:
 		if _alive_count(enemies) == 0:
 			break
 		_move(c, squads[c.team], enemies)
+		_tactical_reload(c, squads[c.team])
 		if c.reload_ticks > 0:
 			continue
 		_act(c, squads[c.team], enemies)
@@ -621,6 +726,12 @@ func _end_round() -> void:
 # --- arena games (TDM / KOTH) -----------------------------------------------------------
 
 func _tick_arena() -> void:
+	if not legacy_combat and _tick - _last_kill_tick >= LULL_TICKS and (_tick - _last_kill_tick) % FORCE_HUNT_TICKS == 0:
+		for c: Combatant in _everyone:
+			if c.alive:
+				c.hunting = true
+				c.force_hunt_until = _tick + FORCE_HUNT_TICKS
+				c.cover_lock_until = _tick + FORCE_HUNT_TICKS
 	if _mode == MODE_KOTH:
 		_point_decisions()
 	_update_vision()
@@ -632,6 +743,7 @@ func _tick_arena() -> void:
 		_advance_state(c)
 		var enemies: Array = squads[1 - c.team]
 		_move(c, squads[c.team], enemies)
+		_tactical_reload(c, squads[c.team])
 		if c.reload_ticks > 0 or _alive_count(enemies) == 0:
 			continue
 		_act(c, squads[c.team], enemies)
@@ -666,6 +778,30 @@ func _spawn(squad: Array, first: bool) -> void:
 		# KOTH: Centers take the point; everyone else sets up around it until Objective IQ says otherwise.
 		if _mode == MODE_KOTH and c.role == Scheme.Role.CENTER:
 			_set_goes_point(c, true)
+	_settle_spawns(squad)
+
+
+## Respawn positions must not overlap anyone alive (a formation never does, but a team that respawns can land on
+## an enemy survivor who wandered into its spawn zone) or sit inside a prop: a free spot is searched in rings.
+func _settle_spawns(squad: Array) -> void:
+	if legacy_movement:
+		return
+	for c: Combatant in squad:
+		if _spot_free(c, c.pos):
+			continue
+		var base := c.pos
+		var found := false
+		for ring in range(1, 16):
+			var n := 8 + ring * 4
+			for k in n:
+				var p := base + Vector2.from_angle(TAU * k / n + c.steer_bias) * (0.8 * ring)
+				if _spot_free(c, p):
+					c.pos = p
+					c.prev_pos = p
+					found = true
+					break
+			if found:
+				break
 
 
 func _set_goes_point(c: Combatant, value: bool) -> void:
@@ -673,6 +809,28 @@ func _set_goes_point(c: Combatant, value: bool) -> void:
 	if value:
 		var inner := ArenaMap.HILL.grow(-1.5)
 		c.hill_spot = Vector2(_rng.randf_range(inner.position.x, inner.end.x), _rng.randf_range(inner.position.y, inner.end.y))
+		if not legacy_movement:
+			c.hill_spot = _reserve_hill_spot(c, c.hill_spot, inner)
+
+
+## Two teammates never aim for the same spot on the hill: a spot too close to a teammate's is pushed out to the
+## spacing (no random numbers, so the draw sequence is the same as without reservation).
+func _reserve_hill_spot(c: Combatant, spot: Vector2, inner: Rect2) -> Vector2:
+	for _pass in 4:
+		var moved := false
+		for a: Combatant in squads[c.team]:
+			if a == c or not a.alive or not a.goes_point:
+				continue
+			var off := spot - a.hill_spot
+			if off.length_squared() >= HILL_SPOT_GAP * HILL_SPOT_GAP:
+				continue
+			var dir := off.normalized() if off.length_squared() > 1e-6 else Vector2.from_angle(c.steer_bias * 1.3 + c.rank)
+			spot = a.hill_spot + dir * HILL_SPOT_GAP
+			spot = Vector2(clampf(spot.x, inner.position.x, inner.end.x), clampf(spot.y, inner.position.y, inner.end.y))
+			moved = true
+		if not moved:
+			break
+	return spot
 
 
 ## KOTH: who plays the point. Centers hold it. Objective IQ (helped by Teamwork) decides everyone else's
@@ -924,6 +1082,10 @@ func _goal(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 	# On the way to the point he still moves cover to cover; only on the hill does he stop.
 	var want := c.hill_spot if goer else _role_goal(c, allies, enemies)
 	var contact := c.threat_pos != Vector2.INF and _tick - c.threat_tick <= CONTACT_MEMORY
+	if contact and not goer and not legacy_combat and (c.no_shot_ticks >= BLIND_HUNT_TICKS or _tick < c.force_hunt_until):
+		# He "sees" enemies he has no line to: stop waiting behind the wall and go and find them.
+		contact = false
+		c.hunting = true
 	var flank_run := c.role == Scheme.Role.FLEX and c.flank_progress < 1.0
 	var aw := c.stat(Stats.AWARENESS) / 100.0
 	if not contact:
@@ -937,6 +1099,8 @@ func _goal(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 			var nearest := _nearest_enemy(c, enemies)
 			if nearest:
 				want = nearest.pos
+		if c.cover_spot != Vector2.INF and not legacy_combat:
+			c.cover_lock_until = _tick + COVER_LOCK_TICKS
 		c.cover_spot = Vector2.INF
 		c.peeking = true
 		c.posture = POSTURE_POINT if goer else (POSTURE_FLANK if flank_run else (POSTURE_FALLBACK if c.falling_back else POSTURE_ADVANCE))
@@ -965,7 +1129,7 @@ func _goal(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 	if _tick - c.plan_tick >= PLAN_EVERY:
 		c.plan_tick = _tick
 		var preplan := clampf((aw - 0.35) / 0.5, 0.0, 1.0)
-		if _rng.randf() < preplan and _choose_cover(c, allies, want, -4.0):
+		if (legacy_combat or _tick >= c.cover_lock_until) and _rng.randf() < preplan and _choose_cover(c, allies, want, -4.0):
 			c.posture = POSTURE_BOUND
 			return c.cover_spot
 	c.posture = POSTURE_POINT if goer else (POSTURE_FLANK if flank_run else (POSTURE_FALLBACK if c.falling_back else POSTURE_ADVANCE))
@@ -983,8 +1147,14 @@ func _choose_cover(c: Combatant, allies: Array, want: Vector2, gain: float) -> b
 	for a: Combatant in allies:
 		if a != c and a.alive and a.cover_spot != Vector2.INF:
 			taken.append(a.cover_spot)
-	var spot := arena.cover_toward(c.pos, want, c.threat_pos, lerpf(BOUND_RADIUS_MIN, BOUND_RADIUS_MAX, aw),
-		gain, taken, 6.0 * c.stat(Stats.TEAMWORK) / 100.0)
+	var spot: Vector2
+	if legacy_movement:
+		spot = arena.cover_toward(c.pos, want, c.threat_pos, lerpf(BOUND_RADIUS_MIN, BOUND_RADIUS_MAX, aw),
+			gain, taken, 6.0 * c.stat(Stats.TEAMWORK) / 100.0)
+	else:
+		spot = arena.cover_toward(c.pos, want, c.threat_pos, lerpf(BOUND_RADIUS_MIN, BOUND_RADIUS_MAX, aw),
+			gain, taken, 6.0 * c.stat(Stats.TEAMWORK) / 100.0, _cover_reserve(c), COVER_RESERVE_M,
+			_friendly_lanes(c), LANE_AVOID)
 	if spot == Vector2.INF:
 		return false
 	c.cover_spot = spot
@@ -1019,7 +1189,11 @@ func _move(c: Combatant, allies: Array, enemies: Array) -> void:
 	var goal := _goal(c, allies, enemies)
 	if c.in_cover():
 		_result.box[c.soldier.id]["cover_s"] += TICK_SECONDS
+	var aware := not legacy_movement
+	if aware:
+		goal = _adjust_goal(c, allies, goal)
 	if c.pos.distance_squared_to(goal) < 0.04:
+		c.jam_ticks = 0
 		return
 	var rate := (0.45 + c.stat(Stats.SPEED) / 100.0 * 0.9) * (1.0 - c.fatigue * 0.3)
 	# Rain and snow patches slow whoever is standing in one.
@@ -1043,6 +1217,8 @@ func _move(c: Combatant, allies: Array, enemies: Array) -> void:
 		return
 	var dir := to / d
 	var stride := minf(rate, d)
+	if aware:
+		dir = _steer(c, allies, dir, d)
 	var np := c.pos + dir * stride
 	if arena.blocked(np):
 		# Slide along whatever is in the way, then re-plan next tick.
@@ -1052,8 +1228,287 @@ func _move(c: Combatant, allies: Array, enemies: Array) -> void:
 			if arena.blocked(np):
 				np = c.pos
 		c.repath_tick = _tick
+	if aware:
+		np = _lane_gate(c, allies, np, stride)
+		np = _separate(c, np, stride, goal)
+		_track_jam(c, np, stride, dir)
 	_result.box[c.soldier.id]["distance"] += c.pos.distance_to(np)
 	c.pos = np
+
+
+# --- separation and teammate awareness ----------------------------------------------------
+## (All of this is skipped in legacy_movement mode, and none of it draws random numbers.)
+
+## A soldier centred at p would overlap neither a prop, the field edge nor a live soldier (c himself excluded).
+func _spot_free(c: Combatant, p: Vector2) -> bool:
+	if arena.blocked(p):
+		return false
+	for o: Combatant in _everyone:
+		if o != c and o.alive and o.pos.distance_squared_to(p) < SEPARATION_M * SEPARATION_M:
+			return false
+	return true
+
+
+## Steers a mover around teammates ahead of him (personal space): a bend away from the side the teammate is on.
+## Ties (dead ahead) go to c.steer_bias, so the two of a head-on pair pass on opposite sides.
+func _steer(c: Combatant, allies: Array, dir: Vector2, dist_to_wp: float) -> Vector2:
+	if dist_to_wp < 1.0:
+		return dir
+	var perp := Vector2(-dir.y, dir.x)
+	var out := dir
+	for a: Combatant in allies:
+		if a == c or not a.alive:
+			continue
+		var rel := a.pos - c.pos
+		var ahead := rel.dot(dir)
+		if ahead <= 0.0 or ahead > STEER_RANGE:
+			continue
+		var lat := dir.cross(rel)
+		if absf(lat) >= STEER_SPACE:
+			continue
+		var side := -signf(lat) if absf(lat) > 0.15 else c.steer_bias
+		out += perp * side * (1.0 - ahead / STEER_RANGE) * (1.0 - absf(lat) / STEER_SPACE) * 2.0
+	return out.normalized()
+
+
+## Firing lanes of c's engaging teammates: [from, to] segments from the shooter to his target. Engaging = aimed at
+## a living enemy within the last two ticks while not ducked.
+func _friendly_lanes(c: Combatant) -> Array:
+	var out: Array = []
+	for a: Combatant in squads[c.team]:
+		if a != c and a.alive and a.lane_target != null and a.lane_target.alive and _tick - a.lane_tick <= 1:
+			out.append([a.pos, a.lane_target.pos])
+	return out
+
+
+## The teammate of c whose firing lane contains point p (null if none). Public: the tests count crossings with it.
+func friendly_lane_owner(c: Combatant, p: Vector2, half := LANE_HALF) -> Combatant:
+	for a: Combatant in squads[c.team]:
+		if a != c and a.alive and a.lane_target != null and a.lane_target.alive and _tick - a.lane_tick <= 1:
+			if Geometry2D.get_closest_point_to_segment(p, a.pos, a.lane_target.pos).distance_to(p) < half:
+				return a
+	return null
+
+
+func _lane_dist(p: Vector2, lanes: Array) -> float:
+	var best := INF
+	for l: Array in lanes:
+		best = minf(best, Geometry2D.get_closest_point_to_segment(p, l[0], l[1]).distance_to(p))
+	return best
+
+
+## Index of the first lane a step from..to comes within LANE_AVOID of, or -1.
+func _first_hit_lane(from: Vector2, to: Vector2, lanes: Array) -> int:
+	for i in lanes.size():
+		var l: Array = lanes[i]
+		var pts := Geometry2D.get_closest_points_between_segments(from, to, l[0], l[1])
+		if pts[0].distance_to(pts[1]) < LANE_AVOID:
+			return i
+	return -1
+
+
+## The goal he actually walks to: a forced detour first (sidestep, back-off), then a step out of a teammate's
+## firing lane he is standing in, then the wanted goal moved clear of any lane it sits in.
+func _adjust_goal(c: Combatant, allies: Array, goal: Vector2) -> Vector2:
+	if _tick <= c.nudge_until and c.nudge_pos != Vector2.INF:
+		if c.pos.distance_squared_to(c.nudge_pos) > 0.09:
+			return c.nudge_pos
+		c.nudge_until = -1
+	if _tick < c.lane_ignore_until:
+		return goal
+	var lanes := _friendly_lanes(c)
+	if lanes.is_empty():
+		return goal
+	for l: Array in lanes:
+		var q := Geometry2D.get_closest_point_to_segment(c.pos, l[0], l[1])
+		if q.distance_to(c.pos) < LANE_HALF:
+			var exit := _lane_exit(c, c.pos, q, l, goal)
+			if exit != Vector2.INF:
+				return exit
+	var out := goal
+	for l: Array in lanes:
+		var q := Geometry2D.get_closest_point_to_segment(out, l[0], l[1])
+		if q.distance_to(out) >= LANE_AVOID:
+			continue
+		var cand := _lane_exit(c, out, q, l, out)
+		if cand != Vector2.INF and not arena.blocked(cand):
+			out = cand
+	return out
+
+
+## A point just outside lane `l` (nearest point on it `q`) from p: on the side `toward` (where he is headed) lies on
+## if that is clear-cut, else the side p is on, else the other side; INF if neither is free. Going out on the side
+## he is headed for means he walks on instead of backing out and coming straight back.
+func _lane_exit(c: Combatant, p: Vector2, q: Vector2, l: Array, toward: Vector2) -> Vector2:
+	var ld: Vector2 = (l[1] - l[0]).normalized()
+	var perp := Vector2(-ld.y, ld.x)
+	var side := 0.0
+	if absf(perp.dot(toward - q)) > 0.3:
+		side = signf(perp.dot(toward - q))
+	elif absf(perp.dot(p - q)) >= 0.05:
+		side = signf(perp.dot(p - q))
+	else:
+		side = signf(perp.dot(c.pos - q))
+	if side == 0.0:
+		side = c.steer_bias
+	for sgn in [side, -side]:
+		var cand: Vector2 = q + perp * sgn * (LANE_AVOID + 0.15)
+		if _spot_free(c, cand):
+			return cand
+	return Vector2.INF
+
+
+## Do not walk into a teammate's line of fire: a step that would enter an engaging teammate's lane is bent around
+## it (or behind the shooter) when that still makes progress, else he waits. Patience runs out by role, then he
+## crosses (and ignores lanes while he does), so it never stalls a push or a hill capture.
+func _lane_gate(c: Combatant, _allies: Array, np: Vector2, stride: float) -> Vector2:
+	if _tick < c.lane_ignore_until or np == c.pos:
+		return np
+	var lanes := _friendly_lanes(c)
+	if lanes.is_empty() or _lane_dist(c.pos, lanes) < LANE_AVOID:
+		c.lane_wait = maxf(0.0, c.lane_wait - 1.0)
+		return np
+	var hit := _first_hit_lane(c.pos, np, lanes)
+	if hit < 0:
+		c.lane_wait = maxf(0.0, c.lane_wait - 1.0)
+		return np
+	var patience: float = 3.0 if c.goes_point else float(LANE_PATIENCE[c.role])
+	c.lane_wait += 1.0
+	if c.lane_wait > patience:
+		c.lane_wait = 0.0
+		c.lane_ignore_until = _tick + LANE_IGNORE_TICKS
+		return np
+	var dir := (np - c.pos).normalized()
+	var l: Array = lanes[hit]
+	var ld: Vector2 = (l[1] - l[0]).normalized()
+	var behind: Vector2 = (l[0] - ld * 1.6 - c.pos).normalized()
+	var base_d := c.pos.distance_to(c.waypoint)
+	var best := Vector2.INF
+	var best_d := INF
+	for v: Vector2 in [dir.rotated(0.785), dir.rotated(-0.785), behind, dir.rotated(1.571), dir.rotated(-1.571)]:
+		var cp := c.pos + v * stride
+		if arena.blocked(cp) or _first_hit_lane(c.pos, cp, lanes) >= 0 or not arena.walk_clear(c.pos, cp):
+			continue
+		var rem := cp.distance_to(c.waypoint)
+		if rem > base_d + stride * 0.5 or rem >= best_d:
+			continue
+		best = cp
+		best_d = rem
+	if best != Vector2.INF:
+		c.lane_wait -= 0.5
+		return best
+	return c.pos
+
+
+## Keeps the step legal against every live soldier: a step that would end within SEPARATION_M of one is pushed out
+## to the minimum distance (a slide around him), clipped to the stride; if that gets nowhere and the blocker is a
+## teammate not sitting on the goal, he slides sideways round him; failing all that he holds. Nothing is ever pushed
+## (only the mover's own step is changed), so positions stay legal given that they started legal.
+func _separate(c: Combatant, np: Vector2, stride: float, goal: Vector2) -> Vector2:
+	c.jam_with = null
+	var p := np
+	var touched := false
+	for _i in 3:
+		var hit := false
+		for o: Combatant in _everyone:
+			if o == c or not o.alive:
+				continue
+			var off := p - o.pos
+			var d2 := off.length_squared()
+			if d2 >= SEPARATION_M * SEPARATION_M:
+				continue
+			var n := off / sqrt(d2) if d2 > 1e-6 else (c.pos - o.pos).normalized()
+			if n == Vector2.ZERO:
+				n = Vector2.RIGHT
+			p = o.pos + n * (SEPARATION_M + 0.01)
+			c.jam_with = o
+			hit = true
+		if not hit:
+			break
+		touched = true
+	if not touched:
+		return np
+	var step := p - c.pos
+	if step.length() > stride + 0.01:
+		p = c.pos + step.normalized() * stride
+		step = p - c.pos
+	if step.length() >= 0.05 and _spot_free(c, p):
+		return p
+	var o := c.jam_with
+	if o != null and o.team == c.team and o.pos.distance_squared_to(goal) > 2.25:
+		var n := (c.pos - o.pos).normalized()
+		var tan := Vector2(-n.y, n.x)
+		if tan.dot(c.waypoint - c.pos) < 0.0:
+			tan = -tan
+		for t: Vector2 in [tan, -tan]:
+			var cp := c.pos + t * stride * 0.9
+			if _spot_free(c, cp) and arena.walk_clear(c.pos, cp):
+				return cp
+	return c.pos
+
+
+## Deadlock breaker: held up by the same soldier for JAM_TICKS (a lower-priority soldier first, the other after
+## twice as long) he sidesteps, and the lower-priority one backs off. A teammate who keeps being in the way and
+## is not moving is asked to step aside too.
+func _track_jam(c: Combatant, np: Vector2, stride: float, dir: Vector2) -> void:
+	var o := c.jam_with
+	if o == null:
+		c.jam_ticks = 0
+		if _tick % 20 == 0:
+			c.jam_count = maxi(0, c.jam_count - 1)
+		return
+	if c.pos.distance_to(np) < stride * 0.5:
+		c.jam_ticks += 1
+	else:
+		c.jam_ticks = maxi(0, c.jam_ticks - 1)
+	var yields := c.rank > o.rank
+	if c.jam_ticks < (JAM_TICKS if yields else JAM_TICKS * 2):
+		return
+	c.jam_ticks = 0
+	c.jam_count += 1
+	var away := (c.pos - o.pos).normalized()
+	if away == Vector2.ZERO:
+		away = -dir
+	var side := Vector2(-dir.y, dir.x) * c.steer_bias
+	var cands: Array[Vector2] = []
+	if yields:
+		cands = [c.pos + side * JAM_SIDESTEP_M + away, c.pos - side * JAM_SIDESTEP_M + away, c.pos + away * 3.0]
+	else:
+		cands = [c.pos + side * JAM_SIDESTEP_M * 0.6, c.pos - side * JAM_SIDESTEP_M * 0.6]
+	_set_nudge(c, cands)
+	if c.jam_count >= 2 and o.team == c.team and _tick > o.nudge_until:
+		var out := (o.pos - c.pos).normalized()
+		var perp := Vector2(-out.y, out.x)
+		_set_nudge(o, [o.pos + perp * 1.6, o.pos - perp * 1.6])
+
+
+func _set_nudge(c: Combatant, cands: Array[Vector2]) -> void:
+	for p in cands:
+		if _spot_free(c, p) and arena.walk_clear(c.pos, p):
+			c.nudge_pos = p
+			c.nudge_until = _tick + NUDGE_TICKS
+			return
+
+
+## A teammate (not c) whose body is within LANE_HALF of the line from c to `to`, or null: shooting would be through him.
+func _blocking_ally(c: Combatant, allies: Array, to: Vector2) -> Combatant:
+	for a: Combatant in allies:
+		if a == c or not a.alive:
+			continue
+		if Geometry2D.get_closest_point_to_segment(a.pos, c.pos, to).distance_squared_to(a.pos) < LANE_HALF * LANE_HALF:
+			return a
+	return null
+
+
+## Positions a soldier may not take cover at: near any other live soldier or a teammate's cover spot.
+func _cover_reserve(c: Combatant) -> Array:
+	var res: Array = []
+	for o: Combatant in _everyone:
+		if o != c and o.alive:
+			res.append(o.pos)
+			if o.team == c.team and o.cover_spot != Vector2.INF:
+				res.append(o.cover_spot)
+	return res
 
 
 ## Shot at: he now knows where the shooter is, and an aware soldier gets down behind the nearest cover.
@@ -1062,11 +1517,16 @@ func _seek_cover(c: Combatant, shooter: Combatant) -> void:
 		return
 	c.threat_pos = shooter.pos
 	c.threat_tick = _tick
-	if c.cover_spot != Vector2.INF:
+	if c.cover_spot != Vector2.INF or (not legacy_combat and _tick < c.cover_lock_until):
 		return
 	if _rng.randf() > 0.15 + c.stat(Stats.AWARENESS) / 100.0 * 0.6:
 		return
-	var spot := arena.find_cover(c.pos, shooter.pos, COVER_SEARCH_RADIUS)
+	var spot: Vector2
+	if legacy_movement:
+		spot = arena.find_cover(c.pos, shooter.pos, COVER_SEARCH_RADIUS)
+	else:
+		spot = arena.find_cover(c.pos, shooter.pos, COVER_SEARCH_RADIUS, _cover_reserve(c), COVER_RESERVE_M,
+			_friendly_lanes(c), LANE_AVOID)
 	if spot != Vector2.INF:
 		c.cover_spot = spot
 		c.peeking = false
@@ -1088,7 +1548,7 @@ func _advance_state(c: Combatant) -> void:
 	if c.reload_ticks > 0:
 		c.reload_ticks -= 1
 		if c.reload_ticks == 0:
-			c.mag = MAG_SIZE
+			c.mag = mag_size()
 			c.fresh = true
 
 
@@ -1096,7 +1556,46 @@ func _act(c: Combatant, allies: Array, enemies: Array) -> void:
 	var target := _pick_target(c, allies)
 	c.target = target
 	if target == null:
+		if not legacy_combat:
+			c.no_shot_ticks = c.no_shot_ticks + 1 if not c.visible.is_empty() else 0
 		return
+	c.no_shot_ticks = 0
+	if legacy_movement:
+		# Only bookkeeping (so lane crossings can be measured against the old movement); it changes nothing.
+		if not c.ducked():
+			c.lane_target = target
+			c.lane_tick = _tick
+	else:
+		# Teammates in the line of fire: shoot another enemy with a clear line, or hold fire (and sidestep if it
+		# lasts). While he aims he makes a firing lane the teammates keep out of.
+		var blocker := _blocking_ally(c, allies, target.pos)
+		if blocker != null:
+			var alt: Combatant = null
+			var alt_d := INF
+			for e: Combatant in c.visible:
+				if e != target and e.alive and not e.spawn_safe() and arena.line_of_sight(c.pos, e.pos) \
+						and _blocking_ally(c, allies, e.pos) == null and c.pos.distance_squared_to(e.pos) < alt_d:
+					alt = e
+					alt_d = c.pos.distance_squared_to(e.pos)
+			if alt == null:
+				c.shot_blocked += 1
+				if not c.ducked():
+					c.lane_target = target
+					c.lane_tick = _tick
+					if c.shot_blocked >= SHOT_SIDESTEP_TICKS and c.nudge_until < _tick:
+						var u := (target.pos - c.pos).normalized()
+						var side := -signf(u.cross(blocker.pos - c.pos))
+						if side == 0.0:
+							side = c.steer_bias
+						var perp := Vector2(-u.y, u.x) * side
+						_set_nudge(c, [c.pos + perp * 1.4, c.pos - perp * 1.4])
+				return
+			target = alt
+			c.target = alt
+		c.shot_blocked = 0
+		if not c.ducked():
+			c.lane_target = target
+			c.lane_tick = _tick
 	if c.ducked():
 		return  # head down behind cover until the next peek
 	var dist := c.pos.distance_to(target.pos)
@@ -1115,10 +1614,44 @@ func _act(c: Combatant, allies: Array, enemies: Array) -> void:
 
 	_fire(c, allies, enemies, target, band, dist)
 	if c.mag <= 0:
-		# 4.0s at 0 reload, ~1.0s at 99, in ticks.
-		c.reload_ticks = maxi(1, ceili((4.0 - c.stat(Stats.RELOAD) * 0.03) * (1.0 - Abilities.RELOAD_CUT[c.ab(&"quick_hands")]) / TICK_SECONDS))
-		c.soldier.add_usage(Stats.RELOAD, 1.0)
-		_emit({"t": "reload", "id": c.soldier.id})
+		_start_reload(c)
+
+
+## Starts a reload: 4.0 s at Reload 0, ~1.0 s at 99, in ticks (Reload already includes weather and fatigue).
+func _start_reload(c: Combatant) -> void:
+	var base := LEGACY_RELOAD_BASE_S if legacy_combat else RELOAD_BASE_S
+	var per := LEGACY_RELOAD_STAT_S if legacy_combat else RELOAD_STAT_S
+	c.reload_ticks = maxi(1, ceili((base - c.stat(Stats.RELOAD) * per) \
+		* (1.0 - Abilities.RELOAD_CUT[c.ab(&"quick_hands")]) / TICK_SECONDS))
+	c.soldier.add_usage(Stats.RELOAD, 1.0)
+	_emit({"t": "reload", "id": c.soldier.id, "ticks": c.reload_ticks, "mag": c.mag})
+
+
+## Reloading at sensible times: with at most LOW_MAG rounds left, as soon as he is ducked, in cover or out of
+## contact (never mid-duel in the open, and when two teammates are already reloading in a fight he fires his
+## last burst first); with at most two bursts left and a quiet spell, a top-up.
+func _tactical_reload(c: Combatant, allies: Array) -> void:
+	if legacy_combat or c.reload_ticks > 0 or c.mag >= mag_size() or c.mag <= 0:
+		return
+	var in_contact := not c.visible.is_empty()
+	var quiet := _tick - c.last_contact_tick
+	var go := false
+	if c.mag <= LOW_MAG:
+		if in_contact:
+			var busy := 0
+			for a: Combatant in allies:
+				if a != c and a.alive and a.reload_ticks > 0:
+					busy += 1
+			go = (c.ducked() or c.in_cover()) and busy < 2
+			if go and c.in_cover():
+				c.peeking = false
+				c.phase_end = _tick + 1
+		else:
+			go = true
+	elif c.mag <= ROUNDS_PER_BURST * 2:
+		go = not in_contact and quiet >= QUIET_RELOAD_TICKS
+	if go:
+		_start_reload(c)
 
 
 ## Picks among the enemies in sight; null if none.
@@ -1131,6 +1664,9 @@ func _pick_target(c: Combatant, allies: Array) -> Combatant:
 	var weights: Array[float] = []
 	for e: Combatant in c.visible:
 		if not e.alive or e.spawn_safe():
+			continue
+		# `visible` is refreshed every VISION_EVERY ticks: a target who has stepped behind a wall since is dropped.
+		if not legacy_combat and not arena.line_of_sight(c.pos, e.pos):
 			continue
 		var w := e.behaviour("exposure")
 		# Aware soldiers finish off wounded enemies.
@@ -1150,7 +1686,16 @@ func _pick_target(c: Combatant, allies: Array) -> Combatant:
 
 
 func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band: StringName, dist: float) -> void:
-	var shots := mini(BURST, c.mag)
+	if not legacy_combat:
+		if c.reload_ticks > 0 or c.mag <= 0:
+			ammo_violations += 1
+			return
+		# Last look before the trigger: nothing is fired through a wall (everything in a burst resolves at this one
+		# position, so one check covers every bullet).
+		if not arena.line_of_sight(c.pos, target.pos):
+			return
+	var shots := mini(LEGACY_BURST if legacy_combat else ROUNDS_PER_BURST, c.mag)
+	var bullet_scale := 1.0 if legacy_combat else BULLET_DAMAGE_SCALE
 	c.mag -= shots
 	var fresh := c.fresh
 	c.fresh = false
@@ -1235,8 +1780,8 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 			continue
 		hits += 1
 		box["hits"] += 1
-		var dmg := _rng.randf_range(22.0, 30.0)
-		var headshot := _rng.randf() < 0.06 + c.stat(Stats.GROUPING) * 0.0008 + Abilities.HEADSHOT[c.ab(&"headhunter")]
+		var dmg := _rng.randf_range(22.0, 30.0) * bullet_scale
+		var headshot := _rng.randf() < (0.06 + c.stat(Stats.GROUPING) * 0.0008 + Abilities.HEADSHOT[c.ab(&"headhunter")]) * bullet_scale
 		if headshot:
 			dmg *= 2.2
 			box["headshots"] += 1
@@ -1267,7 +1812,8 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 		elif hits > 0:
 			res = "HIT" if hits == 1 else "HIT x%d" % hits
 		_emit({"t": "shot", "id": c.soldier.id, "team": c.team, "from": c.pos, "to": target_pos,
-			"target": target.soldier.id, "result": res, "shots": shots, "hits": hits, "cover": covered})
+			"target": target.soldier.id, "result": res, "shots": shots, "hits": hits, "cover": covered,
+			"end": arena.sight_end(c.pos, target_pos), "ammo": c.mag})
 	if not killed:
 		_seek_cover(target, c)
 
@@ -1345,6 +1891,7 @@ func _late() -> bool:
 
 func _kill(killer: Combatant, victim: Combatant, killer_allies: Array, victim_allies: Array,
 		band: StringName, dist: float, headshot: bool) -> void:
+	_last_kill_tick = _tick
 	victim.alive = false
 	victim.hp = 0.0
 	_result.box[killer.soldier.id]["kills"] += 1

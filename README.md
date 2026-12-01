@@ -628,7 +628,10 @@ godot --headless --path . --script res://tests/fps_match_tests.gd  # first-perso
 godot --headless --path . --script res://tests/fantasy_draft_ui.gd  # fantasy draft room and Set Roster tile
 godot --headless --path . --script res://tests/fx_tests.gd  # UI animation helpers and CapBar end states
 godot --headless --path . --script res://tests/data_edit_tests.gd  # Data Edit model on a scratch copy of league.json
-godot --headless --path . --script res://tests/engine_golden.gd  # match engine golden: fixed seeds keep their results (GOLDEN_WRITE=1 only when the sim should change)
+godot --headless --path . --script res://tests/engine_golden.gd  # match engine golden: fixed seeds keep their results, for the current and the legacy movement (GOLDEN_WRITE=1 only when the sim should change; LEGACY=1/0 picks one)
+godot --headless --path . --script res://tests/sim_combat_tests.gd  # line of sight at the trigger, 20-round magazines, reload behaviour (MATCHES=<n>)
+godot --headless --path . --script res://tests/sim_separation_tests.gd  # soldier separation, deadlocks, friendly-lane crossings (SEEDS=<n>)
+godot --headless --path . --script res://tools/sim_separation_compare.gd  # balance of the new movement vs legacy over MATCHES=<n> matches
 ```
 
 ```powershell
@@ -695,7 +698,22 @@ Exit code 0 = pass. The slow part is the stat-sensitivity test, which plays 200 
     middle. Soldiers spawn in the scheme formation, path around obstacles (waypoint graph), hold lanes, flank,
     hunt when it goes quiet, and duck to nearby cover when shot at (Awareness). Only enemies in line of sight can be
     targeted; real distance sets the range band and shots through a crate hit less often.
+  - **Ammo and line of sight**: a burst is 5 bullets (each its own hit roll, 3/5 of the old per-bullet damage) from a
+    20-round magazine, so a soldier reloads every fourth burst, at a sensible moment (ducked, in cover or out of
+    contact, not all teammates at once); a life, game or round starts with a full magazine. Line of sight is re-checked
+    when a burst is fired: nothing is shot through a tall prop (low cover only lowers the hit chance), and the shot event
+    carries `end` (where the bullet stops) and `ammo`. `MatchEngine.legacy_combat = true` restores the old 25/3 model.
+    `tests/sim_combat_tests.gd` checks all of it.
   - Each shot is resolved on the range band, accuracy, sway, fatigue, composure, teamwork, and the target's evasion; damage is reduced by the target's strength.
+  - **Soldiers respect each other** (`MatchEngine.legacy_movement = false`, the default): no two live soldiers (either
+    team) are ever closer than `SEPARATION_M` (0.7 m); a step that would break that slides round the other soldier, a
+    respawn that would land on one is moved clear, the dead never block, and a jam breaker (patience timer, then a
+    sidestep, the lower-priority soldier backing off) stops two soldiers freezing in a corridor. Teammates steer around
+    each other, never reserve the same cover or hill spot, keep out of an engaging teammate's firing lane (the corridor
+    from him to his target, `LANE_HALF` 0.6 m each side, with role-based patience so it never stalls a push), step out
+    of a lane they are standing in, and hold fire (or pick another enemy, or sidestep) when a teammate is in the line of
+    fire. None of it uses random numbers. `legacy_movement = true` runs the old walk-through movement exactly (the legacy
+    golden); `tools/sim_separation_compare.gd` and `tests/sim_separation_tests.gd` compare the two.
   - The engine is steppable (`start` / `step`), so Sim and the live viewer share it; `record` turns on visual events.
   - Deterministic for a given match seed (`scripts/sim/match_engine.gd`).
 - **Progression:**
