@@ -54,6 +54,9 @@ func _run() -> void:
 		MatchEngine.fight_suppress = on.has("suppress")
 		MatchEngine.fight_leap = on.has("leap")
 		MatchEngine.fight_trade = on.has("trade")
+		MatchEngine.fight_mood = on.has("mood")
+		MatchEngine.fight_health = on.has("health")
+		MatchEngine.fight_react = on.has("react")
 	# SET=NAME=value,NAME=value overrides fight tuning variables (numbers; FIGHT_HOLD_M as FRONT:FLEX:CENTER).
 	for kv in OS.get_environment("SET").split(",", false):
 		var parts := kv.split("=")

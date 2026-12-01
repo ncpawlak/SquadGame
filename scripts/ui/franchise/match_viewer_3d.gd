@@ -690,7 +690,7 @@ func _push_all(snap: bool) -> void:
 				"aim_pos": _aim_point(c),
 				"target_pos": tp, "hit_recently": hit and c.alive, "threat_pos": c.threat_pos if c.alive else Vector2.INF,
 				"ground": _ground_kind(c), "ground_depth": engine.weather.depth_at(c.pos),
-				"suppressed": engine.is_suppressed(c), "called": engine.is_called(c)}
+				"suppressed": engine.is_suppressed(c) or engine.is_surprised(c), "called": engine.is_called(c)}
 			if c.alive and c.cover_spot != Vector2.INF and (c.posture == MatchEngine.POSTURE_PEEK or c.posture == MatchEngine.POSTURE_DUCK):
 				var cov := _cover_prop(c.cover_spot)
 				if not cov.is_empty():

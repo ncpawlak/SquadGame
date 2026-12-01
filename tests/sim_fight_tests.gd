@@ -42,6 +42,7 @@ func _run() -> void:
 	_sprint()
 	_koth_commit()
 	_teamwork()
+	_decisions()
 	_sweep(int(OS.get_environment("MATCHES")) if OS.get_environment("MATCHES") != "" else 24)
 	MatchEngine.legacy_fight = false
 	print("Sim fight tests: %d passed, %d failed" % [_passes, _failures])
@@ -83,12 +84,18 @@ func _duel(a: Team, b: Team, seed_value: int, dist: float, legacy := false) -> M
 	MatchEngine.fight_suppress = false
 	MatchEngine.fight_leap = false
 	MatchEngine.fight_trade = false
+	MatchEngine.fight_mood = false
+	MatchEngine.fight_health = false
+	MatchEngine.fight_react = false
 	e.start(a, b, seed_value, ArenaMap.legacy(), Weather.clear(), 0.0)
 	MatchEngine.legacy_fight = false
 	MatchEngine.fight_focus = true
 	MatchEngine.fight_suppress = true
 	MatchEngine.fight_leap = true
 	MatchEngine.fight_trade = true
+	MatchEngine.fight_mood = true
+	MatchEngine.fight_health = true
+	MatchEngine.fight_react = true
 	e.step()
 	for sq in e.squads:
 		for i in range(1, sq.size()):
@@ -198,6 +205,9 @@ func _flags_and_determinism() -> void:
 	MatchEngine.fight_suppress = false
 	MatchEngine.fight_leap = false
 	MatchEngine.fight_trade = false
+	MatchEngine.fight_mood = false
+	MatchEngine.fight_health = false
+	MatchEngine.fight_react = false
 	var off2 := MatchEngine.simulate(a, b, 777, ArenaMap.for_team(a.abbrev), Weather.roll(777, a.abbrev))
 	MatchEngine.fight_states = true
 	MatchEngine.fight_rate = true
@@ -209,7 +219,10 @@ func _flags_and_determinism() -> void:
 	MatchEngine.fight_suppress = true
 	MatchEngine.fight_leap = true
 	MatchEngine.fight_trade = true
-	_check(_hash(off1) == _hash(off2), "legacy_fight equals all ten behaviour flags off")
+	MatchEngine.fight_mood = true
+	MatchEngine.fight_health = true
+	MatchEngine.fight_react = true
+	_check(_hash(off1) == _hash(off2), "legacy_fight equals all thirteen behaviour flags off")
 	_check(_hash(off1) != _hash(r1), "switching the fight behaviours on changes the match")
 	# legacy_combat implies the old fight too.
 	MatchEngine.legacy_combat = true
@@ -611,3 +624,129 @@ func _teamwork() -> void:
 	me2.retal_until = he._tick + 8
 	he._goal(me2, he.squads[0], he.squads[1])
 	_check(me2.threat_pos.is_equal_approx(me2.retal_pos), "with no sight of him he turns toward where the killer was")
+
+
+## A spot with usable cover within the fall-back radius of an enemy at `threat`, found on the field itself.
+func _cover_scene(over := {}, seed_value := 800) -> Array:
+	var e := MatchEngine.new()
+	e.start(_team(1, over), _team(2), seed_value, ArenaMap.legacy(), Weather.clear(), 0.0)
+	e.step()
+	var me: MatchEngine.Combatant = e.squads[0][0]
+	var foe: MatchEngine.Combatant = e.squads[1][0]
+	for sq in e.squads:
+		for i in range(1, sq.size()):
+			sq[i].alive = false
+	for y in range(-12, 13, 3):
+		for x in range(-12, 13, 3):
+			var p := Vector2(x, y)
+			var q := p + Vector2(14.0, 0.0)
+			if e.arena.blocked(p) or e.arena.blocked(q) or not e.arena.line_of_sight(p, q):
+				continue
+			if e.arena.find_cover(p, q, MatchEngine.FALLBACK_RADIUS) != Vector2.INF and not ArenaMap.in_spawn_zone(0, p) \
+					and not ArenaMap.in_spawn_zone(1, q) and not ArenaMap.in_spawn_zone(0, q) and not ArenaMap.in_spawn_zone(1, p):
+				me.pos = p
+				me.prev_pos = p
+				foe.pos = q
+				foe.prev_pos = q
+				me.visible = [foe]
+				me.cover_spot = Vector2.INF
+				return [e, me, foe]
+	return [e, me, foe]
+
+
+func _decisions() -> void:
+	# Score and mode awareness: the mood is the lead, stronger late; it is felt as far as Objective IQ.
+	var m := _scene(60)
+	var me: MatchEngine = m[0]
+	me._mode = MatchEngine.MODE_TDM
+	me._arena_score = [10.0, 4.0]
+	me._update_mood()
+	var early: float = me.mood[0]
+	me._arena_score = [40.0, 20.0]
+	me._update_mood()
+	_check(me.mood[0] > 0.0 and me.mood[1] < 0.0 and absf(me.mood[0] + me.mood[1]) < 0.001, "the leader's mood is positive, the trailer's negative (%.2f / %.2f)" % [me.mood[0], me.mood[1]])
+	_check(me.mood[0] > early * 1.5, "the same lead matters more late in the game (%.2f vs %.2f)" % [me.mood[0], early])
+	me._arena_score = [25.0, 25.0]
+	me._update_mood()
+	_check(me.mood[0] == 0.0 and me.mood[1] == 0.0, "level scores are neutral")
+	_check(_combatant({Stats.OBJ_IQ: 95}).mood_iq > _combatant({Stats.OBJ_IQ: 20}).mood_iq + 0.5, "Objective IQ sets how much of it he feels")
+	# King of the Hill: a trailing soldier steps in from further away, a leading one from nearer; more with Breach.
+	var joins := {}
+	for case in [["trail", -1.0, 95, 28.0], ["lead", 1.0, 95, 28.0], ["trail_dull", -1.0, 5, 28.0], ["lead_near", 1.0, 95, 10.0], ["even", 0.0, 95, 28.0]]:
+		var n := 0
+		for seed_value in range(16):
+			var e := MatchEngine.new()
+			e.start_from(_team(1, {Stats.OBJ_IQ: case[2], Stats.BREACH: case[2]}), _team(2), 900 + seed_value, ArenaMap.legacy(), Weather.clear(), 0.0, 1, 0, 0)
+			e.step()
+			var f: MatchEngine.Combatant = null
+			for c in e.squads[0]:
+				c.goes_point = false
+				if c.role == Scheme.Role.FRONTMAN and f == null:
+					f = c
+			for c in e.squads[1]:
+				c.alive = false
+			e.squads[1][0].alive = true
+			e.squads[1][0].pos = ArenaMap.world(1, Vector2(-5.0, 0.0))
+			f.pos = ArenaMap.HILL.get_center() + Vector2(case[3], 0.0)
+			f.falling_back = false
+			e.mood = [case[1], -case[1]]
+			e._point_decisions()
+			n += 1 if f.goes_point else 0
+		joins[case[0]] = n
+	print("hill joins out of 16: trailing %d, leading %d, trailing with low IQ %d, leading but close %d, level %d" % [joins["trail"], joins["lead"], joins["trail_dull"], joins["lead_near"], joins["even"]])
+	_check(joins["trail"] > joins["even"] and joins["even"] >= joins["lead"], "a trailing team contests from further out than a leading one")
+	_check(joins["trail"] > joins["trail_dull"], "Objective IQ and Breach drive how far (%d vs %d)" % [joins["trail"], joins["trail_dull"]])
+	_check(joins["lead_near"] >= 12, "but a leading soldier next to the point still steps in (%d)" % joins["lead_near"])
+	# Health: hurt soldiers fall back to cover, calm ones fight on longer; Awareness notices the empty magazine.
+	var results := {}
+	for case in [["hurt_jumpy", {Stats.COMPOSURE: 1}, 30.0, 20], ["hurt_calm", {Stats.COMPOSURE: 99}, 30.0, 20], ["healthy", {Stats.COMPOSURE: 1}, 100.0, 20],
+			["empty_aware", {Stats.AWARENESS: 99, Stats.RELOAD: 1}, 100.0, 4], ["empty_unaware", {Stats.AWARENESS: 1}, 100.0, 4]]:
+		var sc := _cover_scene(case[1])
+		var e: MatchEngine = sc[0]
+		var c: MatchEngine.Combatant = sc[1]
+		c.hp = case[2]
+		c.mag = case[3]
+		e._health_check(c, sc[2])
+		results[case[0]] = c.cover_spot != Vector2.INF
+	_check(results["hurt_jumpy"] and not results["hurt_calm"] and not results["healthy"], "a hurt jumpy soldier falls back to cover, a calm one and a healthy one do not (%s)" % str(results))
+	_check(results["empty_aware"] and not results["empty_unaware"], "an aware soldier breaks off to reload with a nearly empty magazine, an unaware one does not")
+	var held := _cover_scene({Stats.COMPOSURE: 1})
+	held[1].hp = 20.0
+	held[0]._health_check(held[1], held[2])
+	_check(held[0]._tick < held[1].hold_until or held[1].cover_spot == Vector2.INF, "he then holds there instead of bounding on")
+	# Reaction: an enemy appearing out of his facing cone costs a low-Awareness soldier a moment, a sharp one none.
+	var reacts := {}
+	for aw in [1, 99]:
+		var r := _scene(60, aw)
+		var re: MatchEngine = r[0]
+		var rm: MatchEngine.Combatant = r[1]
+		rm.facing = (r[2][0].pos - rm.pos).normalized() * -1.0
+		rm.seen_tick = -100
+		re._react_check(rm, r[2][0])
+		reacts[aw] = rm.react_until - re._tick
+	_check(reacts[1] > 0 and reacts[99] <= 0, "a surprised-by-flank low-Awareness soldier is slow to answer, a sharp one is not (%d vs %d ticks)" % [reacts[1], reacts[99]])
+	var facing_ok := _scene(60, 1)
+	facing_ok[1].facing = (facing_ok[2][0].pos - facing_ok[1].pos).normalized()
+	facing_ok[1].seen_tick = -100
+	facing_ok[0]._react_check(facing_ok[1], facing_ok[2][0])
+	_check(facing_ok[1].react_until <= facing_ok[0]._tick, "an enemy in front of him costs nothing")
+	# Surprise: hit by a shooter he cannot see turns him toward it for a moment, longer with low Awareness; it costs him shots.
+	var surprise := {}
+	for aw in [1, 99]:
+		var sc := _scene(60, aw)
+		var e: MatchEngine = sc[0]
+		var shooter: MatchEngine.Combatant = sc[2][0]
+		var target: MatchEngine.Combatant = sc[1]
+		target.visible = []
+		target.facing = Vector2.UP
+		target.hp = 100.0
+		shooter.visible = [target]
+		e._fire(shooter, e.squads[1], e.squads[0], target, &"medium", 10.0)
+		surprise[aw] = [target.surprise_until - e._tick, target.facing.dot((shooter.pos - target.pos).normalized())]
+	_check(surprise[1][0] > surprise[99][0] and surprise[99][0] >= 0, "a hit from an unseen shooter unsettles a low-Awareness soldier longer (%d vs %d ticks)" % [surprise[1][0], surprise[99][0]])
+	_check(surprise[1][1] > 0.99 or surprise[1][0] <= 0, "and turns him toward it")
+	var calm_sc := _scene(60, 1)
+	var cm: MatchEngine.Combatant = calm_sc[1]
+	var calm_chance: float = calm_sc[0].shot_chance(cm, calm_sc[2][0], 12.0)
+	cm.surprise_until = calm_sc[0]._tick + 3
+	_check(calm_sc[0].shot_chance(cm, calm_sc[2][0], 12.0) < calm_chance * 0.7, "a surprised soldier fires less")

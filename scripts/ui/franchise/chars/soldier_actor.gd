@@ -554,8 +554,8 @@ func _update_mark(delta: float) -> void:
 	if _mark == null:
 		_mark = MeshInstance3D.new()
 		var tm := TorusMesh.new()
-		tm.inner_radius = 0.82
-		tm.outer_radius = 0.9
+		tm.inner_radius = 1.22
+		tm.outer_radius = 1.34
 		_mark.mesh = tm
 		_mark_mat = StandardMaterial3D.new()
 		_mark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -565,11 +565,11 @@ func _update_mark(delta: float) -> void:
 		_mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_mark.top_level = true
 		add_child(_mark)
-	_mark_t = move_toward(_mark_t, 1.0 if _mark_on else 0.0, delta * 3.0)
+	_mark_t = move_toward(_mark_t, 1.0 if _mark_on else 0.0, delta * 6.0)
 	_mark.visible = _mark_t > 0.01
 	if not _mark.visible:
 		return
 	var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.006)
-	_mark.global_position = Vector3(global_position.x, 0.08, global_position.z)
-	_mark.scale = Vector3(1.0, 0.05, 1.0) * (1.0 + 0.06 * pulse)
+	_mark.global_position = Vector3(global_position.x, 0.16, global_position.z)
+	_mark.scale = Vector3(1.0, 0.04, 1.0) * (1.0 + 0.06 * pulse)
 	_mark_mat.albedo_color.a = _mark_t * (0.35 + 0.25 * pulse)

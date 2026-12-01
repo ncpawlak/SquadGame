@@ -19,7 +19,7 @@ func _main() -> void:
 	var args := OS.get_cmdline_user_args()
 	var cmd := args[0] if args.size() > 0 else "shots"
 	var size_arg := ""
-	if cmd == "shots" or cmd == "cluster" or cmd == "melee" or cmd == "combat" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes" or cmd == "replay":
+	if cmd == "shots" or cmd == "cluster" or cmd == "melee" or cmd == "cues" or cmd == "combat" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes" or cmd == "replay":
 		out = args[1] if args.size() > 1 else out
 		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" and cmd != "victory" and cmd != "vperf" and cmd != "intro" and cmd != "sizes" and cmd != "replay" else ""
 	else:
@@ -60,6 +60,8 @@ func _main() -> void:
 		await _side()
 	elif cmd == "combat":
 		await _combat_shots(args[1] if args.size() > 1 else "shots/combat")
+	elif cmd == "cues":
+		await _cue_shots(args[1] if args.size() > 1 else "shots/cues")
 	elif cmd == "melee":
 		await _melee_shots(args[1] if args.size() > 1 else "shots/melee")
 	elif cmd == "cluster":
@@ -132,6 +134,44 @@ func _save(name: String) -> void:
 	var img := root.get_viewport().get_texture().get_image()
 	img.save_png("%s/%s.png" % [out, name])
 	print("saved ", name, " ", img.get_size())
+
+
+## The teamwork cues in a watched match: the faint mark under a soldier the enemy squad has called, and the flinch when fire
+## pins a soldier down or catches him from an unseen side: `-- cues <out dir>`.
+func _cue_shots(dir: String) -> void:
+	out = dir
+	DirAccess.make_dir_recursive_absolute(out)
+	await _watch(3, false)
+	var got := {"called": 0, "suppressed": 0, "surprised": 0}
+	var last := {"called": -100.0, "suppressed": -100.0, "surprised": -100.0}
+	var frames := 0
+	while (got["called"] < 4 or got["suppressed"] < 4 or got["surprised"] < 2) and not viewer.engine.finished and frames < 60000:
+		frames += 1
+		await process_frame
+		if viewer._hold and viewer.hud.card.visible and viewer.hud._card_kind == "intermission":
+			viewer.continue_from_card()
+		var eng: MatchEngine = viewer.engine
+		for c: MatchEngine.Combatant in eng.squads[0] + eng.squads[1]:
+			if not c.alive:
+				continue
+			var kind := ""
+			if eng.is_surprised(c):
+				kind = "surprised"
+			elif eng.is_suppressed(c):
+				kind = "suppressed"
+			elif eng.is_called(c):
+				kind = "called"
+			if kind == "" or got[kind] >= 4 or eng.clock_s() - last[kind] < 6.0:
+				continue
+			last[kind] = eng.clock_s()
+			viewer.select_soldier(c.soldier.id)
+			for i in (14 if kind == "called" else 3):
+				await process_frame
+			await _save_crop("%s_%02d" % [kind, got[kind]], viewer.actors[c.soldier.id], 3.0)
+			got[kind] += 1
+			break
+	print("cues saved: ", got)
+	await _finish()
 
 
 ## A close fight on purpose: one soldier from each side is put 2.5 m apart on open ground a minute into a watched match and

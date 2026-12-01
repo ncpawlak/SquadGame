@@ -72,40 +72,34 @@ most of it; the controllable part (open advance with contact, hops from cover to
 Phase 1 reduces. Match length is bounded by the spawn traversal after each wipe and by the 120 s hold; faster fights
 shorten Team Deathmatch but lengthen King of the Hill a little (more wipes, more respawn walks).
 
-## Phases 2 and 3 (design only)
+## Phases 1b, 2 and 3 (built)
 
-Same pattern: one flag per behaviour, constants in the fight block, derived values in `setup_fight()` from `Stats.*`
-through the smooth curve, no per-tick loops over all soldiers where a cached value will do.
+Flags (all default on, all switched off by `legacy_fight`): `fight_sprint`, `fight_koth` (1b); `fight_focus`, `fight_suppress`,
+`fight_leap`, `fight_trade` (2); `fight_mood`, `fight_health`, `fight_react` (3). Constants are in the same block as Phase 1.
+No behaviour draws random numbers except where noted.
 
-### Phase 2
+* **Sprint** (Endurance, Speed): no enemy in sight within 45 m and not shot at for 6 ticks, 1.45 to 1.8 x pace; no cover hopping
+  beyond 50 m.
+* **King of the Hill commitment** (Objective IQ, Breach): a non-Center within 8 to 22 m of an unheld (or outnumbered) point steps in.
+* **Focus fire** (Teamwork, Awareness): one called target per squad (Center's, else the first shooter's, held 8 ticks); weight
+  x(1 + 1.6 x Teamwork x spotting); wounded enemies x(1 + 1.2 x Teamwork x missing HP).
+* **Suppression** (Grouping + Strength deal it, Composure resists): every burst keeps the target down 3 x power x resist ticks (x1.5 in
+  cover, x1.25 from a Frontman); suppressed: shot chance x0.7, stays in cover, no strafing, looks for cover 1.8 x as often.
+* **Leapfrog** (Teamwork, Speed, Agility): waits up to 6 x Teamwork ticks while a teammate within 12 m bounds (skips one random
+  draw while waiting); bounders dash up to +35 %.
+* **Trade** (Teamwork, Awareness): teammates within 40 m turn on the killer after 0 to 3 ticks (Awareness) for 4 to 10 ticks
+  (Teamwork), heading for where he was when they cannot see him.
+* **Score and mode awareness** (Objective IQ; Breach for the push): each team has a mood (-1..1, lead on kills, hold time or rounds,
+  stronger late; existing `_late()` is only used by the Closer ability). Felt as far as Objective IQ: hold distance +-30 %; in King of
+  the Hill a trailing soldier contests from up to 8 m plus Breach reach further, a leading one from up to 40 % nearer. Anchor keeps
+  its existing hold effects on the point.
+* **Health and ammo** (Composure, Awareness, Reload): below retreat HP (35 at Composure 0 down to 10) or at or below his ammo call
+  (up to 6 rounds with top Awareness, halved by top Reload) a soldier in a fight falls back to cover within 10 m and holds there 12
+  ticks (no bounding on); tactical reload then happens in cover.
+* **Reaction and surprise** (Awareness): a first sighting outside his facing cone (cos 0.34) after 6 quiet ticks costs up to 3 ticks of
+  fire at half rate; a hit from a shooter he cannot see does the same for up to 3 ticks and turns him toward it. Needs `Combatant.facing`.
 
-* **Focus fire** (Teamwork). `_pick_target` already adds `1 + focus * 0.5` per teammate aiming at the same enemy. Add a
-  squad "called target": the enemy with most damage taken in the last 6 ticks (updated when a bullet lands, no loop);
-  weight `x (1 + call_gain * curve(Teamwork))` for everyone, plus finishing weight for enemies below 40 HP that grows
-  with Awareness. Low Teamwork soldiers ignore the call.
-* **Cover leapfrogging** (Teamwork). Of two teammates moving toward the same goal one holds (peek/duck, firing) while
-  the other bounds; the holder is the one with fewer bounds so far. Gate `_choose_cover` by "not both bounding within
-  8 m of each other" with a pass probability by Teamwork (one RNG draw replaces the existing urgency draw, documented).
-* **Suppression** (dealt via Grouping and Strength, resisted via Composure). A burst that misses within 1.5 m of a
-  target sets `suppressed_until` on him for `SUPPRESS_TICKS x (grouping_curve*0.6 + strength_curve*0.4)`
-  scaled by `(1 - 0.7 x curve(Composure))`. Effects while suppressed: his shot chance x0.6, no strafing, cover seeking
-  x2. Suppression is the use of the many long-range bursts that currently do nothing.
-* **Trade and retaliate** (Teamwork, Awareness). When a teammate dies (`_kill`), living teammates with the killer in sight
-  get `retaliate_until` (+4 ticks, scaled by Teamwork) and a target weight x3 on the killer; those without sight turn
-  toward the dead man's `threat_pos` (reaction delayed by Awareness: 4 ticks at 30, 0 at 90).
-
-### Phase 3
-
-* **Score and mode awareness** (Objective IQ; Anchor and Breach for the point). Leading late (`_late()`): hold
-  distance +25 %, cover seeking up, no flank pushes; trailing: hold distance -25 %, commitment +50 %. In King of the
-  Hill the Objective IQ curve decides who contests a held point and when a Center is relieved (the existing
-  `_point_decisions` thresholds become a function of it).
-* **Health and ammo decisions** (Composure, Awareness, Reload). Retreat state generalised: below `retreat_hp`
-  (Composure) or with an empty magazine and enemies near (Awareness decides whether he sees it coming), fall back to
-  cover to reload instead of finishing the burst; Reload sets how long a reload takes, so it also sets how long the
-  fall-back is worth it. Healthy soldiers with ammo never retreat.
-* **Reaction and surprise** (Awareness). The first sighting in a fight is delayed by `reaction_ticks` (0 to 3 by
-  Awareness) when the enemy appears from outside the soldier's facing cone (flank, behind); a surprised soldier gets a
-  one-off hit-chance malus for `surprise_ticks`. Needs a `facing` field (the viewer already tracks one).
+Viewer cues: a small flinch when suppression or surprise starts, a faint pulsing mark on the floor under a soldier the enemy
+squad has called (no text).
 
 Not chosen by the user: role traits, personality tendencies.

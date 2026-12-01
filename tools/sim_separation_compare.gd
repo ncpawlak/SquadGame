@@ -32,17 +32,21 @@ func _init() -> void:
 	# (line of sight at the trigger, 20-round magazines with 5-round bursts, reload tactics).
 	var stats := {}
 	# "fightoff" = everything new except the Phase 1 fight behaviours (the state before the advanced AI work).
-	var cfgs := ["legacy", "movement", "fightoff", "phase1", "all"] if OS.get_environment("FULL") != "" else ["legacy", "phase1", "all"]
+	var cfgs := ["legacy", "movement", "fightoff", "phase1", "phase2", "all"] if OS.get_environment("FULL") != "" else ["legacy", "phase1", "phase2", "all"]
 	for cfg in cfgs:
 		MatchEngine.legacy_movement = cfg == "legacy"
 		MatchEngine.legacy_combat = cfg == "legacy" or cfg == "movement"
 		MatchEngine.legacy_fight = cfg == "fightoff"
 		# "phase1" = phases 1 and 1b on, the teamwork and decision behaviours (phases 2 and 3) off.
-		var later: bool = cfg != "phase1"
-		MatchEngine.fight_focus = later
-		MatchEngine.fight_suppress = later
-		MatchEngine.fight_leap = later
-		MatchEngine.fight_trade = later
+		var later: bool = cfg == "all"
+		MatchEngine.fight_mood = later
+		MatchEngine.fight_health = later
+		MatchEngine.fight_react = later
+		var p2: bool = cfg != "phase1"
+		MatchEngine.fight_focus = p2
+		MatchEngine.fight_suppress = p2
+		MatchEngine.fight_leap = p2
+		MatchEngine.fight_trade = p2
 		var t0 := Time.get_ticks_msec()
 		stats[cfg] = _batch(pairs)
 		stats[cfg]["wall_s"] = (Time.get_ticks_msec() - t0) / 1000.0
@@ -53,11 +57,15 @@ func _init() -> void:
 	MatchEngine.fight_suppress = true
 	MatchEngine.fight_leap = true
 	MatchEngine.fight_trade = true
+	MatchEngine.fight_mood = true
+	MatchEngine.fight_health = true
+	MatchEngine.fight_react = true
 	if OS.get_environment("FULL") != "":
 		_report(stats["legacy"], stats["movement"], n, "separation only")
 		_report(stats["legacy"], stats["fightoff"], n, "separation + line of sight + ammo")
 		_report(stats["fightoff"], stats["phase1"], n, "phase 1 + 1b", "off", "on")
-	_report(stats["phase1"], stats["all"], n, "phase 2 teamwork (off -> on)", "phase 1", "phase 2")
+	_report(stats["phase1"], stats["phase2"], n, "phase 2 teamwork (off -> on)", "phase 1", "phase 2")
+	_report(stats["phase2"], stats["all"], n, "phase 3 decisions (off -> on)", "phase 2", "phase 3")
 	_report(stats["legacy"], stats["all"], n, "everything new (legacy -> now)")
 	quit(0)
 
