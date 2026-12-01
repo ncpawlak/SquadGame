@@ -11,6 +11,7 @@ const MAX_LIVE := 4
 const LAYER_BODY := 1 << 19
 const LAYER_WORLD := 1 << 18
 const SETTLE_AFTER := 2.0
+const MAX_SPIN := 14.0        # rad/s, the fastest any part may rotate
 const PROP_RADIUS := 5.0
 const MAX_PROP_BOXES := 8
 ## Prop footprint boxes (see pack_props). Off switch if a field ever needs it.
@@ -188,8 +189,12 @@ func _hinge(a: RigidBody3D, b: RigidBody3D, rig: Node3D, lo: float, hi: float, b
 	j.node_a = j.get_path_to(a)
 	j.node_b = j.get_path_to(b)
 	j.set_flag(HingeJoint3D.FLAG_USE_LIMIT, true)
-	j.set_param(HingeJoint3D.PARAM_LIMIT_LOWER, lo - bend0)
-	j.set_param(HingeJoint3D.PARAM_LIMIT_UPPER, hi - bend0)
+	# The pose the joint is made in must sit inside its limits: a limb caught mid-flail slightly past a limit (an elbow just
+	# under 0, say) would otherwise start violating it and the solver snaps it out with a huge impulse (arms flailing wildly).
+	var span_lo := minf(lo, bend0 - 0.1)
+	var span_hi := maxf(hi, bend0 + 0.1)
+	j.set_param(HingeJoint3D.PARAM_LIMIT_LOWER, span_lo - bend0)
+	j.set_param(HingeJoint3D.PARAM_LIMIT_UPPER, span_hi - bend0)
 
 
 ## Floor plane plus boxes for the props near the body (props have no colliders of their own).
@@ -232,6 +237,10 @@ func _physics_process(delta: float) -> void:
 	if _frozen:
 		return
 	_t += delta
+	# Safety net: joints and shoves can still throw a light limb around; never let a body spin faster than a flung limb could.
+	for b in bodies:
+		if b.angular_velocity.length_squared() > MAX_SPIN * MAX_SPIN:
+			b.angular_velocity = b.angular_velocity.normalized() * MAX_SPIN
 	if _t >= SETTLE_AFTER:
 		retire()
 		return

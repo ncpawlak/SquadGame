@@ -18,7 +18,8 @@ signal continued
 enum Beat { FINAL, CELEBRATION, MVP, LEADERS }
 
 ## Seconds at which each beat takes over (the wipe covers the screen at that moment).
-const BEAT_AT := [0.0, 3.05, 6.25, 10.45]
+## Start second of each beat: the final score holds 3 s, the celebration 4 s and the player of the match 5 s.
+const BEAT_AT := [0.0, 3.0, 7.0, 12.0]
 const WIPE_S := 0.62
 const NAVY := Color("#070b14")
 const PANEL := Color("#0d1424")

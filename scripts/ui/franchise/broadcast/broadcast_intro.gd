@@ -18,22 +18,24 @@ signal finished
 
 enum Beat { OPEN, MATCHUP, FIVES, STAR, CARDS, FINISH }
 
-const OPEN_S := 2.6
-const MATCHUP_S := 3.6
-const FIVES_S := 4.0
-const STAR_S := 4.0   # each star's spotlight
-const FINISH_S := 1.7
+## Every screen holds 3 to 5 seconds, longer the more there is to read (the opening and the finish are light, the starting fives
+## and the star spotlights carry the most).
+const OPEN_S := 3.0
+const MATCHUP_S := 4.5
+const FIVES_S := 5.0
+const STAR_S := 5.0   # each star's spotlight
+const FINISH_S := 3.0
 ## A fact card is held for CARD_BASE plus CARD_PER_WORD per word of text, between CARD_MIN and CARD_MAX; if the cards
-## together would run past the budget they are scaled down (never below CARD_FLOOR), so the intro stays under about 27 s.
+## together would run past the budget they are scaled down (never below CARD_FLOOR), so the intro stays near 40 s.
 ## The budget gives way to the star spotlights: CARDS_BUDGET with none, CARDS_BUDGET_ONE_STAR with one, CARDS_BUDGET_STARS with two.
-const CARD_BASE := 1.4
-const CARD_PER_WORD := 0.3
-const CARD_MIN := 3.4
-const CARD_MAX := 6.5
+const CARD_BASE := 1.8
+const CARD_PER_WORD := 0.25
+const CARD_MIN := 3.0
+const CARD_MAX := 5.0
 const CARD_FLOOR := 3.0
-const CARDS_BUDGET := 13.5
-const CARDS_BUDGET_ONE_STAR := 9.5
-const CARDS_BUDGET_STARS := 7.0
+const CARDS_BUDGET := 16.0
+const CARDS_BUDGET_ONE_STAR := 13.0
+const CARDS_BUDGET_STARS := 10.0
 const WIPE_S := 0.55
 const NAVY := Color("#070b14")
 const PANEL := Color("#0d1424")

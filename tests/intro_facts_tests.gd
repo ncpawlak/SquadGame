@@ -318,11 +318,27 @@ func _star_expected(season: Season, so: Soldier, t: Team, slot: StringName) -> A
 	return ok
 
 
-## The whole intro (with its two spotlights) runs 22 to 27 seconds, the star windows ahead of the cards.
+## Every screen of the intro holds 3 to 5 seconds (longer with more to read); the whole intro, with its two spotlights, runs
+## 30 to 48 seconds, the star windows ahead of the cards.
 func _check_length(m: ScheduledMatch, f: Dictionary) -> void:
 	var it := BroadcastIntro.new()
 	it.setup(f, [m.home, m.away], [Color.RED, Color.BLUE], {})
-	_check(it.duration() >= 22.0 and it.duration() <= 27.5, "intro length %.1f s is 22 to 27 s" % it.duration())
+	_check(it.duration() >= 30.0 and it.duration() <= 48.0, "intro length %.1f s is 30 to 48 s" % it.duration())
+	var ba: Array = it._beat_at
+	var screens_ok := true
+	for b in [BroadcastIntro.Beat.OPEN, BroadcastIntro.Beat.MATCHUP, BroadcastIntro.Beat.FIVES, BroadcastIntro.Beat.FINISH]:
+		var held: float = ba[b + 1] - ba[b]
+		if held < 3.0 - 0.001 or held > 5.0 + 0.001:
+			screens_ok = false
+			printerr("  beat %d holds %.2f s" % [b, held])
+	for i in it._cards.size():
+		var cd: float = it.card_duration(i)
+		if cd < 3.0 - 0.001 or cd > 5.0 + 0.001:
+			screens_ok = false
+			printerr("  card %d holds %.2f s" % [i, cd])
+	_check(screens_ok and BroadcastIntro.STAR_S >= 3.0 and BroadcastIntro.STAR_S <= 5.0, "every intro screen holds 3 to 5 s")
+	var vb := BroadcastVictory.BEAT_AT
+	_check(vb[1] - vb[0] >= 3.0 and vb[2] - vb[1] >= 3.0 and vb[3] - vb[2] >= 3.0 and vb[3] - vb[2] <= 5.0 and vb[2] - vb[1] <= 5.0 and vb[1] - vb[0] <= 5.0, "victory screens hold 3 to 5 s")
 	var w: Array = it.star_windows()
 	_check(w.size() == 2 and w[1]["t1"] <= it.card_start(0) + 0.001, "star windows come before the cards")
 	it.free()

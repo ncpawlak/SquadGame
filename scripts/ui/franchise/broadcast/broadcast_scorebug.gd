@@ -1,7 +1,7 @@
 class_name BroadcastScorebug
 extends Control
 ## Top-centre pro-sport scorebug: [team logo box] [score] [series score + mode / clock tab] [score] [team logo box],
-## with a situation strip underneath (KOTH hold bar, sudden-death round pips, TDM wipe notice).
+## with a situation strip underneath (sudden-death round pips, KOTH hill state, TDM wipe notice); the KOTH hold bars sit along the top of the two score boxes.
 ## Pure view: BroadcastHud feeds it through `refresh()` and `notice()`.
 ## All shapes lean the same way ("/") so the bug reads as one piece. Nothing here is smaller than 14px.
 
@@ -163,8 +163,10 @@ func _score_box(x: float, ti: int, is_left: bool, font_h: Font, font_d: Font) ->
 	else:
 		_text(t.abbrev, Vector2(x + SCORE_W - 48.0, 40.0), 22, abbr_col, font_d, HORIZONTAL_ALIGNMENT_RIGHT, 46.0 + 0.0)
 		_text(score_s, Vector2(x + SLANT + 12.0, 53.0), sz, col, font_h)
+	if _mode == MatchEngine.MODE_KOTH:
+		_hold_bar(x, ti, is_left)
 	# lead bar
-	if lead:
+	if lead and _mode != MatchEngine.MODE_KOTH:
 		draw_colored_polygon(PackedVector2Array([Vector2(x + SLANT + 2.0, 0), Vector2(x + SCORE_W + SLANT - 2.0, 0), Vector2(x + SCORE_W + SLANT - 4.0, 4.0), Vector2(x + SLANT, 4.0)]), acc)
 
 
@@ -209,8 +211,8 @@ func _tab(cx: float, font_h: Font, font_d: Font) -> void:
 func _situation(cx: float, font_h: Font, font_d: Font) -> void:
 	var y := STRIP_Y
 	if _mode == MatchEngine.MODE_KOTH:
-		_koth_strip(cx, y, font_h, font_d)
-		y += 58.0
+		_hill_label(cx)
+		y += 24.0
 	elif _mode == MatchEngine.MODE_SUDDEN_DEATH:
 		_sd_strip(cx, y, font_h, font_d)
 		y += 48.0
@@ -218,28 +220,27 @@ func _situation(cx: float, font_h: Font, font_d: Font) -> void:
 		_notice_banner(cx, y if _mode != MatchEngine.MODE_TDM else STRIP_Y, font_h)
 
 
-func _koth_strip(cx: float, y: float, font_h: Font, font_d: Font) -> void:
-	var w := 520.0
-	var x := cx - w / 2.0
-	draw_colored_polygon(_para(x, x + w, y, y + 50.0), Color(PANEL, 0.94))
-	var half := 150.0
-	var track_y := y + 12.0
-	var li := left
-	var ri := 1 - left
-	var goal := MatchEngine.KOTH_HOLD_TO_WIN_S
-	for side in 2:
-		var ti := li if side == 0 else ri
-		var t: Team = teams[ti]
-		var frac := clampf(float(_score[ti]) / goal, 0.0, 1.0)
-		var tx := cx - half - 6.0 if side == 0 else cx + 6.0
-		draw_rect(Rect2(tx + SLANT * 0.3, track_y, half, 10.0), Color(1, 1, 1, 0.1))
-		var fw := half * frac
-		var fx := tx + SLANT * 0.3 + (half - fw if side == 0 else 0.0)
-		draw_rect(Rect2(fx, track_y, fw, 10.0), UiKit.accent_of(t))
-		var secs := MatchEngine._fmt_secs(_score[ti])
-		var ax := x + SLANT + 12.0 if side == 0 else x + w - 12.0 - 64.0
-		_text(secs, Vector2(ax, y + 36.0), 24, Color.WHITE, font_h, HORIZONTAL_ALIGNMENT_LEFT if side == 0 else HORIZONTAL_ALIGNMENT_RIGHT, 64.0 if side == 1 else -1.0)
-	draw_rect(Rect2(cx - 1.0 + SLANT * 0.3, track_y - 3.0, 2.0, 16.0), Color(1, 1, 1, 0.5))
+## KOTH: each team's hold progress is a bar along the top of its score box, above the score: it fills from the middle outward
+## in the team colour as the team holds the hill, with a bright cap while that team holds it right now.
+func _hold_bar(x: float, ti: int, is_left: bool) -> void:
+	var t: Team = teams[ti]
+	var acc := UiKit.accent_of(t)
+	var frac := clampf(float(_score[ti]) / MatchEngine.KOTH_HOLD_TO_WIN_S, 0.0, 1.0)
+	var x0 := x + SLANT * 0.7 + 4.0
+	var w := SCORE_W - SLANT * 0.7 - 12.0
+	var y0 := 6.0
+	var bh := 9.0
+	draw_rect(Rect2(x0, y0, w, bh), Color(1, 1, 1, 0.12))
+	var fw := w * frac
+	var fx := x0 + (w - fw if is_left else 0.0)
+	draw_rect(Rect2(fx, y0, fw, bh), acc)
+	if _hill == ti or _hill == 2:
+		var cap_x := fx if is_left else fx + fw - 3.0
+		draw_rect(Rect2(cap_x, y0 - 2.0, 3.0, bh + 4.0), Color.WHITE if _hill == ti else AMBER)
+
+
+## KOTH hill state as plain text under the clock tab (no box): HILL OPEN, CONTESTED or the holder.
+func _hill_label(cx: float) -> void:
 	var state := "HILL OPEN"
 	var col := Color("#8b97ab")
 	if _hill == 2:
@@ -247,8 +248,9 @@ func _koth_strip(cx: float, y: float, font_h: Font, font_d: Font) -> void:
 		col = AMBER
 	elif _hill >= 0:
 		state = "%s HOLD" % teams[_hill].abbrev
-		col = UiKit.accent_of(teams[_hill])
-	_text(state, Vector2(cx - 90.0 + SLANT * 0.3, y + 40.0), 17, col, UiKit.font_bold, HORIZONTAL_ALIGNMENT_CENTER, 180.0)
+		col = UiKit.accent_of(teams[_hill]).lightened(0.2)
+	var p := Vector2(cx - 90.0 + SLANT * 0.3, STRIP_Y + 8.0)
+	_text(state, p, 17, col, UiKit.font_bold, HORIZONTAL_ALIGNMENT_CENTER, 180.0)
 
 
 func _sd_strip(cx: float, y: float, font_h: Font, font_d: Font) -> void:
