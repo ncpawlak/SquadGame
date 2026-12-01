@@ -192,7 +192,8 @@ static func _saved_props(obj: Object) -> Array[String]:
 	for p in obj.get_property_list():
 		var usage: int = p["usage"]
 		# Plain script vars carry only SCRIPT_VARIABLE (no STORAGE) on RefCounted objects.
-		if usage & PROPERTY_USAGE_SCRIPT_VARIABLE:
+		# `_par_*` is Season's run-time worker-thread state (batches, mutexes, task ids): never saved.
+		if usage & PROPERTY_USAGE_SCRIPT_VARIABLE and not String(p["name"]).begins_with("_par_"):
 			out.append(p["name"])
 	return out
 
