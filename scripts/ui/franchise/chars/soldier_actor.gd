@@ -13,6 +13,8 @@
 ##   firing: bool          fired this tick
 ##   target_pos: Vector2   what he shoots at; Vector2.INF or absent = none
 ##   hit_recently: bool    took damage recently (flinch on the rising edge)
+##   suppressed: bool      fire is keeping his head down (a small flinch on the rising edge)
+##   called: bool          the enemy squad has called him as its target (a faint pulsing mark on the floor)
 ##   ground: StringName    &"rain" / &"snow" while he stands in a slowing weather patch, else &""
 ##   ground_depth: float   how deep the patch is there (0..1)
 ##   threat_pos: Vector2   where he last saw the enemy (faced while ducked and no target)
@@ -87,6 +89,11 @@ var _elapsed := 0.0
 var _snap: Dictionary = {}
 var _alive := true
 var _hit_left := 0.0
+var _was_suppressed := false
+var _mark: MeshInstance3D
+var _mark_mat: StandardMaterial3D
+var _mark_on := false
+var _mark_t := 0.0
 var _was_hit := false
 var _spawn_left := 0.0
 var _yaw := 0.0
@@ -248,6 +255,11 @@ func push_snapshot(s: Dictionary) -> void:
 	if hit and not _was_hit and _alive:
 		_hit_left = HIT_TIME
 	_was_hit = hit
+	var sup := bool(s.get("suppressed", false))
+	if sup and not _was_suppressed and _alive and _hit_left <= 0.0:
+		_hit_left = HIT_TIME * 0.6
+	_was_suppressed = sup
+	_mark_on = _alive and bool(s.get("called", false))
 	if _alive and not was_alive:
 		_spawn_left = SPAWN_TIME
 	var hp_frac := clampf(float(s.get("hp", 100.0)) / maxf(float(s.get("max_hp", 100.0)), 1.0), 0.0, 1.0)
@@ -266,6 +278,7 @@ func _process(delta: float) -> void:
 	_hit_left = maxf(_hit_left - delta, 0.0)
 	_update_ground()
 	_update_ring(delta)
+	_update_mark(delta)
 	_spawn_left = maxf(_spawn_left - delta, 0.0)
 	var firing := _alive and bool(_snap.get("firing", false)) and t < 1.0
 	_since_shot = 0.0 if firing else _since_shot + delta
@@ -532,3 +545,31 @@ func _update_ring(delta: float) -> void:
 	_ring_mat.set_shader_parameter("trail", _hp_trail if _alive else 0.0)
 	_ring_mat.set_shader_parameter("alpha", _ring_alpha)
 	_ring_mat.set_shader_parameter("emphasis", 1.0 if emphasised else 0.0)
+
+
+## A faint, slowly pulsing ring on the floor around a soldier the enemy squad has called as its target.
+func _update_mark(delta: float) -> void:
+	if not _mark_on and _mark == null:
+		return
+	if _mark == null:
+		_mark = MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.82
+		tm.outer_radius = 0.9
+		_mark.mesh = tm
+		_mark_mat = StandardMaterial3D.new()
+		_mark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_mark_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_mark_mat.albedo_color = Color(1.0, 0.78, 0.25, 0.0)
+		_mark.material_override = _mark_mat
+		_mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_mark.top_level = true
+		add_child(_mark)
+	_mark_t = move_toward(_mark_t, 1.0 if _mark_on else 0.0, delta * 3.0)
+	_mark.visible = _mark_t > 0.01
+	if not _mark.visible:
+		return
+	var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.006)
+	_mark.global_position = Vector3(global_position.x, 0.08, global_position.z)
+	_mark.scale = Vector3(1.0, 0.05, 1.0) * (1.0 + 0.06 * pulse)
+	_mark_mat.albedo_color.a = _mark_t * (0.35 + 0.25 * pulse)

@@ -205,6 +205,11 @@ static var fight_cq := true
 ## driven by Objective IQ / Breach.
 static var fight_sprint := true
 static var fight_koth := true
+## Phase 2 (teamwork): called focus fire, suppression, cover leapfrogging, trade and retaliation.
+static var fight_focus := true
+static var fight_suppress := true
+static var fight_leap := true
+static var fight_trade := true
 ## (These are static vars rather than consts only so tools/sim_ai_probe.gd can try values: SET=NAME=value,... )
 ## All ratings go through one smooth curve: 0 at FIGHT_CURVE_LO, 1 at FIGHT_CURVE_HI (a 45 soldier is ~0.1, a 95 one 1).
 static var FIGHT_CURVE_LO := 0.2
@@ -269,6 +274,34 @@ static var FAR_HOP_M := 50.0
 static var HILL_STEP_MIN := 8.0
 static var HILL_STEP_MAX := 22.0
 static var HILL_BREACH_STEP := 6.0
+## 7 Focus fire. The squad has one called target (set by the Center, else by whoever shoots first, held CALL_HOLD_TICKS
+## after the last shot at him): everyone's weight on him rises by CALL_GAIN x Teamwork x how well he spots the call
+## (Awareness), and wounded enemies draw WOUNDED_GAIN x (1 - HP) x Teamwork more.
+static var CALL_HOLD_TICKS := 8
+static var CALL_GAIN := 1.6
+static var WOUNDED_GAIN := 1.2
+## 8 Suppression. Every burst at a target keeps him down: SUPPRESS_TICKS x (0.6 Grouping + 0.4 Strength of the shooter,
+## x0.6..1.4) x (1 - SUPPRESS_RESIST x Composure of the target), more against a target in cover (x SUPPRESS_COVER) and
+## from a Frontman (x SUPPRESS_FRONTMAN). A suppressed soldier fires at SUPPRESS_FIRE_MULT of his rate, does not peek out of
+## cover or strafe, and looks for cover SUPPRESS_SEEK_MULT x as often.
+static var SUPPRESS_TICKS := 3.0
+static var SUPPRESS_RESIST := 0.6
+static var SUPPRESS_COVER := 1.5
+static var SUPPRESS_FRONTMAN := 1.25
+static var SUPPRESS_FIRE_MULT := 0.7
+static var SUPPRESS_SEEK_MULT := 1.8
+## 9 Cover leapfrogging. A soldier about to bound waits (up to LEAP_WAIT_MAX x Teamwork ticks) while a teammate within
+## LEAP_RANGE_M is bounding, so one covers while the other moves; a bounding soldier dashes LEAP_DASH_MAX x (Speed and Agility).
+static var LEAP_RANGE_M := 12.0
+static var LEAP_WAIT_MAX := 6.0
+static var LEAP_DASH_MAX := 0.35
+## 10 Trade and retaliation. When a teammate dies each living teammate within RETAL_RANGE_M turns on the killer for
+## RETAL_TICKS x Teamwork ticks (weight on him x RETAL_GAIN), after a reaction delay of up to RETAL_DELAY_MAX ticks
+## (shorter with Awareness); one who cannot see him heads for where he was.
+static var RETAL_RANGE_M := 40.0
+static var RETAL_TICKS := 10.0
+static var RETAL_GAIN := 2.5
+static var RETAL_DELAY_MAX := 3.0
 static var CQ_RANGE := 3.0
 static var CQ_TARGET_MULT := 6.0
 static var CQ_BREAK_HP_LOW := 12.0
@@ -392,6 +425,20 @@ class Combatant:
 	var cq_break_hp := 30.0
 	var cq_target := 3.0
 	var sprint := 1.3
+	var focus := 0.5
+	var spot := 0.5
+	var sup_power := 1.0
+	var sup_resist := 1.0
+	var leap_wait_max := 3
+	var leap_dash := 1.1
+	var retal_ticks := 5
+	var retal_delay := 2
+	var suppressed_until := -1
+	var leap_wait := 0
+	var retal_until := -1
+	var retal_start := 0
+	var retal_pos := Vector2.INF
+	var retal_target: Combatant = null
 	var hill_step := 14.0
 	var breach_step := 3.0
 
@@ -430,6 +477,15 @@ class Combatant:
 		cq_skill = co * 0.5 + curve(stat(Stats.STRENGTH)) * 0.3 + ag * 0.2
 		cq_break_hp = lerpf(MatchEngine.CQ_BREAK_HP_HIGH, MatchEngine.CQ_BREAK_HP_LOW, cq_skill)
 		cq_target = 1.0 + (MatchEngine.CQ_TARGET_MULT - 1.0) * (0.4 + 0.6 * co)
+		var tw := curve(stat(Stats.TEAMWORK))
+		focus = tw
+		spot = 0.5 + 0.5 * curve(stat(Stats.AWARENESS))
+		sup_power = lerpf(0.6, 1.4, curve(stat(Stats.GROUPING)) * 0.6 + curve(stat(Stats.STRENGTH)) * 0.4)
+		sup_resist = 1.0 - MatchEngine.SUPPRESS_RESIST * co
+		leap_wait_max = roundi(MatchEngine.LEAP_WAIT_MAX * tw)
+		leap_dash = 1.0 + MatchEngine.LEAP_DASH_MAX * (curve(stat(Stats.SPEED)) * 0.5 + ag * 0.5)
+		retal_ticks = roundi(MatchEngine.RETAL_TICKS * (0.4 + 0.6 * tw))
+		retal_delay = roundi(MatchEngine.RETAL_DELAY_MAX * (1.0 - curve(stat(Stats.AWARENESS))))
 		sprint = lerpf(MatchEngine.SPRINT_MULT_MIN, MatchEngine.SPRINT_MULT_MAX, curve(stat(Stats.ENDURANCE)) * 0.5 + curve(stat(Stats.SPEED)) * 0.5)
 		hill_step = lerpf(MatchEngine.HILL_STEP_MIN, MatchEngine.HILL_STEP_MAX, curve(stat(Stats.OBJ_IQ)))
 		breach_step = MatchEngine.HILL_BREACH_STEP * curve(stat(Stats.BREACH))
@@ -474,6 +530,9 @@ var squads: Array = []
 var finished := false
 ## Match-day form per squad, in rating points (see TEAM_FORM_SD).
 var team_form: Array[float] = [0.0, 0.0]
+## The squad's called target per team and the tick it was last shot at (focus fire).
+var call_target: Array = [null, null]
+var _call_tick: Array[int] = [-100, -100]
 
 ## Fight behaviours active in this match (the static flags read once in start(), so one match never mixes modes).
 var _f_states := false
@@ -482,6 +541,10 @@ var _f_strafe := false
 var _f_cq := false
 var _f_sprint := false
 var _f_koth := false
+var _f_focus := false
+var _f_suppress := false
+var _f_leap := false
+var _f_trade := false
 
 var _rng := RandomNumberGenerator.new()
 var _result: MatchResult
@@ -587,6 +650,10 @@ func start(team_a: Team, team_b: Team, seed_value: int, field: ArenaMap = null, 
 	_f_cq = fight_on and fight_cq
 	_f_sprint = fight_on and fight_sprint
 	_f_koth = fight_on and fight_koth
+	_f_focus = fight_on and fight_focus
+	_f_suppress = fight_on and fight_suppress
+	_f_leap = fight_on and fight_leap
+	_f_trade = fight_on and fight_trade
 	arena = field if field != null else ArenaMap.legacy()
 	arena.ensure_built()
 	weather = wx if wx != null else Weather.clear()
@@ -827,6 +894,11 @@ func _reset_life(c: Combatant) -> void:
 	c.strafe_anchor = Vector2.INF
 	c.break_until = -1
 	c.break_ready = -1
+	c.suppressed_until = -1
+	c.leap_wait = 0
+	c.retal_until = -1
+	c.retal_pos = Vector2.INF
+	c.retal_target = null
 
 
 # --- sudden death ------------------------------------------------------------------
@@ -1248,6 +1320,12 @@ func _goal(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 		return c.hill_spot
 	_update_threat(c)
 	var committed := false
+	if _f_trade and _tick < c.retal_until and _tick >= c.retal_start and c.visible.is_empty() and c.retal_pos != Vector2.INF:
+		# A teammate fell: he turns toward where the killer was.
+		c.threat_pos = c.retal_pos
+		c.threat_tick = _tick
+		if _f_states:
+			c.eng_until = maxi(c.eng_until, c.retal_until)
 	if _f_states or _f_cq:
 		_update_fight(c)
 		if _f_cq and _tick < c.break_until:
@@ -1309,7 +1387,7 @@ func _goal(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 		var urgency := 0.6 + aw * 0.4 if (goer or c.falling_back) else 0.15 + aw * 0.5
 		if committed and not goer and not c.falling_back:
 			urgency *= COMMIT_BOUND_MULT
-		if far and not c.peeking and _tick - c.plan_tick >= PLAN_EVERY and _rng.randf() < urgency:
+		if far and not c.peeking and _tick - c.plan_tick >= PLAN_EVERY and not (_f_leap and _leap_hold(c, allies)) and _rng.randf() < urgency:
 			c.plan_tick = _tick
 			if _choose_cover(c, allies, want, 1.0):
 				c.posture = POSTURE_BOUND
@@ -1326,14 +1404,14 @@ func _goal(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 		# A soldier committed to the fight who is already inside his hold range stays put instead of hopping on to more cover
 		# (this skips the preplan draw for him: the draw order differs from the old fight on purpose).
 		var settled := committed and standoff > 0.0 and dist <= standoff and not goer and not c.falling_back
-		if not settled and (legacy_combat or _tick >= c.cover_lock_until) and _rng.randf() < preplan and _choose_cover(c, allies, want, -4.0):
+		if not settled and not (_f_leap and _leap_hold(c, allies)) and (legacy_combat or _tick >= c.cover_lock_until) and _rng.randf() < preplan and _choose_cover(c, allies, want, -4.0):
 			c.posture = POSTURE_BOUND
 			return c.cover_spot
 	c.posture = POSTURE_POINT if goer else (POSTURE_FLANK if flank_run else (POSTURE_FALLBACK if c.falling_back else POSTURE_ADVANCE))
 	# Out in the open: keep closing until inside standoff range, then stand and fight.
 	if dist > standoff or c.falling_back or goer:
 		return want
-	c.strafe_ok = _f_strafe and committed and dist <= STRAFE_RANGE_MAX
+	c.strafe_ok = _f_strafe and committed and dist <= STRAFE_RANGE_MAX and not (_f_suppress and _tick < c.suppressed_until)
 	return c.pos
 
 
@@ -1372,6 +1450,11 @@ func _rhythm(c: Combatant, aw: float) -> void:
 	if _f_cq and c.near_d < CQ_RANGE:
 		# Never ducks away from an enemy on top of him.
 		c.peeking = true
+		c.phase_end = _tick + 1
+		return
+	if _f_suppress and _tick < c.suppressed_until:
+		# Pinned down by fire: he stays behind his cover until it eases.
+		c.peeking = false
 		c.phase_end = _tick + 1
 		return
 	if _tick < c.phase_end:
@@ -1414,6 +1497,8 @@ func _move(c: Combatant, allies: Array, enemies: Array) -> void:
 	rate *= weather.slow_at(c.pos)
 	if _f_sprint and _tick - c.pinned_tick > 6 and _enemies_clear(c):
 		rate *= c.sprint
+	elif _f_leap and c.posture == POSTURE_BOUND:
+		rate *= c.leap_dash
 	if _tick - c.pinned_tick <= 4:
 		rate *= CONTACT_ADVANCE_MULT
 	if _mode == MODE_KOTH and c.goes_point and _on_point_count(enemies) > 0:
@@ -1548,6 +1633,65 @@ func _retreat_step(c: Combatant) -> bool:
 		if _direct_step(c, c.break_dir.rotated(turn), stride):
 			return true
 	return false
+
+
+# --- teamwork (focus fire, suppression, leapfrogging, trade) ------------------------------------
+## (No random numbers anywhere in here.)
+
+## For the viewer: the enemy squad has called this soldier as its target / fire is keeping his head down.
+func is_called(c: Combatant) -> bool:
+	return _f_focus and c.alive and call_target[1 - c.team] == c and _tick - _call_tick[1 - c.team] <= CALL_HOLD_TICKS
+
+
+func is_suppressed(c: Combatant) -> bool:
+	return _f_suppress and c.alive and _tick < c.suppressed_until
+
+
+## The Center calls his own target; anyone else's target becomes the call when there is none (or it has lapsed or died).
+func _make_call(c: Combatant, target: Combatant) -> void:
+	var cur: Combatant = call_target[c.team]
+	var lapsed := cur == null or not cur.alive or _tick - _call_tick[c.team] > CALL_HOLD_TICKS
+	if lapsed or (c.role == Scheme.Role.CENTER and cur != target):
+		call_target[c.team] = target
+	if call_target[c.team] == target:
+		_call_tick[c.team] = _tick
+
+
+## Every burst keeps the target's head down for a few ticks (see SUPPRESS_TICKS).
+func _suppress(shooter: Combatant, target: Combatant) -> void:
+	var t := SUPPRESS_TICKS * shooter.sup_power * target.sup_resist
+	if target.in_cover():
+		t *= SUPPRESS_COVER
+	if shooter.role == Scheme.Role.FRONTMAN:
+		t *= SUPPRESS_FRONTMAN
+	target.suppressed_until = maxi(target.suppressed_until, _tick + roundi(t))
+
+
+## True while a teammate near him is bounding and his patience (Teamwork) has not run out: one covers, the other moves.
+func _leap_hold(c: Combatant, allies: Array) -> bool:
+	if c.leap_wait >= c.leap_wait_max:
+		c.leap_wait = 0
+		return false
+	var lim := LEAP_RANGE_M * LEAP_RANGE_M
+	for a: Combatant in allies:
+		if a != c and a.alive and a.posture == POSTURE_BOUND and c.pos.distance_squared_to(a.pos) < lim:
+			c.leap_wait += 1
+			return true
+	c.leap_wait = 0
+	return false
+
+
+## A teammate falls: the others near him turn on the killer (see RETAL_TICKS).
+func _trade(killer: Combatant, victim: Combatant, victim_allies: Array) -> void:
+	var lim := RETAL_RANGE_M * RETAL_RANGE_M
+	for a: Combatant in victim_allies:
+		if a == victim or not a.alive or a.pos.distance_squared_to(victim.pos) > lim:
+			continue
+		a.retal_start = _tick + a.retal_delay
+		a.retal_until = _tick + a.retal_delay + a.retal_ticks
+		a.retal_pos = killer.pos
+		a.retal_target = killer
+		a.soldier.add_usage(Stats.TEAMWORK, 0.3)
 
 
 # --- separation and teammate awareness ----------------------------------------------------
@@ -1842,7 +1986,10 @@ func _seek_cover(c: Combatant, shooter: Combatant) -> void:
 	c.threat_tick = _tick
 	if c.cover_spot != Vector2.INF or (not legacy_combat and _tick < c.cover_lock_until):
 		return
-	if _rng.randf() > 0.15 + c.stat(Stats.AWARENESS) / 100.0 * 0.6:
+	var seek := 0.15 + c.stat(Stats.AWARENESS) / 100.0 * 0.6
+	if _f_suppress and _tick < c.suppressed_until:
+		seek = minf(1.0, seek * SUPPRESS_SEEK_MULT)
+	if _rng.randf() > seek:
 		return
 	var spot: Vector2
 	if legacy_movement:
@@ -1921,6 +2068,8 @@ func _act(c: Combatant, allies: Array, enemies: Array) -> void:
 			c.lane_tick = _tick
 	if c.ducked():
 		return  # head down behind cover until the next peek
+	if _f_focus:
+		_make_call(c, target)
 	var dist := c.pos.distance_to(target.pos)
 	var band := _band(dist)
 
@@ -1952,6 +2101,8 @@ func shot_chance(c: Combatant, target: Combatant, dist: float) -> float:
 			engage *= 1.0 + (CLOSE_RANGE_MULT - 1.0) * c.close_gain * (1.0 - smoothstep(0.0, CLOSE_FADE_M, dist))
 		if dist < REACT_RANGE:
 			engage = maxf(engage, c.react_floor)
+	if _f_suppress and _tick < c.suppressed_until:
+		engage *= SUPPRESS_FIRE_MULT
 	return clampf(engage, 0.01, 0.90)
 
 
@@ -2015,6 +2166,12 @@ func _pick_target(c: Combatant, allies: Array) -> Combatant:
 		for a: Combatant in allies:
 			if a != c and a.alive and a.target == e:
 				w *= 1.0 + focus * 0.5
+		if _f_focus:
+			if e == call_target[c.team] and _tick - _call_tick[c.team] <= CALL_HOLD_TICKS:
+				w *= 1.0 + CALL_GAIN * c.focus * c.spot
+			w *= 1.0 + WOUNDED_GAIN * (1.0 - e.hp / 100.0) * c.focus
+		if _f_trade and e == c.retal_target and _tick < c.retal_until and _tick >= c.retal_start:
+			w *= RETAL_GAIN
 		# Whoever stands on the hill draws fire.
 		if _mode == MODE_KOTH and e.on_point():
 			w *= 1.5
@@ -2161,6 +2318,8 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 			"target": target.soldier.id, "result": res, "shots": shots, "hits": hits, "cover": covered,
 			"end": arena.sight_end(c.pos, target_pos), "ammo": c.mag})
 	if not killed:
+		if _f_suppress:
+			_suppress(c, target)
 		_seek_cover(target, c)
 
 
@@ -2238,6 +2397,8 @@ func _late() -> bool:
 func _kill(killer: Combatant, victim: Combatant, killer_allies: Array, victim_allies: Array,
 		band: StringName, dist: float, headshot: bool) -> void:
 	_last_kill_tick = _tick
+	if _f_trade:
+		_trade(killer, victim, victim_allies)
 	victim.alive = false
 	victim.hp = 0.0
 	_result.box[killer.soldier.id]["kills"] += 1

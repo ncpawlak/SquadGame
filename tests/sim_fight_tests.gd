@@ -41,6 +41,7 @@ func _run() -> void:
 	_strafe()
 	_sprint()
 	_koth_commit()
+	_teamwork()
 	_sweep(int(OS.get_environment("MATCHES")) if OS.get_environment("MATCHES") != "" else 24)
 	MatchEngine.legacy_fight = false
 	print("Sim fight tests: %d passed, %d failed" % [_passes, _failures])
@@ -77,8 +78,17 @@ func _team(id: int, over := {}, base := 60) -> Team:
 func _duel(a: Team, b: Team, seed_value: int, dist: float, legacy := false) -> MatchEngine:
 	var e := MatchEngine.new()
 	MatchEngine.legacy_fight = legacy  # read once, when the match starts
+	# The duels measure phase 1 (fire rate by distance); the teamwork behaviours would add suppression to both duellists.
+	MatchEngine.fight_focus = false
+	MatchEngine.fight_suppress = false
+	MatchEngine.fight_leap = false
+	MatchEngine.fight_trade = false
 	e.start(a, b, seed_value, ArenaMap.legacy(), Weather.clear(), 0.0)
 	MatchEngine.legacy_fight = false
+	MatchEngine.fight_focus = true
+	MatchEngine.fight_suppress = true
+	MatchEngine.fight_leap = true
+	MatchEngine.fight_trade = true
 	e.step()
 	for sq in e.squads:
 		for i in range(1, sq.size()):
@@ -184,6 +194,10 @@ func _flags_and_determinism() -> void:
 	MatchEngine.fight_cq = false
 	MatchEngine.fight_sprint = false
 	MatchEngine.fight_koth = false
+	MatchEngine.fight_focus = false
+	MatchEngine.fight_suppress = false
+	MatchEngine.fight_leap = false
+	MatchEngine.fight_trade = false
 	var off2 := MatchEngine.simulate(a, b, 777, ArenaMap.for_team(a.abbrev), Weather.roll(777, a.abbrev))
 	MatchEngine.fight_states = true
 	MatchEngine.fight_rate = true
@@ -191,7 +205,11 @@ func _flags_and_determinism() -> void:
 	MatchEngine.fight_cq = true
 	MatchEngine.fight_sprint = true
 	MatchEngine.fight_koth = true
-	_check(_hash(off1) == _hash(off2), "legacy_fight equals all six behaviour flags off")
+	MatchEngine.fight_focus = true
+	MatchEngine.fight_suppress = true
+	MatchEngine.fight_leap = true
+	MatchEngine.fight_trade = true
+	_check(_hash(off1) == _hash(off2), "legacy_fight equals all ten behaviour flags off")
 	_check(_hash(off1) != _hash(r1), "switching the fight behaviours on changes the match")
 	# legacy_combat implies the old fight too.
 	MatchEngine.legacy_combat = true
@@ -454,3 +472,142 @@ func _koth_commit() -> void:
 	_check(near_on == 24 and near_on > near_off, "a soldier close to an unheld point always steps in (%d, off %d)" % [near_on, near_off])
 	_check(smart > dull + 6, "from 18 m the high Objective IQ soldier steps in far more often (%d vs %d)" % [smart, dull])
 	_check(far_on <= far_off + 3, "a soldier 40 m away is not pulled in (%d vs %d)" % [far_on, far_off])
+
+
+## A 3-on-1 scene: soldier 0 of team A with three visible enemies (hp 100 each) 10 m away; returns [engine, me, enemies].
+func _scene(tw: int, aw := 60, seed_value := 700) -> Array:
+	var e := MatchEngine.new()
+	e.start(_team(1, {Stats.TEAMWORK: tw, Stats.AWARENESS: aw}), _team(2), seed_value, ArenaMap.legacy(), Weather.clear(), 0.0)
+	e.step()
+	var me: MatchEngine.Combatant = e.squads[0][0]
+	var foes: Array = []
+	var p := _open_pair(e.arena, 10.0)
+	me.pos = p[0]
+	me.prev_pos = p[0]
+	for i in 3:
+		var f: MatchEngine.Combatant = e.squads[1][i]
+		f.pos = p[1] + Vector2(0.0, 1.5 * i)
+		f.prev_pos = f.pos
+		f.hp = 100.0
+		foes.append(f)
+	for i in range(3, 5):
+		e.squads[1][i].alive = false
+	me.visible = foes.duplicate()
+	return [e, me, foes]
+
+
+func _picked(sc: Array, who: int, n := 300) -> int:
+	var count := 0
+	for _i in n:
+		if sc[0]._pick_target(sc[1], sc[0].squads[0]) == sc[2][who]:
+			count += 1
+	return count
+
+
+func _teamwork() -> void:
+	# Focus fire: the called target draws more of the squad's fire, more so with Teamwork; wounded enemies first.
+	var ratios := {}
+	for tw in [95, 1]:
+		var sc0 := _scene(tw)
+		var uncalled := _picked(sc0, 2)
+		sc0[0].call_target[0] = sc0[2][2]
+		sc0[0]._call_tick[0] = sc0[0]._tick
+		var called := _picked(sc0, 2)
+		ratios[tw] = float(called) / maxf(uncalled, 1)
+	print("called target picked vs not called (ratio): Teamwork 95 %.2f, Teamwork 1 %.2f" % [ratios[95], ratios[1]])
+	_check(ratios[95] > 1.5 and ratios[95] > ratios[1] * 1.3, "the called target draws far more fire from a high-Teamwork soldier than a low one (%.2f vs %.2f)" % [ratios[95], ratios[1]])
+	var wd := _scene(95)
+	wd[2][1].hp = 25.0
+	_check(_picked(wd, 1) > _picked(wd, 0) + 60, "a wounded enemy is finished first")
+	var sc := _scene(60)
+	var e: MatchEngine = sc[0]
+	e.call_target[0] = null
+	var other: MatchEngine.Combatant = e.squads[0][1]
+	var center: MatchEngine.Combatant = null
+	for c in e.squads[0]:
+		if c.role == Scheme.Role.CENTER:
+			center = c
+	if other.role != Scheme.Role.CENTER:
+		e._make_call(other, sc[2][0])
+		_check(e.call_target[0] == sc[2][0], "the first shot makes the call")
+		if center != null:
+			e._make_call(center, sc[2][1])
+			_check(e.call_target[0] == sc[2][1], "the Center's target overrides it")
+	# Suppression: Grouping and Strength deal it, Composure resists it, cover adds to it.
+	var a := _scene(60)
+	var ae: MatchEngine = a[0]
+	var shooter: MatchEngine.Combatant = ae.squads[0][0]
+	var victim: MatchEngine.Combatant = ae.squads[1][0]
+	victim.suppressed_until = -1
+	ae._suppress(shooter, victim)
+	var base_t := victim.suppressed_until - ae._tick
+	_check(base_t >= 1, "a burst suppresses the target (%d ticks)" % base_t)
+	var strong := _combatant({Stats.GROUPING: 95, Stats.STRENGTH: 95})
+	var weak := _combatant({Stats.GROUPING: 20, Stats.STRENGTH: 20})
+	_check(strong.sup_power > weak.sup_power * 1.4, "Grouping and Strength deal more suppression (%.2f vs %.2f)" % [strong.sup_power, weak.sup_power])
+	var calm := _combatant({Stats.COMPOSURE: 95})
+	var jumpy := _combatant({Stats.COMPOSURE: 20})
+	_check(calm.sup_resist < jumpy.sup_resist - 0.2, "Composure resists suppression (%.2f vs %.2f)" % [calm.sup_resist, jumpy.sup_resist])
+	victim.cover_spot = victim.pos
+	victim.suppressed_until = -1
+	ae._suppress(shooter, victim)
+	_check(victim.suppressed_until - ae._tick >= base_t, "cover does not lessen it")
+	victim.suppressed_until = ae._tick + 4
+	var sup_chance: float = ae.shot_chance(victim, shooter, 15.0)
+	victim.suppressed_until = -1
+	var free_chance: float = ae.shot_chance(victim, shooter, 15.0)
+	_check(sup_chance < free_chance * 0.85, "a suppressed soldier fires less (%.3f vs %.3f)" % [sup_chance, free_chance])
+	victim.peeking = true
+	victim.suppressed_until = ae._tick + 4
+	victim.phase_end = ae._tick + 10
+	ae._rhythm(victim, 0.5)
+	_check(not victim.peeking, "a suppressed soldier in cover stays down")
+	# Leapfrog: held up while a teammate bounds, for as long as his Teamwork allows.
+	for case in [[95, true], [1, false]]:
+		var l := _scene(case[0])
+		var le: MatchEngine = l[0]
+		var me: MatchEngine.Combatant = l[1]
+		var mate: MatchEngine.Combatant = le.squads[0][1]
+		mate.pos = me.pos + Vector2(4.0, 0.0)
+		mate.posture = MatchEngine.POSTURE_BOUND
+		var holds := 0
+		for _i in 10:
+			if not le._leap_hold(me, le.squads[0]):
+				break
+			holds += 1
+		_check((holds > 0) == case[1], "Teamwork %d: waits while a teammate bounds: %s (%d ticks)" % [case[0], str(case[1]), holds])
+		if case[1]:
+			_check(holds <= MatchEngine.LEAP_WAIT_MAX + 1, "and the wait ends (%d ticks)" % holds)
+	var far := _scene(95)
+	var fm: MatchEngine.Combatant = far[0].squads[0][1]
+	fm.pos = far[1].pos + Vector2(30.0, 0.0)
+	fm.posture = MatchEngine.POSTURE_BOUND
+	_check(not far[0]._leap_hold(far[1], far[0].squads[0]), "a bounding teammate far away does not hold him")
+	_check(_combatant({Stats.SPEED: 95, Stats.AGILITY: 95}).leap_dash > _combatant({Stats.SPEED: 20, Stats.AGILITY: 20}).leap_dash, "Speed and Agility make the dash faster")
+	# Trade: teammates near the fallen turn on the killer, sooner with Awareness; the far ones do not.
+	var starts := {}
+	for aw in [95, 20]:
+		var t := _scene(60, aw)
+		var te: MatchEngine = t[0]
+		var fallen: MatchEngine.Combatant = te.squads[0][1]
+		var near: MatchEngine.Combatant = te.squads[0][2]
+		var distant: MatchEngine.Combatant = te.squads[0][3]
+		fallen.pos = t[1].pos + Vector2(3.0, 0.0)
+		near.pos = fallen.pos + Vector2(4.0, 0.0)
+		distant.pos = fallen.pos + Vector2(60.0, 0.0)
+		var killer: MatchEngine.Combatant = t[2][0]
+		te._trade(killer, fallen, te.squads[0])
+		_check(near.retal_target == killer and near.retal_until > te._tick, "a teammate near the fallen turns on the killer")
+		_check(distant.retal_target == null, "one far away does not")
+		starts[aw] = near.retal_start - te._tick
+	_check(starts[20] > starts[95], "a low-Awareness soldier reacts later (%d vs %d ticks)" % [starts[20], starts[95]])
+	# With no sight of the killer he turns toward where he was.
+	var h := _scene(60)
+	var he: MatchEngine = h[0]
+	var me2: MatchEngine.Combatant = h[1]
+	me2.visible = []
+	me2.retal_pos = me2.pos + Vector2(20.0, 0.0)
+	me2.retal_start = he._tick
+	me2.retal_until = he._tick + 8
+	he._goal(me2, he.squads[0], he.squads[1])
+	_check(me2.threat_pos.is_equal_approx(me2.retal_pos), "with no sight of him he turns toward where the killer was")

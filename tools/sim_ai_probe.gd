@@ -11,7 +11,7 @@ extends SceneTree
 ## the win rate (95 vs 45 on an otherwise 45 team).
 
 const BANDS := ["melee <3m", "short 3-15m", "medium 15-40m", "long 40m+"]
-const STATS := [&"grouping", &"sway", &"reload", &"composure", &"awareness"]
+const STATS := [&"grouping", &"sway", &"reload", &"composure", &"awareness", &"teamwork", &"obj_iq"]
 
 
 func _init() -> void:
@@ -50,6 +50,10 @@ func _run() -> void:
 		MatchEngine.fight_cq = on.has("cq")
 		MatchEngine.fight_sprint = on.has("sprint")
 		MatchEngine.fight_koth = on.has("koth")
+		MatchEngine.fight_focus = on.has("focus")
+		MatchEngine.fight_suppress = on.has("suppress")
+		MatchEngine.fight_leap = on.has("leap")
+		MatchEngine.fight_trade = on.has("trade")
 	# SET=NAME=value,NAME=value overrides fight tuning variables (numbers; FIGHT_HOLD_M as FRONT:FLEX:CENTER).
 	for kv in OS.get_environment("SET").split(",", false):
 		var parts := kv.split("=")
@@ -280,7 +284,10 @@ func sensitivity(n: int) -> void:
 	print("\n-- Rating sensitivity: win rate of a team with the stat at 95 against an all-45 team (%d matches, alternating sides) --" % n)
 	var parts: PackedStringArray = []
 	var plain := _team(2, {})
+	var picks: PackedStringArray = OS.get_environment("STATS").split(",", false)
 	for s in STATS:
+		if not picks.is_empty() and not picks.has(String(s)):
+			continue
 		var wr := _win_rate(_team(1, {s: 95}), plain, n, 5000)
 		parts.append("%s %.2f" % [s, wr])
 		print("  %-10s %.2f" % [s, wr])
