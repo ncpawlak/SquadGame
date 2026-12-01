@@ -72,3 +72,12 @@ func kick() -> void:
 ## Call before set_state(DEATH).
 func begin_death(_shot_local: Vector2, _headshot: bool, _ragdoll := false) -> void:
 	pass
+
+## Uniform style: camouflage (true) or solid kit (false). Optional: the default does nothing.
+func set_camo(_on: bool) -> void:
+	pass
+
+## The detail level this model uses while the quality tier is High (0 HERO, 1 GAME, 2 LOW); the actor sets it by camera
+## distance. Optional: the default does nothing.
+func set_base_detail(_level: int) -> void:
+	pass

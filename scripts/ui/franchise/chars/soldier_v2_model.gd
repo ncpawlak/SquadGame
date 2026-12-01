@@ -12,6 +12,7 @@ static var _next_detail := SoldierV2Parts.GAME
 
 var detail := SoldierV2Parts.GAME
 var _high_detail := SoldierV2Parts.GAME   # what set_quality(false) returns to
+var _quality_low := false                 # the Low quality tier is on: LOW whatever the distance
 
 
 static func create(level := SoldierV2Parts.GAME, camo := false) -> SoldierV2Model:
@@ -43,6 +44,7 @@ func set_detail(level: int) -> void:
 
 ## The viewer's quality switch: Low = LOW, otherwise the level this soldier was made at.
 func set_quality(low: bool) -> void:
+	_quality_low = low
 	var level := SoldierV2Parts.LOW if low else _high_detail
 	if level != detail:
 		set_detail(level)
@@ -50,3 +52,16 @@ func set_quality(low: bool) -> void:
 
 func set_camo(on: bool) -> void:
 	_mat.set_shader_parameter("camo", 1.0 if on else 0.0)
+
+
+## Detail while the quality tier is High: GAME on the field, HERO close up, LOW far away (the actor picks it by camera distance).
+func set_base_detail(level: int) -> void:
+	_high_detail = clampi(level, SoldierV2Parts.HERO, SoldierV2Parts.LOW)
+	if not _quality_low and detail != _high_detail:
+		set_detail(_high_detail)
+
+
+func ragdoll_dims() -> Dictionary:
+	return {"torso": [Vector3(0.44, 0.72, 0.32), Vector3(0, 0.45, -0.04)], "pack": [Vector3(0.36, 0.56, 0.22), Vector3(0, 0.46, 0.31)],
+		"head": [0.17, Vector3(0, 0.15, 0)], "upper": [0.09, 0.34], "fore": [0.065, 0.4], "thigh": [0.125, 0.44], "shin": [0.09, 0.4],
+		"foot": [Vector3(0.19, 0.14, 0.36), Vector3(0, -0.43, -0.075)]}

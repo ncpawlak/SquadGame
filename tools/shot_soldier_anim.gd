@@ -2,6 +2,7 @@
 ## side-on camera (the soldier faces the right of the picture). Deaths come from the front, back, either flank and as
 ## headshots, with the authored fall (`_authored`) and with the physics ragdoll (`_ragdoll`).
 ##   godot --path . --windowed --script res://tools/shot_soldier_anim.gd -- <out dir, default shots/soldier_anim> [name filter]
+## The soldier is the v2 model at HERO detail (pass `old` as the last argument for the placeholder fallback).
 ## Needs a real window (not --headless).
 extends SceneTree
 
@@ -96,13 +97,15 @@ func _world() -> void:
 
 func _sheet(name: String, state: StringName, firing: bool, speed: float, hint: Dictionary, times: Array,
 		ragdoll: bool, shot: Vector2, head: bool, cam_yaw: float) -> void:
-	var m := PlaceholderSoldierModel.new()
+	var m: PlaceholderSoldierModel = PlaceholderSoldierModel.new() if OS.get_cmdline_user_args().has("old") else SoldierV2Model.create(SoldierV2Parts.HERO)
 	m.scale = Vector3.ONE * SoldierActor.BODY_SCALE
 	root.add_child(m)
 	m.set_outfit(HOME[0], HOME[1], HOME[2])
 	# camera: side-on (soldier faces screen right), or from the front for the flank falls
 	var from := Vector3(-10 if hint.has("flip") else 10, 1.5, 0) if cam_yaw == 0.0 else Vector3(0, 1.5, 10)
-	var focus := Vector3(0, 1.4, 0)
+	var zoom := OS.get_cmdline_user_args().has("zoom")
+	_cam.size = 2.5 if zoom else 4.6
+	var focus := Vector3(0, 1.75 if zoom else 1.4, 0)
 	if state == &"death":
 		focus = Vector3(shot.x * 0.7, 0.9, shot.y * 0.7)
 		from += Vector3(0, 0, focus.z) if cam_yaw == 0.0 else Vector3(focus.x, 0, 0)

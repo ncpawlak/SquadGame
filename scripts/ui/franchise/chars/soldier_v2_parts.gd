@@ -106,7 +106,7 @@ static func _body(k: M, lod: int) -> void:
 		return
 	# --- pelvis, belt, hip kit
 	k.loft(M.Axis.Y, [[-0.13, 0.18, 0.13, 0, 0], [0.1, 0.19, 0.14, 0, 0]], S, W, M.ID_LEG, Vector2(0.7, 1), 2)
-	k.loft(M.Axis.Y, [[0.07, 0.2, 0.15, 0, 0], [0.17, 0.2, 0.15, 0, 0]], S, WEB, M.ID_FIXED, Vector2(0.9, 1), 0)
+	k.loft(M.Axis.Y, [[0.07, 0.2, 0.15, 0, 0], [0.17, 0.2, 0.15, 0, 0]], S, W, M.ID_BASE, Vector2(0.9, 1), 0)
 	k.put(Vector3(0, 0.12, -0.155), Vector3(0.07, 0.07, 0.025), GUN_LT, 0, Vector2(1, 1), 0)                          # buckle
 	for sx in [-1.0, 1.0]:
 		k.put(Vector3(0.23 * sx, 0.06, 0.02), Vector3(0.075, 0.13, 0.15), POUCH, 0, Vector2(0.8, 1), 1)                 # hip pouch

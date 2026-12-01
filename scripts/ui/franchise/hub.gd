@@ -453,10 +453,12 @@ func watch_match(m: ScheduledMatch) -> void:
 	if season.settings.viewer_3d:
 		var v3 := MatchViewer3D.new()
 		v3.low_quality = season.settings.viewer_low_quality
+		v3.camo = season.settings.viewer_camo
 		v3.season = season
 		v3.intro_enabled = season.settings.viewer_intro
 		v3.replay_enabled = season.settings.viewer_replay
 		v3.quality_changed.connect(func(low: bool): season.settings.viewer_low_quality = low)
+		v3.uniform_changed.connect(func(on: bool): season.settings.viewer_camo = on)
 		viewer = v3
 	else:
 		viewer = MatchViewer.new()
@@ -3024,6 +3026,13 @@ func _settings_view(v: VBoxContainer) -> void:
 		"Low turns off shadows and the crowd and thins the weather particles. Also toggled with Q while watching.",
 		func():
 			season.settings.viewer_low_quality = not season.settings.viewer_low_quality
+			refresh())
+	add.call("Uniform Style", "CAMO" if season.settings.viewer_camo else "SOLID",
+		"Solid team kits (the default) or a digital camouflage in the team's colours on the jacket and trousers. Also toggled with U while watching.",
+		func():
+			season.settings.viewer_camo = not season.settings.viewer_camo
+			if viewer is MatchViewer3D:
+				(viewer as MatchViewer3D).set_camo(season.settings.viewer_camo)   # applied live
 			refresh())
 	add.call("Debug Sim Tools", "", "Single matches, batch sims and a raw ratings sandbox.", app.open_debug)
 	add.call("Main Menu", "", "Back to the title screen. Your %s stays loaded." % noun.to_lower(), app.show_title)
