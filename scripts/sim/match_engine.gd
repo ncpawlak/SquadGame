@@ -201,6 +201,10 @@ static var fight_states := true
 static var fight_rate := true
 static var fight_strafe := true
 static var fight_cq := true
+## Phase 1b: faster advance with no enemy near (and no cover hopping while the enemy is far), and King of the Hill commitment
+## driven by Objective IQ / Breach.
+static var fight_sprint := true
+static var fight_koth := true
 ## (These are static vars rather than consts only so tools/sim_ai_probe.gd can try values: SET=NAME=value,... )
 ## All ratings go through one smooth curve: 0 at FIGHT_CURVE_LO, 1 at FIGHT_CURVE_HI (a 45 soldier is ~0.1, a 95 one 1).
 static var FIGHT_CURVE_LO := 0.2
@@ -216,7 +220,7 @@ const ENG_RETREAT := 4
 const ENG_NAMES := ["advance", "engage", "hold", "reposition", "retreat"]
 static var COMMIT_MIN_TICKS := 6
 static var COMMIT_MAX_TICKS := 24
-static var FIGHT_HOLD_M := {Scheme.Role.FRONTMAN: 20.0, Scheme.Role.FLEX: 26.0, Scheme.Role.CENTER: 32.0}
+static var FIGHT_HOLD_M := {Scheme.Role.FRONTMAN: 28.0, Scheme.Role.FLEX: 34.0, Scheme.Role.CENTER: 38.0}
 ## A committed soldier in cover only bounds on toward his role goal this often compared with before.
 static var COMMIT_BOUND_MULT := 0.3
 ## 2 Fire rate by distance. Every shot chance is scaled by RATE_BASE_MULT and by the soldier's own skill (Reload,
@@ -253,6 +257,18 @@ static var STRAFE_DODGE := 0.14
 ## the soldier never ducks or walks on past him, and a soldier hurt below his break HP (CQ_BREAK_HP_LOW at top
 ## Composure/Strength/Agility up to CQ_BREAK_HP_HIGH at the bottom) breaks away for CQ_BREAK_TICKS ticks, backing off
 ## from him (Agility makes the break faster; being shot at then sends him for cover as usual).
+## 5 Advance. With no enemy within SPRINT_CLEAR_M in sight and nobody having fired at him for 6 ticks a soldier advances at
+## SPRINT_MULT_MIN..MAX x his pace (Endurance and Speed), and beyond FAR_HOP_M he does not hop from cover to cover.
+static var SPRINT_MULT_MIN := 1.45
+static var SPRINT_MULT_MAX := 1.8
+static var SPRINT_CLEAR_M := 45.0
+static var FAR_HOP_M := 50.0
+## 6 King of the Hill. A non-Center soldier within HILL_STEP_MIN..MAX m of the point (Objective IQ), plus up to
+## HILL_BREACH_STEP m more when an enemy holds it (Breach), steps in to contest it whenever his team is not holding it
+## alone or the enemy outnumbers him there, instead of standing off in the fight.
+static var HILL_STEP_MIN := 8.0
+static var HILL_STEP_MAX := 22.0
+static var HILL_BREACH_STEP := 6.0
 static var CQ_RANGE := 3.0
 static var CQ_TARGET_MULT := 6.0
 static var CQ_BREAK_HP_LOW := 12.0
@@ -375,6 +391,9 @@ class Combatant:
 	var cq_skill := 0.5
 	var cq_break_hp := 30.0
 	var cq_target := 3.0
+	var sprint := 1.3
+	var hill_step := 14.0
+	var breach_step := 3.0
 
 	func setup(weather: Weather = null) -> void:
 		abil = Abilities.active_tiers(soldier)
@@ -411,6 +430,9 @@ class Combatant:
 		cq_skill = co * 0.5 + curve(stat(Stats.STRENGTH)) * 0.3 + ag * 0.2
 		cq_break_hp = lerpf(MatchEngine.CQ_BREAK_HP_HIGH, MatchEngine.CQ_BREAK_HP_LOW, cq_skill)
 		cq_target = 1.0 + (MatchEngine.CQ_TARGET_MULT - 1.0) * (0.4 + 0.6 * co)
+		sprint = lerpf(MatchEngine.SPRINT_MULT_MIN, MatchEngine.SPRINT_MULT_MAX, curve(stat(Stats.ENDURANCE)) * 0.5 + curve(stat(Stats.SPEED)) * 0.5)
+		hill_step = lerpf(MatchEngine.HILL_STEP_MIN, MatchEngine.HILL_STEP_MAX, curve(stat(Stats.OBJ_IQ)))
+		breach_step = MatchEngine.HILL_BREACH_STEP * curve(stat(Stats.BREACH))
 
 	func stat(s: StringName) -> float:
 		return _stats[s]
@@ -458,6 +480,8 @@ var _f_states := false
 var _f_rate := false
 var _f_strafe := false
 var _f_cq := false
+var _f_sprint := false
+var _f_koth := false
 
 var _rng := RandomNumberGenerator.new()
 var _result: MatchResult
@@ -561,6 +585,8 @@ func start(team_a: Team, team_b: Team, seed_value: int, field: ArenaMap = null, 
 	_f_rate = fight_on and fight_rate
 	_f_strafe = fight_on and fight_strafe
 	_f_cq = fight_on and fight_cq
+	_f_sprint = fight_on and fight_sprint
+	_f_koth = fight_on and fight_koth
 	arena = field if field != null else ArenaMap.legacy()
 	arena.ensure_built()
 	weather = wx if wx != null else Weather.clear()
@@ -1053,6 +1079,10 @@ func _point_decisions() -> void:
 				# An enemy is on the point and we aren't matching him there: Flexes crash it, Frontmen
 				# (who hold the line in front of it) are slower to give it up.
 				chance = read * 0.7 if c.role == Scheme.Role.FLEX else iq * 0.1
+			if _f_koth and chance < 1.0 and not c.falling_back and (mine_on == 0 or enemy_on > mine_on):
+				var step := c.hill_step + (c.breach_step if enemy_on > 0 else 0.0)
+				if c.pos.distance_squared_to(hill_c) < step * step:
+					chance = 1.0
 			if chance > 0.0 and _rng.randf() < chance:
 				_set_goes_point(c, true)
 				c.soldier.add_usage(Stats.OBJ_IQ, 0.5)
@@ -1264,6 +1294,10 @@ func _goal(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 
 	var dist := c.pos.distance_to(c.threat_pos)
 	var standoff := 0.0 if goer else _standoff(c)
+	if _f_sprint and not goer and dist > FAR_HOP_M and _tick - c.pinned_tick > 6 and c.cover_spot == Vector2.INF:
+		# Far from the fight: no hopping from cover to cover, just advance.
+		c.posture = POSTURE_FLANK if flank_run else (POSTURE_FALLBACK if c.falling_back else POSTURE_ADVANCE)
+		return want
 	if committed and standoff > 0.0:
 		standoff = maxf(standoff, float(FIGHT_HOLD_M[c.role]))
 	if c.in_cover():
@@ -1378,6 +1412,8 @@ func _move(c: Combatant, allies: Array, enemies: Array) -> void:
 	var rate := (0.45 + c.stat(Stats.SPEED) / 100.0 * 0.9) * (1.0 - c.fatigue * 0.3)
 	# Rain and snow patches slow whoever is standing in one.
 	rate *= weather.slow_at(c.pos)
+	if _f_sprint and _tick - c.pinned_tick > 6 and _enemies_clear(c):
+		rate *= c.sprint
 	if _tick - c.pinned_tick <= 4:
 		rate *= CONTACT_ADVANCE_MULT
 	if _mode == MODE_KOTH and c.goes_point and _on_point_count(enemies) > 0:
@@ -1518,6 +1554,15 @@ func _retreat_step(c: Combatant) -> bool:
 ## (All of this is skipped in legacy_movement mode, and none of it draws random numbers.)
 
 ## A soldier centred at p would overlap neither a prop, the field edge nor a live soldier (c himself excluded).
+## No enemy in sight within SPRINT_CLEAR_M.
+func _enemies_clear(c: Combatant) -> bool:
+	var lim := SPRINT_CLEAR_M * SPRINT_CLEAR_M
+	for e: Combatant in c.visible:
+		if e.alive and c.pos.distance_squared_to(e.pos) < lim:
+			return false
+	return true
+
+
 func _spot_free(c: Combatant, p: Vector2) -> bool:
 	if arena.blocked(p):
 		return false

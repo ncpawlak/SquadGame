@@ -39,6 +39,8 @@ func _run() -> void:
 	_close_range_rate()
 	_close_quarters()
 	_strafe()
+	_sprint()
+	_koth_commit()
 	_sweep(int(OS.get_environment("MATCHES")) if OS.get_environment("MATCHES") != "" else 24)
 	MatchEngine.legacy_fight = false
 	print("Sim fight tests: %d passed, %d failed" % [_passes, _failures])
@@ -180,12 +182,16 @@ func _flags_and_determinism() -> void:
 	MatchEngine.fight_rate = false
 	MatchEngine.fight_strafe = false
 	MatchEngine.fight_cq = false
+	MatchEngine.fight_sprint = false
+	MatchEngine.fight_koth = false
 	var off2 := MatchEngine.simulate(a, b, 777, ArenaMap.for_team(a.abbrev), Weather.roll(777, a.abbrev))
 	MatchEngine.fight_states = true
 	MatchEngine.fight_rate = true
 	MatchEngine.fight_strafe = true
 	MatchEngine.fight_cq = true
-	_check(_hash(off1) == _hash(off2), "legacy_fight equals all four behaviour flags off")
+	MatchEngine.fight_sprint = true
+	MatchEngine.fight_koth = true
+	_check(_hash(off1) == _hash(off2), "legacy_fight equals all six behaviour flags off")
 	_check(_hash(off1) != _hash(r1), "switching the fight behaviours on changes the match")
 	# legacy_combat implies the old fight too.
 	MatchEngine.legacy_combat = true
@@ -376,3 +382,75 @@ func _sweep(n: int) -> void:
 	_check(near_guard == 0, "no game goes near the stalemate guard (%d of %d)" % [near_guard, games])
 	_check(violations == 0, "nobody fires empty or while reloading (%d)" % violations)
 	_check(inside == 0, "nobody ends inside a prop (%d)" % inside)
+
+
+## Distance covered by the squad's soldiers over `ticks` ticks from the spawn, with every fight behaviour as set.
+func _spawn_walk(sprint_on: bool, seed_value: int) -> float:
+	MatchEngine.fight_sprint = sprint_on
+	var e := MatchEngine.new()
+	e.start(_team(1), _team(2), seed_value, ArenaMap.legacy(), Weather.clear(), 0.0)
+	MatchEngine.fight_sprint = true
+	e.step()
+	var total := 0.0
+	var prev := {}
+	for c in e.squads[0]:
+		prev[c] = c.pos
+	for _t in 14:
+		e.step()
+		for c in e.squads[0]:
+			total += c.pos.distance_to(prev[c])
+			prev[c] = c.pos
+	return total
+
+
+func _sprint() -> void:
+	var on := 0.0
+	var off := 0.0
+	for s in range(4):
+		on += _spawn_walk(true, 500 + s)
+		off += _spawn_walk(false, 500 + s)
+	print("distance covered in 14 ticks from the spawn, 4 matches: sprint %.0f m vs %.0f m" % [on, off])
+	_check(on > off * 1.25, "with no enemy near soldiers advance clearly faster (%.0f vs %.0f m)" % [on, off])
+	# The sprint is rated: Endurance and Speed.
+	var weak := _combatant({Stats.ENDURANCE: 20, Stats.SPEED: 20})
+	var fit := _combatant({Stats.ENDURANCE: 95, Stats.SPEED: 95})
+	_check(fit.sprint > weak.sprint and weak.sprint >= MatchEngine.SPRINT_MULT_MIN - 0.001 and fit.sprint <= MatchEngine.SPRINT_MULT_MAX + 0.001, "sprint rises with Endurance and Speed (%.2f vs %.2f)" % [weak.sprint, fit.sprint])
+
+
+## How many of 24 seeds a Frontman `dist` m from an unheld point (Objective IQ `iq`) goes to contest it in one decision round.
+func _hill_joins(iq: int, dist: float, flag: bool) -> int:
+	var joins := 0
+	for seed_value in range(24):
+		MatchEngine.fight_koth = flag
+		var e := MatchEngine.new()
+		e.start_from(_team(1, {Stats.OBJ_IQ: iq}), _team(2), 600 + seed_value, ArenaMap.legacy(), Weather.clear(), 0.0, 1, 0, 0)
+		MatchEngine.fight_koth = true
+		e.step()
+		var me: MatchEngine.Combatant = null
+		for c in e.squads[0]:
+			c.goes_point = false
+			if c.role == Scheme.Role.FRONTMAN and me == null:
+				me = c
+		for c in e.squads[1]:
+			c.alive = false
+		e.squads[1][0].alive = true
+		e.squads[1][0].pos = ArenaMap.world(1, Vector2(-5.0, 0.0))
+		me.pos = ArenaMap.HILL.get_center() + Vector2(dist, 0.0)
+		me.falling_back = false
+		e._point_decisions()
+		joins += 1 if me.goes_point else 0
+	return joins
+
+
+## A non-Center near an unheld point steps in to contest it, from further away with Objective IQ.
+func _koth_commit() -> void:
+	var near_on := _hill_joins(60, 6.0, true)
+	var near_off := _hill_joins(60, 6.0, false)
+	var smart := _hill_joins(95, 18.0, true)
+	var dull := _hill_joins(20, 18.0, true)
+	var far_on := _hill_joins(95, 40.0, true)
+	var far_off := _hill_joins(95, 40.0, false)
+	print("hill joins out of 24: 6 m on %d off %d; 18 m smart %d dull %d; 40 m on %d off %d" % [near_on, near_off, smart, dull, far_on, far_off])
+	_check(near_on == 24 and near_on > near_off, "a soldier close to an unheld point always steps in (%d, off %d)" % [near_on, near_off])
+	_check(smart > dull + 6, "from 18 m the high Objective IQ soldier steps in far more often (%d vs %d)" % [smart, dull])
+	_check(far_on <= far_off + 3, "a soldier 40 m away is not pulled in (%d vs %d)" % [far_on, far_off])

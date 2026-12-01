@@ -48,6 +48,8 @@ func _run() -> void:
 		MatchEngine.fight_rate = on.has("rate")
 		MatchEngine.fight_strafe = on.has("strafe")
 		MatchEngine.fight_cq = on.has("cq")
+		MatchEngine.fight_sprint = on.has("sprint")
+		MatchEngine.fight_koth = on.has("koth")
 	# SET=NAME=value,NAME=value overrides fight tuning variables (numbers; FIGHT_HOLD_M as FRONT:FLEX:CENTER).
 	for kv in OS.get_environment("SET").split(",", false):
 		var parts := kv.split("=")
@@ -75,6 +77,9 @@ func measure(n: int, base: int) -> void:
 	# soldier-tick states
 	var st := {"shooting": 0, "reloading": 0, "moving": 0, "strafing": 0, "cover": 0, "waiting": 0, "standing": 0}
 	var alive_ticks := 0
+	# per game mode: state ticks and alive ticks (the walking / shooting split asked for per mode)
+	var by_mode := {}
+	var hill_ticks := {"team 0": 0, "team 1": 0, "contested": 0, "empty": 0}
 	var fight_ticks := 0
 	var fight_st := {"shooting": 0, "reloading": 0, "moving": 0, "strafing": 0, "cover": 0, "waiting": 0, "standing": 0}
 	var bursts := [0, 0, 0, 0]
@@ -111,6 +116,8 @@ func measure(n: int, base: int) -> void:
 		e.start(a, b, sd, field, Weather.roll(sd, a.abbrev), 0.0)
 		var last_mag := {}
 		while e.step():
+			if e.mode() == MatchEngine.MODE_KOTH:
+				hill_ticks[["team 0", "team 1", "contested"][e.hill_state()] if e.hill_state() >= 0 else "empty"] += 1
 			for sq in e.squads:
 				var foes: Array = e.squads[1 - e.squads.find(sq)]
 				for c: MatchEngine.Combatant in sq:
@@ -147,6 +154,11 @@ func measure(n: int, base: int) -> void:
 						key = "waiting"
 					st[key] += 1
 					alive_ticks += 1
+					var mk := String(e.mode())
+					if not by_mode.has(mk):
+						by_mode[mk] = {"alive": 0, "shooting": 0, "reloading": 0, "moving": 0, "strafing": 0, "cover": 0, "waiting": 0, "standing": 0}
+					by_mode[mk]["alive"] += 1
+					by_mode[mk][key] += 1
 					var fighting := not c.visible.is_empty() or e._tick - c.last_contact_tick <= MatchEngine.CONTACT_MEMORY
 					if fighting:
 						fight_ticks += 1
@@ -232,6 +244,17 @@ func measure(n: int, base: int) -> void:
 	print("  with an enemy in sight, by posture/role (F front, C centre, X flex; share of alive time, moving share):")
 	for k in pk_sorted:
 		print("    %-18s %5.1f%% of alive time, moving %5.1f%%" % [k, 100.0 * by_post[k][0] / maxf(alive_ticks, 1), 100.0 * by_post[k][1] / maxf(by_post[k][0], 1)])
+	print("  per game mode (share of alive soldier-ticks): ")
+	for mk in by_mode:
+		var bm: Dictionary = by_mode[mk]
+		var line := "    %-13s" % mk
+		for key in ["shooting", "reloading", "moving", "strafing", "cover", "waiting", "standing"]:
+			line += " %s %4.1f%%" % [key, 100.0 * bm[key] / maxf(bm["alive"], 1)]
+		print(line)
+	var ht := 0
+	for k in hill_ticks:
+		ht += hill_ticks[k]
+	print("  KOTH hill: " + ", ".join(hill_ticks.keys().map(func(k): return "%s %.1f%%" % [k, 100.0 * hill_ticks[k] / maxf(ht, 1)])))
 	print("\n-- Bursts --")
 	print("  bursts per soldier per game: %.1f   per soldier-minute alive: %.2f" % [
 		float(bursts_total) / maxf(soldier_games, 1), bursts_total / maxf(alive_ticks * MatchEngine.TICK_SECONDS / 60.0, 1.0)])
