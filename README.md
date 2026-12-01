@@ -630,6 +630,7 @@ godot --headless --path . --script res://tests/fx_tests.gd  # UI animation helpe
 godot --headless --path . --script res://tests/data_edit_tests.gd  # Data Edit model on a scratch copy of league.json
 godot --headless --path . --script res://tests/engine_golden.gd  # match engine golden: fixed seeds keep their results, for the current and the legacy movement (GOLDEN_WRITE=1 only when the sim should change; LEGACY=1/0 picks one)
 godot --headless --path . --script res://tests/sim_combat_tests.gd  # line of sight at the trigger, 20-round magazines, reload behaviour (MATCHES=<n>)
+godot --headless --path . --script res://tests/parallel_sim_tests.gd  # weeks simmed on worker threads equal the serial sim, bit for bit (SEEDS=<n>, WEEKS=<n>); tools/sim_week_timing.gd times it
 godot --headless --path . --script res://tests/sim_separation_tests.gd  # soldier separation, deadlocks, friendly-lane crossings (SEEDS=<n>)
 godot --headless --path . --script res://tools/sim_separation_compare.gd  # balance of the new movement vs legacy over MATCHES=<n> matches
 ```

@@ -532,8 +532,15 @@ func _sim_week_steps(ls: LoadingScreen, base: float, span: float, total: float, 
 		return []
 	var label := season.week_label(season.week)
 	await ls.step(prefix + "Preparing %s: training, lineups & free-agent bids" % label, base, total)
-	var matches: Array = season.begin_week()
+	var matches: Array = season.begin_week(season.user_team() if recap and season.settings.viewer_recap else null)
 	var units := matches.size() + 2.0
+	season.par_start()
+	# The matches run on worker threads (par_start started them): keep the loading screen alive until they
+	# are done instead of blocking the UI thread, then collect them one by one below.
+	if season.par_pending() and is_inside_tree():
+		var total_n := season.par_progress().y
+		while not season.par_ready():
+			await ls.step(prefix + "Simulating %d matches in parallel  (%d done)" % [total_n, season.par_progress().x], base + span * (season.par_progress().x as float) / units, total)
 	for i in matches.size():
 		var m: ScheduledMatch = matches[i]
 		var what := ("Recording your result: %s @ %s" if m.is_played() else "Playing %s @ %s") % [m.away.abbrev, m.home.abbrev]
