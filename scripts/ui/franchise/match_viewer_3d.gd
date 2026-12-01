@@ -18,6 +18,8 @@ extends Control
 signal finished(result: MatchResult)
 ## Emitted when the viewer's quality switch is toggled, so the owner can persist it.
 signal quality_changed(low: bool)
+## Emitted when Auto quality dropped the viewer to Low (not a choice: the owner must not persist it).
+signal quality_auto_dropped
 ## Emitted when the uniform style (solid kit / camo) is switched, so the owner can persist it.
 signal uniform_changed(camo: bool)
 ## Audio hooks from the victory screen (&"slam", &"whoosh", &"flash", &"mvp_reveal", &"count_tick", &"ready", &"continue").
@@ -38,6 +40,9 @@ var speed := 2.0
 var paused := false
 ## Cheaper rendering: no shadows or crowd, thinner particles, no MSAA. Set before adding to the tree.
 var low_quality := false
+## Auto quality: starts on whatever low_quality says (High) and drops to Low when the frame rate cannot hold about 60.
+var auto_quality := false
+var _governor := QualityGovernor.new()
 ## Uniform style: camouflage in the team colours (true) or solid kits (false, the default). Applied live (key U).
 var camo := false
 
@@ -484,6 +489,7 @@ func _update_lod() -> void:
 
 
 func toggle_quality() -> void:
+	auto_quality = false   # a manual choice ends Auto
 	low_quality = not low_quality
 	_apply_quality()
 	quality_changed.emit(low_quality)
@@ -520,6 +526,10 @@ func _process(delta: float) -> void:
 				_set_celebrating(i, false)
 	_update_sparks(delta)
 	_update_hill()
+	if auto_quality and not low_quality and _governor.feed(delta, not paused and intro == null and victory == null):
+		low_quality = true
+		_apply_quality()
+		quality_auto_dropped.emit()
 	if intro != null:
 		istage.seek(intro.time())
 	elif _vstage_live:
@@ -1045,7 +1055,7 @@ func _apply_quality() -> void:
 		a.ground_fx = not low_quality
 		a.ragdoll_fx = not low_quality
 	if _quality_btn:
-		_quality_btn.text = "Quality: Low" if low_quality else "Quality: High"
+		_quality_btn.text = ("Quality: Low (auto)" if auto_quality else "Quality: Low") if low_quality else ("Quality: High (auto)" if auto_quality else "Quality: High")
 
 
 # --- UI -----------------------------------------------------------------------------------------

@@ -450,18 +450,19 @@ func _on_matchup_page() -> bool:
 func watch_match(m: ScheduledMatch) -> void:
 	if viewer or m.is_played() or _roster_blocked():
 		return
-	if season.settings.viewer_3d:
-		var v3 := MatchViewer3D.new()
-		v3.low_quality = season.settings.viewer_low_quality
-		v3.camo = season.settings.viewer_camo
-		v3.season = season
-		v3.intro_enabled = season.settings.viewer_intro
-		v3.replay_enabled = season.settings.viewer_replay
-		v3.quality_changed.connect(func(low: bool): season.settings.viewer_low_quality = low)
-		v3.uniform_changed.connect(func(on: bool): season.settings.viewer_camo = on)
-		viewer = v3
-	else:
-		viewer = MatchViewer.new()
+	# The 3D broadcast is the only match viewer players see (the 2D map, MatchViewer, is kept in the code but not offered).
+	var v3 := MatchViewer3D.new()
+	v3.auto_quality = season.settings.viewer_auto_quality
+	v3.low_quality = false if v3.auto_quality else season.settings.viewer_low_quality   # Auto always starts on High
+	v3.camo = season.settings.viewer_camo
+	v3.season = season
+	v3.intro_enabled = season.settings.viewer_intro
+	v3.replay_enabled = season.settings.viewer_replay
+	v3.quality_changed.connect(func(low: bool):
+		season.settings.viewer_low_quality = low
+		season.settings.viewer_auto_quality = false)   # picking by hand turns Auto off
+	v3.uniform_changed.connect(func(on: bool): season.settings.viewer_camo = on)
+	viewer = v3
 	viewer.setup(m)
 	viewer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	viewer.finished.connect(_on_viewer_finished.bind(m))
@@ -3007,11 +3008,6 @@ func _settings_view(v: VBoxContainer) -> void:
 			season.settings.reduce_animations = not Fx.is_reduced()
 			season.settings.apply()
 			refresh())
-	add.call("Match Viewer", "3D BROADCAST" if season.settings.viewer_3d else "2D MAP",
-		"3D Broadcast is the live camera view. 2D Tactical Map is the lighter top-down map. Press to switch.",
-		func():
-			season.settings.viewer_3d = not season.settings.viewer_3d
-			refresh())
 	add.call("Match Intro", "ON" if season.settings.viewer_intro else "OFF",
 		"The broadcast intro before a watched 3D match: teams, starting fives, stakes and storylines. Space skips it.",
 		func():
@@ -3022,10 +3018,18 @@ func _settings_view(v: VBoxContainer) -> void:
 		func():
 			season.settings.viewer_replay = not season.settings.viewer_replay
 			refresh())
-	add.call("3D Viewer Quality", "LOW" if season.settings.viewer_low_quality else "HIGH",
-		"Low turns off shadows and the crowd and thins the weather particles. Also toggled with Q while watching.",
+	add.call("3D Viewer Quality", "AUTO" if season.settings.viewer_auto_quality else ("LOW" if season.settings.viewer_low_quality else "HIGH"),
+		"Auto starts on High and drops to Low by itself if the match cannot hold about 60 fps. High keeps shadows, crowd and full weather. Low turns off shadows and the crowd and thins the weather. Press to cycle. Q while watching switches High / Low by hand.",
 		func():
-			season.settings.viewer_low_quality = not season.settings.viewer_low_quality
+			var st := season.settings
+			if st.viewer_auto_quality:
+				st.viewer_auto_quality = false
+				st.viewer_low_quality = false
+			elif not st.viewer_low_quality:
+				st.viewer_low_quality = true
+			else:
+				st.viewer_auto_quality = true
+				st.viewer_low_quality = false
 			refresh())
 	add.call("Uniform Style", "CAMO" if season.settings.viewer_camo else "SOLID",
 		"Solid team kits (the default) or a digital camouflage in the team's colours on the jacket and trousers. Also toggled with U while watching.",
