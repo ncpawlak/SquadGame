@@ -44,6 +44,8 @@ var reduced := false
 
 var _t := 0.0
 var _beat := -1
+## Recap mode (a simmed match shown after the fact, no 3D scene behind it): the celebration beat is skipped.
+var recap := false
 var _u := 1.0                # stage scale (BroadcastSafe): 1600x900 design -> viewport pixels
 var _o := Vector2.ZERO       # stage origin in viewport pixels
 var _c := BroadcastCanvas.new()   # drawing front: forwards to draw_* and can record element rects
@@ -119,6 +121,8 @@ func seek(t: float) -> void:
 
 func _process(delta: float) -> void:
 	_t += delta
+	if recap and _t >= BEAT_AT[Beat.CELEBRATION] and _t < BEAT_AT[Beat.MVP]:
+		_t = BEAT_AT[Beat.MVP]   # the recap has no 3D stage: straight from the final score to the player of the match
 	while _beat + 1 <= Beat.LEADERS and _t >= BEAT_AT[_beat + 1]:
 		_enter_beat(_beat + 1)
 	_fire_timed_cues()

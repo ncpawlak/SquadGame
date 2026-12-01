@@ -527,7 +527,7 @@ func _end_loading(ls: LoadingScreen) -> void:
 
 ## Plays the current week step by step on `ls`, mapping its progress onto [base, base + span]
 ## of `total`. Returns the week's fixtures.
-func _sim_week_steps(ls: LoadingScreen, base: float, span: float, total: float, prefix := "") -> Array:
+func _sim_week_steps(ls: LoadingScreen, base: float, span: float, total: float, prefix := "", recap := false) -> Array:
 	if season.phase == Season.PHASE_OFFSEASON:
 		return []
 	var label := season.week_label(season.week)
@@ -538,9 +538,34 @@ func _sim_week_steps(ls: LoadingScreen, base: float, span: float, total: float, 
 		var m: ScheduledMatch = matches[i]
 		var what := ("Recording your result: %s @ %s" if m.is_played() else "Playing %s @ %s") % [m.away.abbrev, m.home.abbrev]
 		await ls.step(prefix + "%s  (match %d of %d)" % [what, i + 1, matches.size()], base + span * (i + 1) / units, total)
+		if recap and season.settings.viewer_recap and not m.is_played() and m.involves(season.user_team()):
+			await _play_recap(m)
 		season.play_week_match(m)
+		ls.matches_played += 1
 	await ls.step(prefix + "Wrapping up: injuries, morale, news & trades", base + span * (units - 1) / units, total)
 	return season.finish_week()
+
+
+## The broadcast post-game recap for the user's match when it is simmed rather than watched: the match is played here (the same
+## engine run the plain sim would make, so the result is identical), then the victory screens show the final score, the player
+## of the match and the leaders, minus the 3D celebration. The loading screen waits underneath; Space or a click moves on.
+func _play_recap(m: ScheduledMatch) -> void:
+	var e := m.live_engine()
+	e.record = false
+	var steps := 0
+	while e.step():
+		steps += 1
+		if steps % 400 == 0:
+			await get_tree().process_frame   # keep the window alive while the match plays
+	var r := e.result()
+	m.set_live_result(r)
+	var v := BroadcastVictory.new()
+	v.recap = true
+	add_child(v)
+	v.setup(r, e, [UiKit.accent_of(r.teams[0]), UiKit.accent_of(r.teams[1])])
+	v.start()
+	await v.continued
+	v.queue_free()
 
 
 ## Sim the rest of the week (the user's match too, unless it was already watched) and show results.
@@ -549,14 +574,16 @@ func sim_week() -> void:
 		return
 	var label := season.week_label(season.week)
 	var ls := _begin_loading(label)
-	var played: Array = await _sim_week_steps(ls, 0.0, 0.92, 1.0)
+	var played: Array = await _sim_week_steps(ls, 0.0, 0.92, 1.0, "", true)
 	await ls.step("Saving franchise", 0.92, 1.0)
 	_autosave()
+	var took := ls.summary()
 	_end_loading(ls)
 	page_stack.clear()
 	_build_header()
 	_build_tabs()
 	open("%s Results" % label, func(): return pages.week_results(label, played))
+	app.toast(took)
 	_toast_milestones()
 
 
@@ -790,17 +817,18 @@ func sim_to(target: StringName) -> void:
 		return
 	await ls.step("Saving franchise", total - 0.5, total)
 	_autosave()
+	var took := ls.summary()
 	_end_loading(ls)
 	page_stack.clear()
 	tab_index = 0
 	refresh()
 	match target:
 		&"deadline":
-			app.toast("Simmed %d week%s. Trade deadline week: last chance to deal." % [weeks, "" if weeks == 1 else "s"])
+			app.toast("Simmed %d week%s. Trade deadline week: last chance to deal.  %s" % [weeks, "" if weeks == 1 else "s", took])
 		&"regular":
-			app.toast("Regular season complete. %s" % ("You made the playoffs!" if season.playoff_seeds.has(season.user_team()) else "Your season is over."))
+			app.toast("Regular season complete. %s  %s" % ["You made the playoffs!" if season.playoff_seeds.has(season.user_team()) else "Your season is over.", took])
 		_:
-			app.toast("%s win the title." % (season.champion.name if season.champion else "-"))
+			app.toast("%s win the title.  %s" % [season.champion.name if season.champion else "-", took])
 
 
 ## Opening camp of a new franchise: warn once about unused drills, then close it and go to Week 1.
@@ -3012,6 +3040,11 @@ func _settings_view(v: VBoxContainer) -> void:
 		"The broadcast intro before a watched 3D match: teams, starting fives, stakes and storylines. Space skips it.",
 		func():
 			season.settings.viewer_intro = not season.settings.viewer_intro
+			refresh())
+	add.call("Sim Recap", "ON" if season.settings.viewer_recap else "OFF",
+		"When you sim your match instead of watching it, show the broadcast recap first: final score, player of the match and the leaders. Space or a click skips it. Multi-week sims never show it.",
+		func():
+			season.settings.viewer_recap = not season.settings.viewer_recap
 			refresh())
 	add.call("Round Replay", "ON" if season.settings.viewer_replay else "OFF",
 		"After each game and sudden-death round, the best play is shown again with slow motion before the result. Space or a click skips it.",

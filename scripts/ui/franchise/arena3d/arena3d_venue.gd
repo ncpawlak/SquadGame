@@ -206,7 +206,7 @@ func _make_materials(haze: Color) -> void:
 	_halo_mat = ShaderMaterial.new()
 	_halo_mat.shader = GLOW_SHADER
 	_halo_mat.set_shader_parameter("falloff", 2.4)
-	_glow_pool = 0.4 if _kind == "" else (0.7 if _kind == "rain" else 0.6)
+	_glow_pool = 0.55 if _kind == "" else (0.95 if _kind == "rain" else 0.8)
 	_glow_halo = 0.5 if _kind == "" else (0.9 if _kind == "rain" else 0.8)
 	_apply_glow()
 
@@ -688,7 +688,9 @@ func _commit_crowd() -> void:
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
 			mm.use_colors = true
-			mm.mesh = (part[0] as Arena3DBatch).commit(_crowd_mat).mesh
+			var holder: MeshInstance3D = (part[0] as Arena3DBatch).commit(_crowd_mat)   # only its mesh is wanted
+			mm.mesh = holder.mesh
+			holder.free()   # the temporary node was never in the tree: it leaked, two nodes per arena, every match
 			mm.instance_count = xfs.size()
 			var cols: Array = _crowd[part[1]]
 			for i in xfs.size():
@@ -810,6 +812,11 @@ func _commit_glows() -> void:
 			var u := Vector3(tower.x - c.x, 0, tower.z - c.z).normalized() * 16.0
 			var w := Vector3(-u.z, 0, u.x).normalized() * 12.0
 			_quad4(pv, puv, pc, pi, c - u - w, c + u - w, c + u + w, c - u + w, warm)
+			# a tighter, brighter core: the hot spot under the lamp bank's aim
+			var cu := u * 0.5
+			var cw := w * 0.5
+			var cc := c + Vector3(0, 0.01, 0)
+			_quad4(pv, puv, pc, pi, cc - cu - cw, cc + cu - cw, cc + cu + cw, cc - cu + cw, Color(1.0, 0.95, 0.8, 0.45))
 			var top := tower + Vector3(0, 27.2, 0) - Vector3(sx * 0.9, 0, sz * 0.9)
 			var toward := Vector3(-sx, 0, -sz).normalized()
 			var right := Vector3(-toward.z, 0, toward.x) * 8.0

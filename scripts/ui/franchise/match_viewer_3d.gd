@@ -109,6 +109,7 @@ var _actor_root: Node3D
 var _spark_root: Node3D
 var _sparks: Array = []  # {node, age, life, base}
 var _spark_next := 0
+var _fx: ImpactFx   # casings, dust and scuffs (High tier only)
 var _roster_cols: Array = []  # [away column (left), home column (right)]
 var _rows := {}  # soldier id -> RosterRow
 var _perf_hits: Array = []
@@ -220,6 +221,9 @@ func _build_world() -> void:
 	cam.setup(arena3d.bounds(), ArenaMap.HILL.get_center())
 	cam.camera.current = true
 	_build_sparks()
+	_fx = ImpactFx.new()
+	_fx.enabled = not low_quality
+	_world.add_child(_fx)
 
 
 func _build_sparks() -> void:
@@ -525,6 +529,7 @@ func _process(delta: float) -> void:
 			if _celebrate[i] <= 0.0:
 				_set_celebrating(i, false)
 	_update_sparks(delta)
+	_fx.update(delta)
 	_update_hill()
 	if auto_quality and not low_quality and _governor.feed(delta, not paused and intro == null and victory == null):
 		low_quality = true
@@ -649,14 +654,19 @@ func _set_celebrating(team: int, on: bool) -> void:
 
 func _shot_fx(e: Dictionary) -> void:
 	var to: Vector2 = e["to"]
+	var from: Vector2 = e["from"]
+	_fx.casing(from, to - from, _rng)   # every shot throws a brass casing
 	if e["hits"] > 0:
 		_burst(Vector3(to.x, 1.45, to.y), Color(1.0, 0.75, 0.3), 3, 2.0)
-	else:  # the round lands near the target: a puff of dust on the floor
-		var from: Vector2 = e["from"]
+	else:  # the round lands near the target: dust, and a scuff left on the floor
 		var dir := (to - from).normalized()
 		var side := Vector2(-dir.y, dir.x) * _rng.randf_range(0.8, 2.2) * (1.0 if _rng.randf() < 0.5 else -1.0)
 		var at := to + side + dir * _rng.randf_range(1.0, 4.0)
-		_burst(Vector3(at.x, 0.15, at.y), Color(0.7, 0.68, 0.62), 2, 1.2)
+		_fx.dust(at, 4, _rng)
+		_fx.scuff(at, _rng)
+		if _fx.enabled:
+			return
+		_burst(Vector3(at.x, 0.15, at.y), Color(0.7, 0.68, 0.62), 2, 1.2)   # Low tier: the plain puff
 
 
 ## Snapshot of every soldier after an engine tick.
@@ -1051,6 +1061,8 @@ func _update_sparks(delta: float) -> void:
 func _apply_quality() -> void:
 	arena3d.set_quality(Arena3D.Quality.LOW if low_quality else Arena3D.Quality.HIGH)
 	_vp.msaa_3d = Viewport.MSAA_DISABLED if low_quality else Viewport.MSAA_2X
+	if _fx != null:
+		_fx.enabled = not low_quality
 	for a in actors.values():
 		a.ground_fx = not low_quality
 		a.ragdoll_fx = not low_quality

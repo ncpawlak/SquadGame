@@ -15,6 +15,8 @@ var viewer_3d: bool = not OS.has_feature("web")
 var viewer_intro: bool = true
 ## Show the best play of each game (and sudden-death round) again, with slow motion, before the result card.
 var viewer_replay: bool = true
+## After a match you sim (not watch) in a single-week sim, show the broadcast post-game recap: final score, player of the match, leaders.
+var viewer_recap: bool = true
 var viewer_low_quality: bool = OS.has_feature("web")
 ## Auto quality: the viewer starts on High and drops to Low by itself when it cannot hold about 60 fps. Picking High or Low by
 ## hand (the settings row or Q while watching) turns Auto off. The web build keeps its fixed Low default.
@@ -34,6 +36,7 @@ func to_dict() -> Dictionary:
 		"viewer_camo": viewer_camo,
 		"viewer_intro": viewer_intro,
 		"viewer_replay": viewer_replay,
+		"viewer_recap": viewer_recap,
 	}
 
 
@@ -49,6 +52,7 @@ static func from_dict(d: Dictionary) -> FranchiseSettings:
 	s.viewer_camo = bool(d.get("viewer_camo", s.viewer_camo))
 	s.viewer_intro = bool(d.get("viewer_intro", s.viewer_intro))
 	s.viewer_replay = bool(d.get("viewer_replay", s.viewer_replay))
+	s.viewer_recap = bool(d.get("viewer_recap", s.viewer_recap))
 	return s
 
 
