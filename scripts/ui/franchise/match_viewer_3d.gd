@@ -573,7 +573,7 @@ func _push_all(snap: bool) -> void:
 			_prev_hp[id] = c.hp
 			a.push_snapshot({
 				"pos": c.pos, "prev_pos": c.pos if snap else c.prev_pos, "hp": c.hp, "alive": c.alive,
-				"posture": c.posture, "reload_ticks": c.reload_ticks, "firing": _hit_flags.has(id) and c.alive,
+				"posture": c.posture, "reload_ticks": c.reload_ticks, "ammo": c.mag, "firing": _hit_flags.has(id) and c.alive,
 				"target_pos": tp, "hit_recently": hit and c.alive,
 				"ground": _ground_kind(c), "ground_depth": engine.weather.depth_at(c.pos)})
 

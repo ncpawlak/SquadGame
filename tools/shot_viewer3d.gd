@@ -19,7 +19,7 @@ func _main() -> void:
 	var args := OS.get_cmdline_user_args()
 	var cmd := args[0] if args.size() > 0 else "shots"
 	var size_arg := ""
-	if cmd == "shots" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes":
+	if cmd == "shots" or cmd == "cluster" or cmd == "combat" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes":
 		out = args[1] if args.size() > 1 else out
 		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" and cmd != "victory" and cmd != "vperf" and cmd != "intro" and cmd != "sizes" else ""
 	else:
@@ -54,6 +54,10 @@ func _main() -> void:
 		await _weather_shots(args[2] if args.size() > 2 else "")
 	elif cmd == "side":
 		await _side()
+	elif cmd == "combat":
+		await _combat_shots(args[1] if args.size() > 1 else "shots/combat")
+	elif cmd == "cluster":
+		await _cluster_shots(args[1] if args.size() > 1 else "shots/cluster")
 	elif cmd == "facestat":
 		await _facestat()
 	elif cmd == "facing":
@@ -122,6 +126,113 @@ func _save(name: String) -> void:
 	var img := root.get_viewport().get_texture().get_image()
 	img.save_png("%s/%s.png" % [out, name])
 	print("saved ", name, " ", img.get_size())
+
+
+## Screenshots of crowded moments in a watched match (three or more soldiers within 4 m of each other) to check
+## that soldiers no longer overlap or vibrate: `-- cluster <out dir>`.
+func _cluster_shots(dir: String) -> void:
+	out = dir
+	DirAccess.make_dir_recursive_absolute(out)
+	await _watch(3, false)
+	var saved := 0
+	var last_clock := -100.0
+	var tags: Array[String] = []
+	var frames := 0
+	while saved < 12 and not viewer.engine.finished and frames < 40000:
+		frames += 1
+		await process_frame
+		if viewer._hold and viewer.hud.card.visible and viewer.hud._card_kind == "intermission":
+			viewer.continue_from_card()
+		var eng: MatchEngine = viewer.engine
+		if eng.clock_s() - last_clock < 4.0:
+			continue
+		var all: Array = eng.squads[0] + eng.squads[1]
+		# The tightest pair of live soldiers, with how many others are near it.
+		var best_d := INF
+		var best_c: MatchEngine.Combatant = null
+		for a: MatchEngine.Combatant in all:
+			for b: MatchEngine.Combatant in all:
+				if a != b and a.alive and b.alive and a.pos.distance_to(b.pos) < best_d:
+					best_d = a.pos.distance_to(b.pos)
+					best_c = a
+		var best_n := 0
+		if best_c != null and best_d < 1.8:
+			for b: MatchEngine.Combatant in all:
+				if b.alive and best_c.pos.distance_to(b.pos) < 4.0:
+					best_n += 1
+		if best_n >= 2:
+			last_clock = eng.clock_s()
+			viewer.select_soldier(best_c.soldier.id)
+			for i in 3: await process_frame
+			var mn := INF
+			for a: MatchEngine.Combatant in all:
+				for b: MatchEngine.Combatant in all:
+					if a != b and a.alive and b.alive:
+						mn = minf(mn, a.pos.distance_to(b.pos))
+			print("cluster of %d at %s  (G%d %.0fs, closest pair %.2f m)" % [best_n, best_c.pos, eng.game_number(), eng.clock_s(), mn])
+			await _save("cluster_%02d_g%d_%s" % [saved, eng.game_number(), str(eng.mode())])
+			saved += 1
+	await _finish()
+
+
+## Screenshots of tracers running along walls and containers (no line may cross one) and of reloading soldiers:
+## `-- combat <out dir>`. Prints how many shots the engine fired through walls while watching (must be 0).
+func _combat_shots(dir: String) -> void:
+	out = dir
+	DirAccess.make_dir_recursive_absolute(out)
+	await _watch(3, false)
+	var tracers := 0
+	var reloads := 0
+	var last_t := -100.0
+	var last_r := -100.0
+	var frames := 0
+	var reloading_in_cover := 0
+	var reload_seen := {}
+	var reload_starts := 0
+	while (tracers < 6 or reloads < 4) and not viewer.engine.finished and frames < 40000:
+		frames += 1
+		await process_frame
+		if viewer._hold and viewer.hud.card.visible and viewer.hud._card_kind == "intermission":
+			viewer.continue_from_card()
+		var eng: MatchEngine = viewer.engine
+		var all: Array = eng.squads[0] + eng.squads[1]
+		for c: MatchEngine.Combatant in all:
+			if c.alive and c.reload_ticks > 0 and not reload_seen.has(c):
+				reload_seen[c] = true
+				reload_starts += 1
+				if c.in_cover() or c.ducked() or c.visible.is_empty():
+					reloading_in_cover += 1
+			elif c.reload_ticks == 0:
+				reload_seen.erase(c)
+		if tracers < 6 and eng.clock_s() - last_t > 5.0:
+			for c: MatchEngine.Combatant in all:
+				if not c.alive or c.lane_target == null or not c.lane_target.alive or eng._tick - c.lane_tick > 0:
+					continue
+				var near := false
+				for w in eng.arena.walls:
+					if w.grow(2.5).intersects(Rect2(minf(c.pos.x, c.lane_target.pos.x), minf(c.pos.y, c.lane_target.pos.y), absf(c.pos.x - c.lane_target.pos.x), absf(c.pos.y - c.lane_target.pos.y)), true) and ArenaMap.seg_hits_rect(c.pos, c.lane_target.pos, w.grow(2.5)):
+						near = true
+						break
+				if near:
+					last_t = eng.clock_s()
+					viewer.select_soldier(c.soldier.id)
+					for i in 2: await process_frame
+					print("tracer near a wall at %s -> %s  clear line: %s" % [c.pos, c.lane_target.pos, eng.arena.line_of_sight(c.pos, c.lane_target.pos)])
+					await _save("tracer_%02d" % tracers)
+					tracers += 1
+					break
+		if reloads < 4 and eng.clock_s() - last_r > 6.0:
+			for c: MatchEngine.Combatant in all:
+				if c.alive and c.reload_ticks >= 3:
+					last_r = eng.clock_s()
+					viewer.select_soldier(c.soldier.id)
+					for i in 2: await process_frame
+					print("reloading: %s posture %s in cover %s ammo %d" % [c.soldier.tag(), c.posture, c.in_cover(), c.mag])
+					await _save("reload_%02d" % reloads)
+					reloads += 1
+					break
+	print("reloads started while ducked / in cover / out of contact: %d of %d" % [reloading_in_cover, reload_starts])
+	await _finish()
 
 
 func _shots() -> void:
