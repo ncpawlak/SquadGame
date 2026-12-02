@@ -219,6 +219,50 @@ static var fight_cover := true
 static var fight_zones := true
 ## King of the Hill: step in sooner when the point is empty, and send help sooner to contest a held one.
 static var fight_hill := true
+## Stamina v2 (docs/stamina-and-substitutions-plan.md): movement-based stamina costs, bench recovery, subs between games.
+## Off = the engine is byte-for-byte the previous one.
+static var stamina_v2 := false
+## Stamina v2 tunables (fatigue is 0 fresh .. 1 spent; stamina shown to the player = 1 - fatigue). Per tick moved, before the
+## Endurance scale (1 - Endurance/110): walking, sprinting, and the extra for firing a burst while moving; a flat cost per death.
+static var ST_WALK := 0.0025
+static var ST_SPRINT := 0.0100
+static var ST_FIRE_MOVE := 0.0030
+static var ST_DEATH := 0.08
+## Fatigue is multiplied by this on a wiped team's respawn (RESPAWN_RECOVERY with v2 off).
+static var ST_RESPAWN := 0.9
+## No sprinting at or above this fatigue (stamina under 25%).
+static var ST_SPRINT_CAP := 0.75
+## Between games: fatigue multiplier for a soldier who played (GAME_RECOVERY is 0.6) and for one who sat out.
+static var ST_PLAYED_RECOVERY := 0.6
+static var ST_BENCH_RECOVERY := 0.25
+## Per game, the FATIGUE_STATS ratings are scaled by (1 - this x fatigue at the start of the game).
+static var ST_STAT_PENALTY := 0.15
+## Auto subs: a starter below this stamina (fatigue above 1 - it) is a swap candidate; ST_VALUE_FATIGUE is how much of a
+## soldier's value a full tank of fatigue costs when comparing him with a rested bench soldier.
+static var ST_SUB_BELOW := 0.35
+static var ST_VALUE_FATIGUE := 0.30
+## Lineup choices for a team: SUBS_AUTO = the engine's rule, SUBS_HOLD = nobody comes off, SUBS_MANUAL = the match waits at each game
+## break for substitute()/confirm_lineup() (the 3D viewer's sub screen).
+const SUBS_AUTO := 0
+const SUBS_HOLD := 1
+const SUBS_MANUAL := 2
+
+
+## Sets a stamina tunable by name (tools/sim_stamina_probe.gd: SET=ST_WALK=0.001,...).
+static func set_stamina_tunable(tunable: String, value: float) -> void:
+	match tunable:
+		"ST_WALK": ST_WALK = value
+		"ST_SPRINT": ST_SPRINT = value
+		"ST_FIRE_MOVE": ST_FIRE_MOVE = value
+		"ST_DEATH": ST_DEATH = value
+		"ST_RESPAWN": ST_RESPAWN = value
+		"ST_SPRINT_CAP": ST_SPRINT_CAP = value
+		"ST_PLAYED_RECOVERY": ST_PLAYED_RECOVERY = value
+		"ST_BENCH_RECOVERY": ST_BENCH_RECOVERY = value
+		"ST_STAT_PENALTY": ST_STAT_PENALTY = value
+		"ST_SUB_BELOW": ST_SUB_BELOW = value
+		"ST_VALUE_FATIGUE": ST_VALUE_FATIGUE = value
+		_: push_error("unknown stamina tunable %s" % tunable)
 ## (These are static vars rather than consts only so tools/sim_ai_probe.gd can try values: SET=NAME=value,... )
 ## All ratings go through one smooth curve: 0 at FIGHT_CURVE_LO, 1 at FIGHT_CURVE_HI (a 45 soldier is ~0.1, a 95 one 1).
 static var FIGHT_CURVE_LO := 0.2
@@ -385,6 +429,10 @@ class Combatant:
 	var mag := 20
 	var reload_ticks := 0
 	var fatigue := 0.0
+	## Condition from the weekly fatigue before the match (stamina v2 re-derives `condition` from it each game).
+	var base_condition := 1.0
+	## Sprinting this tick (stamina v2 costs).
+	var sprinting := false
 	var flank_progress := 0.0
 	## Flank side this life and lane (1 = trails the other flex on the same side).
 	var flank_right := false
@@ -667,12 +715,26 @@ var _hill_lost_tick: Array[int] = [-1000, -1000]
 var _clutch_candidate: Combatant = null
 ## True until the first kill of a game (or sudden-death round): that kill is the opening kill.
 var _opening_open := false
+
+## --- Stamina v2: lineup decisions between games ---
+## SUBS_AUTO / SUBS_HOLD / SUBS_MANUAL per team (set before start(); the caller's choice, never read from the Team).
+var team_sub_mode: Array[int] = [SUBS_AUTO, SUBS_AUTO]
+## Per team: slot_id -> Soldier on the floor (a copy of the lineup; Team.lineup is never touched) and the healthy bench.
+var _floor: Array[Dictionary] = [{}, {}]
+var _bench: Array = [[], []]
+## Fatigue of soldiers off the floor (id -> fatigue) and the match-day form of everyone who has appeared (id -> rating points).
+var _rest: Dictionary = {}
+var _form: Dictionary = {}
+var _awaiting := false
+var _confirmed: Array[bool] = [false, false]
 ## Per squad accuracy edge from the scheme matchup: [tdm/sudden death, koth].
 var _scheme_edge: Array = [[0.0, 0.0], [0.0, 0.0]]
 
 
-static func simulate(team_a: Team, team_b: Team, seed_value: int, field: ArenaMap = null, wx: Weather = null, crowd_edge := 0.0) -> MatchResult:
+static func simulate(team_a: Team, team_b: Team, seed_value: int, field: ArenaMap = null, wx: Weather = null, crowd_edge := 0.0,
+		sub_modes: Array[int] = [SUBS_AUTO, SUBS_AUTO]) -> MatchResult:
 	var engine := MatchEngine.new()
+	engine.team_sub_mode = sub_modes.duplicate()
 	engine.start(team_a, team_b, seed_value, field, wx, crowd_edge)
 	while engine.step():
 		pass
@@ -770,8 +832,15 @@ func start(team_a: Team, team_b: Team, seed_value: int, field: ArenaMap = null, 
 	crowd = crowd_edge
 	team_form[0] += crowd
 	_result.crowd = crowd
+	_floor = [{}, {}]
+	_bench = [[], []]
+	_rest = initial_fatigue.duplicate() if stamina_v2 else {}
+	_form = {}
+	_awaiting = false
+	_confirmed = [false, false]
 	squads = [_build_squad(team_a, 0), _build_squad(team_b, 1)]
 	_everyone = squads[0] + squads[1]
+	_result.starters = [squads[0].map(func(c: Combatant) -> int: return c.soldier.id), squads[1].map(func(c: Combatant) -> int: return c.soldier.id)]
 	_scheme_edge = [
 		[team_a.scheme.edge_vs(team_b.scheme), team_a.scheme.edge_vs(team_b.scheme, true)],
 		[team_b.scheme.edge_vs(team_a.scheme), team_b.scheme.edge_vs(team_a.scheme, true)],
@@ -808,6 +877,8 @@ func step() -> bool:
 	if finished:
 		return false
 	if _need_game:
+		if stamina_v2 and not _result.games.is_empty() and not _lineups_ready():
+			return true  # waiting at a game break for a manual team's sub screen (nothing ticks)
 		_need_game = false
 		_begin_game()
 	elif _need_round:
@@ -836,22 +907,53 @@ func _build_squad(team: Team, index: int) -> Array:
 		if s == null:
 			push_error("%s has no soldier in slot %s" % [team.name, slot_id])
 			continue
-		var c := Combatant.new()
-		c.soldier = s
-		c.team = index
-		c.slot_id = slot_id
-		c.role = team.scheme.role_for_slot(slot_id)
-		c.scheme = team.scheme
-		c.flank_lane = team.scheme.flank_lane(slot_id)
-		_pick_flank_side(c)
-		c.condition = 1.0 - Conditioning.penalty(s.fatigue)
+		squad.append(_make_combatant(team, index, slot_id, s, squad.size() + 1))
+		if stamina_v2:
+			_floor[index][slot_id] = s
+	if stamina_v2:
+		var on_floor := _floor[index].values()
+		for s in team.roster:
+			if not on_floor.has(s) and not s.is_injured():
+				_bench[index].append(s)
+	return squad
+
+
+## One soldier on the floor in `slot_id`. `ordinal` (1-based position in the squad) seeds his steering tie-breaks. A soldier
+## who comes on later is built the same way (his box line is created on the first appearance only).
+func _make_combatant(team: Team, index: int, slot_id: StringName, s: Soldier, ordinal: int) -> Combatant:
+	var c := Combatant.new()
+	c.soldier = s
+	c.team = index
+	c.slot_id = slot_id
+	c.role = team.scheme.role_for_slot(slot_id)
+	c.scheme = team.scheme
+	c.flank_lane = team.scheme.flank_lane(slot_id)
+	var late := stamina_v2 and not _result.games.is_empty()  # a substitute: nothing here may draw from the match's random stream
+	if not late:
+		_pick_flank_side(c)  # (a substitute's side is picked when the game starts, by _reset_life)
+	c.condition = 1.0 - Conditioning.penalty(s.fatigue)
+	c.base_condition = c.condition
+	if stamina_v2 and _form.has(s.id):
+		c.form = _form[s.id]
+	elif late:
+		# Own stream per soldier, so the order in which two teams' subs are confirmed cannot change the match.
+		var fr := RandomNumberGenerator.new()
+		fr.seed = hash([_result.match_seed, s.id])
+		c.form = team_form[index] + clampf(fr.randfn(0.0, PLAYER_FORM_SD), -PLAYER_FORM_SD * FORM_LIMIT, PLAYER_FORM_SD * FORM_LIMIT)
+		_form[s.id] = c.form
+	else:
 		c.form = team_form[index] + _roll_form(PLAYER_FORM_SD)
-		c.setup(weather)
-		c.pos = ArenaMap.world(index, team.scheme.spawn_of(slot_id))
-		c.prev_pos = c.pos
-		squad.append(c)
-		c.steer_bias = 1.0 if (index + squad.size()) % 2 == 0 else -1.0
-		c.rank = (0 if c.role == Scheme.Role.FRONTMAN else (1 if c.role == Scheme.Role.FLEX else 2)) * 100 + index * 10 + squad.size()
+		_form[s.id] = c.form
+	if stamina_v2 and _rest.has(s.id):
+		c.fatigue = _rest[s.id]
+		_rest.erase(s.id)
+	c.setup(weather)
+	c.pos = ArenaMap.world(index, team.scheme.spawn_of(slot_id))
+	c.prev_pos = c.pos
+	c.steer_bias = 1.0 if (index + ordinal) % 2 == 0 else -1.0
+	c.rank = (0 if c.role == Scheme.Role.FRONTMAN else (1 if c.role == Scheme.Role.FLEX else 2)) * 100 + index * 10 + ordinal
+	_result.soldiers[s.id] = s
+	if not _result.box.has(s.id):
 		_result.box[s.id] = {
 			"team": index, "slot": slot_id, "kills": 0, "deaths": 0, "assists": 0, "shots": 0,
 			"hits": 0, "headshots": 0, "damage": 0.0, "rounds_played": 0, "rounds_survived": 0,
@@ -859,7 +961,247 @@ func _build_squad(team: Team, index: int) -> Array:
 			"opening_kills": 0, "kills_short": 0, "kills_medium": 0, "kills_long": 0, "kill_dist": 0.0,
 			"bursts": 0, "fire_dist": 0.0, "distance": 0.0, "cover_s": 0.0, "first_shot_s": 0.0, "first_shot_n": 0,
 		}
-	return squad
+	else:
+		_result.box[s.id]["slot"] = slot_id
+	return c
+
+
+# --- stamina v2: costs, game breaks and substitutions ---------------------------------------
+## (None of this draws from the match's random stream (a substitute's form has its own seeded stream): a match is
+## a pure function of its seed and of the lineup choices, whoever makes them, so a watched match equals a simmed one and a
+## match on a worker thread equals one on the main thread.)
+
+## Movement costs for one tick (called right after the soldier moved): standing is free, walking costs a little, sprinting
+## (or a leap-frog dash) a lot, all scaled by Endurance.
+func _stamina_tick(c: Combatant) -> void:
+	if c.pos.distance_squared_to(c.prev_pos) <= 0.0025:
+		return
+	var scale := maxf(0.0, 1.0 - c.stat(Stats.ENDURANCE) / 110.0)
+	c.fatigue = minf(1.0, c.fatigue + (ST_SPRINT if c.sprinting else ST_WALK) * scale)
+
+
+## Stamina 0..1 (1 = fresh) of a soldier of this match, on the floor or off it.
+func stamina_of(soldier: Soldier) -> float:
+	return 1.0 - _fatigue_of(soldier.id)
+
+
+func _fatigue_of(id: int) -> float:
+	for c: Combatant in _everyone:
+		if c.soldier.id == id:
+			return c.fatigue
+	return float(_rest.get(id, 0.0))
+
+
+## Fatigue of everyone who has appeared or rested so far (soldier id -> 0..1): feed it to `initial_fatigue` to resume a match
+## part-way (see start_from) with the stamina it had.
+func fatigue_state() -> Dictionary:
+	var out := _rest.duplicate()
+	for c: Combatant in _everyone:
+		out[c.soldier.id] = c.fatigue
+	return out
+
+
+## Fatigue for soldiers at the start (set before start()/start_from(); stamina v2 only).
+var initial_fatigue: Dictionary = {}
+
+
+## The next game's mode (what the sub screen is for), or &"" when the match is over.
+func next_game_mode() -> StringName:
+	if finished or _game_number >= GAME_ORDER.size():
+		return &""
+	return GAME_ORDER[_game_number]
+
+
+## Between two games: everyone recovers (a soldier who played x ST_PLAYED_RECOVERY, one who sat out x ST_BENCH_RECOVERY), then each
+## team's lineup is decided: SUBS_AUTO by the rule below, SUBS_HOLD not at all, SUBS_MANUAL by the caller (the match waits).
+func _open_break() -> void:
+	for c: Combatant in _everyone:
+		c.fatigue *= ST_PLAYED_RECOVERY
+	for id in _rest:
+		_rest[id] = float(_rest[id]) * ST_BENCH_RECOVERY
+	_confirmed = [false, false]
+	for i in 2:
+		if team_sub_mode[i] == SUBS_AUTO:
+			_apply_plan(i, auto_sub_plan(i))
+			_confirmed[i] = true
+		elif team_sub_mode[i] == SUBS_HOLD:
+			_confirmed[i] = true
+	_awaiting = not _lineups_ready()
+	_emit({"t": "game_break", "next_mode": next_game_mode(), "awaiting": _awaiting})
+	if not _awaiting:
+		_finish_break()
+
+
+## Both lineups are decided: the floors become combatants (team 0 first, whoever decided when, so the order of events and of box
+## lines never depends on who confirmed first).
+func _finish_break() -> void:
+	_materialize(0)
+	_materialize(1)
+
+
+func _lineups_ready() -> bool:
+	return _confirmed[0] and _confirmed[1]
+
+
+## True while the match waits at a game break for a MANUAL team (step() then returns true without ticking).
+func awaiting_lineup() -> bool:
+	return stamina_v2 and _need_game and not _result.games.is_empty() and not _lineups_ready()
+
+
+## True while the match waits for team `team_index` specifically.
+func awaiting_team(team_index: int) -> bool:
+	return awaiting_lineup() and not _confirmed[team_index]
+
+
+## The sub screen's inputs for a team at a break: { mode (next game), team, floor: [{slot, role, soldier, stamina, ovr}] in slot
+## order (tired: true = the auto rule would take him off), bench: [{soldier, stamina, ovr (best role), ovr_at: {slot_id: ovr}}], suggested: [{slot, out, in}] (the auto rule's
+## swaps from the current state), recovery: {played, bench} multipliers }. Stamina is 0..1.
+func sub_info(team_index: int) -> Dictionary:
+	var team: Team = _result.teams[team_index]
+	var floor_rows: Array[Dictionary] = []
+	for slot_id in team.scheme.slot_ids():
+		var so: Soldier = _floor[team_index].get(slot_id)
+		if so == null:
+			continue
+		floor_rows.append({"slot": slot_id, "role": team.scheme.role_for_slot(slot_id), "soldier": so,
+			"stamina": stamina_of(so), "tired": _is_tired(so), "ovr": team.ovr_in_slot(so, slot_id)})
+	var bench_rows: Array[Dictionary] = []
+	for so: Soldier in _bench[team_index]:
+		var at := {}
+		var best := 0
+		for slot_id in team.scheme.slot_ids():
+			at[slot_id] = team.ovr_in_slot(so, slot_id)
+			best = maxi(best, at[slot_id])
+		bench_rows.append({"soldier": so, "stamina": stamina_of(so), "ovr": best, "ovr_at": at})
+	return {"mode": next_game_mode(), "team": team_index, "floor": floor_rows, "bench": bench_rows,
+		"suggested": auto_sub_plan(team_index), "recovery": {"played": ST_PLAYED_RECOVERY, "bench": ST_BENCH_RECOVERY}}
+
+
+## Puts bench soldier `incoming` into `slot_id` for the next game (the one there goes to the bench; callable repeatedly, and a
+## soldier moved out can be moved back before confirm_lineup). Only while the match waits for this team. False if not allowed.
+func substitute(team_index: int, slot_id: StringName, incoming: Soldier) -> bool:
+	if not awaiting_team(team_index) or team_sub_mode[team_index] != SUBS_MANUAL:
+		return false
+	return _swap(team_index, slot_id, incoming)
+
+
+## Applies the auto rule's swaps to the pending lineup (the sub screen's "Auto" button); the caller still confirms.
+func use_auto_subs(team_index: int) -> void:
+	if awaiting_team(team_index) and team_sub_mode[team_index] == SUBS_MANUAL:
+		_apply_plan(team_index, auto_sub_plan(team_index))
+
+
+## Locks the pending lineup in for the next game; the match carries on once every team that was waited for has confirmed.
+func confirm_lineup(team_index: int) -> void:
+	if not awaiting_team(team_index):
+		return
+	_confirmed[team_index] = true
+	_awaiting = not _lineups_ready()
+	if not _awaiting:
+		_finish_break()
+
+
+func _swap(team_index: int, slot_id: StringName, incoming: Soldier) -> bool:
+	if not _floor[team_index].has(slot_id) or not _bench[team_index].has(incoming) or incoming.is_injured():
+		return false
+	var out: Soldier = _floor[team_index][slot_id]
+	_bench[team_index].erase(incoming)
+	_bench[team_index].append(out)
+	_floor[team_index][slot_id] = incoming
+	return true
+
+
+func _apply_plan(team_index: int, plan: Array) -> void:
+	for sw: Dictionary in plan:
+		_swap(team_index, sw["slot"], sw["in"])
+
+
+## Under ST_SUB_BELOW stamina at the END of the game he played; at a break his fatigue has already been multiplied by
+## ST_PLAYED_RECOVERY, so the same limit is applied to that.
+func _is_tired(so: Soldier) -> bool:
+	return _fatigue_of(so.id) > (1.0 - ST_SUB_BELOW) * ST_PLAYED_RECOVERY
+
+
+## Value of a soldier in a role right now, for the auto rule: positional OVR, less his weekly condition and the stamina he has.
+func _sub_value(so: Soldier, role: Scheme.Role) -> float:
+	return float(so.ovr_at_role(role)) * (1.0 - Conditioning.penalty(so.fatigue)) * (1.0 - ST_VALUE_FATIGUE * _fatigue_of(so.id))
+
+
+## The deterministic auto-sub rule (a pure function of the state): a starter under ST_SUB_BELOW stamina is replaced by the bench
+## soldier who is best in his slot, when that soldier is worth more right now; before Sudden Death every slot is open to a rested
+## soldier who beats the one there (so rested starters come back). Biggest gains first, one swap per slot and per bench soldier.
+## Returns [{slot, out: Soldier, in: Soldier}].
+func auto_sub_plan(team_index: int) -> Array:
+	var team: Team = _result.teams[team_index]
+	var sd := next_game_mode() == MODE_SUDDEN_DEATH
+	var pairs: Array = []
+	var slots := team.scheme.slot_ids()
+	for si in slots.size():
+		var slot_id: StringName = slots[si]
+		var cur: Soldier = _floor[team_index].get(slot_id)
+		if cur == null:
+			continue
+		var tired := _is_tired(cur)
+		if not tired and not sd:
+			continue
+		var role := team.scheme.role_for_slot(slot_id)
+		var cur_val := _sub_value(cur, role)
+		for bi in _bench[team_index].size():
+			var b: Soldier = _bench[team_index][bi]
+			if b.is_injured():
+				continue
+			var gain := _sub_value(b, role) - cur_val
+			if gain > (0.0 if tired else 0.5):
+				pairs.append({"gain": gain, "si": si, "bi": bi, "slot": slot_id, "out": cur, "in": b})
+	pairs.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
+		if not is_equal_approx(x["gain"], y["gain"]):
+			return x["gain"] > y["gain"]
+		if x["si"] != y["si"]:
+			return x["si"] < y["si"]
+		return x["bi"] < y["bi"])
+	var plan: Array = []
+	var used_slots := {}
+	var used_bench := {}
+	for pr: Dictionary in pairs:
+		if used_slots.has(pr["si"]) or used_bench.has(pr["bi"]):
+			continue
+		used_slots[pr["si"]] = true
+		used_bench[pr["bi"]] = true
+		plan.append({"slot": pr["slot"], "out": pr["out"], "in": pr["in"]})
+	return plan
+
+
+## Turns the pending floor of a team into combatants for the next game: soldiers who left keep their fatigue (they rest), those
+## who come on are built (first appearance: match-day form drawn, box line created), the sub is recorded.
+func _materialize(team_index: int) -> void:
+	var team: Team = _result.teams[team_index]
+	var squad: Array = squads[team_index]
+	var changed: Array[int] = []
+	for i in squad.size():
+		var c: Combatant = squad[i]
+		if _floor[team_index][c.slot_id] != c.soldier:
+			changed.append(i)
+	if changed.is_empty():
+		return
+	var outs: Dictionary = {}
+	for i in changed:
+		var old: Combatant = squad[i]
+		outs[i] = old.soldier
+		_rest[old.soldier.id] = old.fatigue
+		old.target = null
+		old.endangered_by = null
+		old.visible.clear()
+	for i in changed:
+		var old_soldier: Soldier = outs[i]
+		var slot_id: StringName = squad[i].slot_id
+		var incoming: Soldier = _floor[team_index][slot_id]
+		squad[i] = _make_combatant(team, team_index, slot_id, incoming, i + 1)
+		_result.subs.append({"game": _game_number + 1, "team": team_index, "slot": slot_id, "out_id": old_soldier.id, "in_id": incoming.id})
+		_result.events.append("%s substitution before game %d: %s out, %s in (%s)" % [
+			team.abbrev, _game_number + 1, old_soldier.tag(), incoming.tag(), slot_id])
+	_everyone = squads[0] + squads[1]
+	call_target = [null, null]
+	_emit({"t": "subs", "team": team_index, "subs": _result.subs.filter(func(sb: Dictionary) -> bool: return sb["team"] == team_index and sb["game"] == _game_number + 1)})
 
 
 # --- games and rounds ------------------------------------------------------------
@@ -869,7 +1211,12 @@ func _begin_game() -> void:
 	_game_number += 1
 	_opening_open = true
 	for c: Combatant in _everyone:
-		c.fatigue *= GAME_RECOVERY
+		if stamina_v2:
+			# Recovery already happened at the game break (see _open_break), so a sub keeps what he came on with.
+			c.condition = c.base_condition * (1.0 - ST_STAT_PENALTY * c.fatigue)
+			c.setup(weather)
+		else:
+			c.fatigue *= GAME_RECOVERY
 		_result.box[c.soldier.id]["games"] += 1
 	_game = {"number": _game_number, "mode": _mode, "score": [0, 0], "winner": -1, "duration_s": 0.0, "rounds": []}
 	var goal := ""
@@ -898,6 +1245,12 @@ func _begin_game() -> void:
 
 func _finish_game(winner: int) -> void:
 	_game["winner"] = winner
+	var end_fatigue := {}
+	for c: Combatant in _everyone:
+		_result.minutes[c.soldier.id] = float(_result.minutes.get(c.soldier.id, 0.0)) + float(_game["duration_s"])
+		end_fatigue[c.soldier.id] = c.fatigue
+	if stamina_v2:
+		_result.game_fatigue.append(end_fatigue)
 	_result.score[winner] += 1
 	_result.games.append(_game)
 	_result.events.append("=== Game %d -> %s %s  (games %d-%d) ===" % [_game_number, _result.teams[winner].abbrev,
@@ -907,6 +1260,8 @@ func _finish_game(winner: int) -> void:
 		_finish_match()
 	else:
 		_need_game = true
+		if stamina_v2:
+			_open_break()
 
 
 func _finish_match() -> void:
@@ -1027,6 +1382,8 @@ func _tick_sudden_death() -> void:
 		if _alive_count(enemies) == 0:
 			break
 		_move(c, squads[c.team], enemies)
+		if stamina_v2:
+			_stamina_tick(c)
 		_tactical_reload(c, squads[c.team])
 		if c.reload_ticks > 0:
 			continue
@@ -1093,6 +1450,8 @@ func _tick_arena() -> void:
 		_advance_state(c)
 		var enemies: Array = squads[1 - c.team]
 		_move(c, squads[c.team], enemies)
+		if stamina_v2:
+			_stamina_tick(c)
 		_tactical_reload(c, squads[c.team])
 		if c.reload_ticks > 0 or _alive_count(enemies) == 0:
 			continue
@@ -1123,7 +1482,7 @@ func _spawn(squad: Array, first: bool) -> void:
 	for c: Combatant in squad:
 		_reset_life(c)
 		if not first:
-			c.fatigue *= RESPAWN_RECOVERY
+			c.fatigue *= ST_RESPAWN if stamina_v2 else RESPAWN_RECOVERY
 		c.goes_point = false
 		# KOTH: Centers take the point; everyone else sets up around it until Objective IQ says otherwise.
 		if _mode == MODE_KOTH and c.role == Scheme.Role.CENTER:
@@ -1644,6 +2003,7 @@ func _rhythm(c: Combatant, aw: float) -> void:
 
 
 func _move(c: Combatant, allies: Array, enemies: Array) -> void:
+	c.sprinting = false
 	var goal := _goal(c, allies, enemies)
 	if c.in_cover():
 		_result.box[c.soldier.id]["cover_s"] += TICK_SECONDS
@@ -1667,10 +2027,12 @@ func _move(c: Combatant, allies: Array, enemies: Array) -> void:
 	var rate := (0.45 + c.stat(Stats.SPEED) / 100.0 * 0.9) * (1.0 - c.fatigue * 0.3)
 	# Rain and snow patches slow whoever is standing in one.
 	rate *= weather.slow_at(c.pos)
-	if _f_sprint and _tick - c.pinned_tick > 6 and _enemies_clear(c):
+	if _f_sprint and _tick - c.pinned_tick > 6 and (not stamina_v2 or c.fatigue < ST_SPRINT_CAP) and _enemies_clear(c):
 		rate *= c.sprint
+		c.sprinting = true
 	elif _f_leap and c.posture == POSTURE_BOUND:
 		rate *= c.leap_dash
+		c.sprinting = true
 	if _tick - c.pinned_tick <= 4:
 		rate *= CONTACT_ADVANCE_MULT
 	if _mode == MODE_KOTH and c.goes_point and _on_point_count(enemies) > 0:
@@ -2240,7 +2602,8 @@ func _seek_cover(c: Combatant, shooter: Combatant) -> void:
 # --- shooting ----------------------------------------------------------------------
 
 func _advance_state(c: Combatant) -> void:
-	c.fatigue = minf(1.0, c.fatigue + 0.006 * maxf(0.0, 1.0 - c.stat(Stats.ENDURANCE) / 110.0))
+	if not stamina_v2:
+		c.fatigue = minf(1.0, c.fatigue + 0.006 * maxf(0.0, 1.0 - c.stat(Stats.ENDURANCE) / 110.0))
 	if c.role == Scheme.Role.FLEX and c.flank_progress < 1.0:
 		# Speed covers ground; awareness picks the right flank route.
 		c.flank_progress += 0.016 + c.stat(Stats.SPEED) * 0.0004 + c.stat(Stats.AWARENESS) * 0.0001
@@ -2461,6 +2824,8 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 	# Sway: aim steadiness when firing on the move, tired or at long range (neutral at 60).
 	var unsteady := c.fatigue * 0.3
 	var moving := c.pos.distance_squared_to(c.prev_pos) > 0.01
+	if stamina_v2 and moving:
+		c.fatigue = minf(1.0, c.fatigue + ST_FIRE_MOVE * maxf(0.0, 1.0 - c.stat(Stats.ENDURANCE) / 110.0))
 	if moving:
 		unsteady += 0.25 * (1.0 - Abilities.FRAC[c.ab(&"run_and_gun")])
 	if band == &"long":
@@ -2648,6 +3013,8 @@ func _kill(killer: Combatant, victim: Combatant, killer_allies: Array, victim_al
 		_trade(killer, victim, victim_allies)
 	victim.alive = false
 	victim.hp = 0.0
+	if stamina_v2:
+		victim.fatigue = minf(1.0, victim.fatigue + ST_DEATH * maxf(0.0, 1.0 - victim.stat(Stats.ENDURANCE) / 110.0))
 	_result.box[killer.soldier.id]["kills"] += 1
 	_result.box[victim.soldier.id]["deaths"] += 1
 	_result.box[killer.soldier.id]["kills_%s" % band] += 1
