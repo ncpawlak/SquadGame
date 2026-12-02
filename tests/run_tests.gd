@@ -176,7 +176,8 @@ func test_assign_swaps_players() -> void:
 
 func test_match_structure() -> void:
 	var league := League.generate(7)
-	var r := MatchEngine.simulate(league.teams[0], league.teams[1], 99)
+	# Hold lineups: with stamina v2 on the auto rule may sub between games (tests/stamina_tests.gd covers that); here every starter plays every game.
+	var r := MatchEngine.simulate(league.teams[0], league.teams[1], 99, null, null, 0.0, [MatchEngine.SUBS_HOLD, MatchEngine.SUBS_HOLD])
 	check(r.score[r.winner_index] == MatchEngine.GAMES_TO_WIN, "winner takes 2 games")
 	check(r.score[1 - r.winner_index] < MatchEngine.GAMES_TO_WIN, "loser below 2 games")
 	check(r.games.size() == r.score[0] + r.score[1] and r.games.size() >= 2 and r.games.size() <= 3, "2-3 games played")

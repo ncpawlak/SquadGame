@@ -21,6 +21,7 @@ func _init() -> void:
 	Season.fixture_teams = 0
 	Season.backfill_careers = false
 	Season.seed_records = false
+	MatchEngine.stamina_v2 = false  # these measure the fight model, not stamina
 	_teams = Season.new_franchise(777, 0).league.teams
 	_run.call_deferred()
 
