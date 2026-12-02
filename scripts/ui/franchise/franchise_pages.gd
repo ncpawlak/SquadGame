@@ -635,7 +635,7 @@ func _summary_side(m: ScheduledMatch, t: Team, tag: String) -> Control:
 	return col
 
 
-const _PANE_STATS := [["K", "kills"], ["D", "deaths"], ["A", "assists"], ["DMG", "damage"], ["HIT%", "hit"], ["HS", "headshots"], ["HILL", "hill_s"]]
+const _PANE_STATS := [["K", "kills"], ["D", "deaths"], ["K/D", "kd"], ["A", "assists"], ["DMG", "damage"], ["HIT%", "hit"], ["HS", "headshots"], ["HILL", "hill_s"]]
 
 ## One team's players in the match (by impact, MVP marked) with their key stats; rows open the card.
 func _box_pane(m: ScheduledMatch, t: Team, tag: String) -> Control:
@@ -713,6 +713,8 @@ func _box_pane(m: ScheduledMatch, t: Team, tag: String) -> Control:
 					txt = "%d%%" % roundi(100.0 * line["hits"] / maxf(1.0, line["shots"]))
 				"damage":
 					txt = str(int(line["damage"]))
+				"kd":
+					txt = "%.2f" % (float(line.get("kills", 0)) / maxf(1.0, float(line.get("deaths", 0))))
 				"hill_s":
 					txt = MatchEngine._fmt_secs(line.get("hill_s", 0.0))
 				_:

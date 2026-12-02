@@ -86,24 +86,30 @@ func _team_block(ti: int, r: MatchResult, koth: bool) -> Control:
 	var s: String = MatchEngine._fmt_secs(sc[ti]) if koth else str(int(sc[ti]))
 	head.add_child(UiKit.label("%s   (series %d)" % [s, r.score[ti]], 24, UiKit.accent_of(t).lightened(0.15)))
 	v.add_child(head)
-	var headers := ["PLAYER", "K", "D", "A", "SV", "HS", "ACC", "DMG"]
-	var widths := [150, 38, 38, 38, 42, 42, 58, 66]
+	var headers := ["PLAYER", "K", "D", "K/D", "A", "SV", "HS", "ACC", "DMG"]
+	var widths := [150, 38, 38, 54, 38, 42, 42, 58, 66]
 	if koth:
 		headers.append("HILL")
 		widths.append(60)
 	var rows: Array = []
-	var combatants: Array = _engine.squads[ti].duplicate()
-	combatants.sort_custom(func(a, b): return MatchResult.impact(r.box[a.soldier.id]) > MatchResult.impact(r.box[b.soldier.id]))
+	# Everyone who has appeared so far (starters and subs), best impact first; players on the bench or already
+	# subbed out are dimmed, as are the fallen.
+	var floor_alive := {}
+	for c: MatchEngine.Combatant in _engine.squads[ti]:
+		floor_alive[c.soldier.id] = c.alive
+	var used: Array = r.players_used(ti)
+	used.sort_custom(func(a, b): return a["impact"] > b["impact"])
 	var colors := {}
-	for i in combatants.size():
-		var c: MatchEngine.Combatant = combatants[i]
-		var b: Dictionary = r.box[c.soldier.id]
+	for i in used.size():
+		var u: Dictionary = used[i]
+		var b: Dictionary = u["line"]
 		var acc := 0 if b["shots"] == 0 else roundi(100.0 * b["hits"] / b["shots"])
-		var row := [c.soldier.tag(), str(b["kills"]), str(b["deaths"]), str(b["assists"]), str(b["saves"]), str(b["headshots"]), "%d%%" % acc, str(roundi(b["damage"]))]
+		var kd := "%.2f" % (float(b["kills"]) / maxf(1.0, float(b["deaths"])))
+		var row := [u["soldier"].tag() if u["soldier"] != null else "?", str(b["kills"]), str(b["deaths"]), kd, str(b["assists"]), str(b["saves"]), str(b["headshots"]), "%d%%" % acc, str(roundi(b["damage"]))]
 		if koth:
 			row.append(MatchEngine._fmt_secs(b["hill_s"]))
 		rows.append(row)
-		if not c.alive:
+		if not floor_alive.get(u["id"], false):
 			colors[i] = {0: Color("#8b97ab")}
 	v.add_child(UiKit.table(headers, rows, widths, {}, colors, Callable(), 40, 18))
 	return v
