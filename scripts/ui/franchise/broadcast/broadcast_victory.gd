@@ -63,15 +63,20 @@ var _ticks := 0
 var _cue_fired := {}
 
 
-func setup(r: MatchResult, engine: MatchEngine, hud_colors: Array) -> void:
+## `known` = combatants the caller has seen over the whole match (a substitute who left the floor is no longer in engine.squads).
+func setup(r: MatchResult, engine: MatchEngine, hud_colors: Array, known: Dictionary = {}) -> void:
 	result = r
 	teams = r.teams
 	colors = hud_colors
 	winner = r.winner_index
-	var by_id := {}
+	var by_id := known.duplicate()
 	for squad in engine.squads:
 		for c in squad:
 			by_id[c.soldier.id] = c
+	for ti in 2:
+		for row in r.players_used(ti):   # substitutes who left the floor before the end still lead the match
+			if not by_id.has(row["id"]) and row["soldier"] != null:
+				by_id[row["id"]] = _stub(row, ti)
 	mvp = by_id.get(r.mvp_id)
 	if mvp != null:
 		mvp_team = mvp.team
@@ -288,17 +293,23 @@ func _why_line(key: String, b: Dictionary) -> String:
 	return "%d %s, %s most in the match" % [n, noun, _ordinal(_best_rank)]
 
 
-func _build_leaders(by_id: Dictionary) -> void:
+## A combatant stand-in for a player who is no longer on the floor (the screens read only soldier, team and role).
+func _stub(row: Dictionary, ti: int) -> MatchEngine.Combatant:
+	var c := MatchEngine.Combatant.new()
+	c.soldier = row["soldier"]
+	c.team = ti
+	c.slot_id = row["slot"]
+	c.role = result.teams[ti].scheme.role_for_slot(row["slot"])
+	return c
+
+
+## The top LEADER_ROWS of each team by impact, whoever played (starters or substitutes): MatchResult.top_performers.
+func _build_leaders(_by_id: Dictionary) -> void:
 	for i in 2:
-		var all: Array = []
-		for c: MatchEngine.Combatant in by_id.values():
-			if c.team == i:
-				all.append(c)
-		all.sort_custom(func(a, b): return MatchResult.impact(result.box[a.soldier.id]) > MatchResult.impact(result.box[b.soldier.id]))
-		for c: MatchEngine.Combatant in all.slice(0, LEADER_ROWS):
-			var b: Dictionary = result.box[c.soldier.id]
-			_leaders[i].append({"id": c.soldier.id, "tag": c.soldier.tag(), "k": b["kills"], "d": b["deaths"], "a": b["assists"],
-				"dmg": int(b["damage"]), "impact": int(MatchResult.impact(b)), "mvp": c.soldier.id == result.mvp_id})
+		for row: Dictionary in result.top_performers(i, LEADER_ROWS):
+			var b: Dictionary = row["line"]
+			_leaders[i].append({"id": row["id"], "tag": row["soldier"].tag(), "k": b["kills"], "d": b["deaths"], "a": b["assists"],
+				"dmg": int(b["damage"]), "impact": int(row["impact"]), "mvp": row["id"] == result.mvp_id})
 
 
 # --- easing / helpers -----------------------------------------------------------------------------

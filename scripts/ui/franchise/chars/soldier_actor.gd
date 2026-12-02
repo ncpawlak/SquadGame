@@ -71,6 +71,23 @@ var ragdoll_props: Array = []
 var camo := false
 ## Detail level the model is on while High quality (0 HERO, 1 GAME, 2 LOW), see update_lod().
 var _lod := 1
+## Stamina 0..1 (1 - fatigue): a thin bar under the callsign, which dims under DIM_BELOW. Hidden until show_stamina is on.
+const DIM_BELOW := 0.25
+const BAR_W := 0.9
+const BAR_H := 0.07
+const STAMINA_SHADER := preload("res://assets/shaders/stamina_bar.gdshader")
+var stamina := 1.0:
+	set(v):
+		v = clampf(v, 0.0, 1.0)
+		if is_equal_approx(v, stamina):
+			return
+		stamina = v
+		_apply_stamina()
+var show_stamina := false:
+	set(v):
+		show_stamina = v
+		if _bar:
+			_bar.visible = v
 var show_nameplate := true:
 	set(v):
 		show_nameplate = v
@@ -117,6 +134,8 @@ var _since_shot := 9.0
 var _kick: GPUParticles3D
 var _kick_kind: StringName = &""
 var _label: Label3D
+var _bar: MeshInstance3D
+var _bar_mat: ShaderMaterial
 const RING_SHADER := preload("res://scripts/ui/franchise/chars/ground_ring.gdshader")
 const RING_SIZE := 2.85         # metres across at ring_scale 1 (1.5x the first version)
 const RING_DRAIN := 0.9         # trailing HP drain, fraction of full HP per second
@@ -146,6 +165,7 @@ func set_team_color(c: Color) -> void:
 		model.set_team_color(c)
 	if _label:
 		_label.modulate = c.lightened(0.5)
+		_apply_stamina()
 
 ## Two-colour outfit: `main` kit and `trim` accent. The main colour also tints the nameplate, muzzle flash and tracers.
 func set_outfit(main: Color, trim: Color, base := Color(0, 0, 0, 0)) -> void:
@@ -156,6 +176,7 @@ func set_outfit(main: Color, trim: Color, base := Color(0, 0, 0, 0)) -> void:
 		model.set_outfit(main, trim, base)
 	if _label:
 		_label.modulate = main.lightened(0.5)
+		_apply_stamina()
 	if _ring_mat:
 		_ring_mat.set_shader_parameter("kit", main)
 	fx.set_tint(main)
@@ -502,6 +523,28 @@ func _build_nameplate() -> void:
 	_label.position.y = 0.16
 	_label.text = callsign
 	_plate.add_child(_label)
+	_bar = MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(BAR_W, BAR_H)
+	_bar.mesh = qm
+	_bar_mat = ShaderMaterial.new()
+	_bar_mat.shader = STAMINA_SHADER
+	_bar.material_override = _bar_mat
+	_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_bar.position.y = -0.03
+	_bar.visible = show_stamina
+	_plate.add_child(_bar)
+	_apply_stamina()
+
+
+## Bar fill and colour (green, amber, red) and the callsign's dimming when he is nearly spent.
+func _apply_stamina() -> void:
+	if _bar_mat != null:
+		var col := Color("#22c55e") if stamina > 0.5 else (Color("#f59e0b") if stamina > DIM_BELOW else Color("#ef4444"))
+		_bar_mat.set_shader_parameter("fill", stamina)
+		_bar_mat.set_shader_parameter("tint", col)
+	if _label != null:
+		_label.modulate.a = 0.45 if (show_stamina and stamina < DIM_BELOW) else 1.0
 
 func _unshaded(m: StandardMaterial3D, prio: int) -> void:
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED

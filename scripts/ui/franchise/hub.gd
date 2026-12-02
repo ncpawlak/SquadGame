@@ -456,6 +456,7 @@ func watch_match(m: ScheduledMatch) -> void:
 	v3.low_quality = false if v3.auto_quality else season.settings.viewer_low_quality   # Auto always starts on High
 	v3.camo = season.settings.viewer_camo
 	v3.season = season
+	v3.user_team = season.user_team()
 	v3.intro_enabled = season.settings.viewer_intro
 	v3.replay_enabled = season.settings.viewer_replay
 	v3.quality_changed.connect(func(low: bool):

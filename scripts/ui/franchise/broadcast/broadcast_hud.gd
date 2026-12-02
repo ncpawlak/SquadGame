@@ -107,6 +107,14 @@ func setup(e: MatchEngine, m: ScheduledMatch) -> void:
 var _card_kind := ""
 
 
+## After a game break the floors may have changed: look soldiers up in the new combatants.
+func refresh_squads() -> void:
+	for squad in engine.squads:
+		for c in squad:
+			_by_id[c.soldier.id] = c
+			_by_tag[c.soldier.tag()] = c
+
+
 func _layout() -> void:
 	if bug == null:
 		return

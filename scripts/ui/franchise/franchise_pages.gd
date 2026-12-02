@@ -676,13 +676,19 @@ func _box_pane(m: ScheduledMatch, t: Team, tag: String) -> Control:
 		hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		hdr.add_child(hl)
 	col.add_child(hdr)
-	var ids: Array = []
-	for sid in r.box:
-		if r.box[sid]["team"] == ti:
-			ids.append(sid)
-	ids.sort_custom(func(a, b): return MatchResult.impact(r.box[a]) > MatchResult.impact(r.box[b]))
-	for sid in ids:
-		var line: Dictionary = r.box[sid]
+	# Every player who appeared (starters and substitutes), best impact first, in a scroll list of their own.
+	var rows_box := _vbox(2)
+	var scroll := ScrollContainer.new()
+	scroll.name = "PlayersScroll"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size.y = minf(float(box_rows(r, ti).size()), float(BOX_VISIBLE_ROWS)) * 44.0
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(rows_box)
+	rows_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_child(scroll)
+	for pu: Dictionary in box_rows(r, ti):
+		var sid: int = pu["id"]
+		var line: Dictionary = pu["line"]
 		var so := _soldier(sid)
 		var row := _row(4)
 		if so != null:
@@ -697,7 +703,7 @@ func _box_pane(m: ScheduledMatch, t: Team, tag: String) -> Control:
 		var nl := UiKit.label(so.tag() if so else "?", 17, UiKit.ACCENT if sid == r.mvp_id else Color.WHITE)
 		nl.clip_text = true
 		nv.add_child(nl)
-		nv.add_child(UiKit.label("%s%s" % [line["slot"], "   -   MVP" if sid == r.mvp_id else ""], 12, UiKit.ACCENT if sid == r.mvp_id else UiKit.MUTED))
+		nv.add_child(UiKit.label("%s%s%s" % [line["slot"], "   -   SUB" if not pu["starter"] else "", "   -   MVP" if sid == r.mvp_id else ""], 12, UiKit.ACCENT if sid == r.mvp_id else UiKit.MUTED))
 		row.add_child(nv)
 		for c in _PANE_STATS:
 			var key: String = c[1]
@@ -719,10 +725,20 @@ func _box_pane(m: ScheduledMatch, t: Team, tag: String) -> Control:
 			row.add_child(sl)
 		if so != null:
 			var pick := so
-			col.add_child(_click_wrap(row, func(): open_player(pick), 42))
+			rows_box.add_child(_click_wrap(row, func(): open_player(pick), 42))
 		else:
-			col.add_child(row)
+			rows_box.add_child(row)
 	return p
+
+
+## Rows of a team's post-game list: every player who appeared (r.players_used), ranked by impact (r.top_performers).
+## Each {id, soldier, slot, starter, games, minutes, impact, line}.
+static func box_rows(r: MatchResult, ti: int) -> Array[Dictionary]:
+	return r.top_performers(ti, 1000)
+
+
+## Rows shown before the post-game list scrolls.
+const BOX_VISIBLE_ROWS := 8
 
 
 ## The match event log, game by game.

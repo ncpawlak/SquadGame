@@ -53,6 +53,12 @@ var _governor := QualityGovernor.new()
 ## Uniform style: camouflage in the team colours (true) or solid kits (false, the default). Applied live (key U).
 var camo := false
 
+## The user's club (the hub sets it). With stamina v2 on, that side's substitutions are made on the sub screen at each game
+## break; everyone else subs automatically. Null = nobody (both sides auto, no screen).
+var user_team: Team
+var subs: SubScreen
+var _ragdoll_props: Array = []
+
 var hud: BroadcastHud
 var cam: BroadcastCamera
 var arena3d: Arena3D
@@ -138,7 +144,11 @@ func setup(m: ScheduledMatch) -> void:
 	engine = m.live_engine()
 	engine.record = true
 	teams = [m.home, m.away]
-	_squads = engine.squads
+	if MatchEngine.stamina_v2 and user_team != null and teams.has(user_team):
+		var modes: Array[int] = [MatchEngine.SUBS_AUTO, MatchEngine.SUBS_AUTO]
+		modes[teams.find(user_team)] = MatchEngine.SUBS_MANUAL
+		engine.team_sub_mode = modes
+	_squads = _floor_now()
 	for squad in engine.squads:
 		for c in squad:
 			_by_id[c.soldier.id] = c
@@ -212,19 +222,10 @@ func _build_world() -> void:
 	_world.add_child(_actor_root)
 	_spark_root = Node3D.new()
 	_world.add_child(_spark_root)
-	var ragdoll_props := SoldierRagdoll.pack_props(engine.arena.props)
+	_ragdoll_props = SoldierRagdoll.pack_props(engine.arena.props)
 	for i in 2:
 		for c: MatchEngine.Combatant in engine.squads[i]:
-			var a := SoldierActor.new()
-			a.ragdoll_props = ragdoll_props
-			a.set_camo(camo)
-			a.callsign = c.soldier.tag()
-			a.set_outfit(_kits[i]["main"], _kits[i]["trim"], _kits[i].get("base", Color(0, 0, 0, 0)))
-			a.set_ring_color(_rings[i])
-			_actor_root.add_child(a)
-			a.snap_to(c.pos)
-			actors[c.soldier.id] = a
-			_prev_hp[c.soldier.id] = c.hp
+			_add_actor(c, i)
 	cam = BroadcastCamera.new()
 	cam.sideline = -1.0  # camera on the -z sideline: +x (away) is screen-left, -x (home) screen-right
 	_world.add_child(cam)
@@ -234,6 +235,55 @@ func _build_world() -> void:
 	_fx = ImpactFx.new()
 	_fx.enabled = not low_quality
 	_world.add_child(_fx)
+
+
+## The combatants on the floor now (copies of the engine's arrays: a game break replaces the engine's combatants as soon as
+## the lineups are final, but the viewer keeps showing the finished game's until the next one starts, see sync_squads).
+func _floor_now() -> Array:
+	return [engine.squads[0].duplicate(), engine.squads[1].duplicate()]
+
+
+func _add_actor(c: MatchEngine.Combatant, i: int) -> void:
+	var a := SoldierActor.new()
+	a.ragdoll_props = _ragdoll_props
+	a.set_camo(camo)
+	a.callsign = c.soldier.tag()
+	a.set_outfit(_kits[i]["main"], _kits[i]["trim"], _kits[i].get("base", Color(0, 0, 0, 0)))
+	a.set_ring_color(_rings[i])
+	a.show_stamina = MatchEngine.stamina_v2
+	_actor_root.add_child(a)
+	a.snap_to(c.pos)
+	actors[c.soldier.id] = a
+	_prev_hp[c.soldier.id] = c.hp
+
+
+## After a game break the engine holds new combatants (a bench player came on, someone went off): the soldier actors, the
+## squad lists and the HUD follow engine.squads. `_by_id` keeps everyone seen, for the screens that look players up by id.
+func sync_squads() -> void:
+	var live := {}
+	for i in 2:
+		for c: MatchEngine.Combatant in engine.squads[i]:
+			live[c.soldier.id] = true
+			_by_id[c.soldier.id] = c
+			if not actors.has(c.soldier.id):
+				_add_actor(c, i)
+	for id in actors.keys():
+		if not live.has(id):
+			(actors[id] as SoldierActor).queue_free()
+			actors.erase(id)
+			_prev_hp.erase(id)
+			_fire_until.erase(id)
+	if _selected >= 0 and not actors.has(_selected):
+		_selected = -1
+		if _view == View.FOLLOW:
+			set_view(View.BROADCAST)
+	_squads = _floor_now()
+	hud.refresh_squads()
+	_fill_rosters()
+	_apply_quality()
+	set_speed(speed)
+	_push_all(true)
+	cam.snap()
 
 
 func _build_sparks() -> void:
@@ -290,9 +340,18 @@ func sim_to_end() -> void:
 	hud.set_paused(false)
 	engine.record = false
 	engine.visual_events.clear()
+	if subs != null:
+		subs.queue_free()   # an open sub screen: the rule decides the rest
+		subs = null
+		_hud_show(true)
 	while engine.step():
-		pass
+		for i in 2:
+			if engine.awaiting_team(i):
+				engine.use_auto_subs(i)
+				engine.confirm_lineup(i)
 	engine.record = true
+	if _needs_sync():
+		sync_squads()
 	_push_all(true)
 	cam.snap()
 	_instant_final = true
@@ -406,7 +465,7 @@ func _start_victory() -> void:
 		mt = mc.team
 	victory = BroadcastVictory.new()
 	add_child(victory)
-	victory.setup(r, engine, _rings)   # the vivid ring colours: a grey kit with blue trim shows blue here
+	victory.setup(r, engine, _rings, _by_id)   # the vivid ring colours: a grey kit with blue trim shows blue here
 	vstage = VictoryStage.new()
 	_world.add_child(vstage)
 	vstage.setup({"main": _kits[w]["main"], "trim": _kits[w]["trim"], "base": _kits[w].get("base", Color(0, 0, 0, 0)), "camo": camo, "ring": _rings[w]},
@@ -446,8 +505,62 @@ func continue_from_card() -> void:
 		if not _done:
 			_done = true
 			finished.emit(engine.result())
+	elif _wants_subs():
+		_open_subs()
 	else:
 		_hold = false
+
+
+## True while the match waits at a game break for the user's lineup.
+func _wants_subs() -> bool:
+	var ui := _user_index()
+	return ui >= 0 and engine.awaiting_team(ui)
+
+
+func _user_index() -> int:
+	if user_team == null or not MatchEngine.stamina_v2:
+		return -1
+	return teams.find(user_team)
+
+
+## True when the engine's floors are not what the actors show (a game break changed a lineup).
+func _needs_sync() -> bool:
+	for i in 2:
+		for c: MatchEngine.Combatant in engine.squads[i]:
+			if actors.get(c.soldier.id) == null or _by_id.get(c.soldier.id) != c:
+				return true
+	return actors.size() != engine.squads[0].size() + engine.squads[1].size()
+
+
+## The sub screen over the paused match (the HUD steps aside like it does for the intro).
+func _open_subs() -> void:
+	if subs != null:
+		return
+	_hold = true
+	var ti := _user_index()
+	subs = SubScreen.new()
+	add_child(subs)
+	subs.setup(engine, ti, UiKit.accent_of(teams[ti]))
+	subs.confirmed.connect(_close_subs)
+	_hud_show(false)
+
+
+func _close_subs() -> void:
+	if subs == null:
+		return
+	subs.queue_free()
+	subs = null
+	_hud_show(true)
+	_hold = false
+
+
+func _hud_show(on: bool) -> void:
+	hud.visible = on
+	for col in _roster_cols:
+		col.visible = on
+	_bar.visible = on
+	if not on:
+		_paused_label.visible = false
 
 
 func select_soldier(id: int) -> void:
@@ -648,8 +761,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				toggle_pause()
 				accept_event()
 		return
-	if victory != null or intro != null:
-		return   # the victory screen and the intro have the keys
+	if victory != null or intro != null or subs != null:
+		return   # the victory screen, the intro and the sub screen have the keys
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	var handled := true
@@ -713,6 +826,8 @@ func _consume_events() -> void:
 			"hill":
 				cam.notify_event(&"capture", ArenaMap.HILL.get_center())
 			"game_start":
+				if _needs_sync():
+					sync_squads()
 				_celebrate = [0.0, 0.0]
 				_set_celebrating(0, false)
 				_set_celebrating(1, false)
@@ -769,6 +884,7 @@ func _push_all(snap: bool) -> void:
 		for c: MatchEngine.Combatant in squad:
 			var id: int = c.soldier.id
 			var a: SoldierActor = actors[id]
+			a.stamina = 1.0 - c.fatigue
 			if snap:
 				a.snap_to(c.pos)
 			var tp := Vector2.INF
@@ -879,6 +995,8 @@ func _best_soldier() -> int:
 	var best_score := -1.0
 	var r := engine.result()
 	for id in _by_id:
+		if not actors.has(id):
+			continue
 		var sc := MatchResult.impact(r.box[id]) + (0.5 if _by_id[id].alive else 0.0)
 		if sc > best_score:
 			best_score = sc
@@ -1180,7 +1298,20 @@ func _build_rosters() -> void:
 		head.add_theme_stylebox_override("normal", UiKit.flat(Color(0.03, 0.05, 0.09, 0.85), 3))
 		head.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		col.add_child(head)
-		for c: MatchEngine.Combatant in engine.squads[i]:
+	_fill_rosters()
+
+
+## One row per soldier on the floor (again after a game break, when the lineups may have changed).
+func _fill_rosters() -> void:
+	_rows.clear()
+	for k in _roster_cols.size():
+		var i: int = 1 - k   # _roster_cols = [away, home]
+		var col: VBoxContainer = _roster_cols[k]
+		for ch in col.get_children():
+			if ch is RosterRow:
+				col.remove_child(ch)
+				ch.queue_free()
+		for c: MatchEngine.Combatant in _squads[i]:
 			var row := RosterRow.new()
 			row.setup(c, UiKit.accent_of(teams[i]))
 			row.picked.connect(select_soldier)
@@ -1278,6 +1409,7 @@ class RosterRow extends Control:
 	var color := Color.WHITE
 	var selected := false
 	var hp := 1.0
+	var stamina := 1.0
 	var alive := true
 	var kd := ""
 	var ground: StringName = &""
@@ -1291,10 +1423,12 @@ class RosterRow extends Control:
 
 	func refresh(c: MatchEngine.Combatant, k: int, d: int, g: StringName) -> void:
 		var h := clampf(c.hp / 100.0, 0.0, 1.0) if c.alive else 0.0
+		var st := clampf(1.0 - c.fatigue, 0.0, 1.0) if MatchEngine.stamina_v2 else 1.0
 		var t := "%d-%d" % [k, d]
 		var gk: StringName = g if c.alive else &""
-		if not is_equal_approx(h, hp) or c.alive != alive or t != kd or gk != ground:
+		if not is_equal_approx(st, stamina) or not is_equal_approx(h, hp) or c.alive != alive or t != kd or gk != ground:
 			ground = gk
+			stamina = st
 			hp = h
 			alive = c.alive
 			kd = t
@@ -1320,3 +1454,6 @@ class RosterRow extends Control:
 		draw_rect(Rect2(12, 24, size.x - 20, 5), Color(0, 0, 0, 0.6))
 		var bar := UiKit.GOOD if hp > 0.6 else (UiKit.ACCENT if hp > 0.3 else UiKit.BAD)
 		draw_rect(Rect2(12, 24, (size.x - 20) * hp, 5), bar)
+		if MatchEngine.stamina_v2:
+			draw_rect(Rect2(12, 30, size.x - 20, 2), Color(0, 0, 0, 0.6))
+			draw_rect(Rect2(12, 30, (size.x - 20) * stamina, 2), Color("#22c55e") if stamina > 0.5 else (Color("#f59e0b") if stamina > 0.25 else UiKit.BAD))
