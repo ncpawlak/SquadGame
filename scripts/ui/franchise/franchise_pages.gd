@@ -6682,6 +6682,8 @@ func negotiate() -> Control:
 		_neg_pitch = &""
 	if n.keep_target() == null:
 		_neg_keep = false
+	# The bonus never outruns its limit (the salary) or what the club fund can pay.
+	_neg_bonus = clampi(_neg_bonus, 0, maxi(0, mini(Contracts.max_bonus(_neg_salary, _neg_years), roundi(season.revenue.cash_of(user)) - season.fa.committed_bonus(user))))
 	var terms := _neg_terms()
 	var head_row := _neg_header(n, s, user)
 	var meters := _vbox(2)
@@ -6737,6 +6739,11 @@ func _neg_finance(n: Negotiation, s: Soldier, user: Team, terms: Dictionary) -> 
 		Contracts.money(space_before), bad if space_after < 0 else "white", Contracts.money(space_after)]
 	box.add_child(UiKit.rich(cap_line, 16))
 	box.add_child(UiKit.rich("[color=#8b97ab]Payroll after the deal[/color]  %s" % Contracts.money(after), 16))
+	var cash := n.cash_per_year(_neg_salary, _neg_years, terms)
+	var cash_line := "[color=#8b97ab]Cash a year[/color]  %s" % Contracts.money(roundi(cash))
+	if not n.revealed.is_empty() and int(n.revealed["years"]) == _neg_years:
+		cash_line += "  (his floor about %s)" % Contracts.money(int(n.revealed["low"]))
+	box.add_child(UiKit.rich(cash_line, 16))
 	var fund_line := "[color=#8b97ab]Club fund[/color]  %s" % Contracts.money(fund)
 	if pending > 0:
 		fund_line += "  (%s promised in offers)" % Contracts.money(pending)
@@ -6758,7 +6765,7 @@ func _neg_finance(n: Negotiation, s: Soldier, user: Team, terms: Dictionary) -> 
 ## The talks as a text thread: his lines on the left, yours on the right, newest at the bottom.
 func _neg_chat(n: Negotiation, s: Soldier) -> Control:
 	var sc := ScrollContainer.new()
-	sc.custom_minimum_size = Vector2(0, 260)
+	sc.custom_minimum_size = Vector2(0, 100)
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	var thread := _vbox(10)
@@ -6958,6 +6965,22 @@ func _neg_offer_builder(left: VBoxContainer, n: Negotiation, s: Soldier, user: T
 		tabs.add_child(_seg(tab[1], _neg_tab == id, func():
 			_neg_tab = id
 			rebuild.call(), 21))
+	var tab_gap := Control.new()
+	tab_gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tabs.add_child(tab_gap)
+	for preset in [["Balance", false, "The split of salary and bonus that suits the club's cap room and fund."],
+			["Cap-friendly", true, "Salary under the soft cap, the rest as bonus from the fund."]]:
+		var cap_friendly: bool = preset[1]
+		var pb := UiKit.button(preset[0], func():
+			var o := n.balanced_offer(_neg_years, terms, cap_friendly)
+			if o.is_empty():
+				hub.app.toast("No split of salary and bonus reaches his number.")
+				return
+			_neg_salary = o["salary"]
+			_neg_bonus = o["bonus"]
+			rebuild.call(), 16)
+		pb.tooltip_text = preset[2]
+		tabs.add_child(pb)
 	left.add_child(tabs)
 	var psc := ScrollContainer.new()
 	psc.custom_minimum_size = Vector2(0, 250)

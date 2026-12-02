@@ -3246,7 +3246,7 @@ func test_signing_bonuses() -> void:
 	# Limit and fund, counting bonuses in other pending offers.
 	rv.cash[t.abbrev] = 5000.0
 	check(s.fa.offer_error(s, t, a, sal, 2, false, sal + 10).contains("yearly salary"), "FA bonus over the limit rejected")
-	check(s.fa.offer_error(s, t, a, sal, 2, false, sal).contains("club fund"), "a bonus at the limit still needs the fund")
+	check(s.fa.offer_error(s, t, a, sal, 2, false, sal) == "", "a bonus at the limit is allowed when the fund covers it")
 	check(s.fa.make_offer(s, t, a, sal, 2, false, 3000) == "", "bonus offer placed")
 	check(s.fa.committed_bonus(t) == 3000, "pending bonus counted")
 	check(s.fa.offer_error(s, t, b, sal, 2, false, 3000).contains("club fund"), "other pending bonuses hold the fund")
@@ -3347,6 +3347,63 @@ func test_bonus_value_and_ai() -> void:
 		s3.revenue.cash[ai.abbrev] = float(need) * 1.5
 		check(s3.fa._ai_bonus_deal(s3, ai, a, 1, held) == 0, "AI spending stays within its fund share")
 	check(int(Facilities.AI_BONUS_RESERVE[&"balanced"]) == 15000, "AI bonus reserve unchanged with the 1x limit")
+
+
+func test_deal_structure() -> void:
+	var s := Season.new_franchise(64)
+	var a: Soldier = s.league.free_agents[0]
+	var years := 3
+	var ask := Contracts.asking(a, years)
+	var base := float(ask)
+	var mn := a.get_dna().n(&"money")
+	check(ask > 3 * Contracts.MIN_SALARY, "a free agent with a real ask to structure")
+	var rich := FreeAgency.best_structure(a, years, base, base, ask * 2, 100000000)
+	check(rich["ok"] and rich["kind"] == "balanced" and rich["bonus"] > 0 and rich["salary"] < ask, "cap and fund both plentiful: a balanced split")
+	check(rich["bonus"] <= Contracts.max_bonus(rich["salary"], years) and rich["bonus"] * FreeAgency.BALANCED_FUND_MULT <= 100000000, "balanced bonus stays inside the limit and a share of the fund")
+	var thin := FreeAgency.best_structure(a, years, base, base, ask * 2, 0)
+	check(thin["ok"] and thin["kind"] == "salary" and thin["bonus"] == 0 and thin["salary"] >= ask, "fund-starved: full salary, no bonus")
+	var room := roundi(ask * 0.85 / 10.0) * 10
+	var capped := FreeAgency.best_structure(a, years, base, base, room, 100000000)
+	check(capped["ok"] and capped["kind"] == "cap" and capped["salary"] == room and capped["bonus"] > 0, "cap-starved: salary at the room, bonus fills the gap")
+	check(capped["bonus"] <= Contracts.max_bonus(room, years), "the cap-starved bonus respects the limit")
+	check(FreeAgency.best_structure(a, years, base, base, room, 0)["kind"] == "skip", "both tight: skip him")
+	check(FreeAgency.best_structure(a, years, base, base, 0, 100000000)["kind"] == "skip", "no cap room at all: skip him")
+	for st in [rich, thin, capped]:
+		var cash: float = st["salary"] + st["bonus"] / float(years)
+		check(st["salary"] + Contracts.bonus_value(st["bonus"], years, base, mn) >= base - 10.0, "the split still reaches his number")
+		check(cash >= FreeAgency.MIN_CASH_SHARE * base - 10.0, "cash a year stays above the floor share")
+		check(st["salary"] >= Contracts.MIN_SALARY and st["bonus"] >= 0, "no negative or sub-minimum amounts")
+	check(FreeAgency.best_structure(a, years, base, base, room, 100000000) == capped, "same inputs, same split")
+	# The bonus never exceeds what the fund can pay, whatever the room.
+	for fund in [0, 500, 3000, 20000, 200000]:
+		for rm in [0, 1500, room, ask, ask * 3]:
+			var st := FreeAgency.best_structure(a, years, base, base, rm, fund)
+			check(not st["ok"] or (st["bonus"] <= fund and st["salary"] <= maxi(rm, Contracts.MIN_SALARY)), "bonus %d room %d fund %d within bounds" % [st["bonus"], rm, fund])
+	# AI free agency: every pending bonus fits the club's fund share and the bonus limit.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	s.fa.ai_offers(s, rng)
+	for o in s.fa.offers:
+		var t: Team = o["team"]
+		check(int(o["bonus"]) <= Contracts.max_bonus(o["salary"], o["years"]), "AI offer bonus within the limit")
+		check(s.fa.committed_bonus(t) <= s.revenue.cash_of(t) * FreeAgency.AI_BONUS_FUND_SHARE + 1.0, "AI bonuses stay within its fund share")
+	# AI re-sign: a cap-starved club with money pays a bonus from the fund; a broke one pays none.
+	var ai: Team = s.league.teams[1] if s.league.teams[0] == s.user_team() else s.league.teams[0]
+	var star: Soldier = ai.roster[0]
+	star.contract.years = 0
+	var cy := s.cap_year()
+	s.revenue.cash[ai.abbrev] = 200000.0
+	var fund_before := s.revenue.cash_of(ai)
+	var hold := Contracts.cap_hold(star)
+	var signed := s._ai_lock_up(ai, star, false)
+	if signed:
+		check(star.contract.bonus >= 0 and is_equal_approx(s.revenue.cash_of(ai), fund_before - star.contract.bonus), "AI re-sign pays its bonus from the fund")
+		check(star.contract.bonus <= Contracts.max_bonus(star.contract.salary, star.contract.years), "AI re-sign bonus within the limit")
+		check(Contracts.payroll(ai, cy) - Contracts.cap_hold(star) <= Contracts.APRON + hold, "AI re-sign stays under the apron")
+	s.revenue.cash[ai.abbrev] = 0.0
+	star.contract.years = 0
+	if s._ai_lock_up(ai, star, false):
+		check(star.contract.bonus == 0 and is_equal_approx(s.revenue.cash_of(ai), 0.0), "a broke club re-signs with no bonus")
 
 
 func test_facilities() -> void:

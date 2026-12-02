@@ -1,0 +1,52 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+== RE-SIGNS (year 2026) ==
+DET  $35.15M x2  |  $27.57M x2 +$4.97M  |  $24.83M x4
+BOS  $35.25M x3  |  $19.91M x2 +$3.55M  |  $17.13M x2 +$3.03M  |  $22.28M x2 +$3.92M
+ARL  $29.45M x2  |  $28.48M x4  |  $12.51M x2 +$2.25M  |  $14.30M x2 +$2.55M  |  $13.23M x4 +$4.75M
+CHI  $26.28M x4  |  $21.05M x3 +$5.64M  |  $26.50M x3
+STL  $12.37M x3 +$3.35M  |  $21.34M x4  |  $18.93M x3 +$5.11M
+CHA  $24.99M x4
+SDV  $16.61M x2 +$2.98M  |  $21.63M x3  |  $5.85M x2 +$1.04M  |  $22.53M x2 +$4.03M  |  $20.99M x3 +$5.64M  |  $12.04M x3 +$3.18M
+REN  $25.63M x4  |  $13.84M x1 +$1.25M  |  $21.63M x3  |  $7.86M x4 +$2.81M
+ATL  $19.71M x2 +$3.50M  |  $17.03M x4  |  $11.18M x2 +$2.00M  |  $14.02M x3 +$3.80M
+BKN  $18.01M x3  |  $7.95M x4 +$2.83M  |  $6.31M x2 +$1.13M
+NSH  $5.30M x3 +$1.44M  |  $4.77M x3 +$1.28M  |  $11.98M x4 +$4.23M
+LOU  $15.61M x4  |  $14.46M x3 +$3.90M  |  $6.21M x2 +$1.12M
+ORL  $6.31M x3 +$1.70M  |  $11.38M x3 +$3.07M
+LRK  $6.07M x3  |  $5.51M x3  |  $4.23M x3 +$1.14M  |  $6.60M x3 +$1.76M
+LAS  $23.27M x2 +$4.13M
+SEA  $28.92M x2 +$5.18M  |  $34.94M x4  |  $23.42M x3 +$6.29M  |  $16.66M x3 +$4.46M
+IND  $21.61M x3 +$5.84M  |  $13.64M x3 +$3.63M  |  $15.08M x3 +$4.04M  |  $9.97M x3 +$2.64M
+DEN  $8.09M x2 +$1.46M
+deals: 58, with a bonus: 40
+== FREE-AGENCY SIGNINGS ==
+IND  $49.33M x4
+NSH  $27.61M x1 +$1.85M  |  $17.76M x1 +$1.56M  |  $11.09M x1 +$750K
+BOS  $3.42M x4 +$1.21M  |  $15.98M x1 +$1.28M  |  $13.17M x1 +$1.11M
+DET  $1.00M x3
+BKN  $17.96M x1 +$1.17M  |  $11.98M x1 +$790K
+ARL  $10.30M x1 +$4.03M
+DEN  $4.83M x4 +$1.68M
+deals: 12, with a bonus: 10
+== CLUB FUNDS (start -> now) ==
+DET  fund   $99.11M ->   $99.11M   cap space -$37.51M ->  -$7.59M
+LAS  fund  $181.50M ->  $177.37M   cap space -$39.24M -> -$34.88M
+BOS  fund  $147.42M ->  $139.90M   cap space -$12.21M ->  $27.74M
+SEA  fund  $101.42M ->   $85.49M   cap space -$24.90M -> -$19.45M
+ARL  fund   $64.72M ->   $53.39M   cap space  $13.88M ->  $29.02M
+CHI  fund  $129.64M ->  $129.64M   cap space  $44.07M ->  $44.07M
+STL  fund   $68.67M ->   $63.56M   cap space  $30.20M ->  $26.65M
+CHA  fund   $79.20M ->   $79.20M   cap space  $45.35M ->  $45.35M
+SDV  fund   $92.05M ->   $79.20M   cap space  $62.40M ->  $56.97M
+REN  fund   $37.50M ->   $34.69M   cap space $106.32M ->  $85.58M
+ATL  fund  $102.26M ->   $98.46M   cap space  $97.39M ->  $83.83M
+IND  fund   $70.50M ->   $54.35M   cap space  $98.68M ->  $22.05M
+MIA  fund  $122.12M ->  $122.12M   cap space  $96.70M -> $110.06M
+DEN  fund   $95.16M ->   $92.02M   cap space $110.64M -> $126.20M
+BKN  fund   $94.97M ->   $93.01M   cap space $131.86M -> $101.92M
+NSH  fund   $70.98M ->   $62.59M   cap space $119.19M ->  $80.10M
+LOU  fund   $53.03M ->   $48.01M   cap space $118.17M -> $120.60M
+ORL  fund   $77.80M ->   $74.73M   cap space $106.92M ->  $95.97M
+LRK  fund   $37.44M ->   $35.68M   cap space $151.85M -> $145.59M
+clubs under $0: 0

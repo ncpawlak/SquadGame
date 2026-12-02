@@ -35,7 +35,7 @@ func _main() -> void:
 	for i in 30: await process_frame
 	await _save("%s_sell" % wh[0])
 	hub.pages._neg_tab = Negotiation.HARDBALL
-	hub.pages._neg_bonus = 3000
+	hub.pages._neg_bonus = 9000
 	hub.pages._neg_salary = 14000
 	hub.replace("Negotiate: " + so.full_name(), hub.pages.negotiate)
 	for i in 30: await process_frame

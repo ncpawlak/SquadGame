@@ -193,6 +193,26 @@ func value_to_him(salary: int, years: int, terms := {}) -> float:
 	return v
 
 
+## The salary / bonus split for these terms that the club's money suits best (FreeAgency.best_structure,
+## the same logic the AI clubs use), kept above his cash floor. `cap_friendly` aims the salary at the room
+## under the soft cap instead of the apron. {} when no legal split reaches his number.
+func balanced_offer(years: int, terms := {}, cap_friendly := false) -> Dictionary:
+	var rest := terms.duplicate()
+	rest["bonus"] = 0
+	var target := maxf(float(Contracts.MIN_SALARY), demand(years) - value_to_him(0, years, rest))
+	var room := cap_room()
+	if cap_friendly:
+		room = clampi(room - (Contracts.APRON - Contracts.SALARY_CAP), Contracts.MIN_SALARY, room)
+	var fund := 0 if season.revenue.frozen(team) else maxi(0, floori(season.revenue.cash_of(team)) - season.fa.committed_bonus(team))
+	var st := FreeAgency.best_structure(soldier, years, target, float(Contracts.resign_asking(soldier, years)), room, fund)
+	if not st["ok"]:
+		return {}
+	var salary: int = st["salary"]
+	var bonus: int = st["bonus"]
+	salary = clampi(maxi(salary, ceili((floor_salary(years) - bonus / float(years)) / 10.0) * 10), Contracts.MIN_SALARY, Contracts.MAX_SALARY)
+	return {"salary": salary, "bonus": mini(bonus, Contracts.max_bonus(salary, years)), "kind": st["kind"]}
+
+
 ## Cash per year: salary plus the bonus spread over the deal.
 func cash_per_year(salary: int, years: int, terms := {}) -> float:
 	return salary + int(terms.get("bonus", 0)) / float(maxi(1, years))

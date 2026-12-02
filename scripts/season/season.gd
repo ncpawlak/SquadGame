@@ -55,7 +55,7 @@ const INITIAL_FREE_AGENTS := 18
 const UNDRAFTED_TO_FA := 12
 ## Chance an AI team extends each final-year player it wants to keep, once at midseason.
 const AI_EXTEND_CHANCE := 0.6
-## AI teams only pay luxury tax to keep players this good (see _ai_can_pay).
+## AI teams only pay luxury tax to keep players this good (see _ai_salary_room).
 const AI_TAX_OVR := 85
 
 var league: League
@@ -1537,41 +1537,41 @@ func _ai_wants(s: Soldier, bar: int) -> bool:
 	return s.age <= 33 and (s.best_ovr() >= bar - 2 or (s.age <= 25 and s.potential_grade() >= 3))
 
 
-## An AI team re-signs (or extends) `s` at his asking price for his preferred years if it fits
-## (see _ai_can_pay). Returns true if he signed.
+## An AI team re-signs (or extends) `s` at his asking price for his preferred years if it fits (see
+## _ai_salary_room), with the salary / bonus split FreeAgency.best_structure picks. Returns true if he signed.
 func _ai_lock_up(t: Team, s: Soldier, extension: bool) -> bool:
 	var yrs := Contracts.preferred_years(s)
-	var salary := Contracts.resign_asking(s, yrs)
-	if not _ai_can_pay(t, s, salary, extension):
+	var ask := float(Contracts.resign_asking(s, yrs))
+	var st := FreeAgency.best_structure(s, yrs, ask, ask, _ai_salary_room(t, s, extension), fa.ai_fund_room(self, t))
+	if not st["ok"]:
 		return false
+	var salary := int(st["salary"])
+	var bonus := int(st["bonus"])
 	if extension:
 		s.ext_salary = salary
 		s.ext_years = yrs
-		s.ext_bonus = 0
+		s.ext_bonus = bonus
 		s.ext_no_trade = false
 	else:
 		s.contract = Contract.make(salary, yrs, year)
-	resign_log.append({"soldier": s, "team": t, "salary": salary, "years": yrs, "year": year, "extension": extension})
+		s.contract.bonus = bonus
+	revenue.pay_bonus(self, t, bonus)
+	resign_log.append({"soldier": s, "team": t, "salary": salary, "years": yrs, "year": year, "extension": extension, "bonus": bonus})
 	news.resign(self, t, s, salary, yrs, extension)
 	return true
 
 
 ## AI tax policy: re-sign (Bird rights) or extend over the soft cap up to the tax line; cross it
 ## only for an AI_TAX_OVR+ player while contending, with the cash to pay a year of the tax.
-func _ai_can_pay(t: Team, s: Soldier, salary: int, extension: bool) -> bool:
-	var after := 0
-	if extension:
-		if not Contracts.extension_fits(t, year, salary):
-			return false
-		after = Contracts.payroll(t, year, 1) + salary
+func _ai_salary_room(t: Team, s: Soldier, extension: bool) -> int:
+	var before := Contracts.payroll(t, year, 1) if extension else Contracts.payroll(t, cap_year()) - Contracts.cap_hold(s)
+	var room := Contracts.APRON - before
+	var tax_room := Contracts.TAX_LINE - before
+	if s.best_ovr() >= AI_TAX_OVR and trades.mode(self, t) == Trades.CONTENDER:
+		room = mini(room, tax_room + floori(maxf(0.0, revenue.cash_of(t)) / Contracts.TAX_RATE))
 	else:
-		if not Contracts.resign_fits(t, cap_year(), s, salary):
-			return false
-		after = Contracts.payroll(t, cap_year()) - Contracts.cap_hold(s) + salary
-	if after <= Contracts.TAX_LINE:
-		return true
-	var tax := (after - Contracts.TAX_LINE) * Contracts.TAX_RATE
-	return s.best_ovr() >= AI_TAX_OVR and trades.mode(self, t) == Trades.CONTENDER and revenue.cash_of(t) >= tax
+		room = mini(room, tax_room)
+	return maxi(0, room)
 
 
 func _open_free_agency() -> void:

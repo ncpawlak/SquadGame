@@ -224,6 +224,12 @@ const AI_UPGRADE_BIDS := 2
 const AI_UPGRADE_BIDS_IN_SEASON := 1
 const AI_OFFSEASON_MAX := Team.OFFSEASON_MAX
 const AI_BONUS_FUND_SHARE := 0.5
+## Deal structure: the "balanced" bonus (share of his ask a year, inside the full-value zone) is only
+## used when the fund can cover it BALANCED_FUND_MULT times over; cash a year never drops below
+## MIN_CASH_SHARE of the target.
+const BALANCED_BONUS := 0.08
+const BALANCED_FUND_MULT := 6
+const MIN_CASH_SHARE := 0.8
 
 
 func ai_offers(season: Season, rng: RandomNumberGenerator, in_season := false) -> void:
@@ -266,15 +272,14 @@ func ai_offers(season: Season, rng: RandomNumberGenerator, in_season := false) -
 			if contender and s.best_ovr() >= 80:
 				mult += 0.05
 			var salary := clampi(roundi(ask * mult / 10.0) * 10, Contracts.MIN_SALARY, Contracts.MAX_SALARY)
-			var bonus := 0
-			if not Contracts.fits(team, season.cap_year(), salary, committed(team) + reserve):
-				salary = ask
-				if not Contracts.fits(team, season.cap_year(), salary, committed(team) + reserve):
-					bonus = _ai_bonus_deal(season, team, s, years, committed(team) + reserve)
-					if bonus <= 0:
-						continue
-					salary = Contracts.cap_space(team, season.cap_year()) - committed(team) - reserve
-					salary = floori(salary / 10.0) * 10
+			var held := committed(team) + reserve
+			var st := ai_structure(season, team, s, years, float(salary), held)
+			if not st["ok"] and salary != ask:
+				st = ai_structure(season, team, s, years, float(ask), held)
+			if not st["ok"]:
+				continue
+			salary = int(st["salary"])
+			var bonus := int(st["bonus"])
 			if make_offer(season, team, s, salary, years, false, bonus) == "":
 				budget -= 1
 				open -= 1
@@ -284,14 +289,55 @@ func ai_offers(season: Season, rng: RandomNumberGenerator, in_season := false) -
 ## as salary, or 0 when it can't (no room for a real salary, the bonus limit, or the fund).
 func _ai_bonus_deal(season: Season, team: Team, s: Soldier, years: int, held: int) -> int:
 	var room := floori((Contracts.cap_space(team, season.cap_year()) - held) / 10.0) * 10
-	if room <= Contracts.MIN_SALARY or season.revenue.frozen(team):
+	if room <= Contracts.MIN_SALARY:
 		return 0
-	var bonus := bonus_to_ask(s, room, years)
-	if bonus <= 0:
+	var ask := float(Contracts.asking(s, years))
+	var st := best_structure(s, years, ask, ask, room, ai_fund_room(season, team))
+	return int(st["bonus"]) if st["ok"] and st["kind"] == "cap" else 0
+
+
+## What an AI club may spend on bonuses right now: AI_BONUS_FUND_SHARE of its fund, minus what its
+## pending offers already promise. Nothing while the board has frozen spending.
+func ai_fund_room(season: Season, team: Team) -> int:
+	if season.revenue.frozen(team):
 		return 0
-	if bonus + committed_bonus(team) > season.revenue.cash_of(team) * AI_BONUS_FUND_SHARE:
-		return 0
-	return bonus
+	return maxi(0, floori(season.revenue.cash_of(team) * AI_BONUS_FUND_SHARE) - committed_bonus(team))
+
+
+## best_structure for a free-agent offer from `team`: salary room is the cap space left after `held`.
+func ai_structure(season: Season, team: Team, s: Soldier, years: int, target: float, held: int) -> Dictionary:
+	var room := floori((Contracts.cap_space(team, season.cap_year()) - held) / 10.0) * 10
+	return best_structure(s, years, target, float(Contracts.asking(s, years)), room, ai_fund_room(season, team))
+
+
+## Deal structure: of the salary / bonus splits that give him `target` a year (as he values it:
+## salary + bonus_value), pick the one that suits the club. `salary_room` is the biggest salary it can
+## carry, `fund_room` the most bonus it can pay. Deterministic; the user's Balance button uses it too.
+## Returns {ok, salary, bonus, kind}, kind one of:
+##   "salary"   the cap holds the full salary and the fund is thin: no bonus
+##   "balanced" both are comfortable: a small bonus in the full-value zone, salary trimmed to match
+##   "cap"      the cap can't hold the salary: salary at the room, the smallest bonus that closes the gap
+##   "skip"     no legal split reaches his number (bonus limit, fund, or the cash-per-year floor)
+static func best_structure(s: Soldier, years: int, target: float, base: float, salary_room: int, fund_room: int) -> Dictionary:
+	var mn := s.get_dna().n(&"money")
+	var yrs := maxi(1, years)
+	var full := clampi(ceili(target / 10.0 - 0.001) * 10, Contracts.MIN_SALARY, Contracts.MAX_SALARY)
+	var room := mini(floori(maxi(0, salary_room) / 10.0) * 10, Contracts.MAX_SALARY)
+	if full <= Contracts.MIN_SALARY:
+		return {"ok": true, "salary": Contracts.MIN_SALARY, "bonus": 0, "kind": "salary"}
+	if full <= room:
+		var b := ceili(BALANCED_BONUS * base * yrs / 10.0) * 10
+		if b > 0 and fund_room >= b * BALANCED_FUND_MULT:
+			var sal := clampi(ceili((target - Contracts.bonus_value(b, yrs, base, mn)) / 10.0 - 0.001) * 10, Contracts.MIN_SALARY, Contracts.MAX_SALARY)
+			if b <= Contracts.max_bonus(sal, yrs) and sal + b / float(yrs) >= MIN_CASH_SHARE * target:
+				return {"ok": true, "salary": sal, "bonus": b, "kind": "balanced"}
+		return {"ok": true, "salary": full, "bonus": 0, "kind": "salary"}
+	if room <= Contracts.MIN_SALARY:
+		return {"ok": false, "salary": 0, "bonus": 0, "kind": "skip"}
+	var need := Contracts.bonus_for_value(target - room, yrs, base, mn)
+	if need > Contracts.max_bonus(room, yrs) or need > fund_room or room + need / float(yrs) < MIN_CASH_SHARE * target:
+		return {"ok": false, "salary": 0, "bonus": 0, "kind": "skip"}
+	return {"ok": true, "salary": room, "bonus": need, "kind": "cap"}
 
 
 static func _ai_value(s: Soldier, weak_role: int) -> float:
