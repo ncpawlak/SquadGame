@@ -702,12 +702,12 @@ func test_xp_levels_and_points() -> void:
 	var s := make_soldier(1, 50)
 	s.dev = 2
 	var m := Progression.xp_multiplier(s)
-	var r := Progression.gain_xp(s, (Progression.xp_to_next(1) - 1) / m)
+	var r := Progression.gain_xp(s, (Progression.xp_to_next(s) - 1) / m)
 	check(r["levels"] == 0 and s.level == 1, "just under threshold: no level")
 	r = Progression.gain_xp(s, 1.0 / m)
 	check(r["levels"] == 1 and s.level == 2 and s.xp == 0, "level up exactly at threshold")
 	check(s.skill_points == Progression.SKILL_POINTS_PER_LEVEL, "points granted")
-	Progression.gain_xp(s, (Progression.xp_to_next(2) + Progression.xp_to_next(3)) / m)
+	Progression.gain_xp(s, (Progression.xp_to_next(s) * 2) / m)
 	check(s.level == 4, "multi-level gain (level %d)" % s.level)
 
 

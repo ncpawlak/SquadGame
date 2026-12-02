@@ -4,7 +4,7 @@ extends RefCounted
 ## - XP comes from matches (performance-based) and weekly training (scaled by intensity).
 ## - XP gain scales with age AND dev stars (AGE_DEV_XP): a young 4-star soldier grows several
 ##   OVR a season, a veteran barely moves; age decline still applies on top.
-## - Every xp_to_next() XP grants SKILL_POINTS_PER_LEVEL SP (levels are internal, not shown).
+## - Every xp_to_next() XP (scales with the soldier's OVR) grants SKILL_POINTS_PER_LEVEL SP (levels are internal, not shown).
 ## - Upgrading a group raises its rating (the average of its stats) by 1: the group's N stats
 ##   receive N points, handed out one at a time at random (max +2 per stat per upgrade, 99 max;
 ##   stats already 94+ are much less likely to get them, so 99s stay rare).
@@ -34,14 +34,31 @@ const AGE_DEV_XP := [
 
 ## Career mode only (the league table is untouched): how fast the XP per level grows, and what a group upgrade costs
 ## at 90+ (the league pays 4 up to 95 and 6 above). The tuning tool overrides both.
-static var career_level_step := 90
+static var career_level_step := 42
 static var career_cost_90 := 3
 static var career_cost_95 := 4
 
 
-static func xp_to_next(level: int, soldier: Soldier = null) -> int:
-	var step := career_level_step if soldier != null and soldier.player_controlled else 150
-	return 500 + step * (level - 1)
+## XP per level depends only on the soldier's current OVR and age (never on level): 500 at OVR 50 or below, plus
+## `step` per OVR point above, times an age factor. Level is just a counter.
+static func xp_for_ovr(ovr: int, career := false, age := 25) -> int:
+	var step := career_level_step if career else 60
+	return roundi((500 + step * maxi(0, ovr - 50)) * age_cost_factor(age))
+
+
+## Younger soldiers level up cheaper, veterans pay more (on top of the age/dev XP gain multiplier).
+static func age_cost_factor(age: int) -> float:
+	if age <= 22:
+		return 0.85
+	if age <= 26:
+		return 1.0
+	if age <= 30:
+		return 1.08
+	return 1.15
+
+
+static func xp_to_next(soldier: Soldier) -> int:
+	return xp_for_ovr(soldier.best_ovr(), soldier.player_controlled, soldier.age)
 
 
 static func xp_multiplier(soldier: Soldier) -> float:
@@ -62,7 +79,7 @@ static func dev_xp_multiplier(age: int, dev: int) -> float:
 
 ## Progress toward the next batch of skill points: [xp, needed].
 static func xp_progress(soldier: Soldier) -> Array:
-	return [soldier.xp, xp_to_next(soldier.level, soldier)]
+	return [soldier.xp, xp_to_next(soldier)]
 
 
 ## SP needed to upgrade a group by 1 from its current rating.
@@ -91,8 +108,9 @@ static func gain_xp(soldier: Soldier, base_xp: float) -> Dictionary:
 	var amount := roundi(base_xp * xp_multiplier(soldier))
 	var report := {"xp": amount, "levels": 0, "points": 0, "xp_before": soldier.xp, "level_before": soldier.level}
 	soldier.xp += amount
-	while soldier.xp >= xp_to_next(soldier.level, soldier):
-		soldier.xp -= xp_to_next(soldier.level, soldier)
+	var need := xp_to_next(soldier)  # OVR only changes when points are spent, so it's constant across this loop
+	while soldier.xp >= need:
+		soldier.xp -= need
 		soldier.level += 1
 		soldier.skill_points += SKILL_POINTS_PER_LEVEL
 		report["levels"] += 1

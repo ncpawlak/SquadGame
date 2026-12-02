@@ -3177,11 +3177,10 @@ func _train_calc(ctx: Dictionary, s: Soldier, intensity: StringName) -> Dictiona
 	var bye: bool = not ctx["plays"]
 	var xp := Training.projected_xp(team, s, intensity)
 	var x := s.xp + xp
-	var lvl := s.level
+	var need := Progression.xp_to_next(s)
 	var levels := 0
-	while x >= Progression.xp_to_next(lvl):
-		x -= Progression.xp_to_next(lvl)
-		lvl += 1
+	while x >= need:
+		x -= need
 		levels += 1
 	return {
 		"xp": xp,
@@ -3189,7 +3188,7 @@ func _train_calc(ctx: Dictionary, s: Soldier, intensity: StringName) -> Dictiona
 		"risk": 0.0 if green else Conditioning.projected_injury_chance(s, intensity, played, bye, Facilities.medical_rating(team, s.stats[Stats.INJURY])),
 		"levels": levels,
 		"xp_after": x,
-		"next_max": Progression.xp_to_next(lvl),
+		"next_max": need,
 	}
 
 
@@ -3412,7 +3411,7 @@ func _training_refresh_row(r: Dictionary, animate: bool) -> void:
 	r["advised"] = advised
 
 	# XP: now, this week's gain, and where that leaves him.
-	var xmax := float(Progression.xp_to_next(s.level))
+	var xmax := float(Progression.xp_to_next(s))
 	r["xp_now"].text = "XP  %d / %d" % [s.xp, int(xmax)]
 	var levels := int(c["levels"])
 	r["xp_gain"].text = ("+%d  LEVEL UP" % c["xp"]) if levels > 0 else "+%d" % c["xp"]
@@ -3632,8 +3631,7 @@ func _animate_xp_row(row: Control, meter: Control, xp_l: Label, badge: Label, so
 	var detail: Label = meter.get_meta(&"detail")
 	var gained := int(r["xp"])
 	var levels := int(r["levels"])
-	var lvl := int(r["level_before"])
-	var cur_max := Progression.xp_to_next(lvl)
+	var cur_max := Progression.xp_to_next(so)
 	var final_prog: Array = Progression.xp_progress(so)
 	bar.max_value = cur_max
 	bar.value = int(r["xp_before"])
@@ -3658,7 +3656,7 @@ func _animate_xp_row(row: Control, meter: Control, xp_l: Label, badge: Label, so
 		if last:
 			break
 		var first := i == 0
-		var next_max := Progression.xp_to_next(lvl + i + 1)
+		var next_max := cur_max
 		tw.tween_callback(func():
 			Fx.cue(&"level_up")
 			Fx.flash(bar, 1.2, 0.5)
