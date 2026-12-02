@@ -19,7 +19,7 @@ enum Beat { FINAL, CELEBRATION, MVP, LEADERS }
 
 ## Seconds at which each beat takes over (the wipe covers the screen at that moment).
 ## Start second of each beat: the final score holds 3 s, the celebration 4 s and the player of the match 5 s.
-const BEAT_AT := [0.0, 3.0, 7.0, 12.0]
+const BEAT_AT := [0.0, 3.0, 7.0, 14.0]   # MVP beat holds 7 s
 const WIPE_S := 0.62
 const NAVY := Color("#070b14")
 const PANEL := Color("#0d1424")
