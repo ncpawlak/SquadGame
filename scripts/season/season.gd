@@ -1543,6 +1543,8 @@ func _ai_lock_up(t: Team, s: Soldier, extension: bool) -> bool:
 	var yrs := Contracts.preferred_years(s)
 	var ask := float(Contracts.resign_asking(s, yrs))
 	var st := FreeAgency.best_structure(s, yrs, ask, ask, _ai_salary_room(t, s, extension), fa.ai_fund_room(self, t))
+	if not st["ok"] and _ai_release_for(t, s, extension, int(ask)):
+		st = FreeAgency.best_structure(s, yrs, ask, ask, _ai_salary_room(t, s, extension), fa.ai_fund_room(self, t))
 	if not st["ok"]:
 		return false
 	var salary := int(st["salary"])
@@ -1558,6 +1560,76 @@ func _ai_lock_up(t: Team, s: Soldier, extension: bool) -> bool:
 	revenue.pay_bonus(self, t, bonus)
 	resign_log.append({"soldier": s, "team": t, "salary": salary, "years": yrs, "year": year, "extension": extension, "bonus": bonus})
 	news.resign(self, t, s, salary, yrs, extension)
+	return true
+
+
+## Releases AI clubs have made this year to free room for a re-sign or extension: {abbrev: [year, count]}.
+var ai_releases: Dictionary = {}
+const AI_RELEASE_MAX := 2
+## The player kept must be worth this many keep_value points more than the one released.
+const AI_RELEASE_MARGIN := 3.0
+
+
+## The release `t` would make to keep `s` (re-sign or extension at `ask` a year), or null: only when the
+## room is short, the player kept is clearly better value (keep_value, which weighs age, upside,
+## role scarcity and contract) than the one let go, the cut frees enough net of dead money, and the
+## roster and its roles survive it. Core players are fair game; a deal signed or extended this year is not.
+func _ai_release_pick(t: Team, s: Soldier, extension: bool, ask: int) -> Soldier:
+	var shortfall := ask - _ai_salary_room(t, s, extension)
+	if shortfall <= 0:
+		return null
+	var done: Array = ai_releases.get(t.abbrev, [year, 0])
+	if int(done[0]) == year and int(done[1]) >= AI_RELEASE_MAX:
+		return null
+	if t.roster.size() - 1 < Team.ROSTER_SIZE - 2:
+		return null
+	var want := t.keep_value(s)
+	var ahead := 1 if extension else 0
+	var best: Soldier = null
+	var best_score := -INF
+	var roster: Array = t.roster.duplicate()
+	roster.sort_custom(func(a: Soldier, b: Soldier): return a.id < b.id)
+	for c: Soldier in roster:
+		if c == s or c.player_controlled or c.contract == null or c.contract.years <= 0 or c.contract.green:
+			continue
+		if c.contract.signed_year >= year or c.has_extension() or c.contract.salary <= Contracts.MIN_SALARY:
+			continue
+		var save := Contracts.release_savings(c, ahead)
+		if save < shortfall:
+			continue
+		var v := t.keep_value(c)
+		if want - v < AI_RELEASE_MARGIN or not _roles_survive(t, c, s):
+			continue
+		var score := float(save) / maxf(1.0, v - 50.0)
+		if score > best_score:
+			best_score = score
+			best = c
+	return best
+
+
+## Whether `t` still has a player of each role its scheme uses once `gone` leaves (`keep` stays).
+func _roles_survive(t: Team, gone: Soldier, keep: Soldier) -> bool:
+	for slot_id in t.scheme.slot_ids():
+		var role := t.scheme.role_for_slot(slot_id)
+		var have := 0
+		for o in t.roster:
+			if o != gone and Scheme.best_role(o.stats) == role:
+				have += 1
+		if have == 0 and Scheme.best_role(gone.stats) == role:
+			return false
+	return true
+
+
+## Makes the release _ai_release_pick finds. True if one was made.
+func _ai_release_for(t: Team, s: Soldier, extension: bool, ask: int) -> bool:
+	var c := _ai_release_pick(t, s, extension, ask)
+	if c == null:
+		return false
+	release_player(t, c)
+	var done: Array = ai_releases.get(t.abbrev, [year, 0])
+	ai_releases[t.abbrev] = [year, (int(done[1]) if int(done[0]) == year else 0) + 1]
+	trades.moves.append({"year": year, "when": trades._when(self), "team": t, "soldier": c, "kind": &"cut", "to": null,
+		"reason": "freed room to %s %s" % ["extend" if extension else "re-sign", s.display_name()]})
 	return true
 
 

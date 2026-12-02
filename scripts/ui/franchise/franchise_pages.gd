@@ -6753,6 +6753,17 @@ func _neg_finance(n: Negotiation, s: Soldier, user: Team, terms: Dictionary) -> 
 			Contracts.money(bonus), bad if fund_after < 0 else "white", Contracts.money(fund_after)], 16))
 	var tax_room := Contracts.TAX_LINE - after
 	var apron_room := Contracts.APRON - after
+	if space_after < 0 and apron_room >= 0:
+		box.add_child(UiKit.rich("[color=#8b97ab]%s over the cap (Bird rights)[/color]" % Contracts.money(-space_after), 16))
+	if space_after < 0:
+		var ahead := 1 if n.extension else 0
+		var best_cut: Soldier = null
+		for o in user.roster:
+			if o != s and not o.player_controlled and Contracts.release_savings(o, ahead) > (Contracts.release_savings(best_cut, ahead) if best_cut != null else 0):
+				best_cut = o
+		if best_cut != null:
+			box.add_child(UiKit.rich("[color=#8b97ab]Releasing %s would free %s (after dead money)[/color]" % [
+				UiKit.esc(best_cut.short_name()), Contracts.money(Contracts.release_savings(best_cut, ahead))], 15))
 	if apron_room < 0:
 		box.add_child(UiKit.rich("[color=%s]%s over the apron[/color]" % [bad, Contracts.money(-apron_room)], 16))
 	elif tax_room < 0:
@@ -7988,8 +7999,9 @@ func trade_log() -> Control:
 		for i in range(cuts.size() - 1, -1, -1):
 			var m: Dictionary = cuts[i]
 			var so: Soldier = m["soldier"]
-			v.add_child(UiKit.rich("[color=#ef4444]CUT[/color]  [color=#8b97ab]%d %s[/color]   [color=white]%s[/color] released %s (%d OVR, age %d)." % [
-				m["year"], m["when"], UiKit.esc(m["team"].name), UiKit.esc(so.display_name()), so.best_ovr(), so.age], 15))
+			v.add_child(UiKit.rich("[color=#ef4444]CUT[/color]  [color=#8b97ab]%d %s[/color]   [color=white]%s[/color] released %s (%d OVR, age %d)%s." % [
+				m["year"], m["when"], UiKit.esc(m["team"].name), UiKit.esc(so.display_name()), so.best_ovr(), so.age,
+				" - " + UiKit.esc(m["reason"]) if m.has("reason") else ""], 15))
 	return v
 
 

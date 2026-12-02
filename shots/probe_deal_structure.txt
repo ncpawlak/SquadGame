@@ -29,6 +29,7 @@ BKN  $17.96M x1 +$1.17M  |  $11.98M x1 +$790K
 ARL  $10.30M x1 +$4.03M
 DEN  $4.83M x4 +$1.68M
 deals: 12, with a bonus: 10
+== RELEASES TO AFFORD A RE-SIGN: 0 ==
 == CLUB FUNDS (start -> now) ==
 DET  fund   $99.11M ->   $99.11M   cap space -$37.51M ->  -$7.59M
 LAS  fund  $181.50M ->  $177.37M   cap space -$39.24M -> -$34.88M

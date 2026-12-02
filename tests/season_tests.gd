@@ -3406,6 +3406,91 @@ func test_deal_structure() -> void:
 		check(star.contract.bonus == 0 and is_equal_approx(s.revenue.cash_of(ai), 0.0), "a broke club re-signs with no bonus")
 
 
+## An AI club (the first one that isn't the user's) with its best player expiring, its weakest and
+## oldest made an expensive vet, and the room cut to `room` k so a `ask` re-sign is `ask - room` short.
+## Returns [season, team, star, vet, ask].
+func _release_scenario(room: int, ask := 20000) -> Array:
+	var s := Season.new_franchise(64)
+	var ai: Team = s.league.teams[1] if s.league.teams[0] == s.user_team() else s.league.teams[0]
+	var by_ovr: Array = ai.roster.duplicate()
+	by_ovr.sort_custom(func(a: Soldier, b: Soldier): return a.best_ovr() > b.best_ovr() or (a.best_ovr() == b.best_ovr() and a.id < b.id))
+	var star: Soldier = by_ovr[0]
+	var vet: Soldier = by_ovr[by_ovr.size() - 1]
+	star.contract.years = 0
+	star.age = 24
+	vet.age = 35
+	vet.contract.salary = 40000
+	vet.contract.years = 3
+	vet.contract.signed_year = s.year - 2
+	var now := s._ai_salary_room(ai, star, false)
+	if now > room:
+		ai.dead_money[s.cap_year()] = int(ai.dead_money.get(s.cap_year(), 0)) + (now - room)
+	return [s, ai, star, vet, ask]
+
+
+func test_ai_release_to_afford() -> void:
+	var r := _release_scenario(12000)
+	var s: Season = r[0]
+	var ai: Team = r[1]
+	var star: Soldier = r[2]
+	var vet: Soldier = r[3]
+	check(s._ai_salary_room(ai, star, false) <= 12000, "the scenario leaves the club short of room")
+	check(s._ai_release_pick(ai, star, false, r[4]) == vet, "an aging expensive player is the release to afford a better re-sign")
+	var dead_before := int(ai.dead_money.get(s.cap_year(), 0))
+	check(s._ai_release_for(ai, star, false, r[4]) and not ai.roster.has(vet), "he is released")
+	check(int(ai.dead_money.get(s.cap_year(), 0)) == dead_before + 20000, "half his salary stays on the cap as dead money")
+	check(s.trades.moves.any(func(m): return m["kind"] == &"cut" and m["soldier"] == vet and String(m["reason"]).contains("re-sign")), "the release is logged with its reason")
+	check(int(s.ai_releases[ai.abbrev][1]) == 1, "the release is counted")
+	# Same inputs, same pick.
+	var r2 := _release_scenario(12000)
+	check(r2[0]._ai_release_pick(r2[1], r2[2], false, r2[4]).id == vet.id, "the pick is deterministic")
+	# Dead money cancels the benefit: the shortfall is bigger than the net saving.
+	var big := _release_scenario(12000, 45000)
+	check(big[0]._ai_release_pick(big[1], big[2], false, big[4]) == null, "no release when dead money leaves the room short")
+	# No release when there is no shortfall.
+	var fine := _release_scenario(500000)
+	check(fine[0]._ai_release_pick(fine[1], fine[2], false, fine[4]) == null, "no release when the room is enough")
+	# Young cheap core is not touched: make the best player young and valuable, the re-signed one weaker.
+	var c := _release_scenario(12000)
+	var team: Team = c[1]
+	var weak: Soldier = c[3]
+	var core: Soldier = c[2]
+	for o in team.roster:
+		if o != core and o != weak and o.contract != null:
+			o.contract.salary = Contracts.MIN_SALARY
+	weak.age = 22
+	weak.contract.salary = 3000
+	check(c[0]._ai_release_pick(team, core, false, c[4]) == null, "a young cheap player is never released")
+	# The replacement must be better value than the one let go.
+	var w := _release_scenario(12000)
+	var best_ovr_vet: Soldier = w[3]
+	best_ovr_vet.age = 24
+	for o in w[1].roster:
+		if o != w[2] and o != best_ovr_vet and o.contract != null:
+			o.contract.salary = Contracts.MIN_SALARY
+	w[2].age = 38
+	check(w[0]._ai_release_pick(w[1], w[2], false, w[4]) == null or w[1].keep_value(w[2]) - w[1].keep_value(best_ovr_vet) >= Season.AI_RELEASE_MARGIN, "no release when the player kept is not better value")
+	# Roster minimum, and the last player of a role stays.
+	var m := _release_scenario(12000)
+	while m[1].roster.size() > Team.ROSTER_SIZE - 2:
+		var extra: Soldier = m[1].roster[m[1].roster.size() - 1]
+		if extra == m[3] or extra == m[2]:
+			extra = m[1].roster[0] if m[1].roster[0] != m[3] and m[1].roster[0] != m[2] else m[1].roster[1]
+		m[1].roster.erase(extra)
+	check(m[0]._ai_release_pick(m[1], m[2], false, m[4]) == null, "no release below the roster minimum")
+	# A deal signed this year is protected.
+	var p := _release_scenario(12000)
+	for o in p[1].roster:
+		if o != p[2] and o != p[3] and o.contract != null:
+			o.contract.salary = Contracts.MIN_SALARY
+	p[3].contract.signed_year = p[0].year
+	check(p[0]._ai_release_pick(p[1], p[2], false, p[4]) == null, "a player just signed is not released")
+	# Capped per offseason.
+	var cap := _release_scenario(12000)
+	cap[0].ai_releases[cap[1].abbrev] = [cap[0].year, Season.AI_RELEASE_MAX]
+	check(cap[0]._ai_release_pick(cap[1], cap[2], false, cap[4]) == null, "release count is capped per offseason")
+
+
 func test_facilities() -> void:
 	check(Facilities.price(Facilities.MARKETING, 2) == 10000 and Facilities.price(Facilities.GEAR, 5) == 55000, "cheap tier: $10M .. $55M")
 	check(Facilities.price(Facilities.TRAINING, 3) == 40000 and Facilities.price(Facilities.MEDICAL, 5) == 110000, "standard tier: $20M .. $110M")

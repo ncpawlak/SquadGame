@@ -269,6 +269,14 @@ static func dead_money_if_released(s: Soldier) -> int:
 	return roundi(s.contract.salary * DEAD_MONEY_SHARE) * s.contract.years
 
 
+## Cap room `ahead` seasons past the cap year that releasing `s` frees: his salary less the dead money
+## left behind (0 when his deal doesn't reach that season).
+static func release_savings(s: Soldier, ahead := 0) -> int:
+	if s.contract == null or s.contract.years <= ahead:
+		return 0
+	return s.contract.salary - roundi(s.contract.salary * DEAD_MONEY_SHARE)
+
+
 ## Books dead money for releasing `s` and clears his contract (an agreed extension is voided; its
 ## bonus stays booked). The caller moves him off the roster.
 static func charge_release(team: Team, s: Soldier, cap_year: int) -> int:

@@ -39,6 +39,11 @@ func _init() -> void:
 			continue
 		by_team[t.abbrev] = by_team.get(t.abbrev, []) + [e]
 	_print_deals(by_team)
+	var rel: Array = s.trades.moves.filter(func(m): return m.has("reason"))
+	print("== RELEASES TO AFFORD A RE-SIGN: %d ==" % rel.size())
+	for m: Dictionary in rel:
+		var so: Soldier = m["soldier"]
+		print("%-4s released %s (%d OVR, age %d)%s - %s" % [m["team"].abbrev, so.display_name(), so.best_ovr(), so.age, "", m["reason"]])
 	print("== CLUB FUNDS (start -> now) ==")
 	var low := 0
 	for t in s.league.teams:
