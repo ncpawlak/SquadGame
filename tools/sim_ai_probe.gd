@@ -86,6 +86,7 @@ func measure(n: int, base: int) -> void:
 	var alive_ticks := 0
 	# per game mode: state ticks and alive ticks (the walking / shooting split asked for per mode)
 	var by_mode := {}
+	var empty_by_age := [0, 0, 0, 0, 0]  # empty hill ticks by seconds since the game began: <20, <40, <80, <160, later
 	var hill_ticks := {"team 0": 0, "team 1": 0, "contested": 0, "empty": 0}
 	var fight_ticks := 0
 	var fight_st := {"shooting": 0, "reloading": 0, "moving": 0, "strafing": 0, "cover": 0, "waiting": 0, "standing": 0}
@@ -124,6 +125,8 @@ func measure(n: int, base: int) -> void:
 		var last_mag := {}
 		while e.step():
 			if e.mode() == MatchEngine.MODE_KOTH:
+				if e.hill_state() < 0:
+					empty_by_age[0 if e._tick < 40 else (1 if e._tick < 80 else (2 if e._tick < 160 else (3 if e._tick < 320 else 4)))] += 1
 				hill_ticks[["team 0", "team 1", "contested"][e.hill_state()] if e.hill_state() >= 0 else "empty"] += 1
 			for sq in e.squads:
 				var foes: Array = e.squads[1 - e.squads.find(sq)]
@@ -261,6 +264,7 @@ func measure(n: int, base: int) -> void:
 	var ht := 0
 	for k in hill_ticks:
 		ht += hill_ticks[k]
+	print("  KOTH hill empty ticks by game age (<20 s, <40, <80, <160, later): ", empty_by_age)
 	print("  KOTH hill: " + ", ".join(hill_ticks.keys().map(func(k): return "%s %.1f%%" % [k, 100.0 * hill_ticks[k] / maxf(ht, 1)])))
 	print("\n-- Bursts --")
 	print("  bursts per soldier per game: %.1f   per soldier-minute alive: %.2f" % [

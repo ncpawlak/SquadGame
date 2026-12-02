@@ -103,3 +103,19 @@ Viewer cues: a small flinch when suppression or surprise starts, a faint pulsing
 squad has called (no text).
 
 Not chosen by the user: role traits, personality tendencies.
+
+## Phase 4: cover before the fight, spawn zones off limits
+
+Flags `fight_cover` and `fight_zones` (both off under `legacy_fight`); constants in the "14" block of the Fight behaviour
+constants.
+
+- **Cover first.** A soldier who has stopped to fight at range (inside his hold distance) in the open looks for cover within
+  7..16 m (reach by his cover sense: 0.5 Awareness, 0.3 Objective IQ, 0.2 Composure, all through the smooth curve), with a
+  per-look chance of 0.35..1 by the same sense, every 3 ticks. With none available he stands and fights and does not look
+  again for 10 ticks. Not while closing in (beyond his hold distance), flanking, falling back, on the point, or with an enemy
+  within close-quarters range. He only fires from the open when he has no choice.
+- **Spawn zones.** A soldier inside either team's zone (|x| >= START_X) cannot be targeted and cannot fire (before: only
+  his own zone protected him, so a team could sit in its own zone and shoot out). Goals are clamped to 1.5 m outside the zones
+  for anyone outside them, so nobody is led in to chase. The usual role goals are all outside the zones, so everyone leaves.
+  Stalemate watch: a team that stays in its zone cannot score, so the engine's own clocks (TDM/KOTH score, the 1800 s guard)
+  decide it; the 400-match comparison reports the longest game.
