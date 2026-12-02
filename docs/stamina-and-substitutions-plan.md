@@ -34,6 +34,12 @@ Decisions from the user (2026-12-01):
 9. **Mid-match injuries (bookmarked, later).** Injuries are only rolled after the match. A forced-out soldier mid-game needs an in-engine injury event, the popup, and a deterministic replacement.
 10. **Tuning data.** No measurements exist for typical end-of-game fatigue. Phase 0 must measure the distribution of fatigue per game before choosing costs.
 
+## Scope additions (user, 2026-12-01)
+- Gap 6 (Sudden Death reachability): out of scope, ignore.
+- Subs change the post-game screens. The victory-screen leaders animation (`BroadcastVictory` LEADERS beat, `LEADER_ROWS := 5`) shows the top 5 performers of each team for the match, whoever played (starters or subs), instead of the starting five.
+- After the game, the home-screen match tab gets a scrollable list of every player who appeared in the game, with their stats (box lines are already keyed by soldier id and include a `games` count; sub lines must carry correct per-game stats).
+- A new sub screen UI is required (gap 8 confirmed).
+
 ## Proposed design
 
 ### Stamina model (flag `MatchEngine.stamina_v2`, default off until tuned)
@@ -64,7 +70,7 @@ Decisions from the user (2026-12-01):
 0. **Measure** (no behaviour change): log per-soldier fatigue at each game end across 240 baseline matches; check how fatigue and injuries correlate with Endurance now. Decide cost constants.
 1. **Engine**: stamina costs behind `stamina_v2`; bench recovery; segment API with a lineup-decision step; AI auto-sub rule; box and games counting for subs. Tests: determinism, serial equals parallel, watched equals simmed, Endurance matters, no stalemates, old golden unchanged with the flag off.
 2. **Season plumbing**: the user's lineup carried into simmed matches (auto or hold), setting added, weekly load by minutes played.
-3. **UI**: sub screen, HUD bars, pause hooks in the 3D viewer; screenshots.
+3. **UI**: sub screen, HUD bars, pause hooks in the 3D viewer; top-5-per-team leaders animation; scrollable all-players post-game stats tab on the home screen; screenshots.
 4. **Forced injuries** (bookmarked): in-match injury event, popup, replacement; own session later.
 
 ## Risks
