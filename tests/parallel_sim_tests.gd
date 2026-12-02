@@ -158,3 +158,40 @@ func test_begin_twice() -> void:
 		b.play_week_match(m)
 	b.finish_week()
 	check(h == SaveSystem.to_text(b).md5_text(), "a week begun twice equals the serial one")
+
+
+## Stamina v2 on, user team on Hold lineup (then Auto): subs are decided inside the engine, so threaded weeks
+## still match the serial ones, and the setting reaches only the user's team.
+func _run_subs(hold: bool, parallel: bool) -> Array:
+	MatchEngine.stamina_v2 = true
+	Season.parallel_sim = parallel
+	var s := Season.new_franchise(5)
+	s.settings.sim_subs_hold = hold
+	var out: Array = []
+	var user := s.user_team()
+	var user_subs := 0
+	var all_subs := 0
+	for w in 3:
+		var fixtures: Array = s.begin_week()
+		s.par_start()
+		for m in fixtures:
+			s.play_week_match(m)
+		for m: ScheduledMatch in fixtures:
+			for sb in m.result.subs:
+				all_subs += 1
+				if m.result.teams[sb["team"]] == user:
+					user_subs += 1
+		s.finish_week()
+		out.append(_digest(s, fixtures))
+	MatchEngine.stamina_v2 = false
+	check(all_subs > 0, "AI teams made substitutions (hold=%s)" % hold)
+	if hold:
+		check(user_subs == 0, "hold lineup: the user's team never substituted")
+	return out + [str(user_subs)]
+
+
+func test_subs_serial_equals_parallel() -> void:
+	for hold in [false, true]:
+		var a := _run_subs(hold, false)
+		var b := _run_subs(hold, true)
+		check(a == b, "serial and parallel weeks identical with substitutions (hold=%s)" % hold)

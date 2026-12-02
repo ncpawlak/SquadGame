@@ -221,7 +221,8 @@ static var fight_zones := true
 static var fight_hill := true
 ## Stamina v2 (docs/stamina-and-substitutions-plan.md): movement-based stamina costs, bench recovery, subs between games.
 ## Off = the engine is byte-for-byte the previous one.
-static var stamina_v2 := false
+const STAMINA_V2_DEFAULT := false  # the one switch for the whole game; flipping it changes every sim (regenerate golden and baselines)
+static var stamina_v2 := STAMINA_V2_DEFAULT
 ## Stamina v2 tunables (fatigue is 0 fresh .. 1 spent; stamina shown to the player = 1 - fatigue). Per tick moved, before the
 ## Endurance scale (1 - Endurance/110): walking, sprinting, and the extra for firing a burst while moving; a flat cost per death.
 static var ST_WALK := 0.0025

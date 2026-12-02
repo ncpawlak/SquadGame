@@ -364,3 +364,63 @@ func test_no_stalemates() -> void:
 			check(float(g["duration_s"]) < MatchEngine.ARENA_SAFETY_LIMIT_S - 1.0 or g["mode"] == MatchEngine.MODE_SUDDEN_DEATH, "no game hits the stalemate guard (match %d)" % i)
 		check(r.score[0] + r.score[1] == r.games.size(), "scores add up to the games played")
 	print("    longest game %.0f s" % longest)
+
+
+# --- season plumbing (Phase 2) --------------------------------------------------------------
+
+func test_season_setting_and_modes() -> void:
+	var s := Season.new_franchise(31, 0)
+	var user := s.user_team()
+	var m: ScheduledMatch = s.matches_for_week(s.week)[0]
+	var ut_match: ScheduledMatch = null
+	var wk := s.week
+	while ut_match == null and wk < s.week + 12:
+		for x in s.matches_for_week(wk):
+			if x.involves(user):
+				ut_match = x
+		wk += 1
+	check(ut_match != null, "user has a fixture")
+	var auto := s.sub_modes_for(ut_match)
+	check(auto == [MatchEngine.SUBS_AUTO, MatchEngine.SUBS_AUTO], "default: Auto for both")
+	s.settings.sim_subs_hold = true
+	var held := s.sub_modes_for(ut_match)
+	check(held[0 if ut_match.home == user else 1] == MatchEngine.SUBS_HOLD, "hold applies to the user's side")
+	check(held[1 if ut_match.home == user else 0] == MatchEngine.SUBS_AUTO, "the opponent stays Auto")
+	for x in s.matches_for_week(s.week):
+		if not x.involves(user):
+			check(s.sub_modes_for(x) == [MatchEngine.SUBS_AUTO, MatchEngine.SUBS_AUTO], "AI fixtures stay Auto")
+	var back := FranchiseSettings.from_dict(s.settings.to_dict())
+	check(back.sim_subs_hold, "setting round-trips")
+	check(not FranchiseSettings.from_dict({}).sim_subs_hold, "old saves default to Auto")
+	check(m != null, "fixtures exist")
+
+
+func test_weekly_fatigue_by_minutes_and_sub_credit() -> void:
+	MatchEngine.stamina_v2 = true
+	var s := Season.new_franchise(32, 0)
+	var fixtures: Array = s.begin_week()
+	for f in fixtures:
+		s.play_week_match(f)
+	var sub_match: ScheduledMatch = null
+	for f: ScheduledMatch in fixtures:
+		if not f.result.subs.is_empty():
+			sub_match = f
+			break
+	check(sub_match != null, "a fixture with substitutions")
+	if sub_match != null:
+		var sb: Dictionary = sub_match.result.subs[0]
+		var in_s: Soldier = sub_match.result.soldiers[sb["in_id"]]
+		var out_s: Soldier = sub_match.result.soldiers[sb["out_id"]]
+		check(sub_match.result.box.has(in_s.id), "the sub has a box line")
+		check(in_s.career.get("matches", 0) >= 1 and in_s.season_lines.has(s.year), "sub is credited with the match in career and season stats")
+		check(sub_match.result.load_share(in_s.id) < 1.0 and sub_match.result.load_share(out_s.id) < 1.0, "sub and the one he replaced played part of the match")
+	# end_week: the same soldier, a lighter load for a smaller share
+	var t: Team = s.league.teams[0]
+	var a: Soldier = t.roster[0]
+	var f0 := a.fatigue
+	var rng := RandomNumberGenerator.new()
+	var full := Conditioning.weekly_load(a, true, &"", 1.0)
+	var part := Conditioning.weekly_load(a, true, &"", 1.0 / 3.0)
+	check(part < full and part > Conditioning.weekly_load(a, false), "a third of the match loads less than all of it but more than none")
+	check(f0 == a.fatigue and rng != null, "probe left the soldier alone")
+	MatchEngine.stamina_v2 = false

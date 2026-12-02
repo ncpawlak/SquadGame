@@ -85,9 +85,9 @@ func shown_weather() -> Weather:
 	return weather()
 
 
-func play() -> MatchResult:
+func play(sub_modes: Array[int] = [MatchEngine.SUBS_AUTO, MatchEngine.SUBS_AUTO]) -> MatchResult:
 	WarmUp.begin(home, away)
-	result = MatchEngine.simulate(home, away, match_seed, field(), weather(), Market.crowd_edge(home))
+	result = MatchEngine.simulate(home, away, match_seed, field(), weather(), Market.crowd_edge(home), sub_modes)
 	WarmUp.end(home, away)
 	return result
 

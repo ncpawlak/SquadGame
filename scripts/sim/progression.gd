@@ -271,10 +271,11 @@ static func award_match_xp(result: MatchResult, year := 0, ctx := {}) -> Diction
 	for team_index in 2:
 		var team: Team = result.teams[team_index]
 		var gear := Facilities.gear_mult(team)
-		for soldier in team.starters():
-			var line := result.box_for(soldier)
-			if line.is_empty():
+		for used in result.players_used(team_index):  # starters and any substitute who came on
+			var soldier: Soldier = used["soldier"]
+			if soldier == null:
 				continue
+			var line: Dictionary = used["line"]
 			# Impact per game played, so a 3-game match isn't worth more than a sweep.
 			var per_game := MatchResult.impact(line) / maxf(1.0, float(line.get("games", 1)))
 			var xp := MATCH_BASE_XP + maxf(0.0, per_game) * MATCH_IMPACT_XP_SCALE * gear

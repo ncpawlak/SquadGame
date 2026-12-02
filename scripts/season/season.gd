@@ -617,7 +617,7 @@ func play_week_match(m: ScheduledMatch) -> void:
 		if not _par_started and _week_matches.has(m):
 			par_start()
 		if not _par_take(m):
-			m.play()
+			m.play(sub_modes_for(m))
 		Progression.award_match_xp(m.result, year, ctx)
 		ledger.record_match(self, m)
 		PlayerGrade.record(self, m)
@@ -626,6 +626,21 @@ func play_week_match(m: ScheduledMatch) -> void:
 		ledger.record_match(self, m)
 		PlayerGrade.record(self, m)
 	m.needs_xp = false
+
+
+## Lineup rule for a fixture that is simmed rather than watched: the user's own team follows the "Substitutions in simmed
+## weeks" setting (Auto or Hold lineup), every AI team (and a player-mode club, run by the AI) is always Auto. The choice is
+## made here, on the main thread, and the engine does the swapping, so serial and threaded runs agree.
+func sub_modes_for(m: ScheduledMatch) -> Array[int]:
+	var modes: Array[int] = [MatchEngine.SUBS_AUTO, MatchEngine.SUBS_AUTO]
+	if settings.sim_subs_hold and not player_mode:
+		var ut := user_team()
+		if ut != null:
+			if m.home == ut:
+				modes[0] = MatchEngine.SUBS_HOLD
+			elif m.away == ut:
+				modes[1] = MatchEngine.SUBS_HOLD
+	return modes
 
 
 # --- parallel match simulation --------------------------------------------------------------------
@@ -653,10 +668,11 @@ class SimJob extends RefCounted:
 	var field: ArenaMap
 	var wx: Weather
 	var crowd := 0.0
+	var sub_modes: Array[int] = [MatchEngine.SUBS_AUTO, MatchEngine.SUBS_AUTO]
 	var result: MatchResult = null
 
 	func run() -> void:
-		result = MatchEngine.simulate(m.home, m.away, m.match_seed, field, wx, crowd)
+		result = MatchEngine.simulate(m.home, m.away, m.match_seed, field, wx, crowd, sub_modes)
 
 
 ## A set of fixtures run by a few worker tasks that pull "units" (the fixtures of one field, in order) off a
@@ -772,6 +788,7 @@ func _par_start(fixtures: Array, serial_team: Team = null) -> void:
 		job.field = m.field()  # fills ArenaMap's static cache / reads its json here, not on a worker
 		job.wx = m.weather()   # fills Weather's climate table here
 		job.crowd = Market.crowd_edge(m.home)
+		job.sub_modes = sub_modes_for(m)
 		WarmUp.begin(m.home, m.away)
 		_par_jobs[m] = job
 		if not by_field.has(job.field):
@@ -821,8 +838,12 @@ func finish_week() -> Array:
 	for m in played:
 		for t: Team in [m.home, m.away]:
 			playing_teams[t] = true
-			for so in t.starters():
-				played_ids[so.id] = true
+			if m.result == null:
+				continue
+			# Everyone who appeared, by the share of the match they were on the floor (subs count, benched starters don't).
+			for sid in m.result.box:
+				if m.result.soldiers.has(sid) and (m.result.soldiers[sid] in t.roster):
+					played_ids[sid] = maxf(float(played_ids.get(sid, 0.0)), m.result.load_share(sid)) if MatchEngine.stamina_v2 else true
 	last_injuries = []
 	for t in league.teams:
 		# Teams without a match this week (bye, or knocked out of the playoffs) recover extra.

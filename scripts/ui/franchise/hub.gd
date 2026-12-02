@@ -3053,6 +3053,11 @@ func _settings_view(v: VBoxContainer) -> void:
 		func():
 			season.settings.viewer_recap = not season.settings.viewer_recap
 			refresh())
+	add.call("Subs in Simmed Weeks", "HOLD LINEUP" if season.settings.sim_subs_hold else "AUTO",
+		"When you sim a week instead of watching, tired starters are swapped for rested bench players between games (Auto), or your starting five plays every game (Hold lineup). AI teams always use Auto.",
+		func():
+			season.settings.sim_subs_hold = not season.settings.sim_subs_hold
+			refresh())
 	add.call("Round Replay", "ON" if season.settings.viewer_replay else "OFF",
 		"After each game and sudden-death round, the best play is shown again with slow motion before the result. Space or a click skips it.",
 		func():
