@@ -28,6 +28,7 @@ func _init() -> void:
 			continue
 		MatchEngine.legacy_movement = legacy
 		MatchEngine.legacy_combat = legacy
+		MatchEngine.stamina_v2 = MatchEngine.STAMINA_V2_DEFAULT and not legacy  # the legacy golden predates stamina v2 and stays pinned
 		var path := LEGACY_PATH if legacy else PATH
 		var lines: Array[String] = []
 		for sd in SEEDS:

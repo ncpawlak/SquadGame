@@ -57,6 +57,7 @@ func _run() -> void:
 		var legacy := i % 3 == 2
 		MatchEngine.legacy_movement = legacy
 		MatchEngine.legacy_combat = legacy
+		MatchEngine.stamina_v2 = MatchEngine.STAMINA_V2_DEFAULT and not legacy  # legacy entries predate stamina v2
 		MatchEngine.legacy_fight = OS.get_environment("LEGACY_FIGHT") == "1"
 		Abilities.effects_enabled = i % 6 != 5
 		var home: Team = teams[rng.randi() % teams.size()] if i % 4 == 3 else a

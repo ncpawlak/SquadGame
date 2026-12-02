@@ -33,6 +33,10 @@ const INJURY_NAMES := {
 
 
 ## Match performance loss (0-0.18) applied to accuracy, speed and reaction stats.
+## The Stamina setting (FranchiseSettings.stamina_on, applied by Season): off = nobody ever builds fatigue, in a match or over the weeks.
+static var stamina_enabled := true
+
+
 static func penalty(fatigue: float) -> float:
 	if fatigue <= 50.0:
 		return fatigue / 50.0 * 0.01
@@ -148,10 +152,12 @@ static func end_week(team: Team, played_ids: Dictionary, bye: bool, rng: RandomN
 				soldier.injury_name = ""
 			soldier.fatigue *= 0.4
 			continue
+		if not stamina_enabled:
+			soldier.fatigue = 0.0
 		var played := played_ids.has(soldier.id)
 		# played_ids values may be a float share of the match (MatchResult.load_share); `true` means all of it.
 		var share := float(played_ids[soldier.id]) if played and played_ids[soldier.id] is float else 1.0
-		soldier.fatigue = clampf(soldier.fatigue * (1.0 - weekly_recovery(soldier, bye)) + weekly_load(soldier, played, &"", share), 0.0, 100.0)
+		soldier.fatigue = clampf(soldier.fatigue * (1.0 - weekly_recovery(soldier, bye)) + weekly_load(soldier, played, &"", share), 0.0, 100.0) if stamina_enabled else 0.0
 		var active := played or soldier.intensity != Soldier.INTENSITY_REST
 		if active and rng.randf() < injury_chance(soldier, played, Facilities.medical_rating(team, soldier.stats[Stats.INJURY])):
 			soldier.injury_weeks = roll_injury_weeks(Facilities.medical_rating(team, soldier.stats[Stats.TOUGHNESS]), rng)
@@ -166,7 +172,7 @@ static func end_week(team: Team, played_ids: Dictionary, bye: bool, rng: RandomN
 				soldier.injury_name = ""
 			soldier.fatigue *= 0.4
 			continue
-		soldier.fatigue = clampf(soldier.fatigue * (1.0 - weekly_recovery(soldier, bye)) + weekly_load(soldier, false), 0.0, 100.0)
+		soldier.fatigue = clampf(soldier.fatigue * (1.0 - weekly_recovery(soldier, bye)) + weekly_load(soldier, false), 0.0, 100.0) if stamina_enabled else 0.0
 	return injuries
 
 
