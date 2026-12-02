@@ -2695,7 +2695,9 @@ func _progress_entry(e: Dictionary) -> Control:
 			UiKit.hex(potential_color(pt)), Soldier.POTENTIAL_LETTERS[pt]])
 	var xp := int(e.get("xp", 0))
 	if xp > 0:
-		bits.append("[color=%s]+%d XP[/color]" % [UiKit.hex(UiKit.GOOD), xp])
+		var honors: Array = e.get("honors", [])
+		bits.append("[color=%s]+%d XP[/color]%s" % [UiKit.hex(UiKit.GOOD), xp,
+			(" (%s)" % ", ".join(PackedStringArray(honors))) if not honors.is_empty() else ""])
 	var sp := int(e.get("sp", 0))
 	if sp > 0:
 		bits.append("[color=%s]+%d SP[/color]" % [UiKit.hex(UiKit.GOOD), sp])

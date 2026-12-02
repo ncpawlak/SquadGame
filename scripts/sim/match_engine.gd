@@ -221,7 +221,7 @@ static var fight_zones := true
 static var fight_hill := true
 ## Stamina v2 (docs/stamina-and-substitutions-plan.md): movement-based stamina costs, bench recovery, subs between games.
 ## Off = the engine is byte-for-byte the previous one.
-const STAMINA_V2_DEFAULT := false  # the one switch for the whole game; flipping it changes every sim (regenerate golden and baselines)
+const STAMINA_V2_DEFAULT := true  # the one switch for the whole game; flipping it changes every sim (regenerate golden and baselines)
 static var stamina_v2 := STAMINA_V2_DEFAULT
 ## Stamina v2 tunables (fatigue is 0 fresh .. 1 spent; stamina shown to the player = 1 - fatigue). Per tick moved, before the
 ## Endurance scale (1 - Endurance/110): walking, sprinting, and the extra for firing a burst while moving; a flat cost per death.
@@ -932,7 +932,7 @@ func _make_combatant(team: Team, index: int, slot_id: StringName, s: Soldier, or
 	var late := stamina_v2 and not _result.games.is_empty()  # a substitute: nothing here may draw from the match's random stream
 	if not late:
 		_pick_flank_side(c)  # (a substitute's side is picked when the game starts, by _reset_life)
-	c.condition = 1.0 - Conditioning.penalty(s.fatigue)
+	c.condition = 1.0 - (Conditioning.penalty(s.fatigue) if Conditioning.stamina_enabled else 0.0)
 	c.base_condition = c.condition
 	if stamina_v2 and _form.has(s.id):
 		c.form = _form[s.id]
@@ -976,6 +976,8 @@ func _make_combatant(team: Team, index: int, slot_id: StringName, s: Soldier, or
 ## (or a leap-frog dash) a lot, all scaled by Endurance.
 func _stamina_tick(c: Combatant) -> void:
 	if c.pos.distance_squared_to(c.prev_pos) <= 0.0025:
+		return
+	if not Conditioning.stamina_enabled:
 		return
 	var scale := maxf(0.0, 1.0 - c.stat(Stats.ENDURANCE) / 110.0)
 	c.fatigue = minf(1.0, c.fatigue + (ST_SPRINT if c.sprinting else ST_WALK) * scale)
@@ -1022,10 +1024,10 @@ func _open_break() -> void:
 		_rest[id] = float(_rest[id]) * ST_BENCH_RECOVERY
 	_confirmed = [false, false]
 	for i in 2:
-		if team_sub_mode[i] == SUBS_AUTO:
+		if team_sub_mode[i] == SUBS_AUTO and Conditioning.stamina_enabled:  # Stamina off: nobody tires, so there is nothing to swap for
 			_apply_plan(i, auto_sub_plan(i))
 			_confirmed[i] = true
-		elif team_sub_mode[i] == SUBS_HOLD:
+		elif team_sub_mode[i] != SUBS_MANUAL:
 			_confirmed[i] = true
 	_awaiting = not _lineups_ready()
 	_emit({"t": "game_break", "next_mode": next_game_mode(), "awaiting": _awaiting})
@@ -2603,7 +2605,7 @@ func _seek_cover(c: Combatant, shooter: Combatant) -> void:
 # --- shooting ----------------------------------------------------------------------
 
 func _advance_state(c: Combatant) -> void:
-	if not stamina_v2:
+	if not stamina_v2 and Conditioning.stamina_enabled:
 		c.fatigue = minf(1.0, c.fatigue + 0.006 * maxf(0.0, 1.0 - c.stat(Stats.ENDURANCE) / 110.0))
 	if c.role == Scheme.Role.FLEX and c.flank_progress < 1.0:
 		# Speed covers ground; awareness picks the right flank route.
@@ -2825,7 +2827,7 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 	# Sway: aim steadiness when firing on the move, tired or at long range (neutral at 60).
 	var unsteady := c.fatigue * 0.3
 	var moving := c.pos.distance_squared_to(c.prev_pos) > 0.01
-	if stamina_v2 and moving:
+	if stamina_v2 and moving and Conditioning.stamina_enabled:
 		c.fatigue = minf(1.0, c.fatigue + ST_FIRE_MOVE * maxf(0.0, 1.0 - c.stat(Stats.ENDURANCE) / 110.0))
 	if moving:
 		unsteady += 0.25 * (1.0 - Abilities.FRAC[c.ab(&"run_and_gun")])
@@ -3014,7 +3016,7 @@ func _kill(killer: Combatant, victim: Combatant, killer_allies: Array, victim_al
 		_trade(killer, victim, victim_allies)
 	victim.alive = false
 	victim.hp = 0.0
-	if stamina_v2:
+	if stamina_v2 and Conditioning.stamina_enabled:
 		victim.fatigue = minf(1.0, victim.fatigue + ST_DEATH * maxf(0.0, 1.0 - victim.stat(Stats.ENDURANCE) / 110.0))
 	_result.box[killer.soldier.id]["kills"] += 1
 	_result.box[victim.soldier.id]["deaths"] += 1

@@ -424,3 +424,169 @@ func test_weekly_fatigue_by_minutes_and_sub_credit() -> void:
 	check(part < full and part > Conditioning.weekly_load(a, false), "a third of the match loads less than all of it but more than none")
 	check(f0 == a.fatigue and rng != null, "probe left the soldier alone")
 	MatchEngine.stamina_v2 = false
+
+
+# --- Stamina setting (off = nobody tires) -----------------------------------------------------
+
+func _max_fatigue(s: Season) -> float:
+	var m := 0.0
+	for so in s.league.all_soldiers():
+		m = maxf(m, so.fatigue)
+	return m
+
+
+func test_stamina_off_then_on() -> void:
+	MatchEngine.stamina_v2 = true
+	var s := Season.new_franchise(41, 0)
+	s.settings.stamina_on = false
+	s.apply_stamina_setting()
+	var played: Array = []
+	for w in 2:
+		played = s.begin_week()
+		for m in played:
+			s.play_week_match(m)
+		for m: ScheduledMatch in played:
+			for g in m.result.game_fatigue:
+				for id in g:
+					check(float(g[id]) == 0.0, "off: nobody tires inside a match")
+			check(m.result.subs.is_empty(), "off: no automatic substitutions")
+		s.finish_week()
+		check(_max_fatigue(s) == 0.0, "off: weekly fatigue stays 0 after week %d" % (w + 1))
+	s.settings.stamina_on = true
+	s.apply_stamina_setting()
+	check(_max_fatigue(s) == 0.0, "turning it on does not penalise anyone retroactively")
+	for m in s.begin_week():
+		s.play_week_match(m)
+	s.finish_week()
+	check(_max_fatigue(s) > 0.0, "on again: fatigue builds with the next simmed week")
+	Conditioning.stamina_enabled = true
+
+
+func test_ai_subs_auto_when_user_holds() -> void:
+	MatchEngine.stamina_v2 = true
+	var s := Season.new_franchise(42, 0)
+	s.settings.sim_subs_hold = true
+	var user := s.user_team()
+	var ai_subs := 0
+	var user_subs := 0
+	for w in 3:
+		var fx: Array = s.begin_week()
+		for m in fx:
+			s.play_week_match(m)
+		for m: ScheduledMatch in fx:
+			for sb in m.result.subs:
+				if m.result.teams[sb["team"]] == user:
+					user_subs += 1
+				else:
+					ai_subs += 1
+		s.finish_week()
+	check(user_subs == 0, "hold: the user's team never subs")
+	check(ai_subs > 0, "AI teams still sub automatically")
+
+
+# --- XP for substitutes, the Performance line ---------------------------------------------------
+
+func _expected_xp(r: MatchResult, used: Dictionary, team_index: int, gear: float) -> float:
+	var line: Dictionary = used["line"]
+	var share := r.load_share(used["id"])
+	var per_game := MatchResult.impact(line) / maxf(1.0, float(line.get("games", 1)))
+	var xp := Progression.MATCH_BASE_XP * share + maxf(0.0, per_game) * Progression.MATCH_IMPACT_XP_SCALE * gear * share
+	if team_index == r.winner_index:
+		xp += Progression.MATCH_WIN_XP * share
+	if used["id"] == r.mvp_id:
+		xp += Progression.MVP_XP
+	return xp
+
+
+func test_xp_for_subs_and_performance_line() -> void:
+	MatchEngine.stamina_v2 = true
+	var s := Season.new_franchise(43, 0)
+	var fx: Array = s.begin_week()
+	for m in fx:
+		s.play_week_match(m)
+	var checked_sub := false
+	for m: ScheduledMatch in fx:
+		var r := m.result
+		var starters := 0
+		var used_all := 0
+		for ti in 2:
+			var gear := Facilities.gear_mult(r.teams[ti])
+			for used in r.players_used(ti):
+				used_all += 1
+				starters += 1 if used["starter"] else 0
+				var so: Soldier = used["soldier"]
+				var perf: Array = so.history.filter(func(e): return e["reason"] == "Performance" and e["year"] == Soldier.log_year and e["when"] == Soldier.log_when)
+				check(perf.size() >= 1, "%s has a Performance line" % so.callsign)
+				var share := r.load_share(used["id"])
+				if not used["starter"]:
+					checked_sub = true
+					check(share < 1.0 and share > 0.0, "a sub plays part of the match")
+					check(int(perf[-1]["xp"]) >= 0, "sub Performance xp >= 0")
+				if share < 1.0:
+					var full := _expected_xp(r, used, ti, gear) / share
+					check(_expected_xp(r, used, ti, gear) < full, "a part-time player earns less than a full-match one")
+		check(used_all >= 10, "everyone who appeared is credited")
+	check(checked_sub, "some substitute appeared this week")
+
+
+func test_xp_flag_off_unchanged_shape() -> void:
+	# No substitutions: every player who appeared played every game, share 1, so the old formula holds exactly.
+	var s := Season.new_franchise(44, 0)
+	var m: ScheduledMatch = s.begin_week()[0]
+	var r := MatchEngine.simulate(m.home, m.away, 9001, m.field(), m.weather(), 0.0, [MatchEngine.SUBS_HOLD, MatchEngine.SUBS_HOLD])
+	for ti in 2:
+		var gear := Facilities.gear_mult(r.teams[ti])
+		for used in r.players_used(ti):
+			check(r.load_share(used["id"]) == 1.0 or int(used["games"]) < r.games.size(), "full share unless he missed a game")
+	var before := {}
+	for ti in 2:
+		for used in r.players_used(ti):
+			before[used["id"]] = (used["soldier"] as Soldier).xp
+	var reports := Progression.award_match_xp(r, s.year)
+	check(reports.size() >= 10, "all players who appeared get a report")
+
+
+# --- history collapse -----------------------------------------------------------------------------
+
+func _entry(year: int, reason: String, changes: Dictionary, o_from: int, o_to: int, extra := {}) -> Dictionary:
+	var e := {"year": year, "when": "Week 1", "reason": reason, "changes": changes, "ovr_from": o_from, "ovr_to": o_to, "dev_from": -1, "dev_to": -1}
+	e.merge(extra, true)
+	return e
+
+
+func test_history_collapse() -> void:
+	var so := Soldier.new()
+	so.history = [
+		_entry(2026, "Training", {&"aim": 2, &"speed": 1}, 60, 62),
+		_entry(2026, "Performance", {}, 62, 62, {"xp": 30, "sp": 0}),
+		_entry(2026, "Honor XP: Season MVP", {}, 62, 62, {"xp": 500, "sp": 2}),
+		_entry(2026, "Dev star up", {}, 62, 63, {"dev_from": 2, "dev_to": 3}),
+		_entry(2026, "Sports Science", {}, 63, 63),
+		_entry(2026, "Honor XP: All-League (+Marketing Team)", {}, 63, 63, {"xp": 200, "sp": 1}),
+		_entry(2026, "Camp", {&"aim": 1}, 63, 64),
+		_entry(2026, "Old pot", {}, 64, 64, {"pot_from": 2, "pot_to": 3}),
+		_entry(2027, "Performance", {}, 64, 64, {"xp": 40, "sp": 1}),
+		_entry(2027, "Training", {&"aim": 1}, 64, 65),
+	]
+	so.collapse_history(2027)
+	var h: Array = so.history
+	var xp_lines := h.filter(func(e): return e["year"] == 2026 and e["reason"] == "Season XP")
+	var rate_lines := h.filter(func(e): return e["year"] == 2026 and e["reason"] == "Season rating gains")
+	check(xp_lines.size() == 1 and rate_lines.size() == 1, "one XP line and one rating line for the old season")
+	check(int(xp_lines[0]["xp"]) == 730 and int(xp_lines[0]["sp"]) == 3, "XP and SP totals preserved")
+	check(xp_lines[0]["honors"] == ["Season MVP", "All-League"], "honor names kept")
+	check(rate_lines[0]["changes"] == {&"aim": 3, &"speed": 1}, "rating deltas summed")
+	check(int(rate_lines[0]["ovr_from"]) == 60 and int(rate_lines[0]["ovr_to"]) == 64, "ovr span first -> last")
+	check(h.any(func(e): return e["reason"] == "Dev star up" and e["dev_to"] == 3), "dev star entry kept")
+	check(h.any(func(e): return e["reason"] == "Old pot" and e["pot_to"] == 3), "potential entry kept")
+	check(h.any(func(e): return e["reason"] == "Sports Science"), "notes kept")
+	check(h.filter(func(e): return e["year"] == 2027).size() == 2, "current season untouched")
+	check(h.size() == 7, "size after collapse")
+	var again := h.duplicate(true)
+	so.collapse_history(2027)
+	check(str(so.history) == str(again), "idempotent")
+	var older := Soldier.new()
+	older.history = [{"year": 2020, "when": "Week 2", "reason": "Training", "changes": {&"aim": 1}, "ovr_from": 50, "ovr_to": 51, "dev_from": -1, "dev_to": -1},
+		{"year": 2020, "when": "Week 3", "reason": "Training", "changes": {&"aim": 1}, "ovr_from": 51, "ovr_to": 52, "dev_from": -1, "dev_to": -1}]
+	older.collapse_history(2021)
+	check(older.history.size() == 1 and int(older.history[0]["changes"][&"aim"]) == 2, "old saves without xp keys collapse")

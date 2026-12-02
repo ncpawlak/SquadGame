@@ -268,6 +268,7 @@ func ensure_green_team() -> void:
 func _stamp_log() -> void:
 	Relationships.active = relationships
 	Relationships.league_now = league
+	apply_stamina_setting()
 	Soldier.log_year = year
 	if preseason_camp:
 		Soldier.log_when = "Preseason camp"
@@ -574,6 +575,15 @@ func train_user_team() -> Dictionary:
 
 
 ## Team's keep-value statics (draft-bonus year, picks per round) follow whichever season acts.
+## Pushes the Stamina setting into the sim. Off: everyone is at full stamina (weekly fatigue 0) from now on; on again: fatigue
+## builds from whatever it is then (fresh), starting with the next week simmed.
+func apply_stamina_setting() -> void:
+	Conditioning.stamina_enabled = settings.stamina_on
+	if not settings.stamina_on:
+		for so in league.all_soldiers() + league.free_agents:
+			so.fatigue = 0.0
+
+
 func sync_team_statics() -> void:
 	Team.year_now = year
 	Team.league_size = league.teams.size()
@@ -1022,6 +1032,19 @@ func sim_to_end_of_season() -> void:
 		sim_week()
 
 
+## New season: every soldier's progression history of the seasons before it is folded into one XP line and one rating line per season.
+func _collapse_histories() -> void:
+	var seen := {}
+	var all: Array = league.all_soldiers() + league.free_agents
+	for r in retirements:
+		if r is Dictionary and r.get("soldier") is Soldier:
+			all.append(r["soldier"])
+	for so: Soldier in all:
+		if not seen.has(so.id):
+			seen[so.id] = true
+			so.collapse_history(year)
+
+
 func start_next_season() -> void:
 	if phase != PHASE_OFFSEASON:
 		push_warning("start_next_season() is only valid in the offseason.")
@@ -1061,6 +1084,7 @@ func start_next_season() -> void:
 		active_ids[so.id] = true
 	relationships.prune(active_ids)
 	year += 1
+	_collapse_histories()
 	for t in league.teams:
 		Conditioning.reset(t)
 		for so in t.org():

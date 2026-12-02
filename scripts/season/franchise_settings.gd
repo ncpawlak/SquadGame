@@ -26,6 +26,8 @@ var viewer_camo: bool = false
 ## Substitutions in weeks you sim (not watch): false = Auto (the engine's rule swaps tired starters between games),
 ## true = Hold lineup (your starting five plays every game). AI teams are always Auto. Only matters with stamina v2 on.
 var sim_subs_hold: bool = false
+## The Stamina option: off = no soldier ever tires (match or week), no stamina penalties, injury-risk bumps or auto-subs.
+var stamina_on: bool = true
 
 
 func to_dict() -> Dictionary:
@@ -41,6 +43,7 @@ func to_dict() -> Dictionary:
 		"viewer_replay": viewer_replay,
 		"viewer_recap": viewer_recap,
 		"sim_subs_hold": sim_subs_hold,
+		"stamina_on": stamina_on,
 	}
 
 
@@ -58,6 +61,7 @@ static func from_dict(d: Dictionary) -> FranchiseSettings:
 	s.viewer_replay = bool(d.get("viewer_replay", s.viewer_replay))
 	s.viewer_recap = bool(d.get("viewer_recap", s.viewer_recap))
 	s.sim_subs_hold = bool(d.get("sim_subs_hold", s.sim_subs_hold))
+	s.stamina_on = bool(d.get("stamina_on", s.stamina_on))
 	return s
 
 

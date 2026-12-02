@@ -278,12 +278,18 @@ static func award_match_xp(result: MatchResult, year := 0, ctx := {}) -> Diction
 			var line: Dictionary = used["line"]
 			# Impact per game played, so a 3-game match isn't worth more than a sweep.
 			var per_game := MatchResult.impact(line) / maxf(1.0, float(line.get("games", 1)))
-			var xp := MATCH_BASE_XP + maxf(0.0, per_game) * MATCH_IMPACT_XP_SCALE * gear
+			# Participation (base and win bonus) and the impact part scale with the share of the match he played (1 for a
+			# starter who played every game, so a match without substitutions pays exactly what it always did).
+			var share := result.load_share(soldier.id)
+			var impact_xp := maxf(0.0, per_game) * MATCH_IMPACT_XP_SCALE * gear * share
+			var xp := MATCH_BASE_XP * share + impact_xp
 			if team_index == result.winner_index:
-				xp += MATCH_WIN_XP
+				xp += MATCH_WIN_XP * share
 			if soldier.id == result.mvp_id:
 				xp += MVP_XP
 			reports[soldier.id] = gain_xp(soldier, xp)
+			# One "Performance" line per player per match: the XP his play earned (the impact part).
+			soldier.log_xp("Performance", {"xp": roundi(impact_xp * xp_multiplier(soldier)), "points": reports[soldier.id]["points"]})
 			_record_career(soldier, line, soldier.id == result.mvp_id, year, team.abbrev, ctx.get("playoffs", false),
 				_split_keys(result, team_index))
 	return reports
