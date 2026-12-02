@@ -1594,13 +1594,14 @@ func test_negotiation_terms() -> void:
 		so.trade_request = true
 		check(Trades.tradeable(so), "a trade request waives the clause")
 		so.trade_request = false
-	# The bonus limit (half the deal's salary) and the club fund.
+	# The bonus limit (twice the yearly salary) and the club fund.
 	r = _expiring_talks(85)
 	s = r[0]
 	user = r[1]
 	n = r[3]
 	s.revenue.cash[user.abbrev] = 50000.0
-	check(n.offer_error(Contracts.MIN_SALARY, 2, {"bonus": Contracts.MIN_SALARY + 10}).contains("half"), "bonus over half the deal's salary rejected")
+	check(n.offer_error(Contracts.MIN_SALARY, 2, {"bonus": 2 * Contracts.MIN_SALARY + 10}).contains("twice"), "bonus over twice the yearly salary rejected")
+	check(n.offer_error(Contracts.MIN_SALARY, 5, {"bonus": 2 * Contracts.MIN_SALARY}) == "", "twice the yearly salary is allowed on any length")
 	check(n.offer_error(1000, 2, {"bonus": -5}) != "", "negative bonus rejected")
 	s.revenue.cash[user.abbrev] = 500.0
 	check(n.offer_error(Contracts.MIN_SALARY, 2, {"bonus": 1000}).contains("club fund"), "bonus over the club fund rejected")
@@ -3227,7 +3228,8 @@ func test_board_review() -> void:
 
 
 func test_signing_bonuses() -> void:
-	check(Contracts.max_bonus(10000, 3) == 15000 and Contracts.max_bonus(Contracts.MIN_SALARY, 1) == 500, "bonus limit: half the deal's total salary")
+	check(Contracts.max_bonus(10000, 3) == 20000 and Contracts.max_bonus(Contracts.MIN_SALARY, 1) == 2 * Contracts.MIN_SALARY, "bonus limit: twice one year's salary")
+	check(Contracts.max_bonus(10000, 1) == Contracts.max_bonus(10000, 5), "bonus limit doesn't depend on the deal's length")
 	var s := Season.new_franchise(64)
 	var t := s.user_team()
 	t.release(t.roster[-1])
@@ -3243,7 +3245,8 @@ func test_signing_bonuses() -> void:
 	check(Contracts.fits(t, s.cap_year(), sal * 2), "room for two offers")
 	# Limit and fund, counting bonuses in other pending offers.
 	rv.cash[t.abbrev] = 5000.0
-	check(s.fa.offer_error(s, t, a, sal, 2, false, 4010).contains("half"), "FA bonus over the limit rejected")
+	check(s.fa.offer_error(s, t, a, sal, 2, false, 2 * sal + 10).contains("twice"), "FA bonus over the limit rejected")
+	check(s.fa.offer_error(s, t, a, sal, 2, false, 2 * sal).contains("club fund"), "a bonus at the limit still needs the fund")
 	check(s.fa.make_offer(s, t, a, sal, 2, false, 3000) == "", "bonus offer placed")
 	check(s.fa.committed_bonus(t) == 3000, "pending bonus counted")
 	check(s.fa.offer_error(s, t, b, sal, 2, false, 3000).contains("club fund"), "other pending bonuses hold the fund")
@@ -3298,6 +3301,52 @@ func test_signing_bonuses() -> void:
 	# Saves keep the bonus ledger.
 	var s2 := SaveSystem.from_text(SaveSystem.to_text(s))
 	check(s2 != null and s2.revenue.bonuses_paid(s.year, s2.user_team()) == 4000, "bonus ledger survives a save")
+
+
+func test_bonus_value_and_ai() -> void:
+	# Diminishing returns: linear under the knee, each extra dollar worth less beyond it.
+	var base := 10000.0
+	var small := Contracts.bonus_value(2000, 1, base, 0.0)
+	check(is_equal_approx(small, 2000.0), "a small bonus counts at full cash value")
+	var half := Contracts.bonus_value(4000, 1, base, 0.0)
+	var dbl := Contracts.bonus_value(8000, 1, base, 0.0)
+	check(dbl < 2.0 * half and dbl > half, "doubling a big bonus adds less than double the appeal")
+	check(Contracts.bonus_value(8000, 1, base, 1.0) > Contracts.bonus_value(8000, 1, base, 0.0), "money-driven players still value a bonus more")
+	for b in [0, 500, 2500, 6000, 20000]:
+		var v := Contracts.bonus_value(b, 2, base, 0.4)
+		var back := Contracts.bonus_for_value(v, 2, base, 0.4)
+		check(back >= b - 10 and back - b < 25, "bonus_for_value inverts bonus_value (%d -> %d)" % [b, back])
+	# Negotiation: the floor still holds with a limit-sized bonus, and the odds/roll are deterministic.
+	var r := _expiring_talks(85)
+	var s: Season = r[0]
+	var user: Team = r[1]
+	var n: Negotiation = r[3]
+	s.revenue.cash[user.abbrev] = 500000.0
+	var big := {"bonus": Contracts.max_bonus(3000, 3)}
+	var cheap := n.required_salary(3, big)
+	check(n.cash_per_year(cheap, 3, big) >= n.floor_salary(3) - 10, "a limit-sized bonus never buys him below his floor")
+	check(n.accept_chance(cheap, 3, big) == n.accept_chance(cheap, 3, big) and n._roll("x", cheap, 3, big) == n._roll("x", cheap, 3, big), "same offer, same odds and roll")
+	# Older saves: a stored bonus above the new limit stays valid through save/load.
+	var so: Soldier = r[2]
+	so.contract.bonus = Contracts.max_bonus(so.contract.salary, so.contract.years) * 3
+	var kept := so.contract.bonus
+	var s2 := SaveSystem.from_text(SaveSystem.to_text(s))
+	check(s2 != null and s2.user_team().roster.any(func(x: Soldier): return x.id == so.id and x.contract != null and x.contract.bonus == kept), "an over-limit stored bonus survives a save")
+	# AI clubs: bounded by the limit and their own fund, and able to bridge bigger gaps than before.
+	var s3 := Season.new_franchise(64)
+	var ai: Team = s3.league.teams[1] if s3.league.teams[0] == s3.user_team() else s3.league.teams[0]
+	var a: Soldier = s3.league.free_agents[0]
+	var ask := Contracts.asking(a, 1)
+	var part := roundi(ask * 0.6 / 10.0) * 10
+	if part > Contracts.MIN_SALARY:
+		var held := Contracts.cap_space(ai, s3.cap_year()) - part
+		s3.revenue.cash[ai.abbrev] = 10000000.0
+		var need := FreeAgency.bonus_to_ask(a, part, 1)
+		check(need > 0 and need <= Contracts.max_bonus(part, 1), "AI can cover a 40% gap on a one-year deal with a bonus")
+		check(s3.fa._ai_bonus_deal(s3, ai, a, 1, held) == need, "AI offers that bonus when the fund allows")
+		s3.revenue.cash[ai.abbrev] = float(need) * 1.5
+		check(s3.fa._ai_bonus_deal(s3, ai, a, 1, held) == 0, "AI spending stays within its fund share")
+	check(int(Facilities.AI_BONUS_RESERVE[&"balanced"]) >= 30000, "AI keeps a bigger bonus reserve")
 
 
 func test_facilities() -> void:

@@ -7071,7 +7071,7 @@ func _bonus_row(season: Season, user: Team, bonus: int, max_b: int, pending: int
 	row.add_child(UiKit.button("  +  ", func(): set_bonus.call(mini(maxi(top, 0), bonus + step)), 18))
 	var note := UiKit.label("+%s / yr to him  -  max %s  -  fund %s" % [
 		Contracts.money(per_year), Contracts.money(max_b), Contracts.money(roundi(season.revenue.cash_of(user)))], 14, UiKit.MUTED)
-	note.tooltip_text = "Paid from the club fund when he signs, off the cap. Max is half the salary.%s" % (
+	note.tooltip_text = "Paid from the club fund when he signs, off the cap. Max is twice the yearly salary.%s" % (
 		" %s is promised in other offers." % Contracts.money(pending) if pending > 0 else "")
 	note.mouse_filter = Control.MOUSE_FILTER_PASS
 	row.add_child(note)

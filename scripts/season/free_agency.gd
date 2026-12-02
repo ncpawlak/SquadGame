@@ -97,7 +97,7 @@ func offer_error(season: Season, team: Team, s: Soldier, salary: int, years: int
 	if promise and promises_made(season, team, s) >= team.scheme.slot_ids().size():
 		return "You've already promised all %d starting spots." % team.scheme.slot_ids().size()
 	if bonus < 0 or bonus > Contracts.max_bonus(salary, years):
-		return "A signing bonus can be at most half the deal's total salary (%s on this offer)." % Contracts.money(Contracts.max_bonus(salary, years))
+		return "A signing bonus can be at most twice the yearly salary (%s on this offer)." % Contracts.money(Contracts.max_bonus(salary, years))
 	return season.revenue.bonus_error(team, bonus, committed_bonus(team, s))
 
 
@@ -176,15 +176,16 @@ static func score(team: Team, s: Soldier, salary: int, years: int, promise := fa
 ## What an offer pays him a year as he sees it: salary plus the bonus spread over the deal, the bonus
 ## worth up to 1.5x its cash to a money-driven player (as in re-sign talks).
 static func yearly_value(s: Soldier, salary: int, years: int, bonus := 0) -> float:
-	return salary + bonus / float(maxi(1, years)) * (1.0 + 0.5 * s.get_dna().n(&"money"))
+	return salary + Contracts.bonus_value(bonus, years, float(Contracts.asking(s, years)), s.get_dna().n(&"money"))
 
 
 ## The bonus it takes to lift `salary` to his asking price, or -1 if the bonus limit doesn't allow it.
 static func bonus_to_ask(s: Soldier, salary: int, years: int) -> int:
-	var gap := Contracts.asking(s, years) - salary
+	var ask := Contracts.asking(s, years)
+	var gap := ask - salary
 	if gap <= 0:
 		return 0
-	var b := ceili(gap * years / (1.0 + 0.5 * s.get_dna().n(&"money")) / 10.0) * 10
+	var b := Contracts.bonus_for_value(float(gap), years, float(ask), s.get_dna().n(&"money"))
 	return b if b <= Contracts.max_bonus(salary, years) else -1
 
 

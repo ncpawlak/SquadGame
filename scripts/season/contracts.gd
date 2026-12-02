@@ -30,9 +30,13 @@ const MAX_SALARY := 60000
 ## 90s $40-60M. [ovr, $K].
 const MARKET_CURVE := [[59, 1000], [60, 2000], [70, 8000], [80, 25000], [90, 40000], [99, 60000]]
 const MAX_YEARS := 5
-## A signing bonus is paid from the club fund, never counts on the cap, and may be at most this share
-## of the deal's total salary (issue #41).
-const BONUS_SHARE := 0.5
+## A signing bonus is paid from the club fund, never counts on the cap, and may be at most this many
+## years of the offered annual salary, whatever the deal's length (issue #41).
+const BONUS_SALARY_MULT := 2.0
+## To the player a bonus has diminishing returns: up to BONUS_KNEE of his ask a year it counts in full,
+## beyond that each extra dollar counts BONUS_TAIL as much. (Cash-per-year floor rules use real cash.)
+const BONUS_KNEE := 0.25
+const BONUS_TAIL := 0.5
 const DEAD_MONEY_SHARE := 0.5
 const YEARS_PREMIUM := 0.06
 const RESIGN_DISCOUNT := 0.95
@@ -213,9 +217,27 @@ static func tax_due(team: Team, cap_year: int) -> int:
 ## Whether a free-agent deal paying `salary` fits under the soft cap. `committed` is money
 ## already promised elsewhere (e.g. pending free-agent offers). Minimum deals always fit, so a
 ## team can fill its roster.
-## The biggest signing bonus allowed on a deal: BONUS_SHARE of its total salary.
-static func max_bonus(salary: int, years: int) -> int:
-	return roundi(salary * maxi(1, years) * BONUS_SHARE / 10.0) * 10
+## The biggest signing bonus allowed on a deal: BONUS_SALARY_MULT x one year's salary (`years` is
+## unused, kept so callers read the same). Bonuses already stored on older saves may exceed it.
+static func max_bonus(salary: int, _years := 1) -> int:
+	return roundi(salary * BONUS_SALARY_MULT / 10.0) * 10
+
+
+## What a bonus spread over the deal is worth to a player a year, given his ask `base` a year and
+## his money drive (0..1): cash counts up to 1.5x for money-driven players, with diminishing returns.
+static func bonus_value(bonus: int, years: int, base: float, money_n: float) -> float:
+	var per_year := bonus / float(maxi(1, years))
+	var knee := BONUS_KNEE * maxf(1.0, base)
+	var eff := per_year if per_year <= knee else knee + (per_year - knee) * BONUS_TAIL
+	return eff * (1.0 + 0.5 * money_n)
+
+
+## The smallest bonus worth `value` a year to him (inverse of bonus_value), rounded up to $10K.
+static func bonus_for_value(value: float, years: int, base: float, money_n: float) -> int:
+	var eff := value / (1.0 + 0.5 * money_n)
+	var knee := BONUS_KNEE * maxf(1.0, base)
+	var per_year := eff if eff <= knee else knee + (eff - knee) / BONUS_TAIL
+	return ceili(per_year * maxi(1, years) / 10.0 - 0.001) * 10
 
 
 static func fits(team: Team, cap_year: int, salary: int, committed := 0) -> bool:
