@@ -32,7 +32,7 @@ const MARKET_CURVE := [[59, 1000], [60, 2000], [70, 8000], [80, 25000], [90, 400
 const MAX_YEARS := 5
 ## A signing bonus is paid from the club fund, never counts on the cap, and may be at most this many
 ## years of the offered annual salary, whatever the deal's length (issue #41).
-const BONUS_SALARY_MULT := 2.0
+const BONUS_SALARY_MULT := 1.0
 ## To the player a bonus has diminishing returns: up to BONUS_KNEE of his ask a year it counts in full,
 ## beyond that each extra dollar counts BONUS_TAIL as much. (Cash-per-year floor rules use real cash.)
 const BONUS_KNEE := 0.25
@@ -217,7 +217,7 @@ static func tax_due(team: Team, cap_year: int) -> int:
 ## Whether a free-agent deal paying `salary` fits under the soft cap. `committed` is money
 ## already promised elsewhere (e.g. pending free-agent offers). Minimum deals always fit, so a
 ## team can fill its roster.
-## The biggest signing bonus allowed on a deal: BONUS_SALARY_MULT x one year's salary (`years` is
+## The biggest signing bonus allowed on a deal: one year's salary (BONUS_SALARY_MULT) (`years` is
 ## unused, kept so callers read the same). Bonuses already stored on older saves may exceed it.
 static func max_bonus(salary: int, _years := 1) -> int:
 	return roundi(salary * BONUS_SALARY_MULT / 10.0) * 10

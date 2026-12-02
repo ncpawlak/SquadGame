@@ -307,7 +307,7 @@ func offer_error(salary: int, years: int, terms := {}, tactic: StringName = &"")
 		return "Salary must be %s - %s." % [Contracts.money(Contracts.MIN_SALARY), Contracts.money(Contracts.MAX_SALARY)]
 	var bonus := int(terms.get("bonus", 0))
 	if bonus < 0 or bonus > Contracts.max_bonus(salary, years):
-		return "A signing bonus can be at most twice the yearly salary (%s on this offer)." % Contracts.money(Contracts.max_bonus(salary, years))
+		return "A signing bonus can be at most the yearly salary (%s on this offer)." % Contracts.money(Contracts.max_bonus(salary, years))
 	if extension:
 		if not Contracts.extension_fits(team, season.year, salary):
 			return "Not enough room under the %d apron (%s left next season)." % [deal_year(), Contracts.money(cap_room())]

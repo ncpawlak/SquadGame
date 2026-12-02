@@ -97,7 +97,7 @@ func offer_error(season: Season, team: Team, s: Soldier, salary: int, years: int
 	if promise and promises_made(season, team, s) >= team.scheme.slot_ids().size():
 		return "You've already promised all %d starting spots." % team.scheme.slot_ids().size()
 	if bonus < 0 or bonus > Contracts.max_bonus(salary, years):
-		return "A signing bonus can be at most twice the yearly salary (%s on this offer)." % Contracts.money(Contracts.max_bonus(salary, years))
+		return "A signing bonus can be at most the yearly salary (%s on this offer)." % Contracts.money(Contracts.max_bonus(salary, years))
 	return season.revenue.bonus_error(team, bonus, committed_bonus(team, s))
 
 

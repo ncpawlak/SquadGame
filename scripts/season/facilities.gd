@@ -78,7 +78,7 @@ const AI_FOCUS := {
 	&"rebuilding": [SCOUTING, LAB, DRILL, INSTITUTE],
 }
 ## AI: club fund held back for signing bonuses, on top of next year's upkeep ($K).
-const AI_BONUS_RESERVE := {&"contender": 60000, &"balanced": 30000, &"rebuilding": 10000}
+const AI_BONUS_RESERVE := {&"contender": 30000, &"balanced": 15000, &"rebuilding": 5000}
 ## AI: an upgrade outside its focus (at most one a season) only when this many times its price is left over
 ## after the reserve.
 const AI_SPARE_FACTOR := 2.0
