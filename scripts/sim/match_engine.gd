@@ -214,6 +214,9 @@ static var fight_trade := true
 static var fight_mood := true
 static var fight_health := true
 static var fight_react := true
+## Phase 4: seek cover before standing to fire; spawn zones of either team are off limits (no firing out, no being hit in).
+static var fight_cover := true
+static var fight_zones := true
 ## (These are static vars rather than consts only so tools/sim_ai_probe.gd can try values: SET=NAME=value,... )
 ## All ratings go through one smooth curve: 0 at FIGHT_CURVE_LO, 1 at FIGHT_CURVE_HI (a 45 soldier is ~0.1, a 95 one 1).
 static var FIGHT_CURVE_LO := 0.2
@@ -333,6 +336,19 @@ static var REACT_CONE_COS := 0.34
 static var REACT_QUIET_TICKS := 6
 static var SURPRISE_TICKS := 3.0
 static var REACT_FIRE_MULT := 0.5
+## 14 Cover before the fight. A soldier who has stopped to fight at range (inside his hold distance) in the open first looks for
+## cover within COVER_SEEK_RADIUS_MIN..MAX m (reach grows with his cover sense: 0.5 Awareness, 0.3 Objective IQ, 0.2
+## Composure, each through the smooth curve) and goes there, retrying every COVER_SEEK_RETRY ticks; with none to be had he
+## stands where he is (out of options) for COVER_SEEK_GIVEUP ticks. Not while closing in, flanking, falling back, on the
+## point or with an enemy on top of him. The chance per look to bother is COVER_SEEK_MIN..1 by cover sense.
+static var COVER_SEEK_RADIUS_MIN := 7.0
+static var COVER_SEEK_RADIUS_MAX := 16.0
+static var COVER_SEEK_MIN := 0.35
+static var COVER_SEEK_RETRY := 3
+static var COVER_SEEK_GIVEUP := 10
+## Spawn zones: while he is inside a zone (either team's) a soldier cannot be seen as a target nor fire; goals inside a zone are
+## pulled back to ZONE_EDGE_M metres outside it so nobody lingers there chasing.
+static var ZONE_EDGE_M := 1.5
 static var CQ_RANGE := 3.0
 static var CQ_TARGET_MULT := 6.0
 static var CQ_BREAK_HP_LOW := 12.0
@@ -463,6 +479,10 @@ class Combatant:
 	var react_delay := 1
 	var surprise_ticks := 2
 	var facing := Vector2.RIGHT
+	var cover_sense := 0.5
+	var seek_tick := -100
+	var open_until := -1
+	var zones_rule := false
 	var seen_tick := -100
 	var react_until := -1
 	var surprise_until := -1
@@ -536,6 +556,7 @@ class Combatant:
 		sprint = lerpf(MatchEngine.SPRINT_MULT_MIN, MatchEngine.SPRINT_MULT_MAX, curve(stat(Stats.ENDURANCE)) * 0.5 + curve(stat(Stats.SPEED)) * 0.5)
 		hill_step = lerpf(MatchEngine.HILL_STEP_MIN, MatchEngine.HILL_STEP_MAX, curve(stat(Stats.OBJ_IQ)))
 		breach_step = MatchEngine.HILL_BREACH_STEP * curve(stat(Stats.BREACH))
+		cover_sense = 0.5 * curve(stat(Stats.AWARENESS)) + 0.3 * curve(stat(Stats.OBJ_IQ)) + 0.2 * curve(stat(Stats.COMPOSURE))
 
 	func stat(s: StringName) -> float:
 		return _stats[s]
@@ -549,6 +570,8 @@ class Combatant:
 
 	## In his own spawn zone, where nobody may fire on him.
 	func spawn_safe() -> bool:
+		if zones_rule:
+			return ArenaMap.in_spawn_zone(0, pos) or ArenaMap.in_spawn_zone(1, pos)
 		return ArenaMap.in_spawn_zone(team, pos)
 
 	func on_point() -> bool:
@@ -597,6 +620,8 @@ var _f_trade := false
 var _f_mood := false
 var _f_health := false
 var _f_react := false
+var _f_cover := false
+var _f_zones := false
 
 var _rng := RandomNumberGenerator.new()
 var _result: MatchResult
@@ -709,6 +734,8 @@ func start(team_a: Team, team_b: Team, seed_value: int, field: ArenaMap = null, 
 	_f_mood = fight_on and fight_mood
 	_f_health = fight_on and fight_health
 	_f_react = fight_on and fight_react
+	_f_cover = fight_on and fight_cover
+	_f_zones = fight_on and fight_zones
 	arena = field if field != null else ArenaMap.legacy()
 	arena.ensure_built()
 	weather = wx if wx != null else Weather.clear()
@@ -954,6 +981,9 @@ func _reset_life(c: Combatant) -> void:
 	c.retal_until = -1
 	c.retal_pos = Vector2.INF
 	c.retal_target = null
+	c.seek_tick = -100
+	c.open_until = -1
+	c.zones_rule = _f_zones
 	c.seen_tick = -100
 	c.react_until = -1
 	c.surprise_until = -1
@@ -1292,7 +1322,7 @@ func _update_vision() -> void:
 			if not b.alive:
 				continue
 			var b_safe := b.spawn_safe()
-			if (a_safe and b_safe) or a.pos.distance_squared_to(b.pos) > max_d2 \
+			if (a_safe and b_safe) or (_f_zones and (a_safe or b_safe)) or a.pos.distance_squared_to(b.pos) > max_d2 \
 					or not arena.line_of_sight(a.pos, b.pos):
 				continue
 			if not b_safe:
@@ -1380,6 +1410,15 @@ func _update_threat(c: Combatant) -> void:
 ## open, mid ones duck behind cover once they're shot at, high ones plan their next cover before they're
 ## hit, bound from cover to cover toward where their role wants them, and peek out to fire.
 func _goal(c: Combatant, allies: Array, enemies: Array) -> Vector2:
+	var g := _goal_raw(c, allies, enemies)
+	if _f_zones and not c.spawn_safe():
+		# Nobody can be fought inside a spawn zone, so nobody is chased into one.
+		var lim := ArenaMap.START_X - ZONE_EDGE_M
+		g.x = clampf(g.x, -lim, lim)
+	return g
+
+
+func _goal_raw(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 	var goer := _mode == MODE_KOTH and c.goes_point
 	if goer and ArenaMap.HILL.grow(COMMIT_DIST).has_point(c.pos):
 		# On (or at the edge of) the point: stand and hold it, no ducking away.
@@ -1481,8 +1520,31 @@ func _goal(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 	# Out in the open: keep closing until inside standoff range, then stand and fight.
 	if dist > standoff or c.falling_back or goer:
 		return want
+	if _f_cover and not goer and not flank_run and not c.falling_back and c.near_d >= CQ_RANGE and _open_cover(c, allies):
+		c.posture = POSTURE_BOUND
+		return c.cover_spot
 	c.strafe_ok = _f_strafe and committed and dist <= STRAFE_RANGE_MAX and not (_f_suppress and _tick < c.suppressed_until)
 	return c.pos
+
+
+## A soldier standing in the open to fight at range looks for cover nearby first (see COVER_SEEK_*). True when he has a spot.
+## (His chance to bother is a draw from the match's stream, taken only on the look ticks.)
+func _open_cover(c: Combatant, allies: Array) -> bool:
+	if _tick < c.open_until or _tick - c.seek_tick < COVER_SEEK_RETRY:
+		return false
+	c.seek_tick = _tick
+	if _rng.randf() > lerpf(COVER_SEEK_MIN, 1.0, c.cover_sense):
+		return false
+	var spot := arena.find_cover(c.pos, c.threat_pos, lerpf(COVER_SEEK_RADIUS_MIN, COVER_SEEK_RADIUS_MAX, c.cover_sense),
+		_cover_reserve(c), COVER_RESERVE_M, _friendly_lanes(c), LANE_AVOID)
+	if spot == Vector2.INF or (_f_zones and (ArenaMap.in_spawn_zone(0, spot) or ArenaMap.in_spawn_zone(1, spot))):
+		c.open_until = _tick + COVER_SEEK_GIVEUP  # out of options: he stands and fights
+		return false
+	c.cover_spot = spot
+	c.peeking = false
+	c.phase_end = 0
+	c.plan_tick = _tick
+	return true
 
 
 ## Picks the next cover spot toward `want` (hidden from the known threat, spread out from allies), and sets
@@ -2154,6 +2216,10 @@ func _advance_state(c: Combatant) -> void:
 
 
 func _act(c: Combatant, allies: Array, enemies: Array) -> void:
+	if _f_zones and c.spawn_safe():
+		# Inside a spawn zone nobody fires out.
+		c.target = null
+		return
 	var target := _pick_target(c, allies)
 	c.target = target
 	if target == null:

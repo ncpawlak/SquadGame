@@ -43,6 +43,7 @@ func _run() -> void:
 	_koth_commit()
 	_teamwork()
 	_decisions()
+	_cover_and_zones()
 	_sweep(int(OS.get_environment("MATCHES")) if OS.get_environment("MATCHES") != "" else 24)
 	MatchEngine.legacy_fight = false
 	print("Sim fight tests: %d passed, %d failed" % [_passes, _failures])
@@ -87,6 +88,7 @@ func _duel(a: Team, b: Team, seed_value: int, dist: float, legacy := false) -> M
 	MatchEngine.fight_mood = false
 	MatchEngine.fight_health = false
 	MatchEngine.fight_react = false
+	MatchEngine.fight_cover = false
 	e.start(a, b, seed_value, ArenaMap.legacy(), Weather.clear(), 0.0)
 	MatchEngine.legacy_fight = false
 	MatchEngine.fight_focus = true
@@ -96,6 +98,7 @@ func _duel(a: Team, b: Team, seed_value: int, dist: float, legacy := false) -> M
 	MatchEngine.fight_mood = true
 	MatchEngine.fight_health = true
 	MatchEngine.fight_react = true
+	MatchEngine.fight_cover = true
 	e.step()
 	for sq in e.squads:
 		for i in range(1, sq.size()):
@@ -208,6 +211,8 @@ func _flags_and_determinism() -> void:
 	MatchEngine.fight_mood = false
 	MatchEngine.fight_health = false
 	MatchEngine.fight_react = false
+	MatchEngine.fight_cover = false
+	MatchEngine.fight_zones = false
 	var off2 := MatchEngine.simulate(a, b, 777, ArenaMap.for_team(a.abbrev), Weather.roll(777, a.abbrev))
 	MatchEngine.fight_states = true
 	MatchEngine.fight_rate = true
@@ -222,7 +227,9 @@ func _flags_and_determinism() -> void:
 	MatchEngine.fight_mood = true
 	MatchEngine.fight_health = true
 	MatchEngine.fight_react = true
-	_check(_hash(off1) == _hash(off2), "legacy_fight equals all thirteen behaviour flags off")
+	MatchEngine.fight_cover = true
+	MatchEngine.fight_zones = true
+	_check(_hash(off1) == _hash(off2), "legacy_fight equals all fifteen behaviour flags off")
 	_check(_hash(off1) != _hash(r1), "switching the fight behaviours on changes the match")
 	# legacy_combat implies the old fight too.
 	MatchEngine.legacy_combat = true
@@ -382,6 +389,11 @@ func _sweep(n: int) -> void:
 	var games := 0
 	var violations := 0
 	var inside := 0
+	var zone_fire := 0
+	var zone_seen := 0
+	var last_bursts := {}
+	var last_hp := {}
+	var last_deaths := {}
 	var t0 := Time.get_ticks_msec()
 	for i in n:
 		var a: Team = _teams[(i * 7) % _teams.size()]
@@ -391,13 +403,30 @@ func _sweep(n: int) -> void:
 		var f: String = fields[i % fields.size()]
 		var field := ArenaMap.legacy() if f == "" else ArenaMap.for_team(f)
 		var e := MatchEngine.new()
+		last_bursts.clear()
+		last_hp.clear()
+		last_deaths.clear()
 		e.start(a, b, 30000 + i * 11, field, Weather.roll(30000 + i * 11, a.abbrev), 0.0)
+		var reset_step := true
 		while e.step():
+			var was_reset := reset_step
+			reset_step = e._need_round or e._need_game
 			for c: MatchEngine.Combatant in e._everyone:
 				if c.alive:
 					seen[c.eng] = true
-					if c.eng == MatchEngine.ENG_RETREAT:
-						pass
+					# Inside a zone this tick and the last (a step across the line between acting and moving does not count):
+					# no burst fired, no hit taken.
+					var key: int = c.soldier.id
+					var bursts: int = e._result.box[key]["bursts"]
+					var deaths: int = e._result.box[key]["deaths"]
+					if not was_reset and not reset_step and deaths == int(last_deaths.get(key, deaths)) and c.spawn_safe() and (ArenaMap.in_spawn_zone(0, c.prev_pos) or ArenaMap.in_spawn_zone(1, c.prev_pos)):
+						if bursts > int(last_bursts.get(key, bursts)):
+							zone_fire += 1
+						if c.hp < float(last_hp.get(key, c.hp)):
+							zone_seen += 1
+					last_bursts[key] = bursts
+					last_deaths[key] = deaths
+					last_hp[key] = c.hp
 		violations += e.ammo_violations
 		for g: Dictionary in e.result().games:
 			games += 1
@@ -412,6 +441,7 @@ func _sweep(n: int) -> void:
 		_check(seen.has(st), "engagement state '%s' shows up" % MatchEngine.ENG_NAMES[st])
 	_check(near_guard == 0, "no game goes near the stalemate guard (%d of %d)" % [near_guard, games])
 	_check(violations == 0, "nobody fires empty or while reloading (%d)" % violations)
+	_check(zone_fire == 0 and zone_seen == 0, "nobody in a spawn zone fires or is targeted (%d, %d)" % [zone_fire, zone_seen])
 	_check(inside == 0, "nobody ends inside a prop (%d)" % inside)
 
 
@@ -750,3 +780,100 @@ func _decisions() -> void:
 	var calm_chance: float = calm_sc[0].shot_chance(cm, calm_sc[2][0], 12.0)
 	cm.surprise_until = calm_sc[0]._tick + 3
 	_check(calm_sc[0].shot_chance(cm, calm_sc[2][0], 12.0) < calm_chance * 0.7, "a surprised soldier fires less")
+
+
+## A scene with an open spot 20 m from a foe and usable cover within reach.
+func _cover_and_zones() -> void:
+	# Spawn zones of either team: nobody inside sees or is seen as a target and nobody fires out.
+	var e := MatchEngine.new()
+	e.start(_team(1), _team(2), 910, ArenaMap.legacy(), Weather.clear(), 0.0)
+	e.step()
+	var me: MatchEngine.Combatant = e.squads[0][0]
+	var foe: MatchEngine.Combatant = e.squads[1][0]
+	for sq in e.squads:
+		for i in range(1, sq.size()):
+			sq[i].alive = false
+	var open := _open_pair(e.arena, 14.0)
+	for case in [["own zone", Vector2(-ArenaMap.START_X - 2.0, 0.0)], ["enemy zone", Vector2(ArenaMap.START_X + 2.0, 0.0)]]:
+		var inner := Vector2(case[1])
+		me.pos = inner
+		me.prev_pos = inner
+		foe.pos = Vector2(inner.x + (10.0 if inner.x < 0.0 else -10.0), inner.y)
+		foe.prev_pos = foe.pos
+		if not e.arena.line_of_sight(me.pos, foe.pos):
+			me.pos = Vector2(inner.x, 20.0)
+			foe.pos = Vector2(foe.pos.x, 20.0)
+		e._tick = 1
+		e._update_vision()
+		_check(not foe.visible.has(me) and not me.visible.has(foe), "a soldier in the %s is neither seen nor able to see" % case[0])
+		me.visible = [foe]
+		var shots_before: int = e._result.box[me.soldier.id]["bursts"]
+		for _i in 20:
+			e._act(me, e.squads[0], e.squads[1])
+		_check(int(e._result.box[me.soldier.id]["bursts"]) == shots_before, "and fires nothing from the %s" % case[0])
+	# Out of the zone the same two see each other and shoot.
+	me.pos = open[0]
+	me.prev_pos = open[0]
+	foe.pos = open[1]
+	foe.prev_pos = open[1]
+	e._tick = 1
+	e._update_vision()
+	_check(foe.visible.has(me) and me.visible.has(foe), "outside the zones they do see each other")
+	# Nobody is sent into a zone to chase.
+	foe.pos = Vector2(ArenaMap.START_X - 8.0, 0.0)
+	var g: Vector2 = e._goal(me, e.squads[0], e.squads[1])
+	me.pos = Vector2(-10.0, 0.0)
+	me.threat_pos = Vector2(ArenaMap.START_X + 6.0, 0.0)
+	me.threat_tick = e._tick
+	g = e._goal(me, e.squads[0], e.squads[1])
+	_check(absf(g.x) <= ArenaMap.START_X, "goals are pulled back out of the spawn zones (%.1f)" % g.x)
+	# With the rule off the old (own-zone-only) behaviour is back.
+	MatchEngine.fight_zones = false
+	var e2 := MatchEngine.new()
+	e2.start(_team(1), _team(2), 910, ArenaMap.legacy(), Weather.clear(), 0.0)
+	MatchEngine.fight_zones = true
+	_check(not e2.squads[0][0].zones_rule and e.squads[0][0].zones_rule, "the zone rule is a switch")
+	# Leaving the zone: every soldier is out of both zones soon after the start of a real match.
+	var e3 := MatchEngine.new()
+	e3.start(_team(1), _team(2), 911, ArenaMap.legacy(), Weather.clear(), 0.0)
+	for _i in 160:
+		e3.step()
+	var stuck := 0
+	for c: MatchEngine.Combatant in e3._everyone:
+		if c.alive and c.spawn_safe():
+			stuck += 1
+	_check(stuck == 0, "everyone has left the spawn zones after 80 s (%d still inside)" % stuck)
+	# Cover before the fight: a soldier who stopped in the open looks for cover, more so with Awareness, Objective IQ and Composure.
+	var went := {}
+	for case in [["sharp", 95], ["dull", 5]]:
+		var n := 0
+		for seed_value in range(24):
+			var sc := _cover_scene({Stats.AWARENESS: case[1], Stats.OBJ_IQ: case[1], Stats.COMPOSURE: case[1]}, 800 + seed_value)
+			var ce: MatchEngine = sc[0]
+			var cs: MatchEngine.Combatant = sc[1]
+			cs.threat_pos = sc[2].pos
+			cs.threat_tick = ce._tick
+			cs.cover_spot = Vector2.INF
+			cs.seek_tick = -100
+			cs.open_until = -1
+			if ce._open_cover(cs, ce.squads[0]):
+				n += 1
+		went[case[0]] = n
+	print("cover sought out of 24: sharp %d, dull %d" % [went["sharp"], went["dull"]])
+	_check(went["sharp"] > went["dull"] and went["sharp"] >= 15, "a sharp soldier almost always looks for cover first, a dull one less (%d vs %d)" % [went["sharp"], went["dull"]])
+	_check(_combatant({Stats.AWARENESS: 95, Stats.OBJ_IQ: 95, Stats.COMPOSURE: 95}).cover_sense > _combatant({Stats.AWARENESS: 5, Stats.OBJ_IQ: 5, Stats.COMPOSURE: 5}).cover_sense + 0.6, "cover sense rises with all three stats")
+	# With nothing to hide behind he stands (out of options) and does not retry for a while.
+	var bare := MatchEngine.new()
+	bare.start(_team(1), _team(2), 912, ArenaMap.legacy(), Weather.clear(), 0.0)
+	bare.step()
+	var bm: MatchEngine.Combatant = bare.squads[0][0]
+	bm.pos = Vector2(0.0, 0.0)
+	bm.threat_pos = Vector2(14.0, 0.0)
+	bm.cover_sense = 1.0
+	bm.seek_tick = -100
+	bm.open_until = -1
+	var saved_spots := bare.arena.cover_spots.duplicate()
+	bare.arena.cover_spots.clear()
+	var stood: bool = not bare._open_cover(bm, bare.squads[0]) and bm.open_until > bare._tick
+	bare.arena.cover_spots.assign(saved_spots)  # the field is shared
+	_check(stood, "with no cover to be had he stands and fights")
