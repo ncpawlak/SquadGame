@@ -33,21 +33,28 @@ func _init() -> void:
 	var stats := {}
 	# "fightoff" = everything new except the Phase 1 fight behaviours (the state before the advanced AI work).
 	var cfgs := ["legacy", "movement", "fightoff", "phase1", "phase2", "all"] if OS.get_environment("FULL") != "" else ["legacy", "phase1", "phase2", "all"]
+	# Process-parallel mode (tools/sim_compare_par.py): SHARD=i/N CFG=<cfg> OUT=<file> sims every N-th match of one config and
+	# writes the partial statistics; MERGE=<dir> reads those files back and reports.
+	if OS.get_environment("SHARD") != "":
+		var sh := OS.get_environment("SHARD").split("/")
+		var sub: Array = []
+		for k in pairs.size():
+			if k % int(sh[1]) == int(sh[0]):
+				sub.append(pairs[k])
+		_set_cfg(OS.get_environment("CFG"))
+		var part := _batch(sub)
+		var f := FileAccess.open(OS.get_environment("OUT"), FileAccess.WRITE)
+		f.store_string(JSON.stringify(part))
+		f.close()
+		quit(0)
+		return
+	var merge_dir := OS.get_environment("MERGE")
 	for cfg in cfgs:
-		MatchEngine.legacy_movement = cfg == "legacy"
-		MatchEngine.legacy_combat = cfg == "legacy" or cfg == "movement"
-		MatchEngine.legacy_fight = cfg == "fightoff"
-		# "phase1" = phases 1 and 1b on, the teamwork and decision behaviours (phases 2 and 3) off.
-		var later: bool = cfg == "all"
-		MatchEngine.fight_mood = later
-		MatchEngine.fight_health = later
-		MatchEngine.fight_react = later
-		var p2: bool = cfg != "phase1"
-		MatchEngine.fight_focus = p2
-		MatchEngine.fight_suppress = p2
-		MatchEngine.fight_leap = p2
-		MatchEngine.fight_trade = p2
 		var t0 := Time.get_ticks_msec()
+		if merge_dir != "":
+			stats[cfg] = _merge(merge_dir, cfg)
+			continue
+		_set_cfg(cfg)
 		stats[cfg] = _batch(pairs)
 		stats[cfg]["wall_s"] = (Time.get_ticks_msec() - t0) / 1000.0
 	MatchEngine.legacy_movement = false
@@ -68,6 +75,46 @@ func _init() -> void:
 	_report(stats["phase2"], stats["all"], n, "phase 3 decisions (off -> on)", "phase 2", "phase 3")
 	_report(stats["legacy"], stats["all"], n, "everything new (legacy -> now)")
 	quit(0)
+
+
+func _set_cfg(cfg: String) -> void:
+	MatchEngine.legacy_movement = cfg == "legacy"
+	MatchEngine.legacy_combat = cfg == "legacy" or cfg == "movement"
+	MatchEngine.legacy_fight = cfg == "fightoff"
+	# "phase1" = phases 1 and 1b on, the teamwork and decision behaviours (phases 2 and 3) off.
+	var later: bool = cfg == "all"
+	MatchEngine.fight_mood = later
+	MatchEngine.fight_health = later
+	MatchEngine.fight_react = later
+	var p2: bool = cfg != "phase1"
+	MatchEngine.fight_focus = p2
+	MatchEngine.fight_suppress = p2
+	MatchEngine.fight_leap = p2
+	MatchEngine.fight_trade = p2
+
+
+## Adds up the shard files of one config (lists are joined, counters summed).
+func _merge(dir: String, cfg: String) -> Dictionary:
+	var total := {}
+	var wall := 0.0
+	var dd := DirAccess.open(dir)
+	for fn in dd.get_files():
+		if not (fn.begins_with(cfg + "_") and fn.ends_with(".json")):
+			continue
+		var part: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir + "/" + fn))
+		for k in part:
+			var v: Variant = part[k]
+			if not total.has(k):
+				total[k] = v.duplicate() if v is Array else v
+			elif v is Array and k in ["fav_win", "fav_n"]:
+				for i in v.size():
+					total[k][i] += v[i]
+			elif v is Array:
+				total[k].append_array(v)
+			else:
+				total[k] += v
+	total["wall_s"] = wall
+	return total
 
 
 func _batch(pairs: Array) -> Dictionary:

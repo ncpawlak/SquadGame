@@ -682,15 +682,18 @@ func test_better_team_wins_more() -> void:
 ## Injury is excluded because injuries aren't simulated yet (its win rate should sit near 50%).
 ## This is the slowest test (~2,600 matches).
 func test_each_combat_stat_matters() -> void:
+	# STAT_QUICK=1: a smoke version (30 matches per stat, only has to beat 0.40) for the fast tier; the full 200-match version
+	# (about 3400 matches) stays the default.
+	var quick := OS.get_environment("STAT_QUICK") == "1"
 	var report: Array[String] = []
 	for stat in Stats.ALL:
 		if stat == Stats.INJURY or stat == Stats.TOUGHNESS:
 			continue  # off-field stats: injury chance and injury length
-		var wr := win_rate(make_team(1, 45, {stat: 95}), make_team(2, 45), 200, 5000)
+		var wr := win_rate(make_team(1, 45, {stat: 95}), make_team(2, 45), 30 if quick else 200, 5000)
 		report.append("%s=%.2f" % [Stats.ABBREV[stat], wr])
 		# 0.52, not 0.55: with 5-round bursts, reloads and line of sight Long Acc and Objective IQ still help but only just
 		# (0.54 and 0.53 over 200 matches, standard error ~3.5 points; the legacy model gave > 0.55).
-		check(wr > 0.52, "%s at 95 vs 45 should help (win rate %.2f)" % [stat, wr])
+		check(wr > (0.40 if quick else 0.52), "%s at 95 vs 45 should help (win rate %.2f)" % [stat, wr])
 	print("    stat sensitivity: ", ", ".join(report))
 
 
