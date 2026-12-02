@@ -32,7 +32,7 @@ func _init() -> void:
 	# (line of sight at the trigger, 20-round magazines with 5-round bursts, reload tactics).
 	var stats := {}
 	# "fightoff" = everything new except the Phase 1 fight behaviours (the state before the advanced AI work).
-	var cfgs := ["legacy", "movement", "fightoff", "phase1", "phase2", "phase3", "cover", "all"] if OS.get_environment("FULL") != "" else ["legacy", "phase3", "cover", "all"]
+	var cfgs := ["legacy", "movement", "fightoff", "phase1", "phase2", "phase3", "cover", "zones", "all"] if OS.get_environment("FULL") != "" else ["legacy", "phase3", "cover", "zones", "all"]
 	# Process-parallel mode (tools/sim_compare_par.py): SHARD=i/N CFG=<cfg> OUT=<file> sims every N-th match of one config and
 	# writes the partial statistics; MERGE=<dir> reads those files back and reports.
 	if OS.get_environment("SHARD") != "":
@@ -69,6 +69,7 @@ func _init() -> void:
 	MatchEngine.fight_react = true
 	MatchEngine.fight_cover = true
 	MatchEngine.fight_zones = true
+	MatchEngine.fight_hill = true
 	if OS.get_environment("FULL") != "":
 		_report(stats["legacy"], stats["movement"], n, "separation only")
 		_report(stats["legacy"], stats["fightoff"], n, "separation + line of sight + ammo")
@@ -76,7 +77,8 @@ func _init() -> void:
 		_report(stats["phase1"], stats["phase2"], n, "phase 2 teamwork (off -> on)", "phase 1", "phase 2")
 		_report(stats["phase2"], stats["phase3"], n, "phase 3 decisions (off -> on)", "phase 2", "phase 3")
 	_report(stats["phase3"], stats["cover"], n, "cover before the fight (off -> on)", "phase 3", "+ cover")
-	_report(stats["cover"], stats["all"], n, "spawn zones off limits (off -> on)", "+ cover", "+ zones")
+	_report(stats["cover"], stats["zones"], n, "spawn zones off limits, with exit (off -> on)", "+ cover", "+ zones")
+	_report(stats["zones"], stats["all"], n, "hill tightening (off -> on)", "+ zones", "+ hill")
 	_report(stats["legacy"], stats["all"], n, "everything new (legacy -> now)")
 	quit(0)
 
@@ -86,9 +88,10 @@ func _set_cfg(cfg: String) -> void:
 	MatchEngine.legacy_combat = cfg == "legacy" or cfg == "movement"
 	MatchEngine.legacy_fight = cfg == "fightoff"
 	# "phase1" = phases 1 and 1b on, the teamwork and decision behaviours (phases 2 and 3) off.
-	var later: bool = cfg in ["phase3", "cover", "all"]
+	var later: bool = cfg in ["phase3", "cover", "zones", "all"]
 	MatchEngine.fight_cover = cfg in ["cover", "all"]
-	MatchEngine.fight_zones = cfg == "all"
+	MatchEngine.fight_zones = cfg in ["zones", "all"]
+	MatchEngine.fight_hill = cfg == "all"
 	MatchEngine.fight_mood = later
 	MatchEngine.fight_health = later
 	MatchEngine.fight_react = later

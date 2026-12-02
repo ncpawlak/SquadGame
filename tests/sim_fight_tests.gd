@@ -40,9 +40,13 @@ func _run() -> void:
 	_close_quarters()
 	_strafe()
 	_sprint()
+	# (The earlier hill tests measure the older behaviours on their own.)
+	MatchEngine.fight_hill = false
 	_koth_commit()
 	_teamwork()
 	_decisions()
+	MatchEngine.fight_hill = true
+	_hill_tightening()
 	_cover_and_zones()
 	_sweep(int(OS.get_environment("MATCHES")) if OS.get_environment("MATCHES") != "" else 24)
 	MatchEngine.legacy_fight = false
@@ -213,6 +217,7 @@ func _flags_and_determinism() -> void:
 	MatchEngine.fight_react = false
 	MatchEngine.fight_cover = false
 	MatchEngine.fight_zones = false
+	MatchEngine.fight_hill = false
 	var off2 := MatchEngine.simulate(a, b, 777, ArenaMap.for_team(a.abbrev), Weather.roll(777, a.abbrev))
 	MatchEngine.fight_states = true
 	MatchEngine.fight_rate = true
@@ -229,7 +234,8 @@ func _flags_and_determinism() -> void:
 	MatchEngine.fight_react = true
 	MatchEngine.fight_cover = true
 	MatchEngine.fight_zones = true
-	_check(_hash(off1) == _hash(off2), "legacy_fight equals all fifteen behaviour flags off")
+	MatchEngine.fight_hill = true
+	_check(_hash(off1) == _hash(off2), "legacy_fight equals all sixteen behaviour flags off")
 	_check(_hash(off1) != _hash(r1), "switching the fight behaviours on changes the match")
 	# legacy_combat implies the old fight too.
 	MatchEngine.legacy_combat = true
@@ -419,10 +425,10 @@ func _sweep(n: int) -> void:
 					var key: int = c.soldier.id
 					var bursts: int = e._result.box[key]["bursts"]
 					var deaths: int = e._result.box[key]["deaths"]
-					if not was_reset and not reset_step and deaths == int(last_deaths.get(key, deaths)) and c.spawn_safe() and (ArenaMap.in_spawn_zone(0, c.prev_pos) or ArenaMap.in_spawn_zone(1, c.prev_pos)):
-						if bursts > int(last_bursts.get(key, bursts)):
+					if not was_reset and not reset_step and deaths == int(last_deaths.get(key, deaths)) and (ArenaMap.in_spawn_zone(0, c.prev_pos) or ArenaMap.in_spawn_zone(1, c.prev_pos)):
+						if c.in_zone() and bursts > int(last_bursts.get(key, bursts)):
 							zone_fire += 1
-						if c.hp < float(last_hp.get(key, c.hp)):
+						if c.spawn_safe() and c.hp < float(last_hp.get(key, c.hp)):
 							zone_seen += 1
 					last_bursts[key] = bursts
 					last_deaths[key] = deaths
@@ -827,11 +833,35 @@ func _cover_and_zones() -> void:
 	me.threat_tick = e._tick
 	g = e._goal(me, e.squads[0], e.squads[1])
 	_check(absf(g.x) <= ArenaMap.START_X, "goals are pulled back out of the spawn zones (%.1f)" % g.x)
+	# Protection fades: after the grace period a soldier still in a zone is a target again, yet still cannot fire.
+	var fe := MatchEngine.new()
+	fe.start(_team(1), _team(2), 913, ArenaMap.legacy(), Weather.clear(), 0.0)
+	fe.step()
+	var fm: MatchEngine.Combatant = fe.squads[0][0]
+	var ff: MatchEngine.Combatant = fe.squads[1][0]
+	fm.pos = Vector2(-ArenaMap.START_X - 3.0, 0.0)
+	_check(fm.spawn_safe(), "just spawned in a zone he is protected")
+	fm.now = fm.spawn_tick + MatchEngine.SPAWN_PROTECT_TICKS + 1
+	_check(not fm.spawn_safe() and fm.in_zone(), "after the grace period the protection is gone")
+	ff.pos = Vector2(-ArenaMap.START_X + 6.0, 0.0)
+	ff.now = ff.spawn_tick + 100
+	fe._tick = 1
+	fm.visible.clear()
+	ff.visible.clear()
+	if fe.arena.line_of_sight(fm.pos, ff.pos):
+		fe._update_vision()
+		_check(ff.visible.has(fm) and not fm.visible.has(ff), "he can then be shot at but cannot see or fire out")
+	# Leaving: a soldier in a zone never takes cover inside it and heads for the open.
+	fm.cover_spot = fm.pos
+	var lg: Vector2 = fe._goal(fm, fe.squads[0], fe.squads[1])
+	_check(fm.cover_spot == Vector2.INF and absf(lg.x) <= ArenaMap.START_X - MatchEngine.ZONE_EXIT_M + 0.01, "a soldier in a zone drops cover there and heads out (%.1f)" % lg.x)
 	# With the rule off the old (own-zone-only) behaviour is back.
 	MatchEngine.fight_zones = false
+	MatchEngine.fight_hill = false
 	var e2 := MatchEngine.new()
 	e2.start(_team(1), _team(2), 910, ArenaMap.legacy(), Weather.clear(), 0.0)
 	MatchEngine.fight_zones = true
+	MatchEngine.fight_hill = true
 	_check(not e2.squads[0][0].zones_rule and e.squads[0][0].zones_rule, "the zone rule is a switch")
 	# Leaving the zone: every soldier is out of both zones soon after the start of a real match.
 	var e3 := MatchEngine.new()
@@ -843,6 +873,19 @@ func _cover_and_zones() -> void:
 		if c.alive and c.spawn_safe():
 			stuck += 1
 	_check(stuck == 0, "everyone has left the spawn zones after 80 s (%d still inside)" % stuck)
+	var sm := MatchEngine.new()
+	sm.start(_team(1), _team(2), 915, ArenaMap.legacy(), Weather.clear(), 0.0)
+	var exit_ticks := 0
+	for t in 80:
+		sm.step()
+		var inside_n := 0
+		for c: MatchEngine.Combatant in sm._everyone:
+			if c.alive and c.in_zone():
+				inside_n += 1
+		if inside_n == 0:
+			exit_ticks = t
+			break
+	_check(exit_ticks > 0 and exit_ticks <= 40, "a whole squad is out of the zones within 20 s (%d ticks)" % exit_ticks)
 	# Cover before the fight: a soldier who stopped in the open looks for cover, more so with Awareness, Objective IQ and Composure.
 	var went := {}
 	for case in [["sharp", 95], ["dull", 5]]:
@@ -877,3 +920,35 @@ func _cover_and_zones() -> void:
 	var stood: bool = not bare._open_cover(bm, bare.squads[0]) and bm.open_until > bare._tick
 	bare.arena.cover_spots.assign(saved_spots)  # the field is shared
 	_check(stood, "with no cover to be had he stands and fights")
+
+
+## The point is taken sooner when empty, and help is sent sooner to contest a held one.
+func _hill_tightening() -> void:
+	var res := {}
+	for flag in [false, true]:
+		for case in [["empty", 0, 0, 28.0], ["held", 0, 2, 22.0]]:
+			var n := 0
+			for seed_value in range(16):
+				MatchEngine.fight_hill = flag
+				var e := MatchEngine.new()
+				e.start_from(_team(1, {Stats.OBJ_IQ: 50}), _team(2), 950 + seed_value, ArenaMap.legacy(), Weather.clear(), 0.0, 1, 0, 0)
+				MatchEngine.fight_hill = true
+				e.step()
+				var f: MatchEngine.Combatant = null
+				for c in e.squads[0]:
+					c.goes_point = false
+					if c.role == Scheme.Role.FRONTMAN and f == null:
+						f = c
+				for c in e.squads[1]:
+					c.alive = false
+				var foe: MatchEngine.Combatant = e.squads[1][0]
+				foe.alive = true
+				foe.pos = ArenaMap.HILL.get_center() if case[2] > 0 else ArenaMap.world(1, Vector2(-5.0, 0.0))
+				f.pos = ArenaMap.HILL.get_center() + Vector2(case[3], 0.0)
+				f.falling_back = false
+				e._point_decisions()
+				n += 1 if f.goes_point else 0
+			res["%s_%s" % [case[0], str(flag)]] = n
+	print("hill joins out of 16 (old/new): empty %d/%d, held by one %d/%d" % [res["empty_false"], res["empty_true"], res["held_false"], res["held_true"]])
+	_check(res["empty_true"] > res["empty_false"], "an empty point draws a soldier in from further out")
+	_check(res["held_true"] >= res["held_false"], "a held point is contested at least as readily")

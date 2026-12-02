@@ -44,7 +44,7 @@ def main() -> int:
     ap.add_argument("--no-cache", action="store_true")
     a = ap.parse_args()
     godot = find_godot()
-    cfgs = ["legacy", "movement", "fightoff", "phase1", "phase2", "phase3", "cover", "all"] if a.full else ["legacy", "phase3", "cover", "all"]
+    cfgs = ["legacy", "movement", "fightoff", "phase1", "phase2", "phase3", "cover", "zones", "all"] if a.full else ["legacy", "phase3", "cover", "zones", "all"]
     golden = open(os.path.join(ROOT, "tests", "engine_golden_legacy.txt"), "rb").read()
     key = "%d_%d_%d_%s" % (a.matches, a.seed, a.shards, hashlib.sha256(golden).hexdigest()[:12])
     cache = os.path.join(ROOT, ".godot", "compare_cache", key)
