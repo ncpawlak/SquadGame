@@ -79,8 +79,9 @@ func _run() -> void:
 				away_signs += 1
 		_check(home_signs > away_signs and away_signs > 0, "%s: home end holds more signs (%d) than the away end (%d)" % [surf, home_signs, away_signs])
 		_check(v.crowd_signs != null and v.pools != null and v.halos != null, "%s: crowd signs, floodlight pools and halos built" % surf)
+		# the floodlight pools lie just over the floor: the base quad at 0.06 m, its hot core 0.01 m above it so the two never z-fight
 		for p: Vector3 in v.pools.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
-			if absf(p.y - 0.06) > 0.001 or absf(p.x) > outer.x + 10.0 or absf(p.z) > outer.y + 10.0:
+			if absf(p.y - 0.065) > 0.006 or absf(p.x) > outer.x + 10.0 or absf(p.z) > outer.y + 10.0:
 				_check(false, "pool vertex off the floor or outside the venue")
 				break
 		v.set_quality(1)
