@@ -65,6 +65,7 @@ var _kits: Array = []  # [{main, trim}] for [home, away], see TeamKit
 var _acc := 0.0
 var _clutch_t := -1.0   # real seconds into a clutch moment, -1 = none
 var clutch_count := 0
+var _clutch_punch := true   # camera punch/shake only on the match-ending kill, not on team wipes
 var _clock := 0.0
 var _hold := false  # waiting on an intermission / final card
 var _hold_until := 0.0
@@ -559,17 +560,19 @@ func clutch_active() -> bool:
 	return _clutch_t >= 0.0
 
 
-func _clutch_start(killer_pos: Vector2) -> void:
+func _clutch_start(killer_pos: Vector2, punch: bool = true) -> void:
 	if _rp != Replay.NONE or intro != null or victory != null or _instant_final:
 		return
 	_clutch_t = 0.0
+	_clutch_punch = punch
 	clutch_count += 1
 	cam.notify_event(&"kill", killer_pos)   # lean the framing onto the killer
 
 
 func _clutch_apply() -> void:
 	var env := clutch_envelope(_clutch_t)
-	cam.punch(env)
+	if _clutch_punch:
+		cam.punch(env)
 	for a in actors.values():
 		a.set_playback_speed(speed * lerpf(1.0, CLUTCH_SCALE, env))
 
@@ -702,7 +705,7 @@ func _consume_events() -> void:
 					for c: MatchEngine.Combatant in _squads[v.team]:
 						va += 1 if c.alive else 0
 					if is_clutch_kill(bool(e.get("wipe", false)), ka, va, ends):
-						_clutch_start(killer.pos)
+						_clutch_start(killer.pos, ends)
 				if killer != null and actors.has(v.soldier.id):
 					(actors[v.soldier.id] as SoldierActor).notify_kill(killer.pos, bool(e.get("headshot", false)))
 				cam.notify_event(&"kill", v.pos)
