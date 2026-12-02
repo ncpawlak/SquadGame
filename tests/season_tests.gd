@@ -3491,6 +3491,61 @@ func test_ai_release_to_afford() -> void:
 	check(cap[0]._ai_release_pick(cap[1], cap[2], false, cap[4]) == null, "release count is capped per offseason")
 
 
+func test_economy_rules() -> void:
+	var s := Season.new_franchise(64)
+	var ai: Team = s.league.teams[1] if s.league.teams[0] == s.user_team() else s.league.teams[0]
+	var so: Soldier = ai.roster[0]
+	# A bonus is guaranteed money: a release leaves its unspent share on the cap on top of half the salary.
+	so.contract.salary = 10000
+	so.contract.years = 3
+	so.contract.bonus = 6000
+	so.contract.bonus_years = 3
+	check(Contracts.bonus_dead_per_year(so.contract) == 2000, "the bonus is spread over the deal's years")
+	check(Contracts.dead_money_if_released(so) == (5000 + 2000) * 3, "dead money counts the bonus share")
+	check(Contracts.release_savings(so) == 10000 - 5000 - 2000, "release savings net of the bonus share")
+	so.contract.years = 1
+	check(Contracts.bonus_dead_per_year(so.contract) == 2000, "an older deal keeps its original spread")
+	so.contract.bonus_years = 0
+	check(Contracts.bonus_dead_per_year(so.contract) == 6000, "no stored length: the years left stand in")
+	# Trade lock after signing, ticking down by week.
+	var a: Soldier = s.league.free_agents[0]
+	s.fa.sign_player(s, ai, a, 3000, 2, "test")
+	check(a.contract.trade_lock == Contracts.TRADE_LOCK_WEEKS and not Trades.tradeable(a), "a new signing is locked out of trades")
+	a.contract.trade_lock = 0
+	check(Trades.tradeable(a), "the lock lifts")
+	# Mode drives the deal.
+	var star: Soldier = s.league.free_agents[1]
+	check(FreeAgency.mode_years(&"contender", star, 2) >= FreeAgency.mode_years(&"balanced", star, 2), "contenders go at least as long")
+	var old := FreeAgency.mode_years(&"rebuilding", star, 3)
+	check(old <= 3, "rebuilders never go longer")
+	var base := float(Contracts.asking(star, 3))
+	var rich := 100000000
+	var con := FreeAgency.best_structure(star, 3, base, base, int(base) * 2, rich, FreeAgency.MODE_BONUS_LEAN[&"contender"])
+	var bal := FreeAgency.best_structure(star, 3, base, base, int(base) * 2, rich, FreeAgency.MODE_BONUS_LEAN[&"balanced"])
+	var reb := FreeAgency.best_structure(star, 3, base, base, int(base) * 2, rich, FreeAgency.MODE_BONUS_LEAN[&"rebuilding"])
+	check(con["bonus"] > bal["bonus"] and bal["bonus"] > reb["bonus"], "contenders lean on bonuses, rebuilders least")
+	# Forecast: a club keeps back money for its own next re-signs.
+	check(s.ai_fund_forecast(ai) >= 2000, "AI forecast has a floor")
+	s.revenue.cash[ai.abbrev] = 20000.0
+	check(s.fa.ai_fund_room(s, ai) <= s.fa.ai_fund_room(s, ai, false), "the forecast only ever lowers what it spends on free agents")
+	# Reasons the finance panel can show.
+	check(Negotiation.reason_tag("Not enough in the club fund: $1M available.") == "fund" and Negotiation.reason_tag("A signing bonus can be at most the yearly salary") == "bonus limit", "reason tags")
+	# Waiting costs: a contested star who stays unsigned gets dearer, not cheaper.
+	var top: Soldier = s.league.free_agents[0]
+	for f in s.league.free_agents:
+		if f.best_ovr() > top.best_ovr():
+			top = f
+	if top.best_ovr() >= FreeAgency.CONTESTED_STAR_OVR:
+		var others: Array = s.league.teams.filter(func(x: Team): return not x.user_controlled)
+		for i in 2:
+			s.fa.offers.append({"team": others[i], "soldier": top, "salary": Contracts.MIN_SALARY, "years": 1, "promise": false, "bonus": 0})
+		var before := top.ask_mult
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 5
+		s.fa.resolve(s, rng, "test")
+		check(top.ask_mult > before or top.ask_mult >= FreeAgency.ASK_CEIL or not s.league.free_agents.has(top), "a contested unsigned star gets dearer")
+
+
 func test_facilities() -> void:
 	check(Facilities.price(Facilities.MARKETING, 2) == 10000 and Facilities.price(Facilities.GEAR, 5) == 55000, "cheap tier: $10M .. $55M")
 	check(Facilities.price(Facilities.TRAINING, 3) == 40000 and Facilities.price(Facilities.MEDICAL, 5) == 110000, "standard tier: $20M .. $110M")

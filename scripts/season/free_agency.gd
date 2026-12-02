@@ -35,6 +35,16 @@ const ACCEPT_SCORE := 0.80
 const ASK_DROP_WITH_OFFERS := 0.92
 const ASK_DROP_NO_OFFERS := 0.95
 const ASK_FLOOR := 0.55
+## A contested star (APPEAL_STAR_OVR+, CONTESTED_OFFERS or more bids) who isn't signed this round gets
+## dearer instead of cheaper: waiting costs the user, up to ASK_CEIL.
+const ASK_RISE_CONTESTED := 1.03
+const ASK_CEIL := 1.25
+const CONTESTED_OFFERS := 2
+const CONTESTED_STAR_OVR := 70
+## Weight of how attractive the club is to him overall (TeamAppeal: market, results, loyalty...).
+const APPEAL_WEIGHT := 0.06
+## Team mode drives deal structure: bonus-heavy contenders, thrifty rebuilders.
+const MODE_BONUS_LEAN := {&"contender": 2.0, &"balanced": 1.0, &"rebuilding": 0.5}
 
 ## Pending offers: {team: Team, soldier: Soldier, salary: int, years: int, promise: bool, bonus: int}.
 ## A signing bonus is paid from the club fund when he signs and never counts on the cap.
@@ -154,7 +164,7 @@ static func would_start(team: Team, s: Soldier) -> bool:
 	return s.ovr_at_role(role) > weakest
 
 
-static func score(team: Team, s: Soldier, salary: int, years: int, promise := false, bonus := 0) -> float:
+static func score(team: Team, s: Soldier, salary: int, years: int, promise := false, bonus := 0, season: Season = null) -> float:
 	var d := s.get_dna()
 	var w := weights(s)
 	var money := minf(1.3, yearly_value(s, salary, years, bonus) / float(maxi(1, Contracts.asking(s, years))))
@@ -167,6 +177,8 @@ static func score(team: Team, s: Soldier, salary: int, years: int, promise := fa
 	if s.former_team != "" and s.former_team == team.abbrev:
 		sc += LOYALTY_BONUS * d.n(&"loyalty") * clampf((s.trust - 30.0) / 40.0, -1.0, 1.0)
 	sc += HOMETOWN_BONUS * Dna.hometown_pull(s, team)
+	if season != null:
+		sc += APPEAL_WEIGHT * (TeamAppeal.score(s, team, season) - 50.0) / 50.0
 	if Relationships.active != null:
 		sc += BOND_BONUS * Relationships.active.bond_pull(s, team)
 	sc += SECURITY_BONUS * (d.n(&"security") - 0.5) * 2.0 * clampf((years - Contracts.preferred_years(s)) / 2.0, -1.0, 1.0)
@@ -200,8 +212,8 @@ static func weights(s: Soldier) -> Array:
 
 
 ## Player interest in an offer, for the UI: [label, color].
-static func interest(team: Team, s: Soldier, salary: int, years: int, promise := false, bonus := 0) -> Array:
-	var r := score(team, s, salary, years, promise, bonus) / ACCEPT_SCORE
+static func interest(team: Team, s: Soldier, salary: int, years: int, promise := false, bonus := 0, season: Season = null) -> Array:
+	var r := score(team, s, salary, years, promise, bonus, season) / ACCEPT_SCORE
 	if r >= 1.08:
 		return ["VERY HIGH", Color("#22c55e")]
 	if r >= 1.0:
@@ -227,6 +239,7 @@ const AI_BONUS_FUND_SHARE := 0.5
 ## Deal structure: the "balanced" bonus (share of his ask a year, inside the full-value zone) is only
 ## used when the fund can cover it BALANCED_FUND_MULT times over; cash a year never drops below
 ## MIN_CASH_SHARE of the target.
+const REBUILD_MAX_AGE := 31
 const BALANCED_BONUS := 0.08
 const BALANCED_FUND_MULT := 6
 const MIN_CASH_SHARE := 0.8
@@ -259,6 +272,7 @@ func ai_offers(season: Season, rng: RandomNumberGenerator, in_season := false) -
 		var ranked: Array = pool.duplicate()
 		ranked.sort_custom(func(a: Soldier, b: Soldier): return kv[a] > kv[b])
 		var contender := team.team_ovr() >= 78
+		var mode := season.trades.mode(season, team)
 		for s: Soldier in ranked:
 			if budget <= 0:
 				break
@@ -266,7 +280,9 @@ func ai_offers(season: Season, rng: RandomNumberGenerator, in_season := false) -
 				break
 			if not offer_of(team, s).is_empty():
 				continue
-			var years := Contracts.preferred_years(s)
+			if mode == &"rebuilding" and s.age >= REBUILD_MAX_AGE:
+				continue
+			var years := mode_years(mode, s, Contracts.preferred_years(s))
 			var ask := Contracts.asking(s, years)
 			var mult := rng.randf_range(0.95, 1.08) + 0.04 * offers_for(s).size()
 			if contender and s.best_ovr() >= 80:
@@ -296,18 +312,33 @@ func _ai_bonus_deal(season: Season, team: Team, s: Soldier, years: int, held: in
 	return int(st["bonus"]) if st["ok"] and st["kind"] == "cap" else 0
 
 
+## Teams with a pending offer on `s` other than `except`: a short "N teams interested" for the user.
+func interest_count(s: Soldier, except: Team = null) -> int:
+	return offers_for(s).filter(func(o): return o["team"] != except).size()
+
+
 ## What an AI club may spend on bonuses right now: AI_BONUS_FUND_SHARE of its fund, minus what its
 ## pending offers already promise. Nothing while the board has frozen spending.
-func ai_fund_room(season: Season, team: Team) -> int:
+func ai_fund_room(season: Season, team: Team, forecast := true) -> int:
 	if season.revenue.frozen(team):
 		return 0
-	return maxi(0, floori(season.revenue.cash_of(team) * AI_BONUS_FUND_SHARE) - committed_bonus(team))
+	return maxi(0, floori(season.revenue.cash_of(team) * AI_BONUS_FUND_SHARE) - committed_bonus(team) - (season.ai_fund_forecast(team) if forecast else 0))
+
+
+## Deal length by team mode: contenders go a year longer for a proven player to lock him in, rebuilders a
+## year shorter for a veteran.
+static func mode_years(mode: StringName, s: Soldier, years: int) -> int:
+	if mode == &"contender" and s.best_ovr() >= 70:
+		return mini(Contracts.MAX_YEARS, years + 1)
+	if mode == &"rebuilding" and s.age >= 28:
+		return maxi(1, years - 1)
+	return years
 
 
 ## best_structure for a free-agent offer from `team`: salary room is the cap space left after `held`.
 func ai_structure(season: Season, team: Team, s: Soldier, years: int, target: float, held: int) -> Dictionary:
 	var room := floori((Contracts.cap_space(team, season.cap_year()) - held) / 10.0) * 10
-	return best_structure(s, years, target, float(Contracts.asking(s, years)), room, ai_fund_room(season, team))
+	return best_structure(s, years, target, float(Contracts.asking(s, years)), room, ai_fund_room(season, team), MODE_BONUS_LEAN.get(season.trades.mode(season, team), 1.0))
 
 
 ## Deal structure: of the salary / bonus splits that give him `target` a year (as he values it:
@@ -318,7 +349,7 @@ func ai_structure(season: Season, team: Team, s: Soldier, years: int, target: fl
 ##   "balanced" both are comfortable: a small bonus in the full-value zone, salary trimmed to match
 ##   "cap"      the cap can't hold the salary: salary at the room, the smallest bonus that closes the gap
 ##   "skip"     no legal split reaches his number (bonus limit, fund, or the cash-per-year floor)
-static func best_structure(s: Soldier, years: int, target: float, base: float, salary_room: int, fund_room: int) -> Dictionary:
+static func best_structure(s: Soldier, years: int, target: float, base: float, salary_room: int, fund_room: int, lean := 1.0) -> Dictionary:
 	var mn := s.get_dna().n(&"money")
 	var yrs := maxi(1, years)
 	var full := clampi(ceili(target / 10.0 - 0.001) * 10, Contracts.MIN_SALARY, Contracts.MAX_SALARY)
@@ -326,7 +357,7 @@ static func best_structure(s: Soldier, years: int, target: float, base: float, s
 	if full <= Contracts.MIN_SALARY:
 		return {"ok": true, "salary": Contracts.MIN_SALARY, "bonus": 0, "kind": "salary"}
 	if full <= room:
-		var b := ceili(BALANCED_BONUS * base * yrs / 10.0) * 10
+		var b := ceili(BALANCED_BONUS * lean * base * yrs / 10.0) * 10
 		if b > 0 and fund_room >= b * BALANCED_FUND_MULT:
 			var sal := clampi(ceili((target - Contracts.bonus_value(b, yrs, base, mn)) / 10.0 - 0.001) * 10, Contracts.MIN_SALARY, Contracts.MAX_SALARY)
 			if b <= Contracts.max_bonus(sal, yrs) and sal + b / float(yrs) >= MIN_CASH_SHARE * target:
@@ -369,14 +400,17 @@ func resolve(season: Season, rng: RandomNumberGenerator, when: String, only: Tea
 				continue
 			if season.revenue.bonus_error(team, int(o.get("bonus", 0))) != "":
 				continue
-			var sc := score(team, s, o["salary"], o["years"], o.get("promise", false), int(o.get("bonus", 0))) + rng.randf_range(0.0, 0.01)
+			var sc := score(team, s, o["salary"], o["years"], o.get("promise", false), int(o.get("bonus", 0)), season) + rng.randf_range(0.0, 0.01)
 			if sc > best_score:
 				best_score = sc
 				best = o
 		if not best.is_empty() and best_score >= ACCEPT_SCORE:
 			signed.append(sign_player(season, best["team"], s, best["salary"], best["years"], when, best.get("promise", false), int(best.get("bonus", 0))))
 		else:
-			s.ask_mult = maxf(ASK_FLOOR, s.ask_mult * (ASK_DROP_WITH_OFFERS if not mine.is_empty() else ASK_DROP_NO_OFFERS))
+			if mine.size() >= CONTESTED_OFFERS and s.best_ovr() >= CONTESTED_STAR_OVR:
+				s.ask_mult = minf(ASK_CEIL, s.ask_mult * ASK_RISE_CONTESTED)
+			else:
+				s.ask_mult = maxf(ASK_FLOOR, s.ask_mult * (ASK_DROP_WITH_OFFERS if not mine.is_empty() else ASK_DROP_NO_OFFERS))
 	# Offers that couldn't be honoured (roster filled up) are dropped; the rest stay pending.
 	offers = offers.filter(func(o): return season.league.free_agents.has(o["soldier"]) and not blocks_signing(season, o["team"]))
 	return signed
@@ -396,7 +430,7 @@ func decide_now(season: Season, team: Team, s: Soldier) -> Dictionary:
 			continue
 		if season.revenue.bonus_error(t, int(o.get("bonus", 0))) != "":
 			continue
-		var sc := score(t, s, o["salary"], o["years"], o.get("promise", false), int(o.get("bonus", 0)))
+		var sc := score(t, s, o["salary"], o["years"], o.get("promise", false), int(o.get("bonus", 0)), season)
 		if sc > best_score or (sc == best_score and t == team):
 			best_score = sc
 			best = o
@@ -425,6 +459,8 @@ func sign_player(season: Season, team: Team, s: Soldier, salary: int, years: int
 			season.trades.moves.append({"year": season.year, "when": season.trades._when(season), "team": team, "soldier": cut, "kind": &"cut", "to": null})
 	s.contract = Contract.make(salary, years, season.year)
 	s.contract.bonus = bonus
+	s.contract.bonus_years = years
+	s.contract.trade_lock = Contracts.TRADE_LOCK_WEEKS
 	season.revenue.pay_bonus(season, team, bonus)
 	s.ask_mult = 1.0
 	s.intensity = Soldier.INTENSITY_NORMAL

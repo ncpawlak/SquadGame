@@ -266,7 +266,7 @@ static func extension_fits(team: Team, year: int, salary: int, bonus := 0) -> bo
 static func dead_money_if_released(s: Soldier) -> int:
 	if s.contract == null or s.contract.years <= 0:
 		return 0
-	return roundi(s.contract.salary * DEAD_MONEY_SHARE) * s.contract.years
+	return (roundi(s.contract.salary * DEAD_MONEY_SHARE) + bonus_dead_per_year(s.contract)) * s.contract.years
 
 
 ## Cap room `ahead` seasons past the cap year that releasing `s` frees: his salary less the dead money
@@ -274,7 +274,19 @@ static func dead_money_if_released(s: Soldier) -> int:
 static func release_savings(s: Soldier, ahead := 0) -> int:
 	if s.contract == null or s.contract.years <= ahead:
 		return 0
-	return s.contract.salary - roundi(s.contract.salary * DEAD_MONEY_SHARE)
+	return s.contract.salary - roundi(s.contract.salary * DEAD_MONEY_SHARE) - bonus_dead_per_year(s.contract)
+
+
+## Weeks a freshly signed or extended player stays off the trading block.
+const TRADE_LOCK_WEEKS := 4
+
+
+## The bonus counts as guaranteed money: every year left on a released deal keeps this much of it on the
+## cap (the bonus spread over the deal's length).
+static func bonus_dead_per_year(c: Contract) -> int:
+	if c == null or c.bonus <= 0 or c.years <= 0:
+		return 0
+	return roundi(float(c.bonus) / float(maxi(maxi(c.bonus_years, c.years), 1)) / 10.0) * 10
 
 
 ## Books dead money for releasing `s` and clears his contract (an agreed extension is voided; its
@@ -283,7 +295,7 @@ static func charge_release(team: Team, s: Soldier, cap_year: int) -> int:
 	var total := 0
 	if s.contract != null:
 		for k in maxi(s.contract.years, 0):
-			var amount := roundi(s.contract.salary * DEAD_MONEY_SHARE)
+			var amount := roundi(s.contract.salary * DEAD_MONEY_SHARE) + bonus_dead_per_year(s.contract)
 			team.dead_money[cap_year + k] = int(team.dead_money.get(cap_year + k, 0)) + amount
 			total += amount
 	s.contract = null
@@ -301,6 +313,7 @@ static func rollover(league: League, year := 0) -> void:
 				if s.contract.is_expiring() and s.has_extension():
 					s.contract = Contract.make(s.ext_salary, s.ext_years, year)
 					s.contract.bonus = s.ext_bonus
+					s.contract.bonus_years = s.ext_years
 					s.contract.no_trade = s.ext_no_trade
 					s.clear_extension()
 

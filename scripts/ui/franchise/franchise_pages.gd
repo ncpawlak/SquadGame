@@ -6220,7 +6220,10 @@ func offer() -> Control:
 		("   -   former %s player" % s.former_team) if s.former_team != "" else ""], 15)
 	weighs.custom_minimum_size.x = 600
 	left.add_child(weighs)
-	var it: Array = FreeAgency.interest(user, s, _offer_salary, _offer_years, _offer_promise, _offer_bonus)
+	var it: Array = FreeAgency.interest(user, s, _offer_salary, _offer_years, _offer_promise, _offer_bonus, season)
+	var rivals := season.fa.interest_count(s, user)
+	if rivals > 0:
+		left.add_child(UiKit.label("%d other team%s interested" % [rivals, "" if rivals == 1 else "s"], 15, UiKit.INFO))
 	var role_text := "would START for you" if FreeAgency.would_start(user, s) else "would be a backup for you"
 	var interest := UiKit.rich("INTEREST   [font_size=24][color=%s]%s[/color][/font_size]   -   he %s   -   your team OVR %d   -   total value %s" % [
 		UiKit.hex(it[1]), it[0], role_text, user.team_ovr(), Contracts.money(_offer_salary * _offer_years + _offer_bonus)], 16)
@@ -6271,7 +6274,7 @@ var _confirm_release: Soldier
 func _offer_board(s: Soldier) -> Control:
 	var bids: Array = []
 	for o in _season().fa.offers_for(s):
-		bids.append([o, FreeAgency.score(o["team"], s, o["salary"], o["years"], o.get("promise", false), int(o.get("bonus", 0))) / FreeAgency.ACCEPT_SCORE])
+		bids.append([o, FreeAgency.score(o["team"], s, o["salary"], o["years"], o.get("promise", false), int(o.get("bonus", 0)), _season()) / FreeAgency.ACCEPT_SCORE])
 	bids.sort_custom(func(a, b): return a[1] > b[1])
 	var v := _vbox(8)
 	v.name = "OfferBoard"
@@ -6284,7 +6287,7 @@ func _offer_board(s: Soldier) -> Control:
 	for b in bids:
 		var o: Dictionary = b[0]
 		var team: Team = o["team"]
-		var it: Array = FreeAgency.interest(team, s, o["salary"], o["years"], o.get("promise", false), int(o.get("bonus", 0)))
+		var it: Array = FreeAgency.interest(team, s, o["salary"], o["years"], o.get("promise", false), int(o.get("bonus", 0)), _season())
 		var row := _row(12)
 		var chip := UiKit.team_chip(team, 15)
 		chip.custom_minimum_size.x = 230
@@ -6739,6 +6742,9 @@ func _neg_finance(n: Negotiation, s: Soldier, user: Team, terms: Dictionary) -> 
 		Contracts.money(space_before), bad if space_after < 0 else "white", Contracts.money(space_after)]
 	box.add_child(UiKit.rich(cap_line, 16))
 	box.add_child(UiKit.rich("[color=#8b97ab]Payroll after the deal[/color]  %s" % Contracts.money(after), 16))
+	var blocked := Negotiation.reason_tag(n.offer_error(_neg_salary, _neg_years, terms, _neg_pitch))
+	if blocked != "":
+		box.add_child(UiKit.rich("[color=%s]Blocked: %s[/color]" % [bad, blocked], 16))
 	var cash := n.cash_per_year(_neg_salary, _neg_years, terms)
 	var cash_line := "[color=#8b97ab]Cash a year[/color]  %s" % Contracts.money(roundi(cash))
 	if not n.revealed.is_empty() and int(n.revealed["years"]) == _neg_years:
@@ -7603,7 +7609,8 @@ func _asset_list(title: String, team: Team, mine: bool) -> Control:
 		var star := UiKit.label("★" if tr.on_block(s, team, so) else "", 16, UiKit.ACCENT)
 		star.custom_minimum_size.x = 24
 		hb.add_child(star)
-		hb.add_child(_two_lines(so.display_name(), Color.WHITE if ok else UiKit.MUTED, "TRADE REQUESTED" if so.trade_request else "", 200, 15))
+		hb.add_child(_two_lines(so.display_name(), Color.WHITE if ok else UiKit.MUTED, "TRADE REQUESTED" if so.trade_request else (
+			"LOCKED %d WK" % so.contract.trade_lock if so.contract != null and so.contract.trade_lock > 0 else ""), 200, 15))
 		hb.add_child(_big_cell(Scheme.ROLE_NAMES[Scheme.best_role(so.stats)], UiKit.TEXT, 70, 14))
 		hb.add_child(_big_cell(str(so.age), UiKit.TEXT, 40, 15))
 		hb.add_child(_pot_cell(so, 58, 18, 8.0))

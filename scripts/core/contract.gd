@@ -16,6 +16,11 @@ var bonus: int = 0
 var bonus_paid := false
 ## No-trade clause: he can't be traded for the life of the deal (unless he asks out).
 var no_trade := false
+## Length of the deal the bonus was paid for (0 on older saves: the years left stand in). A release
+## leaves the unspent share of the bonus on the cap as dead money.
+var bonus_years: int = 0
+## Regular-season weeks before a freshly signed or extended player can be traded.
+var trade_lock: int = 0
 
 
 static func make(salary_k: int, years_left: int, year: int, is_rookie := false) -> Contract:

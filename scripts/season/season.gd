@@ -867,6 +867,10 @@ func finish_week() -> Array:
 			if player_mode and inj["soldier"] == player:
 				Wear.record_injury(player, int(inj["weeks"]))
 	GreenTeam.update_covers(self)
+	for t in league.teams:
+		for so in t.org():
+			if so.contract != null and so.contract.trade_lock > 0:
+				so.contract.trade_lock -= 1
 	_track_promises(played)
 	for t in league.teams:
 		Progression.auto_spend_team(t, _rng)
@@ -1541,10 +1545,13 @@ func _ai_wants(s: Soldier, bar: int) -> bool:
 ## _ai_salary_room), with the salary / bonus split FreeAgency.best_structure picks. Returns true if he signed.
 func _ai_lock_up(t: Team, s: Soldier, extension: bool) -> bool:
 	var yrs := Contracts.preferred_years(s)
+	var mode := trades.mode(self, t)
+	yrs = FreeAgency.mode_years(mode, s, yrs)
 	var ask := float(Contracts.resign_asking(s, yrs))
-	var st := FreeAgency.best_structure(s, yrs, ask, ask, _ai_salary_room(t, s, extension), fa.ai_fund_room(self, t))
+	var lean: float = FreeAgency.MODE_BONUS_LEAN.get(mode, 1.0)
+	var st := FreeAgency.best_structure(s, yrs, ask, ask, _ai_salary_room(t, s, extension), fa.ai_fund_room(self, t, false), lean)
 	if not st["ok"] and _ai_release_for(t, s, extension, int(ask)):
-		st = FreeAgency.best_structure(s, yrs, ask, ask, _ai_salary_room(t, s, extension), fa.ai_fund_room(self, t))
+		st = FreeAgency.best_structure(s, yrs, ask, ask, _ai_salary_room(t, s, extension), fa.ai_fund_room(self, t, false), lean)
 	if not st["ok"]:
 		return false
 	var salary := int(st["salary"])
@@ -1557,10 +1564,25 @@ func _ai_lock_up(t: Team, s: Soldier, extension: bool) -> bool:
 	else:
 		s.contract = Contract.make(salary, yrs, year)
 		s.contract.bonus = bonus
+		s.contract.bonus_years = yrs
+	if s.contract != null:
+		s.contract.trade_lock = Contracts.TRADE_LOCK_WEEKS
 	revenue.pay_bonus(self, t, bonus)
 	resign_log.append({"soldier": s, "team": t, "salary": salary, "years": yrs, "year": year, "extension": extension, "bonus": bonus})
 	news.resign(self, t, s, salary, yrs, extension)
 	return true
+
+
+## Fund an AI club keeps back before it spends on free agents, so one signing can't leave it unable to keep
+## its own: a floor, plus a bonus allowance for each wanted player whose deal runs out next year.
+func ai_fund_forecast(t: Team) -> int:
+	var total := 2000
+	var bar := _ai_keep_bar(t)
+	for so in t.roster:
+		if so.contract != null and so.contract.years == 1 and _ai_wants(so, bar):
+			var yrs := Contracts.preferred_years(so)
+			total += mini(6000, roundi(Contracts.resign_asking(so, yrs) * FreeAgency.BALANCED_BONUS * yrs / 10.0) * 10)
+	return total
 
 
 ## Releases AI clubs have made this year to free room for a re-sign or extension: {abbrev: [year, count]}.
