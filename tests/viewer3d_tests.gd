@@ -29,8 +29,55 @@ func _run() -> void:
 			if got != want:
 				printerr("  want %s\n  got  %s" % [want.left(160), got.left(160)])
 	_kit_checks()
+	await _clutch_checks(m)
 	print("Viewer3D tests: %d passed, %d failed" % [_passes, _failures])
 	quit(1 if _failures > 0 else 0)
+
+
+## Clutch moment: trigger rule, ease envelope, scale returns to 1.0, and the watched result is unchanged.
+func _clutch_checks(m: ScheduledMatch) -> void:
+	var S := MatchViewer3D
+	_check(S.is_clutch_kill(true, 3, 0, false), "clutch: team wipe triggers")
+	_check(S.is_clutch_kill(false, 1, 0, false), "clutch: 1vN win triggers")
+	_check(S.is_clutch_kill(false, 4, 2, true), "clutch: match-ending kill triggers")
+	_check(not S.is_clutch_kill(false, 4, 3, false), "clutch: an ordinary kill does not")
+	_check(S.clutch_envelope(-1.0) == 0.0 and S.clutch_envelope(S.CLUTCH_S) == 0.0, "clutch: envelope off outside the window")
+	_check(S.clutch_envelope(0.6) == 1.0 and S.clutch_envelope(0.1) > 0.0 and S.clutch_envelope(0.1) < 1.0, "clutch: envelope eases in and holds")
+	m.match_seed = _seed_with_games(m, 3)
+	var want := _signature(MatchEngine.simulate(m.home, m.away, m.match_seed, m.field(), m.weather(), Market.crowd_edge(m.home)))
+	var v := MatchViewer3D.new()
+	v.low_quality = true
+	v.setup(m)
+	v.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var out := {"r": null}
+	v.finished.connect(func(r): out["r"] = r)
+	root.add_child(v)
+	await process_frame
+	v.set_speed(5.0)
+	var min_scale := 1.0
+	var guard := 0
+	var ok_scale := true
+	while out["r"] == null and guard < 400000:
+		guard += 1
+		v.advance(1.0 / 60.0)
+		min_scale = minf(min_scale, v.clutch_time_scale())
+		if not v.clutch_active() and v.clutch_time_scale() != 1.0:
+			ok_scale = false
+		if v.victory != null:
+			v.victory._process(1.0 / 60.0)
+			if v._vstage_live:
+				v.vstage.update(1.0 / 60.0)
+			if guard % 60 == 0:
+				v.victory._advance()
+		elif v._hold and v.hud.card.visible and guard % 8 == 0:
+			v.continue_from_card()
+	_check(v.clutch_count > 0, "clutch: triggered %d times in a full match" % v.clutch_count)
+	_check(is_equal_approx(min_scale, S.CLUTCH_SCALE), "clutch: time scale reaches %.2f (min %.3f)" % [S.CLUTCH_SCALE, min_scale])
+	_check(ok_scale and not v.clutch_active() and v.clutch_time_scale() == 1.0, "clutch: time scale returns to 1.0")
+	_check(out["r"] != null and _signature(out["r"]) == want, "clutch: watched result equals the simmed result")
+	m.set_live_result(out["r"])
+	if is_instance_valid(v):
+		v.queue_free()
 
 
 ## Kit colours: home keeps its primary, away wears its secondary, and a clash is nudged apart.

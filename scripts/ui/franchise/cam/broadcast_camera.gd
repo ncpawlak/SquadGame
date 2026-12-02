@@ -133,6 +133,15 @@ func notify_event(kind: StringName, pos: Vector2) -> void:
 func snap() -> void:
 	_need_snap = true
 
+## Clutch moment: a short punch-in (narrower fov) and shake, then back to normal. Visual only; the damped state is untouched.
+## `strength` 0..1 is the envelope the viewer drives (see MatchViewer3D.clutch_envelope); 0 = off.
+var punch_strength := 0.0
+var punch_fov_cut := 0.14
+var punch_shake := 0.045
+
+func punch(strength: float) -> void:
+	punch_strength = clampf(strength, 0.0, 1.0)
+
 func is_cutting() -> bool:
 	return _cine_t >= 0.0 or _cine_settle > 0.0
 
@@ -380,4 +389,10 @@ func _apply() -> void:
 	var b := _basis(_s[4], _s[5])
 	global_transform = Transform3D(b, Vector3(_s[0], _s[1], _s[2]))
 	camera.position = Vector3(0, 0, _s[3])
-	camera.fov = rad_to_deg(_s[6])
+	camera.fov = rad_to_deg(_s[6]) * (1.0 - punch_fov_cut * punch_strength)
+	if punch_strength > 0.0:
+		var t := Time.get_ticks_msec() * 0.001
+		var k := punch_shake * punch_strength * _s[3] * 0.1
+		camera.position += Vector3(sin(t * 61.0), sin(t * 47.0 + 1.3), 0.0) * k
+	else:
+		camera.position = Vector3(0, 0, _s[3])

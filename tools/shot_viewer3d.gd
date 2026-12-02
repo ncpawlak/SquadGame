@@ -19,9 +19,9 @@ func _main() -> void:
 	var args := OS.get_cmdline_user_args()
 	var cmd := args[0] if args.size() > 0 else "shots"
 	var size_arg := ""
-	if cmd == "shots" or cmd == "cluster" or cmd == "melee" or cmd == "cues" or cmd == "combat" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes" or cmd == "replay":
+	if cmd == "shots" or cmd == "cluster" or cmd == "melee" or cmd == "cues" or cmd == "combat" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes" or cmd == "replay" or cmd == "clutch":
 		out = args[1] if args.size() > 1 else out
-		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" and cmd != "victory" and cmd != "vperf" and cmd != "intro" and cmd != "sizes" and cmd != "replay" else ""
+		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" and cmd != "victory" and cmd != "vperf" and cmd != "intro" and cmd != "sizes" and cmd != "replay" and cmd != "clutch" else ""
 	else:
 		size_arg = args[1] if args.size() > 1 else ""
 	DirAccess.make_dir_recursive_absolute(out)
@@ -36,7 +36,9 @@ func _main() -> void:
 		await process_frame
 	hub = app.screen
 	for i in 20: await process_frame
-	if cmd == "replay":
+	if cmd == "clutch":
+		await _clutch_shots()
+	elif cmd == "replay":
 		await _replay_shots(args[2] if args.size() > 2 else "")
 	elif cmd == "rperf":
 		await _replay_perf()
@@ -1072,6 +1074,18 @@ func _story(tag: String) -> void:
 	await _waitf(func(): return viewer._rp_ui != null and viewer._rp_ui.exit_p > 0.3)
 	await _save("rp_%s_6_exit" % st)
 	await _waitf(func(): return viewer._rp == MatchViewer3D.Replay.NONE)
+
+
+## Watch until a clutch moment starts (slow-mo + punch-in) and capture it mid-way.
+func _clutch_shots() -> void:
+	await _watch(2, false)
+	var guard := 0
+	while not viewer.clutch_active() and guard < 60000:
+		guard += 1
+		await process_frame
+	for i in 36: await process_frame   # into the hold of the slow-mo
+	root.get_viewport().get_texture().get_image().save_png("%s/clutch.png" % out)
+	print("clutch scale %.2f" % viewer.clutch_time_scale())
 
 
 func _replay_shots(only: String) -> void:

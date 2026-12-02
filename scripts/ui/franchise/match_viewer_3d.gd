@@ -31,6 +31,13 @@ const SPARK_POOL := 40
 const ROUND_HOLD_S := 1.4
 const CELEBRATE_S := 2.2
 
+## Clutch moment: a decisive kill (last kill of a round, a 1vN win, the kill that ends the match) slows the viewer to
+## CLUTCH_SCALE for CLUTCH_S real seconds with ease in/out. Playback only: the engine still steps the same ticks.
+const CLUTCH_S := 1.2
+const CLUTCH_SCALE := 0.3
+const CLUTCH_IN := 0.2
+const CLUTCH_OUT := 0.4
+
 enum View { BROADCAST, CINEMATIC, TACTICAL, FOLLOW }
 
 var engine: MatchEngine
@@ -56,6 +63,8 @@ var _squads: Array = []
 var _rings: Array = []  # ground ring colours [home, away]
 var _kits: Array = []  # [{main, trim}] for [home, away], see TeamKit
 var _acc := 0.0
+var _clutch_t := -1.0   # real seconds into a clutch moment, -1 = none
+var clutch_count := 0
 var _clock := 0.0
 var _hold := false  # waiting on an intermission / final card
 var _hold_until := 0.0
@@ -273,6 +282,7 @@ func sim_to_end() -> void:
 	if intro != null:
 		_end_intro()   # Sim to End during the intro: no intro, straight to the result
 	_replay_abort()   # and no replay
+	_clutch_end()
 	hud.card.visible = false
 	_hold = false
 	paused = false
@@ -380,6 +390,7 @@ func _on_match_end_final() -> void:
 
 
 func _start_victory() -> void:
+	_clutch_end()
 	_hold = true
 	hud.visible = false
 	for col in _roster_cols:
@@ -502,8 +513,9 @@ func toggle_quality() -> void:
 ## Advance the match by `delta` real seconds (the whole driving loop; `_process` just calls this).
 func advance(delta: float) -> void:
 	_clock += delta
+	_clutch_tick(delta)
 	if not paused and not _hold and not engine.finished and _clock >= _hold_until:
-		_acc += delta * speed / MatchEngine.TICK_SECONDS
+		_acc += delta * speed * clutch_time_scale() / MatchEngine.TICK_SECONDS
 		var guard := 0
 		while _acc >= 1.0 and not _hold and not engine.finished and guard < 40:
 			_acc -= 1.0
@@ -517,6 +529,71 @@ func advance(delta: float) -> void:
 			if _clock < _hold_until:
 				break
 		_acc = minf(_acc, 1.0)
+
+
+# --- clutch moment ---------------------------------------------------------------------------------------
+
+## Pure trigger rule (see tests): the kill ends a round (team wipe), is a 1vN win, or ends the match.
+static func is_clutch_kill(wipe: bool, killer_alive: int, victim_team_alive: int, ends_match: bool) -> bool:
+	if ends_match:
+		return true
+	return wipe or (victim_team_alive == 0 and killer_alive == 1)
+
+
+## 0..1 envelope over a clutch moment: eases in, holds, eases out.
+static func clutch_envelope(t: float) -> float:
+	if t < 0.0 or t >= CLUTCH_S:
+		return 0.0
+	if t < CLUTCH_IN:
+		return smoothstep(0.0, 1.0, t / CLUTCH_IN)
+	if t > CLUTCH_S - CLUTCH_OUT:
+		return smoothstep(0.0, 1.0, (CLUTCH_S - t) / CLUTCH_OUT)
+	return 1.0
+
+
+func clutch_time_scale() -> float:
+	return lerpf(1.0, CLUTCH_SCALE, clutch_envelope(_clutch_t))
+
+
+func clutch_active() -> bool:
+	return _clutch_t >= 0.0
+
+
+func _clutch_start(killer_pos: Vector2) -> void:
+	if _rp != Replay.NONE or intro != null or victory != null or _instant_final:
+		return
+	_clutch_t = 0.0
+	clutch_count += 1
+	cam.notify_event(&"kill", killer_pos)   # lean the framing onto the killer
+
+
+func _clutch_apply() -> void:
+	var env := clutch_envelope(_clutch_t)
+	cam.punch(env)
+	for a in actors.values():
+		a.set_playback_speed(speed * lerpf(1.0, CLUTCH_SCALE, env))
+
+
+func _clutch_end() -> void:
+	if _clutch_t < 0.0:
+		return
+	_clutch_t = -1.0
+	cam.punch(0.0)
+	for a in actors.values():
+		a.set_playback_speed(speed)
+
+
+func _clutch_tick(delta: float) -> void:
+	if _clutch_t < 0.0:
+		return
+	if victory != null or _rp != Replay.NONE:
+		_clutch_end()
+		return
+	_clutch_t += delta
+	if _clutch_t >= CLUTCH_S:
+		_clutch_end()
+	else:
+		_clutch_apply()
 
 
 # --- frame ------------------------------------------------------------------------------------
@@ -613,6 +690,19 @@ func _consume_events() -> void:
 			"kill":
 				var v: MatchEngine.Combatant = _by_id[e["victim"]]
 				var killer: MatchEngine.Combatant = _by_id.get(e["killer"])
+				if killer != null and _clutch_t < 0.0:
+					var ends := false
+					for e2 in engine.visual_events:
+						if e2["t"] == "match_end":
+							ends = true
+					var ka := 0
+					var va := 0
+					for c: MatchEngine.Combatant in _squads[killer.team]:
+						ka += 1 if c.alive else 0
+					for c: MatchEngine.Combatant in _squads[v.team]:
+						va += 1 if c.alive else 0
+					if is_clutch_kill(bool(e.get("wipe", false)), ka, va, ends):
+						_clutch_start(killer.pos)
 				if killer != null and actors.has(v.soldier.id):
 					(actors[v.soldier.id] as SoldierActor).notify_kill(killer.pos, bool(e.get("headshot", false)))
 				cam.notify_event(&"kill", v.pos)
