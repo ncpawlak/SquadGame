@@ -338,7 +338,7 @@ func _check_length(m: ScheduledMatch, f: Dictionary) -> void:
 			printerr("  card %d holds %.2f s" % [i, cd])
 	_check(screens_ok and BroadcastIntro.STAR_S >= 3.0 and BroadcastIntro.STAR_S <= 5.0, "every intro screen holds 3 to 5 s")
 	var vb := BroadcastVictory.BEAT_AT
-	_check(vb[1] - vb[0] >= 3.0 and vb[2] - vb[1] >= 3.0 and vb[3] - vb[2] >= 3.0 and vb[3] - vb[2] <= 5.0 and vb[2] - vb[1] <= 5.0 and vb[1] - vb[0] <= 5.0, "victory screens hold 3 to 5 s")
+	_check(vb[1] - vb[0] >= 3.0 and vb[2] - vb[1] >= 3.0 and vb[3] - vb[2] >= 3.0 and vb[3] - vb[2] <= 7.0 and vb[2] - vb[1] <= 5.0 and vb[1] - vb[0] <= 5.0, "victory screens hold 3 to 5 s (MVP up to 7 s)")
 	var w: Array = it.star_windows()
 	_check(w.size() == 2 and w[1]["t1"] <= it.card_start(0) + 0.001, "star windows come before the cards")
 	it.free()
