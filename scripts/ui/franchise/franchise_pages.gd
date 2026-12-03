@@ -1232,7 +1232,7 @@ func _sort_value(s: Soldier, key: StringName, team: Team) -> Variant:
 		&"role": return Scheme.ROLE_NAMES[Scheme.best_role(s.stats)]
 		&"status":
 			var camp := _season().camp
-			return 2 if s.is_injured() else (1 if camp != null and camp.has_attended(s) else 0)
+			return 2 if s.is_injured() else (1 if camp != null and camp.results.values().any(func(r): return r.has(s.id)) else 0)
 	if Stats.ALL.has(key):
 		return s.stats[key]
 	if Stats.GROUP_ORDER.has(key):
@@ -5174,134 +5174,164 @@ func draft_recap(d: Draft) -> Control:
 
 # --- training camp -----------------------------------------------------------------
 
-## Camp plan: pick a player for each drill, then run them all at once.
-var _camp_plan := {}
-var _camp_focus: StringName = &""
-var _camp_plan_year := -1
-## Results of the last "Run Camp" (shown as the camp report).
-var _camp_last: Array = []
-
-
-func _camp_sync(s: Season) -> void:
-	var user := s.user_team()
-	if _camp_plan_year != s.camp.year:
-		_camp_plan = {}
-		_camp_last = []
-		_camp_focus = &""
-		_camp_plan_year = s.camp.year
-	for g in _camp_plan.keys():
-		if s.camp_check(g, _camp_plan[g]) != "":
-			_camp_plan.erase(g)
-	if _camp_focus == &"" or s.camp.has_run(user, _camp_focus):
-		_camp_focus = _camp_next_open(s, &"")
-
-
-## The next drill (after `from`) that hasn't run and has nobody planned, else any unrun drill.
-func _camp_next_open(s: Season, from: StringName) -> StringName:
-	var user := s.user_team()
-	var order: Array = Camp.DRILLS.keys()
-	var start := order.find(from) + 1
-	for i in order.size():
-		var g: StringName = order[(start + i) % order.size()]
-		if not s.camp.has_run(user, g) and not _camp_plan.has(g):
-			return g
-	for g in order:
-		if not s.camp.has_run(user, g):
-			return g
-	return order[0]
-
-
-## How well a drill suits a soldier (same weighting the AI uses).
-func _camp_fit(team: Team, g: StringName, so: Soldier) -> float:
-	var slot := team.slot_of(so)
-	var role := team.scheme.role_for_slot(slot) if slot != &"" else Scheme.best_role(so.stats)
-	var v := Progression.group_value(role, g) * 10.0 + so.dev * 2.0 + clampf(so.potential_ovr() - so.best_ovr(), 0.0, 15.0) * 0.2 - maxf(0.0, so.age - 26.0)
-	if team.starters().has(so):
-		v += 3.0
-	return v
-
-
-func _camp_best_drill(s: Season, so: Soldier) -> StringName:
-	var user := s.user_team()
-	var best: StringName = &""
-	var best_v := -INF
-	for g in Camp.DRILLS:
-		if s.camp.has_run(user, g) or s.camp_check(g, so) != "":
-			continue
-		var slot := user.slot_of(so)
-		var role := user.scheme.role_for_slot(slot) if slot != &"" else Scheme.best_role(so.stats)
-		var v := Progression.group_value(role, g)
-		if v > best_v:
-			best_v = v
-			best = g
-	return best
-
-
-func _camp_planned_group(so: Soldier) -> StringName:
-	for g in _camp_plan:
-		if _camp_plan[g] == so:
-			return g
-	return &""
+## Which tab the camp page shows: &"" = automatic (the plan until it is confirmed, then the report), else &"plan"/&"report".
+var _camp_tab: StringName = &""
+var _camp_scroll := 0
+var _camp_scroll_node: ScrollContainer = null
 
 
 func _camp_refresh() -> void:
-	var title: String = hub.page_stack[-1]["title"] if not hub.page_stack.is_empty() else "Training Camp"
-	hub.replace(title, training_camp)
+	if _camp_scroll_node != null and is_instance_valid(_camp_scroll_node):
+		_camp_scroll = _camp_scroll_node.scroll_vertical
+	hub.replace("Training Camp", training_camp)
 
 
-func _camp_assign(so: Soldier) -> void:
-	var s := _season()
-	if _camp_plan.get(_camp_focus) == so:
-		_camp_plan.erase(_camp_focus)
-		_camp_refresh()
-		return
-	var why := s.camp_check(_camp_focus, so)
-	if why != "":
-		hub.app.toast(why)
-		return
-	var prev := _camp_planned_group(so)
-	if prev != &"":
-		_camp_plan.erase(prev)
-	_camp_plan[_camp_focus] = so
-	_camp_focus = _camp_next_open(s, _camp_focus)
-	_camp_refresh()
+func _camp_text_btn(text: String, cb: Callable, size := 16) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.flat = true
+	b.add_theme_font_size_override("font_size", size)
+	b.add_theme_color_override("font_color", Color.WHITE)
+	b.add_theme_color_override("font_hover_color", UiKit.ACCENT.lightened(0.3))
+	b.add_theme_color_override("font_disabled_color", UiKit.MUTED.darkened(0.3))
+	b.add_theme_font_override("font", UiKit.font_heavy)
+	b.pressed.connect(cb)
+	return b
 
 
-## Fills every open drill with the best remaining fit.
-func _camp_autofill() -> void:
-	var s := _season()
+## One focus-plan cell: the group rating with its ceiling beside it, a thin bar, and the gold fill when picked.
+func _camp_group_cell(s: Season, so: Soldier, g: StringName, picked: bool, can_pick: bool) -> Control:
+	var rating := so.group_rating(g)
+	var maxed := Camp.is_maxed(so, g)
+	var b := Button.new()
+	b.name = "Focus_%s_%d" % [g, so.id]
+	b.custom_minimum_size = Vector2(90, 54)
+	UiKit.style_button(b, UiKit.ACCENT.darkened(0.6) if picked else Color.TRANSPARENT, UiKit.ACCENT if picked else UiKit.LINE, 4)
+	b.disabled = maxed or not can_pick
+	if picked:
+		for state in ["disabled"]:
+			b.add_theme_stylebox_override(state, UiKit.flat(UiKit.ACCENT.darkened(0.6), 4, 2, UiKit.ACCENT))
+	else:
+		b.add_theme_stylebox_override("disabled", UiKit.flat(Color.TRANSPARENT, 4))
+	var v := _vbox(3)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.set_anchors_preset(Control.PRESET_FULL_RECT)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.offset_left = 8
+	v.offset_right = -8
+	var top := _row(3)
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.alignment = BoxContainer.ALIGNMENT_CENTER
+	var color := UiKit.MUTED.darkened(0.25) if maxed else UiKit.ovr_color(rating)
+	var rl := UiKit.label(str(rating), 18, color)
+	rl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(rl)
+	var sl := UiKit.label("MAX" if maxed else "/%d" % Camp.ceiling(so, g), 12, UiKit.MUTED.darkened(0.25) if maxed else UiKit.MUTED)
+	sl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sl.size_flags_vertical = Control.SIZE_SHRINK_END
+	top.add_child(sl)
+	v.add_child(top)
+	var bar := _row(0)
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var full := 66.0
+	var lit := ColorRect.new()
+	lit.color = UiKit.MUTED.darkened(0.4) if maxed else UiKit.ovr_color(rating)
+	lit.custom_minimum_size = Vector2(maxf(1.0, full * rating / 99.0), 4)
+	lit.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.add_child(lit)
+	var rest := ColorRect.new()
+	rest.color = UiKit.LINE
+	rest.custom_minimum_size = Vector2(maxf(0.0, full - lit.custom_minimum_size.x), 4)
+	rest.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.add_child(rest)
+	v.add_child(bar)
+	b.add_child(v)
+	b.tooltip_text = "%s: %d of %d" % [Stats.GROUP_LABELS[g], rating, Camp.ceiling(so, g)] if not maxed else "%s is maxed out" % Stats.GROUP_LABELS[g]
+	b.pressed.connect(func():
+		if picked:
+			s.camp.clear_focus(so)
+		else:
+			var why := s.set_camp_focus(so, g)
+			if why != "":
+				hub.app.toast(why)
+		_camp_refresh())
+	return b
+
+
+func _camp_plan_row(s: Season, so: Soldier, can_pick: bool) -> Control:
 	var user := s.user_team()
-	for g in Camp.DRILLS:
-		if s.camp.has_run(user, g) or _camp_plan.has(g):
-			continue
-		var best: Soldier = null
-		var best_v := -INF
-		for so in user.org():
-			if _camp_planned_group(so) != &"" or s.camp_check(g, so) != "":
-				continue
-			var v := _camp_fit(user, g, so)
-			if v > best_v:
-				best_v = v
-				best = so
-		if best != null:
-			_camp_plan[g] = best
-	_camp_focus = _camp_next_open(s, &"")
-	_camp_refresh()
+	var camp := s.camp
+	var planned: StringName = camp.focus.get(so.id, &"")
+	var auto := camp.group_for(user, so)
+	var card := UiKit.panel(UiKit.PANEL, 4)
+	card.custom_minimum_size.y = 64
+	var hb := _row(10)
+	hb.name = "CampRow_%d" % so.id
+	var por := Portrait.new(so, 46, user.color, user)
+	por.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hb.add_child(por)
+	hb.add_child(_two_lines(so.display_name(), Color.WHITE, "%s  ·  age %d%s" % [Scheme.ROLE_NAMES[Scheme.best_role(so.stats)], so.age,
+		"  ·  REHAB" if so.is_injured() else ""], 210, 17))
+	var ovr := so.best_ovr()
+	var ol := _big_cell(str(ovr), UiKit.ovr_color(ovr), 60, 30)
+	ol.add_theme_font_override("font", UiKit.font_heavy)
+	hb.add_child(ol)
+	hb.add_child(_pot_cell(so, 76, 26))
+	for g in Stats.GROUP_ORDER:
+		if Camp.DRILLS.has(g):
+			hb.add_child(_camp_group_cell(s, so, g, planned == g, can_pick))
+	if planned != &"":
+		hb.add_child(_big_cell("★ " + Stats.GROUP_LABELS[planned], UiKit.ACCENT.lightened(0.35), 130, 16))
+	elif auto != &"":
+		hb.add_child(_big_cell("Auto: " + Stats.GROUP_LABELS[auto], UiKit.MUTED, 130, 15))
+	else:
+		hb.add_child(_big_cell("Capped", UiKit.BAD, 130, 15))
+	var r := Camp.known_range(user, so) if auto != &"" else [0, 0]
+	hb.add_child(_big_cell(("+%d-%d pts" % [r[0], r[1]]) if r[1] > r[0] else ("+%d pts" % r[0]), UiKit.GOOD if auto != &"" else UiKit.MUTED, 100, 16))
+	card.add_child(hb)
+	return card
 
 
-func _camp_run_all() -> void:
-	var s := _season()
-	_camp_last = []
-	for g in Camp.DRILLS:
-		if not _camp_plan.has(g):
-			continue
-		var res := s.run_drill(g, _camp_plan[g])
-		if not res.is_empty():
-			_camp_last.append(res)
-	_camp_plan = {}
-	_camp_focus = _camp_next_open(s, &"")
-	hub.app.toast("Camp complete: %d drill%s run." % [_camp_last.size(), "" if _camp_last.size() == 1 else "s"])
-	_camp_refresh()
+func _camp_heading(text: String, width: int) -> Control:
+	var l := UiKit.label(text, 13, UiKit.MUTED)
+	l.custom_minimum_size.x = width
+	return l
+
+
+func _camp_tab_button(text: String, key: StringName, active: bool, tail := "", locked := false) -> Control:
+	var b := Button.new()
+	b.name = "CampTab_%s" % key
+	b.flat = true
+	b.text = text + tail
+	b.disabled = locked
+	b.add_theme_font_size_override("font_size", 22)
+	b.add_theme_font_override("font", UiKit.font_heavy)
+	b.add_theme_color_override("font_color", Color.WHITE if active else UiKit.MUTED)
+	b.add_theme_color_override("font_hover_color", Color.WHITE)
+	b.add_theme_color_override("font_disabled_color", UiKit.MUTED.darkened(0.3))
+	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+		var f := UiKit.flat(UiKit.PANEL_HI if active else Color.TRANSPARENT, 4)
+		f.content_margin_left = 22
+		f.content_margin_right = 22
+		f.content_margin_top = 8
+		f.content_margin_bottom = 8
+		if active:
+			f.border_width_bottom = 3
+			f.border_color = UiKit.ACCENT
+		b.add_theme_stylebox_override(state, f)
+	b.pressed.connect(func():
+		_camp_tab = key
+		_camp_scroll = 0
+		_camp_refresh())
+	return b
+
+
+func _camp_chip(text: String, accent := Color.WHITE) -> Control:
+	var chip := UiKit.panel(UiKit.PANEL, 4)
+	chip.get_theme_stylebox("panel").set_content_margin_all(7)
+	var l := UiKit.label(text, 14, accent)
+	chip.add_child(l)
+	return chip
 
 
 func training_camp() -> Control:
@@ -5311,85 +5341,112 @@ func training_camp() -> Control:
 	var v := _vbox(14)
 	if camp == null:
 		return v
-	_camp_sync(s)
 	var open := s.camp_open()
-	v.add_child(_camp_header(s, open))
-	var cards := _row(12)
-	for g in Camp.DRILLS:
-		cards.add_child(_camp_card(s, g, open))
-	v.add_child(cards)
-	if not _camp_last.is_empty():
-		v.add_child(_camp_report())
-	if open and camp.drills_left(user) > 0:
-		v.add_child(_camp_board(s))
-	# Other teams' camps, once they've run.
-	var rows: Array = []
-	var targets: Array = []
-	for t in s.league.teams:
-		if t == user:
-			continue
-		for g in camp.team_results(t):
-			var r: Dictionary = camp.team_results(t)[g]
-			var so: Soldier = r["soldier"]
-			rows.append([t.abbrev, Camp.drill_name(g), so.full_name(), pot_dev_text(so), "+%d" % r["points"], "%d -> %d" % [r["ovr_before"], r["ovr_after"]]])
-			targets.append(so)
-	if not rows.is_empty():
-		v.add_child(_section("AROUND THE LEAGUE"))
-		v.add_child(_soldier_table(["TEAM", "DRILL", "PLAYER", "POT", "POINTS", "OVR"], rows, [60, 200, 220, 90, 70, 100], targets))
+	var done := camp.is_confirmed(user)
+	var played := not camp.scrimmage.is_empty()
+	# Flow: plan -> scrimmage -> report. A confirmed plan can't be reopened; the scrimmage is next until it is played.
+	var tab: StringName = _camp_tab
+	if tab == &"" or (done and tab == &"plan"):
+		tab = &"plan" if not done else (&"scr" if (not played and open and s.scrimmage_block() == "") else &"report")
+	if tab == &"report" and not done:
+		tab = &"plan"
+	v.set_meta(&"fixed_page", true)
+	v.add_child(_camp_header(s, open, done, tab))
+	var tabs := _row(6)
+	tabs.add_child(_camp_tab_button("FOCUS PLAN", &"plan", tab == &"plan", "  ✓" if done else "", done))
+	tabs.add_child(_camp_tab_button("SCRIMMAGE", &"scr", tab == &"scr", "  ✓" if played and tab != &"scr" else ""))
+	tabs.add_child(_camp_tab_button("CAMP REPORT", &"report", tab == &"report", "" if done else "  LOCKED", not done))
+	v.add_child(tabs)
+	if tab == &"plan":
+		v.add_child(_camp_plan_table(s, open and not done))
+	elif tab == &"scr":
+		v.add_child(_scr_tab(s))
+	else:
+		v.add_child(_camp_report_tab(s))
+	v.get_child(v.get_child_count() - 1).size_flags_vertical = Control.SIZE_EXPAND_FILL
 	return v
 
 
-func _camp_header(s: Season, open: bool) -> Control:
+func _camp_header(s: Season, open: bool, done: bool, tab: StringName) -> Control:
+	if tab == &"scr":
+		return _scr_header(s)
 	var camp := s.camp
 	var user := s.user_team()
-	var h := _row(26)
+	var h := _row(22)
 	var title := _vbox(2)
 	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	title.add_child(UiKit.display("%d TRAINING CAMP" % (camp.year + 1), 30, Color.WHITE, true))
-	var status := "Pick a player for each drill, then run camp."
-	if not open:
-		status = "Opens after the roster review." if s.phase == Season.PHASE_OFFSEASON and s.offseason_stage != Season.OFF_DONE else "Camp is closed."
-	elif camp.drills_left(user) == 0:
-		status = "Every drill is done."
-	title.add_child(UiKit.label(status, 14, UiKit.MUTED))
+	title.add_child(UiKit.display("CAMP COMPLETE" if done else "%d TRAINING CAMP" % (camp.year + 1), 30, Color.WHITE, true))
+	if not open and not done:
+		title.add_child(UiKit.label("Opens after the roster review." if s.phase == Season.PHASE_OFFSEASON and s.offseason_stage != Season.OFF_DONE else "Camp is closed.", 14, UiKit.MUTED))
 	h.add_child(title)
-	h.add_child(_camp_big_stat(str(camp.drills_left(user)), "/ %d  DRILLS LEFT" % Camp.DRILLS.size(), UiKit.TRIM))
-	h.add_child(_camp_big_stat(str(_camp_plan.size()), "PLANNED", UiKit.ACCENT.lightened(0.15)))
-	var pools := _vbox(4)
-	pools.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var chips := _row(6)
-	for i in range(Soldier.DEV_MAX, Soldier.DEV_MIN - 1, -1):
-		var r := Camp.pool_range(i)
-		var chip := UiKit.panel(UiKit.PANEL, 4)
-		chip.get_theme_stylebox("panel").set_content_margin_all(6)
-		var c := _row(6)
-		c.add_child(DevInsignia.make(i, 8.0))
-		c.add_child(UiKit.label("%d-%d" % [r[0], r[1]], 14, Color.WHITE))
-		chip.add_child(c)
-		chips.add_child(chip)
-	pools.add_child(chips)
-	h.add_child(pools)
+	if done:
+		var res := camp.team_results(user)
+		var pts := 0
+		var ovr_d := 0.0
+		var stars := 0
+		for id in res:
+			pts += int(res[id]["points"])
+			ovr_d += float(res[id]["ovr_after"] - res[id]["ovr_before"])
+			stars += 1 if res[id].get("dev_up", false) else 0
+		h.add_child(_camp_big_stat(str(stars), "BREAKOUT\nTHIS CAMP", UiKit.GOLD))
+		h.add_child(_camp_big_stat("+%d" % pts, "RATING\nPOINTS", UiKit.GOOD))
+		h.add_child(_camp_big_stat("%+.1f" % (ovr_d / maxf(1.0, float(res.size()))), "AVG\nOVR", Color.WHITE))
+	else:
+		var eligible := user.org().filter(func(so: Soldier): return not Camp.is_maxed_all(so)).size()
+		var focused := user.org().filter(func(so: Soldier): return camp.focus.has(so.id)).size()
+		h.add_child(_camp_big_stat(str(focused), "OF %d\nFOCUSED" % eligible, UiKit.ACCENT.lightened(0.15)))
+		var chips := _row(8)
+		chips.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var dl := Facilities.level(user, Facilities.DRILL)
+		chips.add_child(_camp_chip("Drill Rooms  L%d  +%d pt each" % [dl, Facilities.camp_points(user)]))
+		chips.add_child(_camp_chip("Green Team  ×%.2f" % Camp.GREEN_MULT))
+		h.add_child(chips)
 	var fill := Control.new()
 	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(fill)
-	if open and camp.drills_left(user) > 0:
-		var btns := _row(10)
-		btns.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		btns.add_child(UiKit.button("Auto-fill", func(): _camp_autofill(), 15))
-		var clear := UiKit.button("Clear", func():
-			_camp_plan = {}
-			_camp_focus = _camp_next_open(s, &"")
-			_camp_refresh(), 15)
-		clear.disabled = _camp_plan.is_empty()
+	var btns := _row(10)
+	btns.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	if open and not done and tab == &"plan":
+		btns.add_child(_camp_text_btn("Auto-fit", func():
+			for so in user.org():
+				if not camp.focus.has(so.id) and Camp.auto_group(user, so) != &"":
+					camp.set_focus(user, so, Camp.auto_group(user, so))
+			_camp_refresh()))
+		btns.add_child(_camp_text_btn("Set all...", func(): _camp_set_all_menu(s)))
+		var clear := _camp_text_btn("Clear", func():
+			camp.focus.clear()
+			_camp_refresh())
+		clear.disabled = camp.focus.is_empty()
 		btns.add_child(clear)
-		var run := UiKit.action_button("Run Camp  (%d)" % _camp_plan.size(), func():
-			_confirm_modal(_camp_confirm_card(), "Run Camp", func(): _camp_run_all()), 18)
-		run.name = "RunCampButton"
-		run.custom_minimum_size = Vector2(220, 56)
-		run.disabled = _camp_plan.is_empty()
-		btns.add_child(run)
-		h.add_child(btns)
+		var go := UiKit.action_button("Confirm Camp  (%d)" % user.org().filter(func(so: Soldier): return camp.group_for(user, so) != &"").size(), func():
+			_confirm_modal(_camp_confirm_card(s), "Run Camp", func():
+				s.confirm_camp()
+				_camp_tab = &""   # on to the scrimmage
+				_camp_scroll = 0
+				hub.app.toast("Focus plan confirmed.")
+				_camp_refresh()), 18)
+		go.name = "ConfirmCampButton"
+		go.custom_minimum_size = Vector2(220, 56)
+		btns.add_child(go)
+	h.add_child(btns)
 	return h
+
+
+func _camp_set_all_menu(s: Season) -> void:
+	var user := s.user_team()
+	var menu := PopupMenu.new()
+	var groups: Array = Camp.focus_groups()
+	for i in groups.size():
+		menu.add_item(Stats.GROUP_LABELS[groups[i]], i)
+	menu.id_pressed.connect(func(id: int):
+		for so in user.org():
+			if not Camp.is_maxed(so, groups[id]):
+				s.camp.set_focus(user, so, groups[id])
+		menu.queue_free()
+		_camp_refresh())
+	menu.popup_hide.connect(func(): menu.queue_free.call_deferred())
+	hub.add_child(menu)
+	menu.popup(Rect2i(Vector2i(DisplayServer.mouse_get_position()), Vector2i(180, 0)))
 
 
 func _camp_big_stat(big: String, caption: String, color: Color) -> Control:
@@ -5404,383 +5461,759 @@ func _camp_big_stat(big: String, caption: String, color: Color) -> Control:
 	return h
 
 
-## One drill: what it trains and who's planned / who went.
-func _camp_card(s: Season, g: StringName, open: bool) -> Control:
+func _camp_scroller(content: Control) -> ScrollContainer:
+	var sc := ScrollContainer.new()
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.custom_minimum_size.y = 200
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.add_child(content)
+	_camp_scroll_node = sc
+	var keep := _camp_scroll
+	sc.set_deferred("scroll_vertical", keep)
+	sc.get_v_scroll_bar().value_changed.connect(func(val: float): _camp_scroll = int(val))
+	return sc
+
+
+func _camp_plan_table(s: Season, can_pick: bool) -> Control:
 	var user := s.user_team()
-	var info: Dictionary = Camp.DRILLS[g]
-	var res := s.camp.result_for(user, g)
-	var planned: Soldier = _camp_plan.get(g)
-	var focused := open and res.is_empty() and g == _camp_focus
-	var b := Button.new()
-	b.name = "Drill_%s" % g
-	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b.custom_minimum_size = Vector2(0, 236)
-	var base := UiKit.ACCENT.darkened(0.72) if focused else UiKit.PANEL
-	UiKit.style_button(b, base, UiKit.ACCENT, 6)
-	var sb: StyleBoxFlat = b.get_theme_stylebox("normal").duplicate()
-	sb.border_color = UiKit.ACCENT if focused else (UiKit.GOOD.darkened(0.3) if not res.is_empty() else UiKit.TRIM.darkened(0.25))
-	sb.set_border_width_all(1)
-	sb.border_width_top = 4
-	sb.set_border_width_all(2) if focused else null
-	if focused:
-		sb.border_width_top = 4
-	b.add_theme_stylebox_override("normal", sb)
-	var gg := g
-	if not res.is_empty():
-		b.pressed.connect(func(): hub.open(Camp.drill_name(gg), func(): return drill_result(gg)))
-	elif open:
-		b.pressed.connect(func():
-			_camp_focus = gg
-			_camp_refresh())
-	else:
-		b.pressed.connect(func(): hub.app.toast("Training camp opens after the roster review."))
-	var v := _vbox(6)
-	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	v.set_anchors_preset(Control.PRESET_FULL_RECT)
-	v.offset_left = 16
-	v.offset_right = -16
-	v.offset_top = 14
-	v.offset_bottom = -12
-	b.add_child(v)
-	v.add_child(UiKit.label(Stats.GROUP_LABELS[g].to_upper(), 12, UiKit.ACCENT.lightened(0.25) if focused else UiKit.TRIM))
-	v.add_child(UiKit.display(info["name"].to_upper(), 22, Color.WHITE, true))
-	var stats_l := UiKit.label(", ".join(PackedStringArray(Stats.group_stats(g).map(func(x): return Stats.LABELS[x]))), 13, UiKit.MUTED)
-	stats_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	stats_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	v.add_child(stats_l)
-	var gap := Control.new()
-	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	v.add_child(gap)
-	var who: Soldier = res["soldier"] if not res.is_empty() else planned
-	if who != null:
-		var h := _row(10)
-		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var por := Portrait.new(who, 52, user.color, user)
+	var v := _vbox(8)
+	var head := _row(10)
+	var lead := Control.new()
+	lead.custom_minimum_size.x = 56 + 210 + 10
+	head.add_child(lead)
+	head.add_child(_camp_heading("OVR", 60))
+	head.add_child(_camp_heading("POT", 76))
+	for g in Stats.GROUP_ORDER:
+		if Camp.DRILLS.has(g):
+			head.add_child(_camp_heading(Stats.GROUP_LABELS[g].to_upper(), 90))
+	head.add_child(_camp_heading("CAMP FOCUS", 130))
+	head.add_child(_camp_heading("EXPECTED", 100))
+	v.add_child(head)
+	var rows := _vbox(8)
+	rows.add_child(_section("ROSTER"))
+	for so in user.roster:
+		rows.add_child(_camp_plan_row(s, so, can_pick))
+	if not user.green_team.is_empty():
+		rows.add_child(_section("GREEN TEAM"))
+		for so in user.green_team:
+			rows.add_child(_camp_plan_row(s, so, can_pick))
+	v.add_child(_camp_scroller(rows))
+	return v
+
+
+## "Run camp?" summary: how many players per group, the points to expect, and a sample of the plan.
+func _camp_confirm_card(s: Season) -> Control:
+	var user := s.user_team()
+	var camp := s.camp
+	var v := _vbox(14)
+	v.add_child(UiKit.display("CONFIRM TRAINING CAMP?", 26, Color.WHITE, true))
+	var counts := {}
+	var lo := 0
+	var hi := 0
+	var sample: Array = []
+	for so in user.org():
+		var g := camp.group_for(user, so)
+		if g == &"":
+			continue
+		counts[g] = int(counts.get(g, 0)) + 1
+		var r := Camp.known_range(user, so)
+		lo += r[0]
+		hi += r[1]
+		sample.append([so, g, r])
+	var tiles := _row(8)
+	for g in Camp.focus_groups():
+		var t := UiKit.panel(UiKit.PANEL_HI, 4)
+		var tv := _vbox(0)
+		var n := UiKit.label(str(counts.get(g, 0)), 34, Color.WHITE)
+		n.add_theme_font_override("font", UiKit.font_heavy)
+		n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tv.add_child(n)
+		var c := UiKit.label(Stats.GROUP_LABELS[g].to_upper(), 12, UiKit.MUTED)
+		c.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tv.add_child(c)
+		t.add_child(tv)
+		t.custom_minimum_size.x = 104
+		tiles.add_child(t)
+	var tot := UiKit.panel(UiKit.PANEL_HI, 4)
+	var tv2 := _vbox(0)
+	tv2.add_child(UiKit.label("TOTAL EXPECTED", 12, UiKit.MUTED))
+	tv2.add_child(UiKit.label("+%d to +%d pts" % [lo, hi], 28, UiKit.GOOD))
+	tot.add_child(tv2)
+	tiles.add_child(tot)
+	v.add_child(tiles)
+	sample.sort_custom(func(a, b): return a[2][1] > b[2][1])
+	v.add_child(UiKit.label("A SAMPLE OF YOUR PLAN  ·  %d PLAYERS IN TOTAL" % sample.size(), 13, UiKit.MUTED))
+	for i in mini(5, sample.size()):
+		var e: Array = sample[i]
+		var so: Soldier = e[0]
+		var h := _row(14)
+		h.add_child(Portrait.new(so, 34, user.color, user))
+		h.add_child(_big_cell(so.display_name(), Color.WHITE, 280, 16))
+		h.add_child(_big_cell(("★ " if camp.focus.has(so.id) else "") + Stats.GROUP_LABELS[e[1]], UiKit.ACCENT.lightened(0.35), 150, 16))
+		var r: Array = e[2]
+		h.add_child(_big_cell(("+%d-%d pts" % [r[0], r[1]]) if r[1] > r[0] else "+%d pts" % r[0], UiKit.GOOD, 110, 16))
+		v.add_child(h)
+	v.add_child(UiKit.label("Focus is locked in once you confirm.", 14, UiKit.GOLD))
+	return v
+
+
+func _camp_report_tab(s: Season) -> Control:
+	var user := s.user_team()
+	var camp := s.camp
+	var v := _vbox(12)
+	var res := camp.team_results(user)
+	for id in res:
+		if res[id].get("dev_up", false):
+			v.add_child(_camp_breakout_card(res[id], true))
+	var list: Array = res.values()
+	list.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.get("dev_up", false) != b.get("dev_up", false):
+			return a.get("dev_up", false)
+		var da: int = a["ovr_after"] - a["ovr_before"]
+		var db: int = b["ovr_after"] - b["ovr_before"]
+		return da > db or (da == db and a["points"] > b["points"]))
+	var rows := _vbox(6)
+	rows.add_child(_section("CAMP REPORT"))
+	for r in list:
+		rows.add_child(_camp_report_row(user, r))
+	var around: Array = []
+	for t in s.league.teams:
+		if t == user:
+			continue
+		for id in camp.team_results(t):
+			var rr: Dictionary = camp.team_results(t)[id]
+			if rr.get("dev_up", false):
+				around.append([t, rr])
+	if not around.is_empty():
+		rows.add_child(_section("AROUND THE LEAGUE"))
+		for e in around:
+			var so: Soldier = e[1]["soldier"]
+			var t: Team = e[0]
+			rows.add_child(UiKit.rich("[color=%s]%s[/color]   %s  ·  [color=#f5c542]★ breakout[/color]  %s → %s" % [
+				UiKit.hex(UiKit.MUTED), t.abbrev, UiKit.esc(so.display_name()), "★".repeat(int(e[1]["dev_from"])), "★".repeat(int(e[1]["dev_to"]))], 16))
+	v.add_child(_camp_scroller(rows))
+	return v
+
+
+func _camp_report_row(user: Team, res: Dictionary) -> Control:
+	var so: Soldier = res["soldier"]
+	var g: StringName = res["group"]
+	var row := Button.new()
+	row.name = "CampReport_%d" % so.id
+	var up: bool = res.get("dev_up", false)
+	UiKit.style_button(row, UiKit.ACCENT.darkened(0.6) if up else UiKit.PANEL, UiKit.ACCENT, 4)
+	row.custom_minimum_size.y = 50
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.pressed.connect(func(): hub.open("Camp Result", func(): return camp_result(so)))
+	var hb := _row(14)
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hb.offset_left = 14
+	hb.offset_right = -14
+	row.add_child(hb)
+	hb.add_child(_big_cell(Stats.GROUP_LABELS[g].to_upper(), UiKit.ACCENT.lightened(0.4) if up else UiKit.TRIM, 130, 15))
+	var por := Portrait.new(so, 34, user.color, user)
+	por.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	por.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.add_child(por)
+	var name_row := _row(8)
+	name_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	name_row.custom_minimum_size.x = 380
+	name_row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	name_row.add_child(_big_cell(so.display_name(), Color.WHITE, 0, 17))
+	if user.green_team.has(so):
+		name_row.add_child(_big_cell("GREEN TEAM", UiKit.GOOD, 0, 12))
+	if up:
+		name_row.add_child(_big_cell("★ BREAKOUT", UiKit.GOLD, 0, 12))
+	hb.add_child(name_row)
+	hb.add_child(_big_cell("+%d PTS" % res["points"], UiKit.GOOD, 80, 17))
+	var d: int = res["ovr_after"] - res["ovr_before"]
+	hb.add_child(_big_cell("OVR %d > %d%s" % [res["ovr_before"], res["ovr_after"], ("  (+%d)" % d) if d > 0 else ""], UiKit.ovr_color(res["ovr_after"]), 170, 17))
+	var gains: PackedStringArray = []
+	for st in res["gains"]:
+		if res["gains"][st] > 0:
+			gains.append("%s %d>%d" % [Stats.ABBREV[st], res["before"][st], res["before"][st] + res["gains"][st]])
+	var gl := _big_cell("  ·  ".join(gains) if not gains.is_empty() else "no gains (at the ceiling)", UiKit.MUTED, 0, 15)
+	gl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hb.add_child(gl)
+	return row
+
+
+## The gold spotlight for a player whose dev stars rose (the scrimmage standout). `res` may carry "quote" and "standout".
+func _camp_breakout_card(res: Dictionary, big := false) -> Control:
+	var so: Soldier = res["soldier"]
+	var user := _season().user_team()
+	var card := UiKit.panel(UiKit.ACCENT.darkened(0.7), 8)
+	card.add_theme_stylebox_override("panel", UiKit.flat(UiKit.ACCENT.darkened(0.7), 8, 2, UiKit.ACCENT))
+	var h := _row(22)
+	if big:
+		var por := Portrait.new(so, 96, user.color, user)
 		por.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		h.add_child(por)
-		var nv := _vbox(2)
-		nv.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		nv.add_child(UiKit.label(who.short_name(), 16, Color.WHITE))
-		if not res.is_empty():
-			var d: int = res["ovr_after"] - res["ovr_before"]
-			nv.add_child(UiKit.label("OVR %d > %d%s" % [res["ovr_before"], res["ovr_after"], ("  (+%d)" % d) if d > 0 else ""], 14,
-				UiKit.GOOD if d > 0 else UiKit.MUTED))
-		else:
-			var pool := Camp.known_pool(who)
-			nv.add_child(UiKit.label("%d OVR  ·  %s POT  ·  %d-%d pts" % [who.best_ovr(), pot_dev_text(who), pool[0], pool[1]], 14, UiKit.GOOD))
-		for c in nv.get_children():
-			c.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		h.add_child(nv)
-		v.add_child(h)
-	var foot := ""
-	var foot_c := UiKit.MUTED
-	if not res.is_empty():
-		foot = "DONE  ·  +%d PTS" % res["points"]
-		foot_c = UiKit.GOOD
-	elif planned != null:
-		foot = "PLANNED" + ("  ·  PICKING" if focused else "")
-		foot_c = UiKit.ACCENT.lightened(0.3)
-	elif focused:
-		foot = "▼ PICK A PLAYER BELOW"
-		foot_c = UiKit.ACCENT.lightened(0.3)
-	elif open:
-		foot = "OPEN"
-		foot_c = UiKit.INFO
-	else:
-		foot = "CLOSED"
-	v.add_child(UiKit.label(foot, 13, foot_c))
-	return b
+	var mid := _vbox(4)
+	mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mid.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	mid.add_child(UiKit.label("★ BREAKOUT  ·  STOOD OUT IN THE SCRIMMAGE", 15, UiKit.GOLD))
+	if big:
+		mid.add_child(UiKit.display(so.full_name(), 30, Color.WHITE, true))
+		mid.add_child(UiKit.label("%s  ·  age %d  ·  %s focus%s" % [Scheme.ROLE_NAMES[Scheme.best_role(so.stats)], so.age, Stats.GROUP_LABELS[res["group"]],
+			"  ·  Green Team" if user.green_team.has(so) else ""], 14, UiKit.MUTED))
+	var quote := String(res.get("quote", ""))
+	if quote != "":
+		var q := UiKit.label("“%s”" % quote, 16, Color("#e8ecf3"))
+		q.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		q.custom_minimum_size.x = 560
+		mid.add_child(q)
+	h.add_child(mid)
+	var side := _vbox(8)
+	side.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var dev := UiKit.panel(UiKit.PANEL, 4)
+	var dv := _vbox(2)
+	dv.add_child(UiKit.label("DEVELOPMENT", 12, UiKit.MUTED))
+	var stars := _row(12)
+	stars.add_child(DevInsignia.make(res["dev_from"], 20.0))
+	stars.add_child(UiKit.label("→", 18, UiKit.MUTED))
+	stars.add_child(DevInsignia.make(res["dev_to"], 20.0))
+	dv.add_child(stars)
+	dev.add_child(dv)
+	side.add_child(dev)
+	var standout := String(res.get("standout", ""))
+	if standout != "":
+		var so_panel := UiKit.panel(UiKit.PANEL, 4)
+		var sv := _vbox(2)
+		sv.add_child(UiKit.label("WHAT STOOD OUT", 12, UiKit.MUTED))
+		sv.add_child(UiKit.label(standout, 16, UiKit.GOLD))
+		if String(res.get("note", "")) != "":
+			sv.add_child(UiKit.label(String(res["note"]), 13, UiKit.MUTED))
+		so_panel.add_child(sv)
+		side.add_child(so_panel)
+	h.add_child(side)
+	card.add_child(h)
+	return card
 
 
-## Roster rows to assign to the focused drill.
-var _camp_sort_key: StringName = &""
-var _camp_sort_desc := true
-
-
-## Sort value of one soldier for the chosen camp-board column.
-func _camp_sort_value(s: Season, so: Soldier) -> float:
-	match _camp_sort_key:
-		&"ovr":
-			return float(so.best_ovr())
-		&"pot":
-			return float(so.potential_grade())
-		&"pool":
-			return float(Camp.known_pool(so)[1])
-		&"best":
-			return float(Camp.DRILLS.keys().find(_camp_best_drill(s, so)))
-	return float(so.group_rating(_camp_sort_key))
-
-
-## A clickable column heading on the camp board: click to sort by it, click again to flip.
-func _camp_sort_head(text: String, width: int, key: StringName, focus := false) -> Control:
-	var active := key == _camp_sort_key
-	var b := Button.new()
-	b.text = text + ((" ▼" if _camp_sort_desc else " ▲") if active and key != &"" else (" ▼" if focus and _camp_sort_key == &"" else ""))
-	b.flat = true
-	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b.clip_text = true
-	b.custom_minimum_size = Vector2(width, 26)
-	b.add_theme_font_size_override("font_size", 13)
-	var lit := (active and key != &"") or (focus and _camp_sort_key == &"")
-	b.add_theme_color_override("font_color", UiKit.ACCENT.lightened(0.3) if lit else UiKit.MUTED)
-	b.add_theme_color_override("font_hover_color", Color.WHITE)
-	for state in ["normal", "hover", "pressed", "focus"]:
-		var f := UiKit.flat(Color.TRANSPARENT if state != "hover" else UiKit.LINE, 4)
-		f.content_margin_left = 0
-		f.content_margin_right = 0
-		b.add_theme_stylebox_override(state, f)
-	b.tooltip_text = "Sort by this column" if key != &"" else "Back to the suggested order"
-	b.pressed.connect(func():
-		if key == _camp_sort_key and key != &"":
-			_camp_sort_desc = not _camp_sort_desc
-		else:
-			_camp_sort_key = key
-			_camp_sort_desc = true
-		_camp_refresh())
-	return b
-
-
-func _camp_board(s: Season) -> Control:
+## One player's camp: points, stat bars, the breakout card if he earned one, and how the points were worked out.
+func camp_result(so: Soldier) -> Control:
+	var s := _season()
 	var user := s.user_team()
-	var g := _camp_focus
-	var v := _vbox(8)
-	v.add_child(UiKit.rich("[font_size=13][color=#8b97ab]CAMP BOARD  ·  ASSIGNING TO[/color][/font_size]  [font_size=20][color=%s]%s[/color][/font_size]  [font_size=14][color=#8b97ab]%s[/color][/font_size]" % [
-		UiKit.hex(UiKit.ACCENT.lightened(0.3)), Camp.drill_name(g).to_upper(), Stats.GROUP_LABELS[g]], 16))
-	var head := _row(10)
-	var spacer := Control.new()
-	spacer.custom_minimum_size.x = 14 + 48 + 10 + 190
-	head.add_child(spacer)
-	for c in [["OVR", 64, &"ovr"], ["POT", 64, &"pot"], ["POOL", 70, &"pool"]]:
-		head.add_child(_camp_sort_head(c[0], c[1], c[2]))
-	for gr in Stats.GROUP_ORDER:
-		var hl := _camp_sort_head(Stats.GROUP_LABELS[gr].to_upper(), 90, gr, gr == g)
-		head.add_child(hl)
-	head.add_child(_camp_sort_head("BEST DRILL", 150, &"best"))
-	head.add_child(_camp_sort_head("CAMP", 150, &""))
-	v.add_child(head)
-	var list: Array = user.org().filter(func(so: Soldier): return not s.camp.has_attended(so))
-	list.sort_custom(func(a: Soldier, b: Soldier):
-		var oa := s.camp_check(g, a) == ""
-		var ob := s.camp_check(g, b) == ""
-		if oa != ob:
-			return oa
-		if _camp_sort_key != &"":
-			var ka: float = _camp_sort_value(s, a)
-			var kb: float = _camp_sort_value(s, b)
-			if ka != kb:
-				return ka > kb if _camp_sort_desc else ka < kb
-			return a.id < b.id
-		var pa := _camp_planned_group(a) not in [&"", g]
-		var pb := _camp_planned_group(b) not in [&"", g]
-		if pa != pb:
-			return pb
-		return _camp_fit(user, g, a) > _camp_fit(user, g, b))
-	if list.is_empty():
-		v.add_child(UiKit.label("Every soldier has already attended a drill this camp.", 16, UiKit.MUTED))
-	for so: Soldier in list:
-		var p := so
-		var mine := _camp_planned_group(so)
-		var why := s.camp_check(g, so)
-		var row := Button.new()
-		var here := mine == g
-		UiKit.style_button(row, UiKit.ACCENT.darkened(0.6) if here else (UiKit.PANEL_HI.darkened(0.25) if mine != &"" else UiKit.PANEL), UiKit.ACCENT, 4)
-		row.custom_minimum_size.y = 64
-		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.pressed.connect(func(): _camp_assign(p))
-		var hb := _row(10)
-		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		hb.set_anchors_preset(Control.PRESET_FULL_RECT)
-		hb.offset_left = 14
-		hb.offset_right = -14
-		row.add_child(hb)
-		var por := Portrait.new(so, 48, user.color, user)
-		por.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		hb.add_child(por)
-		hb.add_child(_two_lines(so.display_name(), Color.WHITE if why == "" else UiKit.MUTED,
-			"%s  ·  age %d" % [Scheme.ROLE_NAMES[Scheme.best_role(so.stats)], so.age], 190, 17))
-		var ovr := so.best_ovr()
-		var ol := _big_cell(str(ovr), UiKit.ovr_color(ovr), 64, 30)
-		ol.add_theme_font_override("font", UiKit.font_heavy)
-		hb.add_child(ol)
-		hb.add_child(_pot_cell(so, 64, 26))
-		var pool := Camp.known_pool(so)
-		hb.add_child(_big_cell("%d-%d" % [pool[0], pool[1]], UiKit.GOOD, 70, 18))
-		for gr in Stats.GROUP_ORDER:
-			hb.add_child(_rating_cell(so.group_rating(gr), 90))
-		var best := _camp_best_drill(s, so)
-		hb.add_child(_big_cell(Camp.drill_name(best) if best != &"" else "-", UiKit.TRIM if best == g else UiKit.MUTED, 150, 15))
-		var tag := "+ Assign"
-		var tag_c := UiKit.INFO
-		if here:
-			tag = "★ " + Camp.drill_name(g)
-			tag_c = UiKit.ACCENT.lightened(0.35)
-		elif mine != &"":
-			tag = "In %s  (move)" % Camp.drill_name(mine)
-			tag_c = UiKit.MUTED
-		elif why != "":
-			tag = "Injured" if so.is_injured() else ("Capped" if why.contains("capped") else "Unavailable")
-			tag_c = UiKit.BAD
-		hb.add_child(_big_cell(tag, tag_c, 150, 15))
-		v.add_child(row)
+	var res := s.camp.result_for(user, so) if s.camp != null else {}
+	var v := _vbox(14)
+	if res.is_empty():
+		v.add_child(UiKit.label("%s has no camp result yet." % so.display_name(), 20))
+		return v
+	var g: StringName = res["group"]
+	var card := UiKit.panel(UiKit.PANEL, 12)
+	var h := _row(24)
+	h.add_child(Portrait.new(so, 130, user.color, user))
+	var info := _vbox(6)
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	info.add_child(UiKit.rich("[font_size=14][color=#8b97ab]%s  -  FOCUS COMPLETE[/color][/font_size]\n[font_size=32][color=white]%s[/color][/font_size]\n%s  -  age %d  -  %s potential" % [
+		Stats.GROUP_LABELS[g].to_upper(), UiKit.esc(so.full_name()), Scheme.ROLE_NAMES[Scheme.best_role(so.stats)], so.age, pot_dev_bb(so)], 16))
+	var ovr_delta: int = res["ovr_after"] - res["ovr_before"]
+	info.add_child(UiKit.rich("[font_size=26][color=#22c55e]+%d rating points[/color][/font_size]     OVR [color=white]%d[/color] -> [color=%s]%d[/color]%s" % [
+		res["points"], res["ovr_before"], UiKit.hex(UiKit.ovr_color(res["ovr_after"])), res["ovr_after"],
+		("  [color=#22c55e](+%d)[/color]" % ovr_delta) if ovr_delta > 0 else ""], 18))
+	h.add_child(info)
+	card.add_child(h)
+	v.add_child(card)
+	if res.get("dev_up", false):
+		v.add_child(_camp_breakout_card(res))
+	v.add_child(_section("RATINGS BOOST  -  %s" % Stats.GROUP_LABELS[g].to_upper()))
+	for st in res["gains"]:
+		var before: int = res["before"][st]
+		var gain: int = res["gains"][st]
+		var line := _row(14)
+		line.add_child(_big_cell(Stats.LABELS[st], Color.WHITE, 220, 18))
+		line.add_child(_big_cell(str(before), UiKit.ovr_color(before), 50, 22))
+		line.add_child(_big_cell("->", UiKit.MUTED, 30, 18))
+		line.add_child(_big_cell(str(before + gain), UiKit.ovr_color(before + gain), 50, 22))
+		line.add_child(_big_cell(("+%d" % gain) if gain > 0 else "-", UiKit.GOOD if gain > 0 else UiKit.MUTED, 50, 22))
+		var bar := _row(0)
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var base := ColorRect.new()
+		base.color = UiKit.ovr_color(before).darkened(0.3)
+		base.custom_minimum_size = Vector2(4.0 * before, 12)
+		bar.add_child(base)
+		var up := ColorRect.new()
+		up.color = UiKit.GOOD
+		up.custom_minimum_size = Vector2(4.0 * gain, 12)
+		bar.add_child(up)
+		line.add_child(bar)
+		v.add_child(line)
+	var m: Dictionary = res["mult"]
+	var base_r: Array = res["base"]
+	v.add_child(UiKit.label("HOW THE POINTS WERE WORKED OUT", 13, UiKit.MUTED))
+	var chips := _row(8)
+	var left := maxi(0, int(res["ceiling"]) - so.group_rating(g))
+	chips.add_child(_camp_chip("Dev %s  base %d-%d" % [so.dev_text(), base_r[0], base_r[1]]))
+	chips.add_child(_camp_chip("Age %d  ×%.2f" % [so.age, m["age"]]))
+	chips.add_child(_camp_chip("Gap to potential  ×%.2f" % m["gap"]))
+	if float(m["green"]) > 1.0:
+		chips.add_child(_camp_chip("Green Team  ×%.2f" % m["green"]))
+	if float(m["rehab"]) < 1.0:
+		chips.add_child(_camp_chip("Rehab  ×%.2f" % m["rehab"]))
+	if int(m["facility"]) > 0:
+		chips.add_child(_camp_chip("Drill Rooms  +%d" % int(m["facility"])))
+	chips.add_child(_camp_chip("Rolled  +%d" % res["rolled"]))
+	chips.add_child(_camp_chip("%s ceiling  %d  ·  %d left" % [Stats.GROUP_LABELS[g], res["ceiling"], left]))
+	v.add_child(chips)
+	var nav := _row()
+	nav.add_child(UiKit.button("Back to Training Camp", func():
+		hub.go_back()
+		if hub.page_stack.is_empty() or hub.page_stack[-1]["title"] != "Training Camp":
+			hub.open("Training Camp", training_camp)
+		else:
+			hub.replace("Training Camp", training_camp), 18))
+	nav.add_child(UiKit.button("View player", func(): open_player(so), 18))
+	v.add_child(nav)
 	return v
 
 
-## The last Run Camp: each drill's player, points and stat gains.
-func _camp_report() -> Control:
-	var v := _vbox(6)
-	v.add_child(_section("CAMP REPORT"))
-	for r in _camp_last:
-		var res: Dictionary = r
-		var so: Soldier = res["soldier"]
-		var g: StringName = res["group"]
-		var row := Button.new()
-		UiKit.style_button(row, UiKit.PANEL, UiKit.ACCENT, 4)
-		row.custom_minimum_size.y = 46
-		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.pressed.connect(func(): hub.open(Camp.drill_name(g), func(): return drill_result(g)))
-		var hb := _row(14)
-		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		hb.set_anchors_preset(Control.PRESET_FULL_RECT)
-		hb.offset_left = 14
-		hb.offset_right = -14
-		row.add_child(hb)
-		hb.add_child(_big_cell(Camp.drill_name(g).to_upper(), UiKit.TRIM, 200, 15))
-		hb.add_child(_big_cell(so.display_name(), Color.WHITE, 220, 17))
-		hb.add_child(_big_cell("+%d PTS" % res["points"], UiKit.GOOD, 80, 17))
-		var d: int = res["ovr_after"] - res["ovr_before"]
-		hb.add_child(_big_cell("OVR %d > %d%s" % [res["ovr_before"], res["ovr_after"], ("  (+%d)" % d) if d > 0 else ""], UiKit.ovr_color(res["ovr_after"]), 170, 17))
-		var gains: PackedStringArray = []
-		for st in res["gains"]:
-			if res["gains"][st] > 0:
-				gains.append("%s %d>%d" % [Stats.ABBREV[st], res["before"][st], res["before"][st] + res["gains"][st]])
-		var gl := _big_cell("   ".join(gains) if not gains.is_empty() else "no gains (capped)", UiKit.MUTED, 0, 15)
-		gl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		hb.add_child(gl)
-		v.add_child(row)
-	return v
+# --- offseason scrimmage ------------------------------------------------------------
+
+## The two fives being built (soldier ids, in the order they were placed), and which camp they belong to.
+var _scr_blue: Array = []
+var _scr_red: Array = []
+var _scr_camp_id := 0
+## The empty slot picked on a team card (0 = Blue, 1 = Red, -1 = none): the next player clicked in the pool goes there.
+var _scr_target := -1
 
 
-## "Run camp?" summary of every planned drill.
-func _camp_confirm_card() -> Control:
-	var team := _season().user_team()
+func _scr_sync(s: Season) -> void:
+	if s.camp == null:
+		return
+	if _scr_camp_id != s.camp.get_instance_id():
+		_scr_camp_id = s.camp.get_instance_id()
+		_scr_balance(s)
+
+
+func _scr_by_id(user: Team, id: int) -> Soldier:
+	for so in user.org():
+		if so.id == id:
+			return so
+	return null
+
+
+func _scr_set(blue: Array, red: Array) -> void:
+	_scr_target = -1
+	_scr_blue = blue.map(func(x: Soldier): return x.id)
+	_scr_red = red.map(func(x: Soldier): return x.id)
+
+
+func _scr_balance(s: Season) -> void:
+	var split := Scrimmage.balanced_split(s.user_team())
+	_scr_set(split[0], split[1])
+
+
+## Starters (the lineup) against the bench and the Green Team, as evenly split as the healthy players allow.
+func _scr_starters_vs_rest(s: Season) -> void:
+	var user := s.user_team()
+	var starters: Array = user.starters().filter(func(x: Soldier): return not x.is_injured())
+	var rest: Array = Scrimmage.healthy_pool(user).filter(func(x: Soldier): return not starters.has(x))
+	_scr_set(starters.slice(0, 5), rest.slice(0, 5))
+
+
+func _scr_members(user: Team, ids: Array) -> Array:
+	var out: Array = []
+	for id in ids:
+		var so := _scr_by_id(user, id)
+		if so != null and not so.is_injured():
+			out.append(so)
+	return out
+
+
+func _scr_header(s: Season) -> Control:
+	var h := _row(22)
+	var title := _vbox(2)
+	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	title.add_child(UiKit.display("OFFSEASON SCRIMMAGE", 30, Color.WHITE, true))
+	h.add_child(title)
+	var fill := Control.new()
+	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(fill)
+	if s.camp.scrimmage.is_empty() and s.camp_open():
+		var btns := _row(10)
+		btns.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		btns.add_child(_camp_text_btn("Balance teams", func():
+			_scr_balance(s)
+			_camp_refresh()))
+		btns.add_child(_camp_text_btn("Starters vs rest", func():
+			_scr_starters_vs_rest(s)
+			_camp_refresh()))
+		btns.add_child(_camp_text_btn("Clear", func():
+			_scr_blue = []
+			_scr_red = []
+			_camp_refresh()))
+		h.add_child(btns)
+	return h
+
+
+func _scr_tab(s: Season) -> Control:
+	var user := s.user_team()
+	_scr_sync(s)
 	var v := _vbox(12)
-	v.add_child(UiKit.label("RUN TRAINING CAMP?", 16, UiKit.ACCENT))
-	for g in Camp.DRILLS:
-		if not _camp_plan.has(g):
-			continue
-		var so: Soldier = _camp_plan[g]
-		var pool := Camp.known_pool(so)
-		var h := _row(14)
-		h.add_child(Portrait.new(so, 44, team.color, team))
-		h.add_child(_big_cell(Camp.drill_name(g), UiKit.TRIM, 200, 16))
-		h.add_child(_big_cell(so.display_name(), Color.WHITE, 220, 17))
-		h.add_child(_big_cell("%d-%d pts" % [pool[0], pool[1]], UiKit.GOOD, 90, 16))
-		v.add_child(h)
-	var left := Camp.DRILLS.size() - _season().camp.team_results(team).size() - _camp_plan.size()
-	if left > 0:
-		v.add_child(UiKit.label("%d drill%s still open - you can run %s later." % [left, "" if left == 1 else "s", "it" if left == 1 else "them"], 14, UiKit.GOLD))
+	if not s.camp.scrimmage.is_empty():
+		v.add_child(_scr_played_card(s))
+		return v
+	var why := s.scrimmage_block()
+	if why != "":
+		v.add_child(UiKit.label(why, 18, UiKit.GOLD))
+	var cols := _row(24)
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	# The org pool.
+	var left := _vbox(8)
+	left.custom_minimum_size.x = 420
+	left.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left.add_child(UiKit.rich("[font_size=22][color=white]YOUR ORG[/color][/font_size]  [font_size=13][color=#8b97ab]%d[/color][/font_size]" % user.org().size(), 16))
+	var pool := _vbox(6)
+	for so in user.org():
+		pool.add_child(_scr_pool_row(s, so))
+	var sc := ScrollContainer.new()
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.custom_minimum_size.y = 200
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	pool.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.add_child(pool)
+	left.add_child(sc)
+	cols.add_child(left)
+	# The two fives and the buttons.
+	var right := _vbox(12)
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var teams := _row(18)
+	teams.add_child(_scr_team_card(s, "Team Blue", _scr_members(user, _scr_blue), Scrimmage.BLUE_COLOR, 0))
+	var vs := UiKit.label("VS", 26, UiKit.MUTED)
+	vs.add_theme_font_override("font", UiKit.font_heavy)
+	vs.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	teams.add_child(vs)
+	teams.add_child(_scr_team_card(s, "Team Red", _scr_members(user, _scr_red), Scrimmage.RED_COLOR, 1))
+	right.add_child(teams)
+	right.add_child(_scr_footer(s, why))
+	cols.add_child(right)
+	v.add_child(cols)
 	return v
 
 
-## Pick who attends a drill: your roster with the group's current ratings.
-func drill_pick(group: StringName) -> Control:
+func _scr_pool_row(s: Season, so: Soldier) -> Control:
+	var user := s.user_team()
+	var in_blue := _scr_blue.has(so.id)
+	var in_red := _scr_red.has(so.id)
+	var hurt := so.is_injured()
+	var row := Button.new()
+	row.name = "ScrPool_%d" % so.id
+	UiKit.style_button(row, UiKit.PANEL if not (in_blue or in_red) else UiKit.PANEL.darkened(0.3), UiKit.ACCENT, 4)
+	row.custom_minimum_size.y = 50
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.disabled = hurt
+	var hb := _row(10)
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hb.offset_left = 10
+	hb.offset_right = -12
+	row.add_child(hb)
+	var por := Portrait.new(so, 36, user.color, user)
+	por.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	por.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hb.add_child(por)
+	var dim := Color.WHITE if not (in_blue or in_red or hurt) else UiKit.MUTED
+	var sub := "%s  ·  %d%s" % [Scheme.ROLE_NAMES[Scheme.best_role(so.stats)], so.age, "  ·  Green Team" if user.green_team.has(so) else ""]
+	hb.add_child(_two_lines(so.display_name(), dim, sub, 190, 16))
+	var ovr := so.best_ovr()
+	var ol := _big_cell(str(ovr), UiKit.ovr_color(ovr) if not (in_blue or in_red) else UiKit.ovr_color(ovr).darkened(0.4), 46, 24)
+	ol.add_theme_font_override("font", UiKit.font_heavy)
+	hb.add_child(ol)
+	var tag := "INJURED" if hurt else ("BLUE" if in_blue else ("RED" if in_red else ""))
+	var tag_c := UiKit.BAD if hurt else (Scrimmage.BLUE_COLOR if in_blue else Scrimmage.RED_COLOR)
+	hb.add_child(_big_cell(tag, tag_c, 60, 13))
+	row.pressed.connect(func():
+		if in_blue:
+			_scr_blue.erase(so.id)
+		elif in_red:
+			_scr_red.erase(so.id)
+		elif _scr_target == 0 and _scr_blue.size() < Scrimmage.SIDE:
+			_scr_blue.append(so.id)
+			_scr_target = -1
+		elif _scr_target == 1 and _scr_red.size() < Scrimmage.SIDE:
+			_scr_red.append(so.id)
+			_scr_target = -1
+		elif _scr_blue.size() < Scrimmage.SIDE:
+			_scr_blue.append(so.id)
+		elif _scr_red.size() < Scrimmage.SIDE:
+			_scr_red.append(so.id)
+		else:
+			hub.app.toast("Both fives are full. Click a placed player to take them off.")
+		_camp_refresh())
+	return row
+
+
+func _scr_team_card(s: Season, title: String, members: Array, color: Color, side: int) -> Control:
+	var user := s.user_team()
+	var v := _vbox(8)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var head := _row(10)
+	var bar := ColorRect.new()
+	bar.color = color
+	bar.custom_minimum_size = Vector2(4, 26)
+	head.add_child(bar)
+	head.add_child(UiKit.display(title, 28, Color.WHITE, true))
+	var fill := Control.new()
+	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(fill)
+	var labels := {}
+	var ovr_text := "-"
+	if members.size() == Scrimmage.SIDE:
+		var t := Scrimmage.build_team(user, members, title, "TMP", color, -1)
+		ovr_text = str(t.team_ovr())
+		for slot_id in t.lineup:
+			labels[t.lineup[slot_id].id] = String(slot_id)
+	var ovr_cap := UiKit.label("TEAM OVR", 13, UiKit.MUTED)
+	ovr_cap.size_flags_vertical = Control.SIZE_SHRINK_END
+	head.add_child(ovr_cap)
+	head.add_child(UiKit.label(ovr_text, 26, Color.WHITE))
+	v.add_child(head)
+	for i in Scrimmage.SIDE:
+		var card := UiKit.panel(UiKit.PANEL, 4)
+		card.custom_minimum_size.y = 56
+		var hb := _row(10)
+		if i < members.size():
+			var so: Soldier = members[i]
+			hb.add_child(_big_cell(String(labels.get(so.id, "#%d" % (i + 1))), UiKit.MUTED, 44, 14))
+			var por := Portrait.new(so, 40, user.color, user)
+			por.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			hb.add_child(por)
+			var sub := "%s  ·  age %d%s" % [Scheme.ROLE_NAMES[Scheme.best_role(so.stats)], so.age, "  ·  Green Team" if user.green_team.has(so) else ""]
+			var tl := _two_lines(so.display_name(), Color.WHITE, sub, 0, 16)
+			tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			hb.add_child(tl)
+			var ovr := so.best_ovr()
+			var ol := _big_cell(str(ovr), UiKit.ovr_color(ovr), 50, 26)
+			ol.add_theme_font_override("font", UiKit.font_heavy)
+			hb.add_child(ol)
+		else:
+			var picked := _scr_target == side and i == members.size()
+			hb.add_child(_big_cell("Now pick a player from your org" if picked else "Empty slot  ·  click to fill", UiKit.ACCENT if picked else UiKit.MUTED.darkened(0.2), 0, 15))
+		card.add_child(hb)
+		if i >= members.size():
+			# An empty slot is a button: pick it, then pick the player in the pool.
+			var slot := Button.new()
+			slot.name = "ScrSlot_%d_%d" % [side, i]
+			slot.flat = true
+			slot.set_anchors_preset(Control.PRESET_FULL_RECT)
+			var mark := _scr_target == side and i == members.size()
+			for state in ["normal", "hover", "pressed", "focus"]:
+				slot.add_theme_stylebox_override(state, UiKit.flat(Color(UiKit.ACCENT, 0.12) if state == "hover" else Color.TRANSPARENT, 4, 2 if mark else 0, UiKit.ACCENT))
+			slot.pressed.connect(func():
+				_scr_target = -1 if _scr_target == side else side
+				_camp_refresh())
+			card.add_child(slot)
+		v.add_child(card)
+	return v
+
+
+func _scr_footer(s: Season, why: String) -> Control:
+	var user := s.user_team()
+	var panel := UiKit.panel(UiKit.PANEL, 4)
+	var hb := _row(12)
+	var ready := _scr_blue.size() == Scrimmage.SIDE and _scr_red.size() == Scrimmage.SIDE and why == ""
+	var sit := user.org().size() - _scr_members(user, _scr_blue).size() - _scr_members(user, _scr_red).size()
+	var note := _vbox(2)
+	note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	note.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	note.add_child(UiKit.label("%d sit out" % sit, 15, UiKit.MUTED))
+	hb.add_child(note)
+	var quick := UiKit.button("Quick Sim", func():
+		_scr_finish(s, s.quick_sim_scrimmage()), 16)
+	quick.name = "ScrQuickSim"
+	quick.tooltip_text = "Auto teams, XP only"
+	quick.disabled = why != ""
+	hb.add_child(quick)
+	var sim := UiKit.button("Sim scrimmage", func():
+		var m := s.scrimmage_match(_scr_members(user, _scr_blue), _scr_members(user, _scr_red))
+		var r := m.play()
+		_scr_finish(s, s.finish_scrimmage(m, r)), 16)
+	sim.name = "ScrSim"
+	sim.disabled = not ready
+	hb.add_child(sim)
+	var watch := UiKit.action_button("Watch Scrimmage", func():
+		var m := s.scrimmage_match(_scr_members(user, _scr_blue), _scr_members(user, _scr_red))
+		hub.watch_scrimmage(m), 18)
+	watch.name = "ScrWatch"
+	watch.custom_minimum_size = Vector2(240, 56)
+	watch.disabled = not ready
+	hb.add_child(watch)
+	panel.add_child(hb)
+	return panel
+
+
+## Opens the result page after a scrimmage was played ({} means it was refused).
+func _scr_finish(s: Season, report: Dictionary) -> void:
+	if report.is_empty():
+		hub.app.toast(s.scrimmage_block())
+		return
+	_camp_tab = &"report"   # backing out of the result lands on the camp report
+	hub.open("Scrimmage Result", scrimmage_result)
+
+
+func _scr_played_card(s: Season) -> Control:
+	var report: Dictionary = s.camp.scrimmage
+	var r: MatchResult = report["result"]
+	var card := UiKit.panel(UiKit.PANEL, 8)
+	var hb := _row(18)
+	var pv := _vbox(0)
+	pv.add_child(UiKit.label("SCRIMMAGE PLAYED", 14, UiKit.MUTED))
+	pv.add_child(UiKit.label(r.score_line(), 30, Color.WHITE))
+	hb.add_child(pv)
+	var fill := Control.new()
+	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hb.add_child(fill)
+	hb.add_child(UiKit.action_button("View result", func(): hub.open("Scrimmage Result", scrimmage_result), 18))
+	card.add_child(hb)
+	return card
+
+
+## The scrimmage's result page: score, MVP, the breakout card, XP per player with OVR/POT/dev and the Green Team bonus.
+func scrimmage_result() -> Control:
 	var s := _season()
 	var user := s.user_team()
 	var v := _vbox(12)
-	if s.camp == null:
+	v.set_meta(&"fixed_page", true)
+	if s.camp == null or s.camp.scrimmage.is_empty():
+		v.add_child(UiKit.label("The scrimmage hasn't been played.", 20))
 		return v
-	var info: Dictionary = Camp.DRILLS[group]
-	v.add_child(UiKit.rich("[font_size=26][color=white]%s[/color][/font_size]     %s drill  -  %s" % [
-		UiKit.esc(info["name"]), Stats.GROUP_LABELS[group], UiKit.esc(info["blurb"])], 16))
-	var members: Array = Stats.group_stats(group)
-	var cols: Array = [["PLAYER", 220, &"name"], ["POS", 100, &"role"], ["AGE", 44, &"age"], ["OVR", 50, &"ovr"], ["POT", 80, &"pot"],
-		[Stats.GROUP_LABELS[group].to_upper(), 100, group]]
-	for st in members:
-		cols.append([Stats.ABBREV[st], 50, st])
-	cols.append(["STATUS", 220, &"status"])
-	var headers: Array = []
-	var widths: Array = []
-	for c in cols:
-		headers.append(c[0])
-		widths.append(c[1])
-	var list: Array = _sorted(user.org().filter(func(so: Soldier): return not s.camp.has_attended(so)), &"drill", null)
-	var rows: Array = []
-	var colors := {}
-	if list.is_empty():
-		v.add_child(UiKit.label("Every soldier has already attended a drill this camp.", 16, UiKit.MUTED))
-	for i in list.size():
-		var so: Soldier = list[i]
-		var why := s.camp_check(group, so)
-		var row: Array = [so.full_name(), Scheme.ROLE_NAMES[Scheme.best_role(so.stats)], so.age, so.best_ovr(), pot_dev_text(so),
-			so.group_rating(group)]
-		var c := {3: UiKit.ovr_color(so.best_ovr()), 4: potential_color(so.potential_grade()), 5: UiKit.ovr_color(so.group_rating(group))}
-		for j in members.size():
-			row.append(so.stats[members[j]])
-			c[6 + j] = UiKit.ovr_color(so.stats[members[j]])
-		if why == "":
-			row.append("Available")
+	var report: Dictionary = s.camp.scrimmage
+	var r: MatchResult = report["result"]
+	var band := UiKit.panel(UiKit.PANEL_HI, 8)
+	var h := _row(18)
+	var blue_win := r.winner_index == 0
+	for part in [[UiKit.display("TEAM BLUE", 38, Scrimmage.BLUE_COLOR, true), UiKit.display(str(r.score[0]), 38, Color.WHITE, true)],
+			[UiKit.label("FINAL", 13, UiKit.MUTED)],
+			[UiKit.display(str(r.score[1]), 38, Color.WHITE, true), UiKit.display("TEAM RED", 38, Scrimmage.RED_COLOR, true)]]:
+		for c in part:
+			c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			h.add_child(c)
+	var fill := Control.new()
+	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(fill)
+	var mvp: Soldier = r.soldiers.get(r.mvp_id)
+	if mvp != null:
+		var mv := _vbox(0)
+		mv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		mv.add_child(UiKit.label("SCRIMMAGE MVP", 12, UiKit.MUTED))
+		mv.add_child(UiKit.label(mvp.display_name(), 22, Color.WHITE))
+		h.add_child(mv)
+	band.add_child(h)
+	band.tooltip_text = "Blue won" if blue_win else "Red won"
+	v.add_child(band)
+	var b: Dictionary = report["breakout"]
+	if not b.is_empty():
+		var res := {"soldier": b["soldier"], "group": s.camp.group_for(user, b["soldier"]) if s.camp.group_for(user, b["soldier"]) != &"" else Stats.ACCURACY,
+			"dev_from": b["from"], "dev_to": b["to"], "quote": b["quote"], "standout": b["standout"], "note": b["note"]}
+		v.add_child(_camp_breakout_card(res, true))
+	elif not report["allow_breakout"]:
+		v.add_child(UiKit.label("Quick Sim: no breakouts.", 15, UiKit.MUTED))
+	v.add_child(_section("XP EARNED"))
+	var head := _row(10)
+	var lead := Control.new()
+	lead.custom_minimum_size.x = 6 + 38 + 250 + 20
+	head.add_child(lead)
+	head.add_child(_camp_heading("OVR", 56))
+	head.add_child(_camp_heading("POT", 80))
+	head.add_child(_camp_heading("K / D / A", 110))
+	head.add_child(_camp_heading("HILL", 70))
+	head.add_child(_camp_heading("CAPS", 60))
+	head.add_child(_camp_heading("XP", 100))
+	v.add_child(head)
+	var rows := _vbox(4)
+	var ids: Array = report["blue"] + report["red"]
+	var total_xp := 0
+	var total_sp := 0
+	var entries: Array = []
+	for id in ids:
+		if report["xp"].has(id):
+			entries.append(id)
+			total_xp += int(report["xp"][id]["xp"])
+			total_sp += int(report["xp"][id]["points"])
+	entries.sort_custom(func(a, b): return report["xp"][a]["xp"] > report["xp"][b]["xp"])
+	var top_xp := maxi(1, int(report["xp"][entries[0]]["xp"])) if not entries.is_empty() else 1
+	for id in entries:
+		var so := _scr_by_id(user, id)
+		if so == null:
+			continue
+		var line: Dictionary = r.box[id]
+		var blue: bool = report["blue"].has(id)
+		var card := UiKit.panel(UiKit.PANEL, 4)
+		card.add_theme_stylebox_override("panel", UiKit.flat(UiKit.PANEL, 4))
+		card.custom_minimum_size.y = 46
+		var hb := _row(10)
+		var stripe := ColorRect.new()
+		stripe.color = Scrimmage.BLUE_COLOR if blue else Scrimmage.RED_COLOR
+		stripe.custom_minimum_size = Vector2(4, 30)
+		hb.add_child(stripe)
+		var por := Portrait.new(so, 34, user.color, user)
+		por.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		hb.add_child(por)
+		var name_row := _row(8)
+		name_row.custom_minimum_size.x = 250
+		name_row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		name_row.add_child(_big_cell(so.display_name(), Color.WHITE, 0, 16))
+		if id == r.mvp_id:
+			name_row.add_child(_big_cell("MVP", UiKit.GOLD, 0, 12))
+		elif user.green_team.has(so):
+			name_row.add_child(_big_cell("GREEN TEAM", UiKit.GOOD, 0, 12))
+		hb.add_child(name_row)
+		var ovr := so.best_ovr()
+		var ol := _big_cell(str(ovr), UiKit.ovr_color(ovr), 56, 24)
+		ol.add_theme_font_override("font", UiKit.font_heavy)
+		hb.add_child(ol)
+		hb.add_child(_pot_cell(so, 80, 22))
+		hb.add_child(_big_cell("%d / %d / %d" % [line["kills"], line["deaths"], line["assists"]], Color.WHITE, 110, 16))
+		hb.add_child(_big_cell("%ds" % roundi(float(line.get("hill_s", 0.0))), Color.WHITE, 70, 16))
+		hb.add_child(_big_cell(str(int(line.get("caps", 0))), Color.WHITE, 60, 16))
+		var gained: int = report["xp"][id]["xp"]
+		hb.add_child(_big_cell("+%d XP" % gained, UiKit.GOOD, 100, 16))
+		if user.green_team.has(so):
+			hb.add_child(_big_cell("incl. +%d GREEN BONUS" % roundi(report["green_bonus"] * Progression.xp_multiplier(so)), UiKit.GOLD, 190, 14))
+		var meter := ColorRect.new()
+		meter.color = UiKit.INFO
+		meter.custom_minimum_size = Vector2(160.0 * gained / top_xp, 8)
+		meter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		hb.add_child(meter)
+		card.add_child(hb)
+		rows.add_child(card)
+	var sc := ScrollContainer.new()
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.custom_minimum_size.y = 150
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.add_child(rows)
+	v.add_child(sc)
+	var foot := _row(10)
+	foot.add_child(_camp_chip("Total XP awarded  %s" % _commas(total_xp), UiKit.GOLD))
+	foot.add_child(_camp_chip("Skill points earned  +%d" % total_sp, UiKit.GOLD))
+	var fill2 := Control.new()
+	fill2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foot.add_child(fill2)
+	foot.add_child(UiKit.action_button("Back to Camp", func():
+		hub.go_back()
+		if hub.page_stack.is_empty() or hub.page_stack[-1]["title"] != "Training Camp":
+			hub.open("Training Camp", training_camp)
 		else:
-			row.append("Injured" if so.is_injured() else ("Capped" if why.contains("capped") else "Unavailable"))
-			c[row.size() - 1] = UiKit.BAD
-		rows.append(row)
-		colors[i] = c
-	var table := UiKit.table(headers, rows, widths, {}, colors, func(i: int):
-		var so: Soldier = list[i]
-		var why := s.camp_check(group, so)
-		if why != "":
-			hub.app.toast(why)
-			return
-		_confirm_modal(_drill_confirm_card(group, so), "Send to %s" % Camp.drill_name(group), func():
-			s.run_drill(group, so)
-			hub.replace(Camp.drill_name(group), func(): return drill_result(group))))
-	# Swap the static header for a clickable sort header (same column widths).
-	var old_header := table.get_child(0)
-	table.remove_child(old_header)
-	old_header.queue_free()
-	var sort_header := _sort_header(&"drill", cols, func(): hub.replace(hub.page_stack[-1]["title"], func(): return drill_pick(group)))
-	table.add_child(sort_header)
-	table.move_child(sort_header, 0)
-	if not list.is_empty():
-		var pane := _player_pane()
-		_fill_pane(pane, list[0], user)
-		v.add_child(pane)
-		v.move_child(pane, 2)
-		for i in list.size():
-			var who: Soldier = list[i]
-			var row_btn: Control = table.get_child(i + 1)
-			var preview_fn := func(): _fill_pane(pane, who, user)
-			row_btn.mouse_entered.connect(preview_fn)
-			row_btn.focus_entered.connect(preview_fn)
-	v.add_child(table)
+			hub.replace("Training Camp", training_camp), 18))
+	v.add_child(foot)
 	return v
 
 
-## "Are you sure?" card for sending `so` to the `group` drill.
-func _drill_confirm_card(group: StringName, so: Soldier) -> Control:
-	var team := _season().user_team()
-	var pool := Camp.known_pool(so)
-	var v := _vbox(14)
-	v.add_child(UiKit.label("SEND TO %s?" % Camp.drill_name(group).to_upper(), 16, UiKit.ACCENT))
-	var h := _row(22)
-	h.add_child(Portrait.new(so, 150, team.color, team))
-	var info := _vbox(8)
-	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	info.add_child(UiKit.label(so.full_name().to_upper(), 15, UiKit.MUTED))
-	info.add_child(UiKit.label(("\"%s\"" % so.callsign.to_upper()) if so.callsign != "" else so.last_name.to_upper(), 32, Color.WHITE))
-	info.add_child(UiKit.label("%s  ·  AGE %d" % [Scheme.ROLE_NAMES[Scheme.best_role(so.stats)].to_upper(), so.age], 15, UiKit.MUTED))
-	var facts := _row(30)
-	facts.add_child(_fact_box("OVR", "[color=%s]%d[/color]" % [UiKit.hex(UiKit.ovr_color(so.best_ovr())), so.best_ovr()], false))
-	facts.add_child(_fact_box("POT", pot_bb(so), false))
-	facts.add_child(_fact_box_ctrl("DEV", DevInsignia.make(so.dev, 13.0), false))
-	facts.add_child(_fact_box("POINT POOL", "[color=#22c55e]%d-%d[/color]" % [pool[0], pool[1]], false))
-	info.add_child(facts)
-	h.add_child(info)
-	v.add_child(h)
-	return v
+func _commas(n: int) -> String:
+	var t := str(absi(n))
+	var out := ""
+	for i in t.length():
+		if i > 0 and (t.length() - i) % 3 == 0:
+			out += ","
+		out += t[i]
+	return ("-" if n < 0 else "") + out
 
 
-## A centered dialog over the whole hub with Confirm / Cancel. Clicking the backdrop cancels.
 func _confirm_modal(content: Control, confirm_text: String, on_confirm: Callable) -> Control:
 	var overlay := Control.new()
 	overlay.name = "ConfirmModal"
@@ -5821,63 +6254,6 @@ func _confirm_modal(content: Control, confirm_text: String, on_confirm: Callable
 
 
 ## What the drill did: each stat before -> after.
-func drill_result(group: StringName) -> Control:
-	var s := _season()
-	var res := s.camp.result_for(s.user_team(), group) if s.camp != null else {}
-	var v := _vbox(14)
-	if res.is_empty():
-		v.add_child(UiKit.label("Nobody has run this drill yet.", 20))
-		return v
-	var so: Soldier = res["soldier"]
-	var card := UiKit.panel(UiKit.PANEL, 12)
-	var h := _row(24)
-	h.add_child(Portrait.new(so, 150, s.user_team().color, s.user_team()))
-	var info := _vbox(8)
-	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	info.add_child(UiKit.rich("[font_size=14][color=#8b97ab]%s  -  DRILL COMPLETE[/color][/font_size]\n[font_size=32][color=white]%s[/color][/font_size]\n%s  -  age %d  -  %s potential%s" % [
-		Camp.drill_name(group).to_upper(), UiKit.esc(so.full_name()), Scheme.ROLE_NAMES[Scheme.best_role(so.stats)], so.age,
-		pot_dev_bb(so), ("  -  [color=%s]EARNED A DEV STAR[/color]" % UiKit.hex(DevInsignia.GOLD)) if res.get("dev_up", false) else ""], 16))
-	var ovr_delta: int = res["ovr_after"] - res["ovr_before"]
-	info.add_child(UiKit.rich("[font_size=26][color=#22c55e]+%d rating points[/color][/font_size]     OVR [color=white]%d[/color] -> [color=%s]%d[/color]%s" % [
-		res["points"], res["ovr_before"], UiKit.hex(UiKit.ovr_color(res["ovr_after"])), res["ovr_after"],
-		("  [color=#22c55e](+%d)[/color]" % ovr_delta) if ovr_delta > 0 else ""], 18))
-	h.add_child(info)
-	card.add_child(h)
-	v.add_child(card)
-	v.add_child(_section("RATINGS BOOST  -  %s" % Stats.GROUP_LABELS[group].to_upper()))
-	for st in res["gains"]:
-		var before: int = res["before"][st]
-		var gain: int = res["gains"][st]
-		var line := _row(14)
-		line.add_child(_big_cell(Stats.LABELS[st], Color.WHITE, 220, 18))
-		line.add_child(_big_cell(str(before), UiKit.ovr_color(before), 50, 22))
-		line.add_child(_big_cell("->", UiKit.MUTED, 30, 18))
-		line.add_child(_big_cell(str(before + gain), UiKit.ovr_color(before + gain), 50, 22))
-		line.add_child(_big_cell(("+%d" % gain) if gain > 0 else "-", UiKit.GOOD if gain > 0 else UiKit.MUTED, 50, 22))
-		var bar := _row(0)
-		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		var base := ColorRect.new()
-		base.color = UiKit.ovr_color(before).darkened(0.3)
-		base.custom_minimum_size = Vector2(4.0 * before, 12)
-		bar.add_child(base)
-		var up := ColorRect.new()
-		up.color = UiKit.GOOD
-		up.custom_minimum_size = Vector2(4.0 * gain, 12)
-		bar.add_child(up)
-		line.add_child(bar)
-		v.add_child(line)
-	var nav := _row()
-	nav.add_child(UiKit.button("Back to Training Camp", func():
-		hub.go_back()
-		if hub.page_stack.is_empty() or hub.page_stack[-1]["title"] != "Training Camp":
-			hub.open("Training Camp", training_camp)
-		else:
-			hub.replace("Training Camp", training_camp), 18))
-	nav.add_child(UiKit.button("View player", func(): open_player(so), 18))
-	v.add_child(nav)
-	return v
-
 
 # --- awards / development ----------------------------------------------------------
 

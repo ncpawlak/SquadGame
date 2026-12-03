@@ -1159,11 +1159,8 @@ func close_preseason_camp() -> void:
 	roster_set_open = false
 	if not preseason_camp:
 		return
-	for t in league.teams:
-		if not t.user_controlled:
-			camp.ai_run(t, _rng)
-	_camp_star_news()
-	offseason_xp(CAMP_WEEK_XP, Camp.DRILL_XP)
+	_run_camps()
+	offseason_xp(CAMP_WEEK_XP)
 	preseason_camp = false
 	if player_mode and player != null:
 		# The career's opening camp: the camp plan runs now and its outing morale lands straight away.
@@ -1226,30 +1223,79 @@ func finish_fantasy_draft() -> void:
 	_stamp_log()
 
 
-## Sends `s` to the user's `group` drill. Returns the Camp result ({} if refused; see camp_check).
-func run_drill(group: StringName, s: Soldier) -> Dictionary:
-	if not camp_open() or camp == null:
-		return {}
-	var res := camp.run(user_team(), group, s, _rng)
-	if res.get("dev_up", false):
-		news.camp_star(self, user_team(), s, Camp.drill_name(group))
-	return res
-
-
-## Wire stories for every camp drill that earned a dev star (each soldier at most once a year).
-func _camp_star_news() -> void:
-	for t in league.teams:
-		var by_group: Dictionary = camp.team_results(t)
-		for g in by_group:
-			var r: Dictionary = by_group[g]
-			if r.get("dev_up", false):
-				news.camp_star(self, t, r["soldier"], Camp.drill_name(g))
-
-
-func camp_check(group: StringName, s: Soldier) -> String:
+## Picks the user's focus group for `s`. Returns the refusal reason ("" when it worked).
+func set_camp_focus(s: Soldier, group: StringName) -> String:
 	if not camp_open() or camp == null:
 		return "Training camp opens after the roster review."
-	return camp.check(user_team(), group, s)
+	return camp.set_focus(user_team(), s, group)
+
+
+func focus_check(s: Soldier, group: StringName) -> String:
+	if not camp_open() or camp == null:
+		return "Training camp opens after the roster review."
+	return camp.check_focus(user_team(), s, group)
+
+
+## Confirms the user's camp plan: everyone trains their focus (Auto-fit for the unplanned). Returns soldier id -> result.
+func confirm_camp() -> Dictionary:
+	if not camp_open() or camp == null:
+		return {}
+	return camp.run_all(user_team(), _rng, func(s: Soldier) -> bool: return s.player_controlled)
+
+
+## Why the user's scrimmage can't be played now ("" when it can).
+func scrimmage_block() -> String:
+	if not camp_open() or camp == null:
+		return "Training camp isn't open."
+	if not camp.scrimmage.is_empty():
+		return "The scrimmage has already been played this camp."
+	return Scrimmage.block_reason(user_team())
+
+
+## A scrimmage fixture for the two fives (soldier arrays); its seed comes from the season RNG.
+func scrimmage_match(blue: Array, red: Array) -> ScheduledMatch:
+	return Scrimmage.make_match(user_team(), blue, red, _rng.randi())
+
+
+## Finishes a scrimmage that was watched or simmed: XP, breakout, camp record. Returns the report ({} if not allowed).
+func finish_scrimmage(m: ScheduledMatch, result: MatchResult, allow_breakout := true) -> Dictionary:
+	if scrimmage_block() != "":
+		return {}
+	return Scrimmage.finish(self, m, result, allow_breakout)
+
+
+## Quick Sim: two balanced fives from the whole healthy org, played straight away. XP only, never a breakout.
+func quick_sim_scrimmage() -> Dictionary:
+	if scrimmage_block() != "":
+		return {}
+	var split := Scrimmage.balanced_split(user_team())
+	var m := scrimmage_match(split[0], split[1])
+	var result := m.play()
+	return Scrimmage.finish(self, m, result, false)
+
+
+## Closes the camp: AI teams train on Auto-fit (and get their scrimmage stand-in), and the user's plan is confirmed with
+## Auto-fit if it never was.
+func _run_camps() -> void:
+	if camp == null:
+		return
+	for t in league.teams:
+		if t.user_controlled:
+			confirm_camp()
+		else:
+			camp.ai_run(t, _rng)
+			Scrimmage.ai_equivalent(self, t, _rng)
+	_camp_star_news()
+
+
+## Wire stories for every camp dev-star breakout (each soldier at most once a year).
+func _camp_star_news() -> void:
+	for t in league.teams:
+		var by_soldier: Dictionary = camp.team_results(t)
+		for id in by_soldier:
+			var r: Dictionary = by_soldier[id]
+			if r.get("dev_up", false):
+				news.camp_star(self, t, r["soldier"], Stats.GROUP_LABELS[r["group"]])
 
 
 func can_resign() -> bool:
@@ -1328,11 +1374,8 @@ func _advance_offseason_step() -> Array:
 			offseason_stage = OFF_CAMP
 		OFF_CAMP:
 			facilities.ai_spend(self)
-			for t in league.teams:
-				if not t.user_controlled:
-					camp.ai_run(t, _rng)
-			_camp_star_news()
-			offseason_xp(CAMP_WEEK_XP, Camp.DRILL_XP)
+			_run_camps()
+			offseason_xp(CAMP_WEEK_XP)
 			if player_mode and player != null:
 				camp_report = WeeklyPlan.apply_camp(self)
 			offseason_stage = OFF_DONE
@@ -1349,13 +1392,12 @@ func _advance_offseason_step() -> Array:
 
 ## One offseason week of XP for every rostered soldier (potential-scaled, more with Drill Rooms); AI teams spend it.
 ## Returns soldier_id -> gain_xp report.
-func offseason_xp(base_xp: float, bonus_xp := 0.0) -> Dictionary:
+func offseason_xp(base_xp: float) -> Dictionary:
 	var reports := {}
 	for t in league.teams:
 		var xp := base_xp * Facilities.drill_mult(t)
 		for so in t.roster:
-			var extra := bonus_xp * Facilities.drill_mult(t) if bonus_xp > 0.0 and camp != null and camp.has_attended(so) else 0.0
-			reports[so.id] = Progression.gain_xp(so, xp + extra)
+			reports[so.id] = Progression.gain_xp(so, xp)
 		for so in t.green_team:
 			reports[so.id] = Progression.gain_xp(so, xp * GreenTeam.XP_MULT)
 		Progression.auto_spend_team(t, _rng)

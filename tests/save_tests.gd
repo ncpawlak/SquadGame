@@ -403,6 +403,52 @@ func test_facilities_round_trip() -> void:
 	var e: Dictionary = soldier_by_id(s2, so.id).history[-1]
 	check(e.has("caps") and Array(e["caps"].values()[0]) == [from, from + 1], "cap history entry differs after load")
 
+func test_camp_round_trip() -> void:
+	var s := Season.new_franchise(329, 0, 2026, true)
+	var user := s.user_team()
+	var a: Soldier = user.roster[0]
+	s.set_camp_focus(a, Stats.MENTALITY)
+	var plan := s.camp.focus.size()
+	# Mid-camp, plan unconfirmed.
+	var mid := SaveSystem.from_text(SaveSystem.to_text(s))
+	check(mid != null and mid.camp.focus.size() == plan and mid.camp.focus[a.id] == Stats.MENTALITY and not mid.camp.is_confirmed(mid.user_team()), "an unconfirmed plan round-trips")
+	s.confirm_camp()
+	var split := Scrimmage.balanced_split(user)
+	var m := s.scrimmage_match(split[0], split[1])
+	var r := m.play()
+	var forced: Soldier = split[0][4]
+	for id in r.box:
+		r.box[id]["kills"] = 1
+		r.box[id]["hill_s"] = 0.0
+	s.finish_scrimmage(m, r)
+	var text := SaveSystem.to_text(s)
+	var s2 := SaveSystem.from_text(text)
+	check(s2 != null, "confirmed camp with a played scrimmage loads")
+	if s2 == null:
+		return
+	var u2 := s2.user_team()
+	var ra: Dictionary = s.camp.result_for(user, a)
+	var rb: Dictionary = s2.camp.result_for(u2, soldier_by_id(s2, a.id))
+	check(s2.camp.is_confirmed(u2) and rb["points"] == ra["points"] and rb["group"] == Stats.MENTALITY, "camp results round-trip")
+	check(not s2.camp.scrimmage.is_empty() and s2.camp.scrimmage["result"].score == r.score and s2.camp.scrimmage["xp"].size() == s.camp.scrimmage["xp"].size(), "the scrimmage report round-trips")
+	check(s2.scrimmage_block() != "", "a played scrimmage stays played after loading")
+	check(text.length() < 60000000, "save size stays sane (%d bytes)" % text.length())
+	# Loading a mid-camp save and closing camp still works.
+	s2.close_preseason_camp()
+	check(not s2.preseason_camp and s2.camp.team_results(u2).size() > 0, "camp closes after loading")
+
+
+func test_old_drill_camp_save_loads_as_done() -> void:
+	var s := Season.new_franchise(330, 0, 2026, true)
+	var user := s.user_team()
+	# What the one-drill-per-group camp saved: results keyed by drill group.
+	s.camp.results[user] = {Stats.ACCURACY: {"soldier": user.roster[0], "group": Stats.ACCURACY, "points": 4, "gains": {}, "before": {}, "ovr_before": 70, "ovr_after": 71}}
+	var s2 := SaveSystem.from_text(SaveSystem.to_text(s))
+	check(s2 != null and s2.camp.is_confirmed(s2.user_team()) and s2.camp.team_results(s2.user_team()).is_empty(), "an old mid-camp save loads as camp already done")
+	s2.close_preseason_camp()
+	check(not s2.preseason_camp, "and the camp closes")
+
+
 func test_slot_api() -> void:
 	const SLOT := 2
 	var had_backup := SaveSystem.has_slot(SLOT)

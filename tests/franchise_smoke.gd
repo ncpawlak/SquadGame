@@ -54,39 +54,88 @@ func _init() -> void:
 	_check(hub.season.preseason_camp and hub.season.camp_open() and hub.season.week == 1, "new franchise starts in training camp")
 	_check(hub._advance_text().begins_with("START 2026"), "advance button starts the season")
 	_check(hub.season.draft.scout_points == 0, "no scouting during camp")
-	hub.open("Drill", func(): return hub.pages.drill_pick(Stats.MENTALITY))
+	hub.open("Training Camp", hub.pages.training_camp)
 	await process_frame
-	_check(_press(hub, "AGE"), "drill table sorts by column")
-	await process_frame
-	hub.page_stack.clear()
-	hub.refresh()
-	var pre_pool: Array = hub.season.user_team().roster.filter(func(x: Soldier): return not Progression.is_capped(x, Stats.MENTALITY) and not x.is_injured())
+	_check(hub.find_child("ConfirmCampButton", true, false) != null, "focus plan shows the Confirm Camp button")
+	_check(hub.find_child("CampTab_report", true, false) != null and hub.find_child("CampTab_report", true, false).disabled, "camp report is locked until the plan is confirmed")
+	var pre_team: Team = hub.season.user_team()
+	var pre_pool: Array = pre_team.roster.filter(func(x: Soldier): return not Camp.is_maxed(x, Stats.MENTALITY) and not x.is_injured())
 	var pre_guy: Soldier = pre_pool[0]
-	# Drill pick confirm popup: Cancel does nothing, Send runs the drill.
-	hub.pages._confirm_modal(hub.pages._drill_confirm_card(Stats.MENTALITY, pre_guy), "Send to drill", func():
-		hub.season.run_drill(Stats.MENTALITY, pre_guy))
+	var cell: Button = hub.find_child("Focus_%s_%d" % [Stats.MENTALITY, pre_guy.id], true, false)
+	_check(cell != null and not cell.disabled, "a focus cell can be picked")
+	cell.pressed.emit()
+	await process_frame
+	_check(hub.season.camp.focus.get(pre_guy.id, &"") == Stats.MENTALITY, "clicking a cell sets the focus")
+	var capped: Soldier = null
+	for x in pre_team.org():
+		for g in Camp.focus_groups():
+			if Camp.is_maxed(x, g) and capped == null:
+				capped = x
+				var mcell: Button = hub.find_child("Focus_%s_%d" % [g, x.id], true, false)
+				_check(mcell != null and mcell.disabled, "a maxed group is greyed out and can't be picked")
+	# Confirm popup: Cancel does nothing, Run Camp trains everyone.
+	hub.pages._confirm_modal(hub.pages._camp_confirm_card(hub.season), "Run Camp", func():
+		hub.season.confirm_camp())
 	await process_frame
 	var cancel_btn := _find_button(hub, "Cancel")
-	_check(cancel_btn != null, "drill confirm popup opens")
+	_check(cancel_btn != null, "camp confirm popup opens")
 	cancel_btn.pressed.emit()
 	await process_frame
-	_check(not hub.season.camp.has_attended(pre_guy) and hub.get_node_or_null("ConfirmModal") == null, "cancel closes the popup")
-	hub.pages._confirm_modal(hub.pages._drill_confirm_card(Stats.MENTALITY, pre_guy), "Send to drill", func():
-		hub.season.run_drill(Stats.MENTALITY, pre_guy))
+	_check(not hub.season.camp.is_confirmed(pre_team) and hub.get_node_or_null("ConfirmModal") == null, "cancel closes the popup")
+	hub.pages._confirm_modal(hub.pages._camp_confirm_card(hub.season), "Run Camp", func():
+		hub.season.confirm_camp()
+		hub.pages._camp_tab = &""
+		hub.pages._camp_refresh())
 	await process_frame
-	_find_button(hub, "Send to drill").pressed.emit()
+	_find_button(hub, "Run Camp").pressed.emit()
 	await process_frame
-	_check(hub.season.camp.has_attended(pre_guy), "preseason drill runs")
-	hub.open("Drill", func(): return hub.pages.drill_result(Stats.MENTALITY))
+	_check(hub.season.camp.is_confirmed(pre_team) and hub.season.camp.result_for(pre_team, pre_guy)["group"] == Stats.MENTALITY, "preseason camp runs for the whole org")
 	await process_frame
-	hub.advance()  # warns about the unused drills
-	_check(hub.season.preseason_camp, "unused preseason drills warning holds camp")
-	hub.advance()  # closes camp
+	hub.open("Camp Result", func(): return hub.pages.camp_result(pre_guy))
+	await process_frame
+	_check(hub._content.get_child_count() > 0, "camp result page builds")
+	_check(hub._camp_pending().size() == 1 and "scrimmage" in hub._camp_pending()[0], "camp pending: only the scrimmage is left once the plan is confirmed")
+	# Confirming moves on to the scrimmage, and the focus plan can't be reopened.
+	hub.pages._camp_tab = &""
+	hub.open("Training Camp", hub.pages.training_camp)
+	await process_frame
+	_check(hub.find_child("ScrWatch", true, false) != null, "after the plan the camp opens on the scrimmage")
+	_check(hub.find_child("CampTab_plan", true, false).disabled, "the focus plan is locked once confirmed")
+	_check(hub.find_child("Back to Home", true, false) == null, "no Back to Home button")
+	# Empty slot first, then the player: the pick goes to that team. Pool clicks otherwise fill Blue first.
+	hub.pages._scr_set([], [])
+	hub.pages._camp_refresh()
+	await process_frame
+	var pool_ids: Array = Scrimmage.healthy_pool(pre_team).map(func(x: Soldier): return x.id)
+	hub.find_child("ScrSlot_1_0", true, false).pressed.emit()
+	await process_frame
+	hub.find_child("ScrPool_%d" % pool_ids[0], true, false).pressed.emit()
+	await process_frame
+	_check(hub.pages._scr_red == [pool_ids[0]] and hub.pages._scr_blue.is_empty(), "empty Red slot, then a player: lands in Red")
+	hub.find_child("ScrPool_%d" % pool_ids[1], true, false).pressed.emit()
+	await process_frame
+	_check(hub.pages._scr_blue == [pool_ids[1]], "plain pool clicks fill Blue first")
+	hub.pages._scr_balance(hub.season)
+	hub.pages._camp_refresh()
+	await process_frame
+	_check(hub.find_child("ScrWatch", true, false) != null and not hub.find_child("ScrWatch", true, false).disabled, "scrimmage tab: teams are pre-filled, Watch is ready")
+	var quick: Button = hub.find_child("ScrQuickSim", true, false)
+	_check(quick != null and not quick.disabled, "Quick Sim is available")
+	quick.pressed.emit()
+	await process_frame
+	await process_frame
+	_check(not hub.season.camp.scrimmage.is_empty() and hub.season.camp.scrimmage["breakout"].is_empty(), "Quick Sim played the scrimmage with no breakout")
+	_check(hub.page_stack[-1]["title"] == "Scrimmage Result" and hub._content.get_child_count() > 0, "scrimmage result page opens")
+	hub.go_back()
+	_check(hub.find_child("CampTab_report", true, false) != null and hub.find_child("CampReportRows", true, false) != null or hub.pages._camp_tab == &"report", "after the scrimmage the camp opens on the report")
+	_check(hub._camp_pending().is_empty(), "camp pending: nothing left after the scrimmage")
+	_check(hub.season.scrimmage_block() != "", "one scrimmage per camp")
+	hub.advance()  # closes camp (the plan is already confirmed: no warning)
 	await process_frame
 	_check(not hub.season.preseason_camp and hub.season.week == 1 and hub.season.phase == Season.PHASE_REGULAR, "camp closed, Week 1 next")
 	for t in hub.season.league.teams:
 		if not t.user_controlled:
-			_check(hub.season.camp.drills_left(t) == 0, "%s ran preseason drills" % t.abbrev)
+			_check(hub.season.camp.is_confirmed(t), "%s trained in preseason camp" % t.abbrev)
 	# Scouting: press Scout buttons, then open a scouting report.
 	hub.open("Scouting", hub.pages.scouting)
 	await process_frame
@@ -387,29 +436,40 @@ func _init() -> void:
 	hub.go_back()
 	var drill_guy: Soldier = user.starters()[0]
 	for x in user.starters():
-		if not Progression.is_capped(x, Stats.ACCURACY):
+		if not Camp.is_maxed(x, Stats.ACCURACY):
 			drill_guy = x
 			break
 	var ovr_before := drill_guy.best_ovr()
-	var res: Dictionary = hub.season.run_drill(Stats.ACCURACY, drill_guy)
-	_check(not res.is_empty() and res["points"] > 0, "user ran the accuracy drill")
-	_check(hub.season.run_drill(Stats.HANDLING, drill_guy).is_empty(), "one drill per player")
-	_check(drill_guy.best_ovr() >= ovr_before, "drill doesn't lower OVR")
-	hub.open("Drill", func(): return hub.pages.drill_result(Stats.ACCURACY))
+	_check(hub.season.set_camp_focus(drill_guy, Stats.ACCURACY) == "", "user picked the accuracy focus")
+	var res: Dictionary = hub.season.confirm_camp()
+	_check(not res.is_empty() and res[drill_guy.id]["group"] == Stats.ACCURACY, "user camp trained the whole org")
+	_check(hub.season.set_camp_focus(drill_guy, Stats.HANDLING) != "", "no changes once confirmed")
+	_check(drill_guy.best_ovr() >= ovr_before, "camp doesn't lower OVR")
+	hub.open("Camp Result", func(): return hub.pages.camp_result(drill_guy))
 	await process_frame
-	_check(hub._content.get_child_count() > 0, "drill result page builds")
+	_check(hub._content.get_child_count() > 0, "camp result page builds")
+	hub.go_back()
+	# Watch the scrimmage in the 3D viewer: no broadcast intro, plain final card, then the result page.
+	var wsplit := Scrimmage.balanced_split(user)
+	var wm: ScheduledMatch = hub.season.scrimmage_match(wsplit[0], wsplit[1])
+	hub.watch_scrimmage(wm)
+	for i in 10: await process_frame
+	_check(hub.viewer is MatchViewer3D and (hub.viewer as MatchViewer3D).intro == null, "scrimmage viewer opens with no broadcast intro")
+	(hub.viewer as MatchViewer3D).sim_to_end()
+	for i in 10: await process_frame
+	(hub.viewer as MatchViewer3D).continue_from_card()
+	for i in 5: await process_frame
+	_check(hub.viewer == null and not hub.season.camp.scrimmage.is_empty(), "watching the scrimmage records it")
+	_check(hub.page_stack[-1]["title"] == "Scrimmage Result", "the result page opens after the viewer")
 	hub.go_back()
 	await _visit_pages(hub, "training camp")
-	hub.advance()  # warns about unused drills
-	await process_frame
-	_check(hub.season.offseason_stage == Season.OFF_CAMP and hub.season.year == 2026, "unused drills warning holds the season")
-	hub.advance()  # start next season
+	hub.advance()  # start next season (the plan is already confirmed)
 	await process_frame
 	_check(hub.simming and _find_loading(hub) != null, "loading screen for the new season")
 	await _wait_loading(hub)
 	for t in hub.season.league.teams:
 		if t != user:
-			_check(hub.season.camp.drills_left(t) < Camp.DRILLS.size(), "AI %s ran camp drills" % t.abbrev)
+			_check(hub.season.camp.is_confirmed(t), "AI %s ran camp" % t.abbrev)
 	_check(hub.season.year == 2027 and hub.season.phase == Season.PHASE_REGULAR, "next season started")
 	_check(hub.season.draft.year == 2027 and hub.season.draft.scout_points == Draft.POINTS_PER_WEEK, "new draft class")
 	await _visit_pages(hub, "new season")
@@ -715,9 +775,8 @@ func _visit_pages(hub, phase: String) -> void:
 		var c: Control = p.player(hub.season.user_team().roster[0])
 		p._stats_season = true
 		return c
-	for g in Camp.DRILLS:
-		var gg: StringName = g
-		builders["drill_pick_" + str(g)] = func(): return p.drill_pick(gg)
+	builders["training_camp_plan"] = func(): return p.training_camp()
+	builders["camp_result"] = func(): return p.camp_result(hub.season.user_team().roster[0])
 	var recap_draft: Draft = hub.season.draft if hub.season.draft.is_complete() else (hub.season.past_drafts[-1] if not hub.season.past_drafts.is_empty() else null)
 	if recap_draft != null:
 		builders["draft_recap"] = func(): return p.draft_recap(recap_draft)

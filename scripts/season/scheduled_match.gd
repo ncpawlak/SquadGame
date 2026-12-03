@@ -13,6 +13,9 @@ var needs_xp := false
 ## League records this match broke (see StatLedger.record_match): [{stat, label, noun, fmt, phase, value, id,
 ## name, team, previous}]. `id` is the soldier's id, or -1 for a team streak.
 var records: Array = []
+## Offseason scrimmage (stage &"scrimmage", see Scrimmage): played on `field_abbrev`'s field in clear weather with no crowd,
+## no warm-up and no fatigue, and never owes XP through the normal path.
+var field_abbrev := ""
 
 
 func is_played() -> bool:
@@ -66,12 +69,18 @@ func points_for(team: Team) -> int:
 
 ## The home team's field: every match is played there.
 func field() -> ArenaMap:
-	return ArenaMap.for_team(home.abbrev)
+	return ArenaMap.for_team(field_abbrev if field_abbrev != "" else home.abbrev)
+
+
+func is_scrimmage() -> bool:
+	return stage == &"scrimmage"
 
 
 ## The weather this match is played in, rolled from the seed and the home climate. Not stored (saves keep
 ## only the condition on the result), so every call returns a fresh copy.
 func weather() -> Weather:
+	if is_scrimmage():
+		return Weather.clear()
 	return Weather.roll(match_seed, home.abbrev)
 
 
@@ -86,6 +95,9 @@ func shown_weather() -> Weather:
 
 
 func play(sub_modes: Array[int] = [MatchEngine.SUBS_AUTO, MatchEngine.SUBS_AUTO]) -> MatchResult:
+	if is_scrimmage():
+		result = MatchEngine.simulate(home, away, match_seed, field(), weather(), 0.0, sub_modes, true)
+		return result
 	WarmUp.begin(home, away)
 	result = MatchEngine.simulate(home, away, match_seed, field(), weather(), Market.crowd_edge(home), sub_modes)
 	WarmUp.end(home, away)
@@ -95,12 +107,19 @@ func play(sub_modes: Array[int] = [MatchEngine.SUBS_AUTO, MatchEngine.SUBS_AUTO]
 ## A steppable engine for this fixture, for the live viewer. Assign its result via `set_live_result`.
 func live_engine() -> MatchEngine:
 	var e := MatchEngine.new()
+	if is_scrimmage():
+		e.fatigue_free = true
+		e.start(home, away, match_seed, field(), weather(), 0.0)
+		return e
 	WarmUp.begin(home, away)  # taken off again in set_live_result (or at the end of the week)
 	e.start(home, away, match_seed, field(), weather(), Market.crowd_edge(home))
 	return e
 
 
 func set_live_result(r: MatchResult) -> void:
+	if is_scrimmage():
+		result = r
+		return
 	WarmUp.end(home, away)
 	result = r
 	needs_xp = true

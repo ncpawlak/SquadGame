@@ -437,7 +437,7 @@ func _camp_article() -> Dictionary:
 	var notes: Array = []
 	if drills.is_empty():
 		art["headline"] = _g("hc_none", ["Camp, Such As It Was", "An Empty Practice Field"])
-		art["dek"] = "No drills were run in %s." % _f["us_city"]
+		art["dek"] = "Nobody trained in %s." % _f["us_city"]
 		body.append(_g("c_none", ["The {us_nick} didn't run a single camp drill, which means the roster that shows up in Week 1 is the one that left last season.",
 			"Camp came and went in {us_city} without anybody running a drill. Every other team got better this week; the {us_nick} stood still."]))
 		art["body"] = body
@@ -473,10 +473,12 @@ func _camp_article() -> Dictionary:
 			", now a %d" % int(d["ovr_after"]) if delta > 0 else ""])
 	if not others.is_empty():
 		notes.append(["THE DRILLS", _g("c_more", ["The rest of the camp assignments: {list}.", "Elsewhere on the practice field: {list}."], {"list": "; ".join(others)}), false])
-	var skipped := Camp.DRILLS.size() - drills.size()
-	if skipped > 0:
-		notes.append(["UNUSED DRILLS", _g("c_skip", ["{n} of the six drills went unused, which is points left on the table.", "They left {n} drills unrun."],
-			{"n": _cap_first(_num(skipped)) if skipped > 1 else "One"}), false])
+	for d in drills:
+		if d.get("dev_up", false):
+			var bs: Soldier = d["soldier"]
+			notes.append(["THE BREAKOUT", _g("c_break", ["{who} stood out in the scrimmage and the staff raised the development path to a {to}-star ceiling.",
+				"The scrimmage had a standout: {who}, now on a {to}-star development path."], {"who": _who(bs), "to": str(int(d["dev_to"]))}), false])
+			break
 	var net := 0
 	var risers := 0
 	for d in drills:
@@ -485,7 +487,7 @@ func _camp_article() -> Dictionary:
 		if dl > 0:
 			risers += 1
 	if risers > 0:
-		notes.append(["THE NET", _g("c_net", ["{n} of the {m} players who drilled came out higher, {pts} in all.", "Across the roster camp added {pts}, spread over {n} players."],
+		notes.append(["THE NET", _g("c_net", ["{n} of the {m} players who trained came out higher, {pts} in all.", "Across the roster camp added {pts}, spread over {n} players."],
 			{"n": _num(risers), "m": _num(drills.size()), "pts": _plural(net, "rating point")}), false])
 	var q := _quote(s, "camp", {})
 	var tail: Array = ["\"%s\" %s said." % [q, s.last_name]]

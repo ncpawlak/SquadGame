@@ -471,6 +471,39 @@ func watch_match(m: ScheduledMatch) -> void:
 	add_child(viewer)
 
 
+## Watches the offseason scrimmage `m` in the 3D viewer (plain SCRIMMAGE title, no broadcast intro or replays); when it ends the
+## XP and any breakout are awarded and the result page opens.
+func watch_scrimmage(m: ScheduledMatch) -> void:
+	if viewer:
+		return
+	var v3 := MatchViewer3D.new()
+	v3.auto_quality = season.settings.viewer_auto_quality
+	v3.low_quality = false if v3.auto_quality else season.settings.viewer_low_quality
+	v3.camo = season.settings.viewer_camo
+	v3.intro_enabled = false
+	v3.replay_enabled = false
+	v3.quality_changed.connect(func(low: bool):
+		season.settings.viewer_low_quality = low
+		season.settings.viewer_auto_quality = false)
+	v3.uniform_changed.connect(func(on: bool): season.settings.viewer_camo = on)
+	viewer = v3
+	viewer.setup(m)
+	viewer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	viewer.finished.connect(_on_scrimmage_finished.bind(m))
+	_root.visible = false
+	add_child(viewer)
+
+
+func _on_scrimmage_finished(r: MatchResult, m: ScheduledMatch) -> void:
+	m.set_live_result(r)
+	viewer.queue_free()
+	viewer = null
+	_root.visible = true
+	if not season.finish_scrimmage(m, r).is_empty():
+		pages._camp_tab = &"report"
+		open("Scrimmage Result", pages.scrimmage_result)
+
+
 ## Why the user can't play `m` in 3D ("" when he can): career mode only, and his own soldier must start for his club in it.
 func play_block_reason(m: ScheduledMatch) -> String:
 	if not season.player_mode or season.player == null:
@@ -669,6 +702,23 @@ func _roster_blocked() -> bool:
 var _camp_skip_warned := false
 
 
+## What the user has not done in the open camp yet: the focus plan (skipping it trains everyone on Auto-fit) and the scrimmage
+## (skipping it means no scrimmage XP and no chance of a breakout).
+func _camp_pending() -> PackedStringArray:
+	var out: PackedStringArray = []
+	if season.camp == null or not season.camp_open():
+		return out
+	if not season.camp.is_confirmed(season.user_team()):
+		out.append("the focus plan is not confirmed (everyone trains on Auto-fit)")
+	if season.camp.scrimmage.is_empty() and season.scrimmage_block() == "":
+		out.append("the scrimmage has not been played (no scrimmage XP, no breakout chance)")
+	return out
+
+
+func _camp_pending_text(then: String) -> String:
+	return "Camp: %s. Advance again to skip and %s." % [" and ".join(_camp_pending()), then]
+
+
 ## Player mode: the club runs every offseason step (re-signing, free agency, the draft, camp), so they all go
 ## by behind one loading screen and the next season opens with a line about how he grew.
 var _camp_warned_year := 0
@@ -746,14 +796,13 @@ func _advance_offseason() -> void:
 			_camp_skip_warned = false
 			_rebuild_and_open("Roster Review Results", func(): return pages.signings("Roster Review", signed))
 			if season.camp_open():
-				app.toast("Training camp is open: send a player to each drill.")
+				app.toast("Training camp is open: set every player's focus and confirm the plan.")
 		_:
 			var user := season.user_team()
-			if season.camp_open() and season.camp.drills_left(user) > 0 and not _camp_skip_warned:
+			if season.camp_open() and not _camp_pending().is_empty() and not _camp_skip_warned:
 				_camp_skip_warned = true
 				_rebuild_and_open("Training Camp", pages.training_camp)
-				app.toast("%d camp drill%s unused. Advance again to skip them and start the season." % [
-					season.camp.drills_left(user), "" if season.camp.drills_left(user) == 1 else "s"])
+				app.toast(_camp_pending_text("start the season"))
 				return
 			var ls := _begin_loading("%d Season" % (season.year + 1))
 			await ls.step("Closing the offseason: last free-agent calls, aging & retirements, new schedule", 0.0, 1.0)
@@ -849,11 +898,10 @@ func _close_preseason_camp() -> void:
 			player_ui.open_plan(true)
 			app.toast("You have not set a camp plan: its 8 points are wasted. Set one, or advance again to skip.")
 			return
-	elif season.camp.drills_left(user) > 0 and not _camp_skip_warned:
+	elif not _camp_pending().is_empty() and not _camp_skip_warned:
 		_camp_skip_warned = true
 		_rebuild_and_open("Training Camp", pages.training_camp)
-		app.toast("%d camp drill%s unused. Advance again to skip them and start the season." % [
-			season.camp.drills_left(user), "" if season.camp.drills_left(user) == 1 else "s"])
+		app.toast(_camp_pending_text("start the season"))
 		return
 	season.close_preseason_camp()
 	_autosave()
@@ -971,6 +1019,10 @@ func _page_frame(title: String, body: Control) -> Control:
 	v.add_child(_scroll)
 	_scroll.add_child(body)
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if body.has_meta(&"fixed_page"):
+		# A page that fits the window: the page itself never scrolls (only lists inside it do), the body fills the height.
+		_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	return v
 
 
@@ -1320,9 +1372,13 @@ Leave it and they are retired when the season starts." % [proposals, "" if propo
 			out.append(_todo("Free Agency", "%d available  -  [color=#38bdf8]%d pending offer%s[/color]\nCap space %s" % [season.league.free_agents.size(), offers,
 				"" if offers == 1 else "s", Contracts.money(Contracts.cap_space(team, season.cap_year()))], Color("#14b8a6"), open_free_agents))
 	if season.camp_open():
-		var left := season.camp.drills_left(team)
-		out.append(_todo("Training Camp", ("[color=#38bdf8]%d of %d drills left[/color]\nOne player per drill" % [left, Camp.DRILLS.size()]) if left > 0 else "All drills done.",
-			Color("#22c55e"), open_camp, left == 0))
+		var planned := season.camp.is_confirmed(team)
+		var scrimmed: bool = not season.camp.scrimmage.is_empty()
+		var plan_line := "Camp plan confirmed." if planned else "[color=#38bdf8]%d players without a focus[/color]" % season.camp.unplanned(team)
+		var scr_line := "Scrimmage played." if scrimmed else ("Scrimmage not played." if season.scrimmage_block() == "" else "")
+		out.append(_todo("Training Camp", plan_line + ("
+" + scr_line if scr_line != "" else ""),
+			Color("#22c55e"), open_camp, planned and (scrimmed or season.scrimmage_block() != "")))
 	if not off and not season.preseason_camp:
 		var tired := 0
 		var total_fat := 0.0
@@ -3137,7 +3193,7 @@ func _status_info(team: Team) -> Dictionary:
 				target = open_contracts
 				cta = "Contracts & Payroll"
 			Season.OFF_CAMP:
-				next_step = "Training camp: send one player to each drill ([color=#38bdf8]%d left[/color]), then start the season." % season.camp.drills_left(team)
+				next_step = "Training camp: set every player's focus ([color=#38bdf8]%d without one[/color]), then start the season." % season.camp.unplanned(team)
 				target = open_camp
 				cta = "Training Camp"
 			_:
@@ -3152,8 +3208,8 @@ func _status_info(team: Team) -> Dictionary:
 		if first != null:
 			opener = "\n\nWeek 1: %s [color=white]%s[/color]" % ["vs" if first.home == team else "@", UiKit.esc(first.opponent_of(team).name)]
 		return {"kicker": "Preseason", "title": "Training Camp", "team": team, "cta_text": "Training Camp", "cta": open_camp,
-			"body": "The %d season starts after camp. Send one player to each drill ([color=#38bdf8]%d left[/color]), then start the season.%s" % [
-				season.year, season.camp.drills_left(team), opener]}
+			"body": "The %d season starts after camp. Set every player's focus ([color=#38bdf8]%d without one[/color]), then start the season.%s" % [
+				season.year, season.camp.unplanned(team), opener]}
 	var m := season.next_match_for(team)
 	if m == null:
 		var playoffs := season.phase == Season.PHASE_PLAYOFFS
@@ -3212,14 +3268,14 @@ func _advance_blurb() -> String:
 				if err != "":
 					return "[color=#ef4444]%s[/color]" % err
 				return "Pending offers are answered, then training camp opens."
-		if season.camp_open() and season.camp.drills_left(season.user_team()) > 0:
-			return "Close camp ([color=#f59e0b]%d drills unused[/color]) and start the %d season." % [season.camp.drills_left(season.user_team()), season.year + 1]
+		if not _camp_pending().is_empty():
+			return "Close camp ([color=#f59e0b]%d thing%s left[/color]) and start the %d season." % [_camp_pending().size(), "" if _camp_pending().size() == 1 else "s", season.year + 1]
 		var n := season.user_team().roster.size()
 		var note := "" if n == Team.ROSTER_SIZE else "  [color=#f59e0b]You have %d: get to %d before Week 1.[/color]" % [n, Team.ROSTER_SIZE]
 		return "Roll over to the %d season. Week 1 needs exactly %d players.%s" % [season.year + 1, Team.ROSTER_SIZE, note]
 	if season.preseason_camp:
-		if season.camp.drills_left(season.user_team()) > 0:
-			return "Close camp ([color=#f59e0b]%d drills unused[/color]) and go to Week 1." % season.camp.drills_left(season.user_team())
+		if not _camp_pending().is_empty():
+			return "Close camp ([color=#f59e0b]%d thing%s left[/color]) and go to Week 1." % [_camp_pending().size(), "" if _camp_pending().size() == 1 else "s"]
 		return "Close camp and go to Week 1."
 	var err := season.user_roster_error()
 	if err != "":

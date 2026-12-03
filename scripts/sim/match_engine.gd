@@ -730,11 +730,15 @@ var _awaiting := false
 var _confirmed: Array[bool] = [false, false]
 ## Per squad accuracy edge from the scheme matchup: [tdm/sudden death, koth].
 var _scheme_edge: Array = [[0.0, 0.0], [0.0, 0.0]]
+## Offseason scrimmage: nobody tires and weekly fatigue is ignored (set before start(); default false so every
+## ordinary match, and tests/engine_golden.gd, is untouched).
+var fatigue_free := false
 
 
 static func simulate(team_a: Team, team_b: Team, seed_value: int, field: ArenaMap = null, wx: Weather = null, crowd_edge := 0.0,
-		sub_modes: Array[int] = [SUBS_AUTO, SUBS_AUTO]) -> MatchResult:
+		sub_modes: Array[int] = [SUBS_AUTO, SUBS_AUTO], no_fatigue := false) -> MatchResult:
 	var engine := MatchEngine.new()
+	engine.fatigue_free = no_fatigue
 	engine.team_sub_mode = sub_modes.duplicate()
 	engine.start(team_a, team_b, seed_value, field, wx, crowd_edge)
 	while engine.step():
@@ -932,7 +936,7 @@ func _make_combatant(team: Team, index: int, slot_id: StringName, s: Soldier, or
 	var late := stamina_v2 and not _result.games.is_empty()  # a substitute: nothing here may draw from the match's random stream
 	if not late:
 		_pick_flank_side(c)  # (a substitute's side is picked when the game starts, by _reset_life)
-	c.condition = 1.0 - (Conditioning.penalty(s.fatigue) if Conditioning.stamina_enabled else 0.0)
+	c.condition = 1.0 - (Conditioning.penalty(s.fatigue) if _tires() else 0.0)
 	c.base_condition = c.condition
 	if stamina_v2 and _form.has(s.id):
 		c.form = _form[s.id]
@@ -977,10 +981,15 @@ func _make_combatant(team: Team, index: int, slot_id: StringName, s: Soldier, or
 func _stamina_tick(c: Combatant) -> void:
 	if c.pos.distance_squared_to(c.prev_pos) <= 0.0025:
 		return
-	if not Conditioning.stamina_enabled:
+	if not _tires():
 		return
 	var scale := maxf(0.0, 1.0 - c.stat(Stats.ENDURANCE) / 110.0)
 	c.fatigue = minf(1.0, c.fatigue + (ST_SPRINT if c.sprinting else ST_WALK) * scale)
+
+
+## True when soldiers of this match accrue fatigue (stamina is on and it is not a fatigue-free scrimmage).
+func _tires() -> bool:
+	return Conditioning.stamina_enabled and not fatigue_free
 
 
 ## Stamina 0..1 (1 = fresh) of a soldier of this match, on the floor or off it.
@@ -1024,7 +1033,7 @@ func _open_break() -> void:
 		_rest[id] = float(_rest[id]) * ST_BENCH_RECOVERY
 	_confirmed = [false, false]
 	for i in 2:
-		if team_sub_mode[i] == SUBS_AUTO and Conditioning.stamina_enabled:  # Stamina off: nobody tires, so there is nothing to swap for
+		if team_sub_mode[i] == SUBS_AUTO and _tires():  # Stamina off: nobody tires, so there is nothing to swap for
 			_apply_plan(i, auto_sub_plan(i))
 			_confirmed[i] = true
 		elif team_sub_mode[i] != SUBS_MANUAL:
@@ -2605,7 +2614,7 @@ func _seek_cover(c: Combatant, shooter: Combatant) -> void:
 # --- shooting ----------------------------------------------------------------------
 
 func _advance_state(c: Combatant) -> void:
-	if not stamina_v2 and Conditioning.stamina_enabled:
+	if not stamina_v2 and _tires():
 		c.fatigue = minf(1.0, c.fatigue + 0.006 * maxf(0.0, 1.0 - c.stat(Stats.ENDURANCE) / 110.0))
 	if c.role == Scheme.Role.FLEX and c.flank_progress < 1.0:
 		# Speed covers ground; awareness picks the right flank route.
@@ -2827,7 +2836,7 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 	# Sway: aim steadiness when firing on the move, tired or at long range (neutral at 60).
 	var unsteady := c.fatigue * 0.3
 	var moving := c.pos.distance_squared_to(c.prev_pos) > 0.01
-	if stamina_v2 and moving and Conditioning.stamina_enabled:
+	if stamina_v2 and moving and _tires():
 		c.fatigue = minf(1.0, c.fatigue + ST_FIRE_MOVE * maxf(0.0, 1.0 - c.stat(Stats.ENDURANCE) / 110.0))
 	if moving:
 		unsteady += 0.25 * (1.0 - Abilities.FRAC[c.ab(&"run_and_gun")])
@@ -3016,7 +3025,7 @@ func _kill(killer: Combatant, victim: Combatant, killer_allies: Array, victim_al
 		_trade(killer, victim, victim_allies)
 	victim.alive = false
 	victim.hp = 0.0
-	if stamina_v2 and Conditioning.stamina_enabled:
+	if stamina_v2 and _tires():
 		victim.fatigue = minf(1.0, victim.fatigue + ST_DEATH * maxf(0.0, 1.0 - victim.stat(Stats.ENDURANCE) / 110.0))
 	_result.box[killer.soldier.id]["kills"] += 1
 	_result.box[victim.soldier.id]["deaths"] += 1

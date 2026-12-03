@@ -1,0 +1,722 @@
+[
+	{
+		"age": 29,
+		"dev": 2,
+		"green": false,
+		"groups": [
+			{
+				"c": "#22c55e",
+				"label": "Accuracy",
+				"v": 96
+			},
+			{
+				"c": "#22c55e",
+				"label": "Handling",
+				"v": 89
+			},
+			{
+				"c": "#22c55e",
+				"label": "Physicality",
+				"v": 91
+			},
+			{
+				"c": "#eab308",
+				"label": "Mentality",
+				"v": 71
+			},
+			{
+				"c": "#22c55e",
+				"label": "Objective",
+				"v": 83
+			},
+			{
+				"c": "#84cc16",
+				"label": "Injury",
+				"v": 79
+			}
+		],
+		"id": 25,
+		"injured": false,
+		"name": "Manu \"Sniper\" Koch",
+		"ovr": 88,
+		"ovr_c": "#22c55e",
+		"pot": "A",
+		"pot_c": "#22c55e",
+		"role": "Frontman"
+	},
+	{
+		"age": 29,
+		"dev": 2,
+		"green": false,
+		"groups": [
+			{
+				"c": "#22c55e",
+				"label": "Accuracy",
+				"v": 95
+			},
+			{
+				"c": "#84cc16",
+				"label": "Handling",
+				"v": 75
+			},
+			{
+				"c": "#84cc16",
+				"label": "Physicality",
+				"v": 81
+			},
+			{
+				"c": "#22c55e",
+				"label": "Mentality",
+				"v": 87
+			},
+			{
+				"c": "#22c55e",
+				"label": "Objective",
+				"v": 90
+			},
+			{
+				"c": "#22c55e",
+				"label": "Injury",
+				"v": 82
+			}
+		],
+		"id": 26,
+		"injured": false,
+		"name": "Jose \"Scope\" Padilla",
+		"ovr": 88,
+		"ovr_c": "#22c55e",
+		"pot": "A",
+		"pot_c": "#22c55e",
+		"role": "Center"
+	},
+	{
+		"age": 26,
+		"dev": 3,
+		"green": false,
+		"groups": [
+			{
+				"c": "#22c55e",
+				"label": "Accuracy",
+				"v": 94
+			},
+			{
+				"c": "#22c55e",
+				"label": "Handling",
+				"v": 92
+			},
+			{
+				"c": "#22c55e",
+				"label": "Physicality",
+				"v": 97
+			},
+			{
+				"c": "#84cc16",
+				"label": "Mentality",
+				"v": 77
+			},
+			{
+				"c": "#22c55e",
+				"label": "Objective",
+				"v": 85
+			},
+			{
+				"c": "#84cc16",
+				"label": "Injury",
+				"v": 81
+			}
+		],
+		"id": 27,
+		"injured": false,
+		"name": "Carson \"Hollywood\" Bridges",
+		"ovr": 91,
+		"ovr_c": "#22c55e",
+		"pot": "A",
+		"pot_c": "#22c55e",
+		"role": "Flex"
+	},
+	{
+		"age": 27,
+		"dev": 3,
+		"green": false,
+		"groups": [
+			{
+				"c": "#22c55e",
+				"label": "Accuracy",
+				"v": 96
+			},
+			{
+				"c": "#84cc16",
+				"label": "Handling",
+				"v": 81
+			},
+			{
+				"c": "#22c55e",
+				"label": "Physicality",
+				"v": 92
+			},
+			{
+				"c": "#84cc16",
+				"label": "Mentality",
+				"v": 73
+			},
+			{
+				"c": "#22c55e",
+				"label": "Objective",
+				"v": 89
+			},
+			{
+				"c": "#22c55e",
+				"label": "Injury",
+				"v": 84
+			}
+		],
+		"id": 28,
+		"injured": false,
+		"name": "Henrik \"Pinpoint\" Ramirez",
+		"ovr": 88,
+		"ovr_c": "#22c55e",
+		"pot": "A",
+		"pot_c": "#22c55e",
+		"role": "Frontman"
+	},
+	{
+		"age": 30,
+		"dev": 2,
+		"green": false,
+		"groups": [
+			{
+				"c": "#22c55e",
+				"label": "Accuracy",
+				"v": 89
+			},
+			{
+				"c": "#22c55e",
+				"label": "Handling",
+				"v": 84
+			},
+			{
+				"c": "#22c55e",
+				"label": "Physicality",
+				"v": 86
+			},
+			{
+				"c": "#eab308",
+				"label": "Mentality",
+				"v": 69
+			},
+			{
+				"c": "#84cc16",
+				"label": "Objective",
+				"v": 76
+			},
+			{
+				"c": "#eab308",
+				"label": "Injury",
+				"v": 71
+			}
+		],
+		"id": 30,
+		"injured": false,
+		"name": "Hideo \"Falcon\" Vaea",
+		"ovr": 84,
+		"ovr_c": "#22c55e",
+		"pot": "B",
+		"pot_c": "#38bdf8",
+		"role": "Frontman"
+	},
+	{
+		"age": 26,
+		"dev": 4,
+		"green": false,
+		"groups": [
+			{
+				"c": "#22c55e",
+				"label": "Accuracy",
+				"v": 92
+			},
+			{
+				"c": "#22c55e",
+				"label": "Handling",
+				"v": 83
+			},
+			{
+				"c": "#22c55e",
+				"label": "Physicality",
+				"v": 86
+			},
+			{
+				"c": "#84cc16",
+				"label": "Mentality",
+				"v": 72
+			},
+			{
+				"c": "#eab308",
+				"label": "Objective",
+				"v": 69
+			},
+			{
+				"c": "#22c55e",
+				"label": "Injury",
+				"v": 85
+			}
+		],
+		"id": 31,
+		"injured": false,
+		"name": "Victor \"Eagle\" Fischer",
+		"ovr": 82,
+		"ovr_c": "#22c55e",
+		"pot": "A",
+		"pot_c": "#22c55e",
+		"role": "Frontman"
+	},
+	{
+		"age": 26,
+		"dev": 1,
+		"green": false,
+		"groups": [
+			{
+				"c": "#22c55e",
+				"label": "Accuracy",
+				"v": 83
+			},
+			{
+				"c": "#84cc16",
+				"label": "Handling",
+				"v": 80
+			},
+			{
+				"c": "#22c55e",
+				"label": "Physicality",
+				"v": 87
+			},
+			{
+				"c": "#eab308",
+				"label": "Mentality",
+				"v": 70
+			},
+			{
+				"c": "#84cc16",
+				"label": "Objective",
+				"v": 76
+			},
+			{
+				"c": "#84cc16",
+				"label": "Injury",
+				"v": 80
+			}
+		],
+		"id": 32,
+		"injured": false,
+		"name": "Ahmad \"Jackrabbit\" Crawford",
+		"ovr": 82,
+		"ovr_c": "#22c55e",
+		"pot": "B",
+		"pot_c": "#38bdf8",
+		"role": "Flex"
+	},
+	{
+		"age": 29,
+		"dev": 2,
+		"green": false,
+		"groups": [
+			{
+				"c": "#22c55e",
+				"label": "Accuracy",
+				"v": 87
+			},
+			{
+				"c": "#84cc16",
+				"label": "Handling",
+				"v": 80
+			},
+			{
+				"c": "#84cc16",
+				"label": "Physicality",
+				"v": 80
+			},
+			{
+				"c": "#eab308",
+				"label": "Mentality",
+				"v": 62
+			},
+			{
+				"c": "#84cc16",
+				"label": "Objective",
+				"v": 72
+			},
+			{
+				"c": "#84cc16",
+				"label": "Injury",
+				"v": 74
+			}
+		],
+		"id": 33,
+		"injured": false,
+		"name": "Mateo \"Ghost\" Parsons",
+		"ovr": 79,
+		"ovr_c": "#84cc16",
+		"pot": "C",
+		"pot_c": "#e5e7eb",
+		"role": "Frontman"
+	},
+	{
+		"age": 27,
+		"dev": 1,
+		"green": false,
+		"groups": [
+			{
+				"c": "#22c55e",
+				"label": "Accuracy",
+				"v": 83
+			},
+			{
+				"c": "#84cc16",
+				"label": "Handling",
+				"v": 76
+			},
+			{
+				"c": "#22c55e",
+				"label": "Physicality",
+				"v": 82
+			},
+			{
+				"c": "#eab308",
+				"label": "Mentality",
+				"v": 62
+			},
+			{
+				"c": "#eab308",
+				"label": "Objective",
+				"v": 70
+			},
+			{
+				"c": "#84cc16",
+				"label": "Injury",
+				"v": 78
+			}
+		],
+		"id": 34,
+		"injured": false,
+		"name": "Arjun \"Arrow\" Quinn",
+		"ovr": 77,
+		"ovr_c": "#84cc16",
+		"pot": "C",
+		"pot_c": "#e5e7eb",
+		"role": "Flex"
+	},
+	{
+		"age": 28,
+		"dev": 1,
+		"green": false,
+		"groups": [
+			{
+				"c": "#84cc16",
+				"label": "Accuracy",
+				"v": 81
+			},
+			{
+				"c": "#84cc16",
+				"label": "Handling",
+				"v": 77
+			},
+			{
+				"c": "#84cc16",
+				"label": "Physicality",
+				"v": 77
+			},
+			{
+				"c": "#eab308",
+				"label": "Mentality",
+				"v": 63
+			},
+			{
+				"c": "#eab308",
+				"label": "Objective",
+				"v": 69
+			},
+			{
+				"c": "#84cc16",
+				"label": "Injury",
+				"v": 75
+			}
+		],
+		"id": 36,
+		"injured": false,
+		"name": "Goran \"Marksman\" Townsend",
+		"ovr": 76,
+		"ovr_c": "#84cc16",
+		"pot": "C",
+		"pot_c": "#e5e7eb",
+		"role": "Flex"
+	},
+	{
+		"age": 32,
+		"dev": 1,
+		"green": true,
+		"groups": [
+			{
+				"c": "#84cc16",
+				"label": "Accuracy",
+				"v": 81
+			},
+			{
+				"c": "#eab308",
+				"label": "Handling",
+				"v": 64
+			},
+			{
+				"c": "#eab308",
+				"label": "Physicality",
+				"v": 68
+			},
+			{
+				"c": "#84cc16",
+				"label": "Mentality",
+				"v": 73
+			},
+			{
+				"c": "#84cc16",
+				"label": "Objective",
+				"v": 73
+			},
+			{
+				"c": "#84cc16",
+				"label": "Injury",
+				"v": 78
+			}
+		],
+		"id": 35,
+		"injured": false,
+		"name": "Dylan \"Crosshair\" Peterson",
+		"ovr": 74,
+		"ovr_c": "#84cc16",
+		"pot": "D",
+		"pot_c": "#f97316",
+		"role": "Center"
+	},
+	{
+		"age": 23,
+		"dev": 3,
+		"green": true,
+		"groups": [
+			{
+				"c": "#84cc16",
+				"label": "Accuracy",
+				"v": 79
+			},
+			{
+				"c": "#84cc16",
+				"label": "Handling",
+				"v": 76
+			},
+			{
+				"c": "#84cc16",
+				"label": "Physicality",
+				"v": 81
+			},
+			{
+				"c": "#eab308",
+				"label": "Mentality",
+				"v": 63
+			},
+			{
+				"c": "#eab308",
+				"label": "Objective",
+				"v": 70
+			},
+			{
+				"c": "#22c55e",
+				"label": "Injury",
+				"v": 84
+			}
+		],
+		"id": 29,
+		"injured": false,
+		"name": "Bruno \"Mule\" Garcia",
+		"ovr": 76,
+		"ovr_c": "#84cc16",
+		"pot": "B",
+		"pot_c": "#38bdf8",
+		"role": "Flex"
+	},
+	{
+		"age": 22,
+		"dev": 2,
+		"green": true,
+		"groups": [
+			{
+				"c": "#f97316",
+				"label": "Accuracy",
+				"v": 53
+			},
+			{
+				"c": "#ef4444",
+				"label": "Handling",
+				"v": 50
+			},
+			{
+				"c": "#f97316",
+				"label": "Physicality",
+				"v": 59
+			},
+			{
+				"c": "#f97316",
+				"label": "Mentality",
+				"v": 56
+			},
+			{
+				"c": "#ef4444",
+				"label": "Objective",
+				"v": 51
+			},
+			{
+				"c": "#84cc16",
+				"label": "Injury",
+				"v": 74
+			}
+		],
+		"id": 279,
+		"injured": false,
+		"name": "Henrik \"Orbit\" Brooks",
+		"ovr": 56,
+		"ovr_c": "#f97316",
+		"pot": "F-C",
+		"pot_c": "#8b97ab",
+		"role": "Flex"
+	},
+	{
+		"age": 19,
+		"dev": 1,
+		"green": true,
+		"groups": [
+			{
+				"c": "#ef4444",
+				"label": "Accuracy",
+				"v": 49
+			},
+			{
+				"c": "#ef4444",
+				"label": "Handling",
+				"v": 47
+			},
+			{
+				"c": "#ef4444",
+				"label": "Physicality",
+				"v": 43
+			},
+			{
+				"c": "#ef4444",
+				"label": "Mentality",
+				"v": 48
+			},
+			{
+				"c": "#ef4444",
+				"label": "Objective",
+				"v": 51
+			},
+			{
+				"c": "#f97316",
+				"label": "Injury",
+				"v": 60
+			}
+		],
+		"id": 280,
+		"injured": false,
+		"name": "Deshawn \"Copper\" Alvarez",
+		"ovr": 49,
+		"ovr_c": "#ef4444",
+		"pot": "?",
+		"pot_c": "#8b97ab",
+		"role": "Center"
+	},
+	{
+		"age": 20,
+		"dev": 1,
+		"green": true,
+		"groups": [
+			{
+				"c": "#f97316",
+				"label": "Accuracy",
+				"v": 54
+			},
+			{
+				"c": "#eab308",
+				"label": "Handling",
+				"v": 63
+			},
+			{
+				"c": "#eab308",
+				"label": "Physicality",
+				"v": 62
+			},
+			{
+				"c": "#f97316",
+				"label": "Mentality",
+				"v": 55
+			},
+			{
+				"c": "#f97316",
+				"label": "Objective",
+				"v": 59
+			},
+			{
+				"c": "#84cc16",
+				"label": "Injury",
+				"v": 79
+			}
+		],
+		"id": 281,
+		"injured": false,
+		"name": "Adrian \"Jester\" Payton",
+		"ovr": 63,
+		"ovr_c": "#eab308",
+		"pot": "F-C",
+		"pot_c": "#8b97ab",
+		"role": "Flex"
+	},
+	{
+		"age": 20,
+		"dev": 2,
+		"green": true,
+		"groups": [
+			{
+				"c": "#f97316",
+				"label": "Accuracy",
+				"v": 55
+			},
+			{
+				"c": "#f97316",
+				"label": "Handling",
+				"v": 60
+			},
+			{
+				"c": "#eab308",
+				"label": "Physicality",
+				"v": 65
+			},
+			{
+				"c": "#f97316",
+				"label": "Mentality",
+				"v": 59
+			},
+			{
+				"c": "#f97316",
+				"label": "Objective",
+				"v": 61
+			},
+			{
+				"c": "#22c55e",
+				"label": "Injury",
+				"v": 82
+			}
+		],
+		"id": 282,
+		"injured": false,
+		"name": "Nnamdi \"Dingo\" Mercedes",
+		"ovr": 62,
+		"ovr_c": "#eab308",
+		"pot": "?",
+		"pot_c": "#8b97ab",
+		"role": "Frontman"
+	}
+]

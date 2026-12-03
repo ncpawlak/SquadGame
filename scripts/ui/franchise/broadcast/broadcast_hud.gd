@@ -366,4 +366,4 @@ func open_classic_final() -> void:
 	var lines: Array = [["%s WIN  %d - %d" % [w.name.to_upper(), r.score[r.winner_index], r.score[1 - r.winner_index]], 38, Color.WHITE]]
 	if mvp != null:
 		lines.append(["MVP   %s" % mvp.soldier.tag(), 24, UiKit.accent_of(w)])
-	card.open("FINAL", w, lines, "Continue to Results")
+	card.open("SCRIMMAGE FINAL" if match_ref != null and match_ref.is_scrimmage() else "FINAL", w, lines, "Continue to Results")

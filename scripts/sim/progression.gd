@@ -282,10 +282,13 @@ static func auto_spend(soldier: Soldier, role: Scheme.Role, rng: RandomNumberGen
 
 
 ## Awards post-match XP to every soldier who played (a Gear Sponsor upgrade adds to the impact part).
-## Returns soldier_id -> gain_xp report. `ctx` carries the fixture: {playoffs: bool}. Without a `year`
-## nothing is added to the season lines.
+## Returns soldier_id -> gain_xp report. `ctx` carries the fixture: {playoffs: bool}, and for the offseason scrimmage
+## {scrimmage: true, bonus_xp: {soldier id -> extra base XP}}: a scrimmage pays the normal XP but records no career,
+## season or split lines. Without a `year` nothing is added to the season lines.
 static func award_match_xp(result: MatchResult, year := 0, ctx := {}) -> Dictionary:
 	var reports := {}
+	var scrimmage: bool = ctx.get("scrimmage", false)
+	var bonus: Dictionary = ctx.get("bonus_xp", {})
 	for team_index in 2:
 		var team: Team = result.teams[team_index]
 		var gear := Facilities.gear_mult(team)
@@ -305,9 +308,12 @@ static func award_match_xp(result: MatchResult, year := 0, ctx := {}) -> Diction
 				xp += MATCH_WIN_XP * share
 			if soldier.id == result.mvp_id:
 				xp += MVP_XP
+			xp += float(bonus.get(soldier.id, 0.0))
 			reports[soldier.id] = gain_xp(soldier, xp)
 			# One "Performance" line per player per match: the XP his play earned (the impact part).
-			soldier.log_xp("Performance", {"xp": roundi(impact_xp * xp_multiplier(soldier)), "points": reports[soldier.id]["points"]})
+			soldier.log_xp("Scrimmage" if scrimmage else "Performance", {"xp": roundi(impact_xp * xp_multiplier(soldier)), "points": reports[soldier.id]["points"]})
+			if scrimmage:
+				continue
 			_record_career(soldier, line, soldier.id == result.mvp_id, year, team.abbrev, ctx.get("playoffs", false),
 				_split_keys(result, team_index))
 	return reports
