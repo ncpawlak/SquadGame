@@ -141,6 +141,9 @@ var _paused_label: Label
 
 func setup(m: ScheduledMatch) -> void:
 	match_ref = m
+	if m.is_scrimmage():
+		intro_enabled = false   # a scrimmage gets a plain SCRIMMAGE title instead of the broadcast intro / victory / replays
+		replay_enabled = false
 	engine = m.live_engine()
 	engine.record = true
 	teams = [m.home, m.away]
@@ -195,6 +198,40 @@ func _ready() -> void:
 	cam.update(0.016, _cam_soldiers())
 	if intro_enabled:
 		_start_intro()
+	elif match_ref.is_scrimmage():
+		_start_scrimmage_title()
+
+
+## Offseason scrimmage: no flyover or cards, just a short title over the starting positions.
+func _start_scrimmage_title() -> void:
+	_hold = true
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var t := UiKit.label("OFFSEASON SCRIMMAGE", 72, Color.WHITE)
+	t.add_theme_font_override("font", UiKit.font_heavy)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	t.add_theme_constant_override("outline_size", 8)
+	v.add_child(t)
+	var sub := UiKit.label("%s  vs  %s" % [teams[0].name.to_upper(), teams[1].name.to_upper()], 30, UiKit.ACCENT.lightened(0.3))
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	sub.add_theme_constant_override("outline_size", 6)
+	v.add_child(sub)
+	center.add_child(v)
+	add_child(center)
+	center.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(center, "modulate:a", 1.0, 0.4)
+	tw.tween_interval(1.7)
+	tw.tween_property(center, "modulate:a", 0.0, 0.5)
+	tw.tween_callback(func():
+		center.queue_free()
+		_hold = false)
 
 
 func _build_world() -> void:
@@ -440,6 +477,11 @@ func _slide_hud_in(delta: float) -> void:
 
 ## The match ended: play the victory screen (Sim to End shows the plain final card instead).
 func _on_match_end_final() -> void:
+	if match_ref.is_scrimmage():
+		_clutch_end()
+		_hold = true
+		hud.open_classic_final()   # no victory celebration for a scrimmage: the plain SCRIMMAGE FINAL card
+		return
 	if _instant_final:
 		hud.open_classic_final()
 		return

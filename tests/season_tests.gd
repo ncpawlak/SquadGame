@@ -1112,7 +1112,7 @@ func test_training_camp_and_offseason_xp() -> void:
 	s.sim_to_end_of_season()
 	var user := s.user_team()
 	var probe: Soldier = user.roster[0]
-	check(s.camp != null and s.camp.drills_left(user) == Camp.DRILLS.size(), "fresh camp each offseason")
+	check(s.camp != null and not s.camp.is_confirmed(user) and s.camp.focus.is_empty(), "fresh camp each offseason")
 	# Every offseason step is an XP week, scaled by potential.
 	var x0 := _xp_total(probe)
 	s.advance_offseason()  # re-sign -> free agency
@@ -1135,77 +1135,44 @@ func test_training_camp_and_offseason_xp() -> void:
 	check(s.camp_open() and s.free_agency_open(), "camp open; unsigned players still sign")
 	check(_xp_total(probe) - x0 == (3 + Season.FA_DAYS) * step, "draft and review weeks are xp weeks")
 	check(rookie == null or rookie.xp > 0 or rookie.level > 1, "draftees earn xp too")
-	# Drills.
-	var a: Soldier = user.roster.filter(func(x: Soldier): return x.group_headroom(Stats.PHYSICALITY) >= 2 and not x.is_injured())[0]
+	# Focus plan: one group per player, picked once; the unplanned train on Auto-fit when camp closes.
+	var a: Soldier = user.roster.filter(func(x: Soldier): return not Camp.is_maxed(x, Stats.PHYSICALITY) and not x.is_injured())[0]
 	var b: Soldier = user.roster.filter(func(x: Soldier): return x != a and not x.is_injured())[0]
+	check(s.set_camp_focus(a, Stats.PHYSICALITY) == "" and s.camp.focus[a.id] == Stats.PHYSICALITY, "focus is set")
+	check(s.set_camp_focus(a, Stats.ACCURACY) == "" or Camp.is_maxed(a, Stats.ACCURACY), "a pick can be changed before confirming")
+	check(s.focus_check(b, Stats.DURABILITY) != "", "no injury focus")
+	check(Camp.DRILLS.size() == 5 and not Camp.DRILLS.has(Stats.DURABILITY), "five focus groups")
+	var other: Soldier = user.roster.filter(func(x: Soldier): return x != a and x != b)[0]
+	s.set_camp_focus(a, Stats.PHYSICALITY)
 	var before := a.stats.duplicate()
-	var res := s.run_drill(Stats.PHYSICALITY, a)
-	check(not res.is_empty(), "drill runs")
-	var pool := Camp.pool_range(a.dev)
-	check(res["points"] >= pool[0] and res["points"] <= pool[1] or res.get("dev_up", false), "points from the dev pool")
+	var res := s.confirm_camp()
+	check(res.size() >= user.org().size() - 1 and s.camp.is_confirmed(user), "confirming trains the whole org (%d)" % res.size())
+	check(s.camp.result_for(user, a)["group"] == Stats.PHYSICALITY and not s.camp.result_for(user, b).is_empty() and s.camp.result_for(user, b)["auto"], "picked and Auto-fit groups")
+	var ra: Dictionary = s.camp.result_for(user, a)
 	var total := 0
 	for st in Stats.ALL:
 		var g: int = a.stats[st] - before[st]
 		if Stats.group_stats(Stats.PHYSICALITY).has(st):
-			check(g >= 0 and g <= Camp.MAX_STAT_GAIN and g == res["gains"][st], "%s gain %d" % [st, g])
+			check(g >= 0 and g <= Camp.MAX_STAT_GAIN and g == ra["gains"][st], "%s gain %d" % [st, g])
 			total += g
 		else:
-			check(g == 0, "drill only touches its group (%s)" % st)
-	check(total == res["points"] and res["points"] <= res["rolled"], "landed points add up (%d of %d)" % [total, res["points"]])
-	check(a.group_rating(Stats.PHYSICALITY) <= a.group_cap(Stats.PHYSICALITY), "drill never passes the cap")
-	check(s.camp_check(Stats.ACCURACY, a) != "", "one drill per player")
-	check(s.camp_check(Stats.PHYSICALITY, b) != "", "one player per drill")
-	check(not Camp.DRILLS.has(Stats.DURABILITY) and Camp.DRILLS.size() == 5, "no injury drill")
-	check(not s.run_drill(Stats.ACCURACY, b).is_empty(), "second drill runs")
-	var other: Soldier = user.roster.filter(func(x: Soldier): return x != a and x != b)[0]
-	var hurt: Soldier = user.bench()[0]
-	hurt.injury_weeks = 3
-	check(s.camp_check(Stats.MENTALITY, hurt) != "", "injured soldiers can't drill")
-	hurt.injury_weeks = 0
-	check(s.camp.drills_left(user) == Camp.DRILLS.size() - 2, "drills left")
-	# Camp week: AI teams run their drills and everyone gets bonus xp.
+			check(g == 0, "focus only touches its group (%s)" % st)
+	check(total == ra["points"] and ra["points"] <= ra["rolled"], "landed points add up (%d of %d)" % [total, ra["points"]])
+	check(a.group_rating(Stats.PHYSICALITY) <= a.group_cap(Stats.PHYSICALITY), "focus never passes the cap")
+	check(s.set_camp_focus(a, Stats.ACCURACY) != "", "no changes once confirmed")
+	check(s.confirm_camp().size() == res.size() and s.camp.result_for(user, a) == ra, "confirming twice changes nothing")
+	# Camp week: AI teams train on Auto-fit and everyone gets the same camp-week xp (no attendee bonus).
 	var x1 := _xp_total(other)
 	var xa := _xp_total(a)
 	var dm := Facilities.drill_mult(user)
 	s.advance_offseason()
 	check(s.offseason_stage == Season.OFF_DONE and not s.camp_open(), "camp closes")
-	check(_xp_total(other) - x1 == roundi(Season.CAMP_WEEK_XP * dm * Progression.xp_multiplier(other)), "non-attendees still get camp week xp")
-	check(_xp_total(a) - xa == roundi((Season.CAMP_WEEK_XP + Camp.DRILL_XP) * dm * Progression.xp_multiplier(a)), "drill attendees get extra camp week xp")
+	check(_xp_total(other) - x1 == roundi(Season.CAMP_WEEK_XP * dm * Progression.xp_multiplier(other)), "camp week xp")
+	check(_xp_total(a) - xa == roundi(Season.CAMP_WEEK_XP * dm * Progression.xp_multiplier(a)), "every player gets the same camp week xp")
 	for t in s.league.teams:
 		if not t.user_controlled:
-			check(s.camp.drills_left(t) == 0, "%s ran every drill" % t.abbrev)
-	check(s.run_drill(Stats.ACCURACY, user.starters()[2]).is_empty(), "no drills after camp")
-	# Potential drives the pool.
-	var lo := 0
-	var hi := 0
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 9
-	for i in 40:
-		var c := Camp.make(2026)
-		var t := Team.new()
-		var f := PlayerGenerator.generate(rng, 1, Scheme.Role.FLEX, 50.0, 24)
-		var aa := PlayerGenerator.generate(rng, 2, Scheme.Role.FLEX, 50.0, 24)
-		f.dev = Soldier.DEV_MIN
-		aa.dev = Soldier.DEV_MAX
-		for g in Stats.UPGRADABLE_GROUPS:
-			f.group_caps[g] = 99
-			aa.group_caps[g] = 99
-		t.roster.append(f)
-		t.roster.append(aa)
-		lo += c.run(t, Stats.ACCURACY, f, rng)["points"]
-		hi += c.run(t, Stats.HANDLING, aa, rng)["points"]
-	check(hi > lo * 2, "4 stars get far bigger pools (%d vs %d)" % [hi, lo])
-	# Drill star chance: young > old, none once maxed or already changed this year.
-	var cc := Camp.make(2026)
-	var kid := PlayerGenerator.generate(rng, 3, Scheme.Role.FLEX, 50.0, 21)
-	kid.dev = 2
-	var vet := PlayerGenerator.generate(rng, 4, Scheme.Role.FLEX, 50.0, 32)
-	vet.dev = 2
-	check(cc.dev_up_chance(kid) > cc.dev_up_chance(vet) and cc.dev_up_chance(vet) > 0.0, "younger players earn camp stars more often")
-	kid.change_dev(1, 2026)
-	check(cc.dev_up_chance(kid) == 0.0, "one star change a season")
-	vet.dev = Soldier.DEV_MAX
-	check(cc.dev_up_chance(vet) == 0.0, "no star past 4")
+			check(s.camp.is_confirmed(t) and s.camp.team_results(t).size() > 0, "%s trained" % t.abbrev)
+	check(s.set_camp_focus(user.starters()[2], Stats.ACCURACY) != "", "no focus after camp")
 	var y := s.year
 	s.start_next_season()
 	check(s.year == y + 1 and s.past_drafts.size() == 1 and s.past_drafts[0].year == y, "draft kept for the recap")
@@ -1218,22 +1185,22 @@ func test_preseason_camp() -> void:
 	check(s.preseason_camp and s.camp_open() and s.week == 1 and s.year == 2026, "opens in camp before Week 1")
 	check(s.camp.year + 1 == 2026, "camp is labelled for the coming season")
 	check(s.draft.scout_points == 0 and not s.draft.can_scout(s.draft.prospects[0]), "no scouting during camp")
-	var a: Soldier = s.user_team().roster.filter(func(x: Soldier): return x.group_headroom(Stats.ACCURACY) > 0 and not x.is_injured())[0]
-	check(not s.run_drill(Stats.ACCURACY, a).is_empty(), "drill runs in preseason")
-	check(s.camp_check(Stats.HANDLING, a) != "", "one drill per player")
+	var a: Soldier = s.user_team().roster.filter(func(x: Soldier): return not Camp.is_maxed(x, Stats.ACCURACY) and not x.is_injured())[0]
+	check(s.set_camp_focus(a, Stats.ACCURACY) == "", "focus is set in preseason")
 	var probe: Soldier = s.user_team().roster.filter(func(x: Soldier): return x != a)[0]
 	var x0 := _xp_total(probe)
 	var xa := _xp_total(a)
 	var dm := Facilities.drill_mult(s.user_team())
 	s.close_preseason_camp()
 	check(not s.preseason_camp and not s.camp_open(), "camp closed")
+	check(s.camp.is_confirmed(s.user_team()) and s.camp.result_for(s.user_team(), a)["group"] == Stats.ACCURACY, "closing camp confirms the plan")
 	check(s.draft.scout_points == Draft.POINTS_PER_WEEK, "Week 1 scout points arrive")
 	check(_xp_total(probe) - x0 == roundi(Season.CAMP_WEEK_XP * dm * Progression.xp_multiplier(probe)), "camp week xp")
-	check(_xp_total(a) - xa == roundi((Season.CAMP_WEEK_XP + Camp.DRILL_XP) * dm * Progression.xp_multiplier(a)), "drill attendee extra camp xp")
+	check(_xp_total(a) - xa == roundi(Season.CAMP_WEEK_XP * dm * Progression.xp_multiplier(a)), "same camp week xp for everyone")
 	for t in s.league.teams:
 		if not t.user_controlled:
-			check(s.camp.drills_left(t) == 0, "%s ran its drills" % t.abbrev)
-	check(s.run_drill(Stats.HANDLING, s.user_team().starters()[1]).is_empty(), "no drills after camp")
+			check(s.camp.is_confirmed(t), "%s trained" % t.abbrev)
+	check(s.set_camp_focus(s.user_team().starters()[1], Stats.HANDLING) != "", "no focus after camp")
 	# Simming straight from camp closes it automatically.
 	var s2 := Season.new_franchise(617, 0, 2026, true)
 	s2.sim_week()
@@ -1273,8 +1240,8 @@ func test_progression_history_and_potw() -> void:
 	var s := Season.new_franchise(618, 0, 2026, true)
 	var user := s.user_team()
 	var a: Soldier = user.roster.filter(func(x: Soldier): return x.group_headroom(Stats.ACCURACY) >= 2 and not x.is_injured())[0]
-	var gains := s.run_drill(Stats.ACCURACY, a)
-	check(not gains.is_empty(), "drill ran")
+	s.set_camp_focus(a, Stats.ACCURACY)
+	check(not s.confirm_camp().is_empty(), "camp ran")
 	var e: Dictionary = a.history[-1]
 	check(String(e["reason"]).begins_with("Training camp") and e["when"] == "Preseason camp" and int(e["year"]) == 2026, "camp logged: %s" % str(e))
 	var total := 0
@@ -2520,11 +2487,11 @@ func test_camp_respects_caps() -> void:
 		t.roster.append(so)
 		var r0 := so.group_rating(Stats.PHYSICALITY)
 		so.group_caps[Stats.PHYSICALITY] = r0
-		check(c.check(t, Stats.PHYSICALITY, so).contains("capped"), "capped group can't be drilled")
-		check(c.run(t, Stats.PHYSICALITY, so, rng).is_empty() and so.group_rating(Stats.PHYSICALITY) == r0, "capped group unchanged")
+		check(Camp.is_maxed(so, Stats.PHYSICALITY) and c.check_focus(t, so, Stats.PHYSICALITY).contains("maxed"), "a group at its cap can't be picked")
 		so.group_caps[Stats.PHYSICALITY] = r0 + 1
-		var res := c.run(t, Stats.PHYSICALITY, so, rng)
-		check(not res.is_empty() and so.group_rating(Stats.PHYSICALITY) <= r0 + 1, "drill stops at the cap (%d > %d)" % [so.group_rating(Stats.PHYSICALITY), r0 + 1])
+		check(c.set_focus(t, so, Stats.PHYSICALITY) == "", "a group below its cap can")
+		c.run_all(t, rng)
+		check(so.group_rating(Stats.PHYSICALITY) <= r0 + 1, "focus stops at the cap (%d > %d)" % [so.group_rating(Stats.PHYSICALITY), r0 + 1])
 		check(so.group_caps[Stats.PHYSICALITY] == r0 + 1, "cap isn't raised")
 
 

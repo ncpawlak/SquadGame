@@ -182,6 +182,8 @@ static func from_text(text: String) -> Season:
 		s.ledger.ensure(s)
 		s.league.ensure_callsigns()
 		s.ensure_green_team()
+		if s.camp != null:
+			s.camp.normalize()
 		Abilities.refresh_league(s.league, s.year)
 	return s
 

@@ -1,15 +1,14 @@
 class_name Camp
 extends RefCounted
-## Offseason training camp (after the draft and roster review, before Week 1): one drill per rating group.
-## Each team sends one soldier to each drill and a soldier can attend only one drill per camp.
-## A drill hands the soldier a pool of points (rolled from his dev stars) that is spread at
-## random over the group's stats (max MAX_STAT_GAIN per stat, 99 max). Drills respect the
-## group caps: a capped group can't be drilled and points stop landing at the cap. Every
-## attendee also earns DRILL_XP extra XP in camp week; everyone else still gets the base camp-week XP.
-## Injury/Toughness have no drill (the Medical Center lifts them). Each drill also has a small,
-## age-scaled chance (DEV_UP_CHANCE) to earn the soldier a dev star (at most one star change a season).
-## Drill Rooms upgrades add points to every drill; a Sports Science Lab raises the star chance.
+## Offseason training camp (after the draft and roster review, before Week 1): a focus camp.
+## Every player in the org (roster and Green Team) trains ONE rating group, picked once and confirmed once.
+## Players without a pick get Auto-fit (the best group for their role). The rating points a player earns depend on his
+## dev stars, age, how far he is from his potential, the Drill Rooms and whether he is on the Green Team; they are
+## spread at random over the group's stats (max MAX_STAT_GAIN per stat, 99 max, group caps respected).
+## Camp hands out rating points only. Dev stars come from the scrimmage (see Scrimmage), never from the focus plan.
+## Injury/Toughness have no focus (the Medical Center lifts them). Every constant below is tuned in tools/camp_probe.gd.
 
+## The five focus groups, with the names and blurbs the UI and the combine use as labels.
 const DRILLS := {
 	Stats.ACCURACY: {"name": "Marksmanship Range", "blurb": "Live-fire lanes at every distance."},
 	Stats.HANDLING: {"name": "Weapons Lab", "blurb": "Reload and recoil-control reps under the clock."},
@@ -17,21 +16,41 @@ const DRILLS := {
 	Stats.MENTALITY: {"name": "War Room", "blurb": "Film, comms and high-pressure decision drills."},
 	Stats.OBJECTIVE: {"name": "Hill Assault", "blurb": "Capture, hold and retake reps on a live point."},
 }
-## Extra base XP (before the dev multiplier and Drill Rooms) a soldier who attends a drill earns in camp
-## week, on top of the CAMP_WEEK_XP every rostered soldier gets (Season.offseason_xp).
-const DRILL_XP := 150.0
-## Point pool [min, max] per dev star (1..4).
-const POINT_POOLS := [[3, 6], [5, 8], [7, 10], [9, 13]]
-## Base chance a drill earns a dev star, scaled by age (DEV_UP_AGE: [max age, factor]).
-const DEV_UP_CHANCE := 0.04
-const DEV_UP_AGE := [[22, 1.25], [26, 1.0], [30, 0.6], [99, 0.3]]
-const MAX_STAT_GAIN := 4
+## Base point roll [min, max] per dev star (1..4).
+const BASE_POOL := [[1, 2], [2, 4], [3, 5], [4, 7]]
+## [max age, multiplier] bands, youngest first.
+const AGE_MULT := [[22, 1.30], [26, 1.00], [30, 0.70], [99, 0.45]]
+## [min gap (potential OVR - best OVR), multiplier], largest gap first.
+const GAP_MULT := [[10, 1.15], [4, 1.00], [1, 0.70], [-99, 0.40]]
+const GREEN_MULT := 1.25
+## Injured players still train, at this share of the points.
+const REHAB_MULT := 0.5
+const MAX_STAT_GAIN := 3
 
 var year := 0
-## Team -> { group -> {soldier, gains (stat -> points), before (stat -> rating), points, ovr_before, ovr_after} }
+## Soldier id -> focus group picked so far (Auto-fit fills the rest when the camp is confirmed).
+var focus := {}
+## Team -> { soldier id -> {soldier, group, auto, gains (stat -> points), before (stat -> rating), points, rolled,
+## ovr_before, ovr_after, dev_up, dev_from, dev_to} }
 var results := {}
-## Soldier id -> group attended.
-var attended := {}
+## Teams whose focus plan is confirmed.
+var confirmed := {}
+## The user's played scrimmage (see Scrimmage.finish), {} until it is played. Camp has one scrimmage.
+var scrimmage := {}
+## Breakouts earned in the scrimmage (or by its AI stand-in): Team -> {soldier, from, to, group_cat, quote, standout, note}.
+var breakouts := {}
+
+
+## Saves from the one-drill-per-group camp keep their results keyed by drill group, with no plan: treat that camp as done for
+## every team that already ran it (the ratings are already in), so nothing is trained twice.
+func normalize() -> void:
+	for team in results.keys():
+		var by_key: Dictionary = results[team]
+		for k in by_key:
+			if DRILLS.has(k):
+				results[team] = {}
+				confirmed[team] = true
+				break
 
 
 static func make(camp_year: int) -> Camp:
@@ -44,76 +63,180 @@ static func drill_name(group: StringName) -> String:
 	return DRILLS[group]["name"]
 
 
+static func focus_groups() -> Array:
+	return DRILLS.keys()
+
+
+## The base roll range for a dev star count.
+static func base_range(dev: int) -> Array:
+	return BASE_POOL[clampi(dev, Soldier.DEV_MIN, Soldier.DEV_MAX) - Soldier.DEV_MIN]
+
+
 static func pool_range(dev: int) -> Array:
-	return POINT_POOLS[clampi(dev, Soldier.DEV_MIN, Soldier.DEV_MAX) - Soldier.DEV_MIN]
+	return base_range(dev)
 
 
-## The point pool as the club can know it: his own pool once his potential is known, otherwise the
-## widest pool across the dev stars his scouted potential range allows (never his hidden grade).
+## The base roll as the club can know it: his own once his potential is known, otherwise the widest range across the
+## dev stars his scouted potential range allows (never his hidden grade).
 static func known_pool(s: Soldier) -> Array:
 	if s.potential_known():
-		return pool_range(s.dev)
+		return base_range(s.dev)
 	var r := s.potential_range()
 	var lo: int = Soldier.LEGACY_GRADE_TO_DEV[r[0]]
 	var hi: int = Soldier.LEGACY_GRADE_TO_DEV[r[1]]
-	var a := pool_range(mini(lo, s.dev))
-	var b := pool_range(maxi(hi, s.dev))
+	var a := base_range(mini(lo, s.dev))
+	var b := base_range(maxi(hi, s.dev))
 	return [a[0], b[1]]
 
 
-## Chance a drill earns `s` a dev star this camp (0 if maxed or his stars already moved this year).
-func dev_up_chance(s: Soldier) -> float:
-	if s.dev >= Soldier.DEV_MAX or s.dev_changed_in(year):
-		return 0.0
-	for band in DEV_UP_AGE:
+static func age_mult(s: Soldier) -> float:
+	for band in AGE_MULT:
 		if s.age <= band[0]:
-			return DEV_UP_CHANCE * band[1]
-	return 0.0
+			return band[1]
+	return AGE_MULT[-1][1]
+
+
+static func gap_mult(s: Soldier) -> float:
+	var gap := s.potential_ovr() - s.best_ovr()
+	for band in GAP_MULT:
+		if gap >= band[0]:
+			return band[1]
+	return GAP_MULT[-1][1]
+
+
+static func is_green(team: Team, s: Soldier) -> bool:
+	return team.green_team.has(s)
+
+
+## Everything that scales a player's roll, for the UI's "how the points were worked out" and for the probe.
+static func multipliers(team: Team, s: Soldier) -> Dictionary:
+	return {"age": age_mult(s), "gap": gap_mult(s), "green": GREEN_MULT if is_green(team, s) else 1.0,
+		"rehab": REHAB_MULT if s.is_injured() else 1.0, "facility": Facilities.camp_points(team)}
+
+
+static func _points_for(base: int, team: Team, s: Soldier) -> int:
+	var m := multipliers(team, s)
+	return maxi(0, roundi(base * m["age"] * m["gap"] * m["green"] * m["rehab"])) + int(m["facility"])
+
+
+## The fewest and most points `s` can earn (before the group's ceiling limits them).
+static func expected_range(team: Team, s: Soldier) -> Array:
+	var b := base_range(s.dev)
+	return [_points_for(b[0], team, s), _points_for(b[1], team, s)]
+
+
+## Like expected_range, but only from what the club can know: a player whose potential is still hidden gets the widest
+## range his scouted potential allows (never his true gap).
+static func known_range(team: Team, s: Soldier) -> Array:
+	if s.potential_known():
+		return expected_range(team, s)
+	var pool: Array = known_pool(s)
+	var m := multipliers(team, s)
+	var rest: float = m["age"] * m["green"] * m["rehab"]
+	return [maxi(0, roundi(pool[0] * rest * GAP_MULT[-1][1])) + int(m["facility"]), maxi(0, roundi(pool[1] * rest * GAP_MULT[0][1])) + int(m["facility"])]
+
+
+static func roll_points(team: Team, s: Soldier, rng: RandomNumberGenerator) -> int:
+	var b := base_range(s.dev)
+	return _points_for(rng.randi_range(b[0], b[1]), team, s)
+
+
+## The highest rating `group` can reach for `s` (his cap if he has one, else the maximum).
+static func ceiling(s: Soldier, group: StringName) -> int:
+	return int(s.group_caps.get(group, Stats.MAX_RATING))
+
+
+## True when `group` cannot take another point: at its ceiling, or every stat in it is at 99.
+static func is_maxed(s: Soldier, group: StringName) -> bool:
+	if s.group_caps.has(group) and s.group_headroom(group) <= 0:
+		return true
+	for st in Stats.group_stats(group):
+		if int(s.stats[st]) < Stats.MAX_RATING and int(s.stats[st]) < s.stat_cap(st):
+			return false
+	return true
+
+
+## Auto-fit: the group that matters most to his role's OVR among the ones with room (&"" if every group is maxed).
+static func auto_group(team: Team, s: Soldier) -> StringName:
+	var slot := team.slot_of(s)
+	var role := team.scheme.role_for_slot(slot) if slot != &"" else Scheme.best_role(s.stats)
+	var best: StringName = &""
+	var best_v := -INF
+	for g in DRILLS:
+		if is_maxed(s, g):
+			continue
+		var v := Progression.group_value(role, g)
+		if v > best_v:
+			best_v = v
+			best = g
+	return best
+
+
+## "" if `s` can train `group` for `team`, otherwise the reason.
+func check_focus(team: Team, s: Soldier, group: StringName) -> String:
+	if not DRILLS.has(group):
+		return "Unknown focus group."
+	if confirmed.get(team, false):
+		return "The camp plan is already confirmed."
+	if not team.has_player(s):
+		return "%s isn't on your roster or Green Team." % s.full_name()
+	if is_maxed(s, group):
+		return "%s is maxed out in %s." % [s.full_name(), Stats.GROUP_LABELS[group]]
+	return ""
+
+
+## Picks `group` for `s`. Returns the refusal reason ("" when it worked).
+func set_focus(team: Team, s: Soldier, group: StringName) -> String:
+	var why := check_focus(team, s, group)
+	if why == "":
+		focus[s.id] = group
+	return why
+
+
+func clear_focus(s: Soldier) -> void:
+	focus.erase(s.id)
+
+
+## The group `s` will train: his pick, otherwise what Auto-fit would choose.
+func group_for(team: Team, s: Soldier) -> StringName:
+	if focus.has(s.id) and not is_maxed(s, focus[s.id]):
+		return focus[s.id]
+	return auto_group(team, s)
+
+
+func is_confirmed(team: Team) -> bool:
+	return confirmed.get(team, false)
 
 
 func team_results(team: Team) -> Dictionary:
 	return results.get(team, {})
 
 
-func result_for(team: Team, group: StringName) -> Dictionary:
-	return team_results(team).get(group, {})
+func result_for(team: Team, s: Soldier) -> Dictionary:
+	return team_results(team).get(s.id, {})
 
 
-func has_run(team: Team, group: StringName) -> bool:
-	return team_results(team).has(group)
+## How many of `team`'s org players have no pick yet.
+func unplanned(team: Team) -> int:
+	var n := 0
+	for s in team.org():
+		if not focus.has(s.id) and not is_maxed_all(s):
+			n += 1
+	return n
 
 
-func has_attended(s: Soldier) -> bool:
-	return attended.has(s.id)
+static func is_maxed_all(s: Soldier) -> bool:
+	for g in DRILLS:
+		if not is_maxed(s, g):
+			return false
+	return true
 
 
-func drills_left(team: Team) -> int:
-	return DRILLS.size() - team_results(team).size()
-
-
-## "" if `s` can run `group` for `team`, otherwise the reason.
-func check(team: Team, group: StringName, s: Soldier) -> String:
-	if not DRILLS.has(group):
-		return "Unknown drill."
-	if has_run(team, group):
-		return "%s has already been run." % drill_name(group)
-	if not team.has_player(s):
-		return "%s isn't on your roster or Green Team." % s.full_name()
-	if has_attended(s):
-		return "%s already attended %s." % [s.full_name(), drill_name(attended[s.id])]
-	if s.is_injured():
-		return "%s is injured." % s.full_name()
-	if s.group_caps.has(group) and s.group_headroom(group) <= 0:
-		return "%s is capped at %d %s." % [s.full_name(), s.group_cap(group), Stats.GROUP_LABELS[group]]
-	return ""
-
-
-## Runs the drill. Returns the result dictionary (empty if refused).
-func run(team: Team, group: StringName, s: Soldier, rng: RandomNumberGenerator) -> Dictionary:
-	if check(team, group, s) != "":
-		return {}
-	var pool: Array = pool_range(s.dev)
-	var rolled := rng.randi_range(pool[0], pool[1]) + Facilities.camp_points(team)
+## Trains one player on `group`. Returns the result dictionary.
+func _train(team: Team, s: Soldier, group: StringName, auto: bool, rng: RandomNumberGenerator) -> Dictionary:
+	var mult := multipliers(team, s)
+	var base: Array = base_range(s.dev)
+	var rolled := roll_points(team, s, rng)
 	var points := 0
 	var capped := s.group_caps.has(group)
 	var cap := s.group_cap(group)
@@ -140,43 +263,52 @@ func run(team: Team, group: StringName, s: Soldier, rng: RandomNumberGenerator) 
 			continue
 		gains[pick] += 1
 		points += 1
-	var dev_from := s.dev
-	# One roll against the boosted chance: a star the baseline chance would have missed is the Lab's.
-	var roll := rng.randf()
-	var chance := dev_up_chance(s)
-	var dev_up := roll < minf(0.95, chance * Facilities.lab_gain_mult(team))
-	if dev_up:
-		s.change_dev(1, year)
-		s.log_progress("Training camp: %s%s" % [drill_name(group), " (Sports Science Lab)" if roll >= chance else ""], gains, ovr_before, dev_from, s.dev)
-	else:
-		s.log_progress("Training camp: %s" % drill_name(group), gains, ovr_before)
-	var res := {"soldier": s, "group": group, "gains": gains, "before": before, "points": points, "rolled": rolled,
-		"ovr_before": ovr_before, "ovr_after": s.best_ovr(), "dev_up": dev_up, "dev_from": dev_from, "dev_to": s.dev}
-	if not results.has(team):
-		results[team] = {}
-	results[team][group] = res
-	attended[s.id] = group
-	return res
+	s.log_progress("Training camp: %s" % Stats.GROUP_LABELS[group], gains, ovr_before)
+	return {"soldier": s, "group": group, "auto": auto, "gains": gains, "before": before, "points": points, "rolled": rolled,
+		"ovr_before": ovr_before, "ovr_after": s.best_ovr(), "dev_up": false, "dev_from": s.dev, "dev_to": s.dev,
+		"mult": mult, "base": base, "ceiling": ceiling(s, group)}
 
 
-## AI camp: each drill goes to the healthy soldier who'd gain the most OVR from it at his
-## position, preferring young players with more dev stars and ceiling room.
-func ai_run(team: Team, rng: RandomNumberGenerator) -> void:
-	for g in DRILLS:
-		if has_run(team, g):
+## Confirms the camp for `team`: everyone trains (their pick, or Auto-fit). Returns soldier id -> result.
+## Soldiers with every group maxed (or `skip`) train nothing. One-way: a second call does nothing.
+func run_all(team: Team, rng: RandomNumberGenerator, skip := Callable()) -> Dictionary:
+	if is_confirmed(team):
+		return team_results(team)
+	var out := {}
+	for s in team.org():
+		if skip.is_valid() and skip.call(s):
 			continue
-		var best: Soldier = null
-		var best_v := -INF
-		for s in team.org():
-			if s.player_controlled or check(team, g, s) != "":
-				continue
-			var slot := team.slot_of(s)
-			var role := team.scheme.role_for_slot(slot) if slot != &"" else Scheme.best_role(s.stats)
-			var v := Progression.group_value(role, g) * 10.0 + s.dev * 2.0 + clampf(s.potential_ovr() - s.best_ovr(), 0.0, 15.0) * 0.2 - maxf(0.0, s.age - 26.0) + rng.randf()
-			if team.starters().has(s):
-				v += 3.0
-			if v > best_v:
-				best_v = v
-				best = s
-		if best != null:
-			run(team, g, best, rng)
+		var group := group_for(team, s)
+		if group == &"":
+			continue
+		out[s.id] = _train(team, s, group, not focus.has(s.id), rng)
+	results[team] = out
+	confirmed[team] = true
+	_merge_breakout(team)
+	return out
+
+
+## Records a breakout (the soldier's dev star is already raised) and shows it on his camp result.
+func apply_breakout(team: Team, info: Dictionary) -> void:
+	breakouts[team] = info
+	_merge_breakout(team)
+
+
+func _merge_breakout(team: Team) -> void:
+	if not breakouts.has(team) or not results.has(team):
+		return
+	var info: Dictionary = breakouts[team]
+	var s: Soldier = info["soldier"]
+	if not results[team].has(s.id):
+		return
+	var r: Dictionary = results[team][s.id]
+	r["dev_up"] = true
+	r["dev_from"] = info["from"]
+	r["dev_to"] = info["to"]
+	for k in ["quote", "standout", "note"]:
+		r[k] = info.get(k, "")
+
+
+## AI camp: Auto-fit for everyone. Career-mode players (the user's own soldier) are left to their camp plan.
+func ai_run(team: Team, rng: RandomNumberGenerator) -> void:
+	run_all(team, rng, func(s: Soldier) -> bool: return s.player_controlled)
