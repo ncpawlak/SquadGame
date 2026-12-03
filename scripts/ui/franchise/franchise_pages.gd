@@ -331,7 +331,7 @@ func matchup(m: ScheduledMatch) -> Control:
 	btns.alignment = BoxContainer.ALIGNMENT_CENTER
 	var watch := UiKit.primary_button("WATCH", func(): hub.watch_match(m), 26)
 	watch.custom_minimum_size = Vector2(260, 64)
-	watch.tooltip_text = "Watch the match live on the tactical map."
+	watch.tooltip_text = "Watch the match live (3D broadcast or tactical map, see Settings)."
 	if s.player_mode:
 		var why: String = hub.play_block_reason(m)
 		var play := UiKit.primary_button("PLAY", func(): hub.play_match(m), 26)
@@ -635,7 +635,7 @@ func _summary_side(m: ScheduledMatch, t: Team, tag: String) -> Control:
 	return col
 
 
-const _PANE_STATS := [["K", "kills"], ["D", "deaths"], ["A", "assists"], ["DMG", "damage"], ["HIT%", "hit"], ["HS", "headshots"], ["HILL", "hill_s"]]
+const _PANE_STATS := [["K", "kills"], ["D", "deaths"], ["K/D", "kd"], ["A", "assists"], ["DMG", "damage"], ["HIT%", "hit"], ["HS", "headshots"], ["HILL", "hill_s"]]
 
 ## One team's players in the match (by impact, MVP marked) with their key stats; rows open the card.
 func _box_pane(m: ScheduledMatch, t: Team, tag: String) -> Control:
@@ -676,13 +676,19 @@ func _box_pane(m: ScheduledMatch, t: Team, tag: String) -> Control:
 		hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		hdr.add_child(hl)
 	col.add_child(hdr)
-	var ids: Array = []
-	for sid in r.box:
-		if r.box[sid]["team"] == ti:
-			ids.append(sid)
-	ids.sort_custom(func(a, b): return MatchResult.impact(r.box[a]) > MatchResult.impact(r.box[b]))
-	for sid in ids:
-		var line: Dictionary = r.box[sid]
+	# Every player who appeared (starters and substitutes), best impact first, in a scroll list of their own.
+	var rows_box := _vbox(2)
+	var scroll := ScrollContainer.new()
+	scroll.name = "PlayersScroll"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size.y = minf(float(box_rows(r, ti).size()), float(BOX_VISIBLE_ROWS)) * 44.0
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(rows_box)
+	rows_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_child(scroll)
+	for pu: Dictionary in box_rows(r, ti):
+		var sid: int = pu["id"]
+		var line: Dictionary = pu["line"]
 		var so := _soldier(sid)
 		var row := _row(4)
 		if so != null:
@@ -697,7 +703,7 @@ func _box_pane(m: ScheduledMatch, t: Team, tag: String) -> Control:
 		var nl := UiKit.label(so.tag() if so else "?", 17, UiKit.ACCENT if sid == r.mvp_id else Color.WHITE)
 		nl.clip_text = true
 		nv.add_child(nl)
-		nv.add_child(UiKit.label("%s%s" % [line["slot"], "   -   MVP" if sid == r.mvp_id else ""], 12, UiKit.ACCENT if sid == r.mvp_id else UiKit.MUTED))
+		nv.add_child(UiKit.label("%s%s%s" % [line["slot"], "   -   SUB" if not pu["starter"] else "", "   -   MVP" if sid == r.mvp_id else ""], 12, UiKit.ACCENT if sid == r.mvp_id else UiKit.MUTED))
 		row.add_child(nv)
 		for c in _PANE_STATS:
 			var key: String = c[1]
@@ -707,6 +713,8 @@ func _box_pane(m: ScheduledMatch, t: Team, tag: String) -> Control:
 					txt = "%d%%" % roundi(100.0 * line["hits"] / maxf(1.0, line["shots"]))
 				"damage":
 					txt = str(int(line["damage"]))
+				"kd":
+					txt = "%.2f" % (float(line.get("kills", 0)) / maxf(1.0, float(line.get("deaths", 0))))
 				"hill_s":
 					txt = MatchEngine._fmt_secs(line.get("hill_s", 0.0))
 				_:
@@ -719,10 +727,20 @@ func _box_pane(m: ScheduledMatch, t: Team, tag: String) -> Control:
 			row.add_child(sl)
 		if so != null:
 			var pick := so
-			col.add_child(_click_wrap(row, func(): open_player(pick), 42))
+			rows_box.add_child(_click_wrap(row, func(): open_player(pick), 42))
 		else:
-			col.add_child(row)
+			rows_box.add_child(row)
 	return p
+
+
+## Rows of a team's post-game list: every player who appeared (r.players_used), ranked by impact (r.top_performers).
+## Each {id, soldier, slot, starter, games, minutes, impact, line}.
+static func box_rows(r: MatchResult, ti: int) -> Array[Dictionary]:
+	return r.top_performers(ti, 1000)
+
+
+## Rows shown before the post-game list scrolls.
+const BOX_VISIBLE_ROWS := 8
 
 
 ## The match event log, game by game.
@@ -2695,7 +2713,9 @@ func _progress_entry(e: Dictionary) -> Control:
 			UiKit.hex(potential_color(pt)), Soldier.POTENTIAL_LETTERS[pt]])
 	var xp := int(e.get("xp", 0))
 	if xp > 0:
-		bits.append("[color=%s]+%d XP[/color]" % [UiKit.hex(UiKit.GOOD), xp])
+		var honors: Array = e.get("honors", [])
+		bits.append("[color=%s]+%d XP[/color]%s" % [UiKit.hex(UiKit.GOOD), xp,
+			(" (%s)" % ", ".join(PackedStringArray(honors))) if not honors.is_empty() else ""])
 	var sp := int(e.get("sp", 0))
 	if sp > 0:
 		bits.append("[color=%s]+%d SP[/color]" % [UiKit.hex(UiKit.GOOD), sp])
@@ -6198,7 +6218,10 @@ func offer() -> Control:
 		("   -   former %s player" % s.former_team) if s.former_team != "" else ""], 15)
 	weighs.custom_minimum_size.x = 600
 	left.add_child(weighs)
-	var it: Array = FreeAgency.interest(user, s, _offer_salary, _offer_years, _offer_promise, _offer_bonus)
+	var it: Array = FreeAgency.interest(user, s, _offer_salary, _offer_years, _offer_promise, _offer_bonus, season)
+	var rivals := season.fa.interest_count(s, user)
+	if rivals > 0:
+		left.add_child(UiKit.label("%d other team%s interested" % [rivals, "" if rivals == 1 else "s"], 15, UiKit.INFO))
 	var role_text := "would START for you" if FreeAgency.would_start(user, s) else "would be a backup for you"
 	var interest := UiKit.rich("INTEREST   [font_size=24][color=%s]%s[/color][/font_size]   -   he %s   -   your team OVR %d   -   total value %s" % [
 		UiKit.hex(it[1]), it[0], role_text, user.team_ovr(), Contracts.money(_offer_salary * _offer_years + _offer_bonus)], 16)
@@ -6249,7 +6272,7 @@ var _confirm_release: Soldier
 func _offer_board(s: Soldier) -> Control:
 	var bids: Array = []
 	for o in _season().fa.offers_for(s):
-		bids.append([o, FreeAgency.score(o["team"], s, o["salary"], o["years"], o.get("promise", false), int(o.get("bonus", 0))) / FreeAgency.ACCEPT_SCORE])
+		bids.append([o, FreeAgency.score(o["team"], s, o["salary"], o["years"], o.get("promise", false), int(o.get("bonus", 0)), _season()) / FreeAgency.ACCEPT_SCORE])
 	bids.sort_custom(func(a, b): return a[1] > b[1])
 	var v := _vbox(8)
 	v.name = "OfferBoard"
@@ -6262,7 +6285,7 @@ func _offer_board(s: Soldier) -> Control:
 	for b in bids:
 		var o: Dictionary = b[0]
 		var team: Team = o["team"]
-		var it: Array = FreeAgency.interest(team, s, o["salary"], o["years"], o.get("promise", false), int(o.get("bonus", 0)))
+		var it: Array = FreeAgency.interest(team, s, o["salary"], o["years"], o.get("promise", false), int(o.get("bonus", 0)), _season())
 		var row := _row(12)
 		var chip := UiKit.team_chip(team, 15)
 		chip.custom_minimum_size.x = 230
@@ -6660,13 +6683,16 @@ func negotiate() -> Control:
 		_neg_pitch = &""
 	if n.keep_target() == null:
 		_neg_keep = false
+	# The bonus never outruns its limit (the salary) or what the club fund can pay.
+	_neg_bonus = clampi(_neg_bonus, 0, maxi(0, mini(Contracts.max_bonus(_neg_salary, _neg_years), roundi(season.revenue.cash_of(user)) - season.fa.committed_bonus(user))))
 	var terms := _neg_terms()
-	v.add_child(_neg_header(n, s, user))
-	var meters := _row(36)
-	meters.add_child(_meter("PATIENCE", maxf(0.0, n.patience), Negotiation.MAX_PATIENCE, _dna_color(n.patience), "%d" % maxi(0, roundi(n.patience)), 120, 18))
-	meters.add_child(_meter("TRUST", s.trust, 100, _dna_color(s.trust), "%d - %s" % [roundi(s.trust), Soldier.trust_label(s.trust)], 90, 18))
-	meters.add_child(UiKit.label({0.8: "He's a cornerstone: you need him", 1.0: "Even leverage", 1.2: "He's a backup: you hold the cards"}.get(n.leverage(), ""), 18, UiKit.INFO))
-	v.add_child(meters)
+	var head_row := _neg_header(n, s, user)
+	var meters := _vbox(2)
+	meters.add_child(_meter("PATIENCE", maxf(0.0, n.patience), Negotiation.MAX_PATIENCE, _dna_color(n.patience), "%d" % maxi(0, roundi(n.patience)), 90, 16))
+	meters.add_child(_meter("TRUST", s.trust, 100, _dna_color(s.trust), "%d - %s" % [roundi(s.trust), Soldier.trust_label(s.trust)], 90, 16))
+	meters.add_child(UiKit.label({0.8: "He's a cornerstone: you need him", 1.0: "Even leverage", 1.2: "He's a backup: you hold the cards"}.get(n.leverage(), ""), 16, UiKit.INFO))
+	head_row.add_child(meters)
+	v.add_child(head_row)
 	var body := _row(28)
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(body)
@@ -6685,14 +6711,76 @@ func negotiate() -> Control:
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_child(right)
 	right.add_child(_neg_hero(n, s, terms))
+	if n.can_act():
+		right.add_child(_neg_finance(n, s, user, terms))
 	right.add_child(_neg_chat(n, s))
 	return v
+
+
+## Money check for the offer as it stands: cap space for the contract year, the club fund, and what
+## the deal does to payroll, the fund and the tax line. Rebuilt with every change to the offer.
+func _neg_finance(n: Negotiation, s: Soldier, user: Team, terms: Dictionary) -> Control:
+	var season := _season()
+	var before := Contracts.payroll(user, season.year, 1) if n.extension else Contracts.payroll(user, season.cap_year()) - Contracts.cap_hold(s)
+	var after := before + _neg_salary
+	var bonus := int(terms.get("bonus", 0))
+	var fund := roundi(season.revenue.cash_of(user))
+	var pending := season.fa.committed_bonus(user)
+	var space_before := Contracts.SALARY_CAP - before
+	var space_after := Contracts.SALARY_CAP - after
+	var fund_after := fund - pending - bonus
+	var p := UiKit.panel(UiKit.PANEL, 8)
+	var box := _vbox(2)
+	p.add_child(box)
+	var hdr := UiKit.label("FINANCES  -  %d" % n.deal_year(), 15, UiKit.MUTED)
+	box.add_child(hdr)
+	var bad := UiKit.hex(UiKit.BAD)
+	var good := UiKit.hex(UiKit.GOOD)
+	var cap_line := "[color=#8b97ab]Cap space[/color]  %s  ->  [color=%s]%s[/color]" % [
+		Contracts.money(space_before), bad if space_after < 0 else "white", Contracts.money(space_after)]
+	box.add_child(UiKit.rich(cap_line, 16))
+	box.add_child(UiKit.rich("[color=#8b97ab]Payroll after the deal[/color]  %s" % Contracts.money(after), 16))
+	var blocked := Negotiation.reason_tag(n.offer_error(_neg_salary, _neg_years, terms, _neg_pitch))
+	if blocked != "":
+		box.add_child(UiKit.rich("[color=%s]Blocked: %s[/color]" % [bad, blocked], 16))
+	var cash := n.cash_per_year(_neg_salary, _neg_years, terms)
+	var cash_line := "[color=#8b97ab]Cash a year[/color]  %s" % Contracts.money(roundi(cash))
+	if not n.revealed.is_empty() and int(n.revealed["years"]) == _neg_years:
+		cash_line += "  (his floor about %s)" % Contracts.money(int(n.revealed["low"]))
+	box.add_child(UiKit.rich(cash_line, 16))
+	var fund_line := "[color=#8b97ab]Club fund[/color]  %s" % Contracts.money(fund)
+	if pending > 0:
+		fund_line += "  (%s promised in offers)" % Contracts.money(pending)
+	box.add_child(UiKit.rich(fund_line, 16))
+	if bonus > 0:
+		box.add_child(UiKit.rich("[color=#8b97ab]Bonus cost[/color]  %s  ->  fund [color=%s]%s[/color]" % [
+			Contracts.money(bonus), bad if fund_after < 0 else "white", Contracts.money(fund_after)], 16))
+	var tax_room := Contracts.TAX_LINE - after
+	var apron_room := Contracts.APRON - after
+	if space_after < 0 and apron_room >= 0:
+		box.add_child(UiKit.rich("[color=#8b97ab]%s over the cap (Bird rights)[/color]" % Contracts.money(-space_after), 16))
+	if space_after < 0:
+		var ahead := 1 if n.extension else 0
+		var best_cut: Soldier = null
+		for o in user.roster:
+			if o != s and not o.player_controlled and Contracts.release_savings(o, ahead) > (Contracts.release_savings(best_cut, ahead) if best_cut != null else 0):
+				best_cut = o
+		if best_cut != null:
+			box.add_child(UiKit.rich("[color=#8b97ab]Releasing %s would free %s (after dead money)[/color]" % [
+				UiKit.esc(best_cut.short_name()), Contracts.money(Contracts.release_savings(best_cut, ahead))], 15))
+	if apron_room < 0:
+		box.add_child(UiKit.rich("[color=%s]%s over the apron[/color]" % [bad, Contracts.money(-apron_room)], 16))
+	elif tax_room < 0:
+		box.add_child(UiKit.rich("[color=%s]%s over the tax line: tax %s[/color]" % [bad, Contracts.money(-tax_room), Contracts.money(roundi(-tax_room * Contracts.TAX_RATE))], 16))
+	else:
+		box.add_child(UiKit.rich("[color=%s]%s under the tax line[/color]" % [good, Contracts.money(tax_room)], 16))
+	return p
 
 
 ## The talks as a text thread: his lines on the left, yours on the right, newest at the bottom.
 func _neg_chat(n: Negotiation, s: Soldier) -> Control:
 	var sc := ScrollContainer.new()
-	sc.custom_minimum_size = Vector2(0, 260)
+	sc.custom_minimum_size = Vector2(0, 100)
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	var thread := _vbox(10)
@@ -6842,25 +6930,27 @@ func _neg_offer_builder(left: VBoxContainer, n: Negotiation, s: Soldier, user: T
 	var season := _season()
 	var want := n.demand(_neg_years)
 	var step := maxi(50, roundi(want * 0.03 / 50.0) * 50)
-	left.add_child(_neg_stepper(Contracts.money(_neg_salary) + " / yr", func():
+	var top_row := _row(24)
+	top_row.add_child(_neg_stepper(Contracts.money(_neg_salary) + " / yr", func():
 		_neg_salary = maxi(Contracts.MIN_SALARY, _neg_salary - step)
 		rebuild.call(), func():
 		_neg_salary = mini(Contracts.MAX_SALARY, _neg_salary + step)
-		rebuild.call(), ""))
-	left.add_child(_neg_stepper("%d yr%s" % [_neg_years, "" if _neg_years == 1 else "s"], func():
+		rebuild.call(), "", 190))
+	var yrs_step := _neg_stepper("%d yr%s" % [_neg_years, "" if _neg_years == 1 else "s"], func():
 		_neg_years = maxi(1, _neg_years - 1)
 		rebuild.call(), func():
 		_neg_years = mini(Contracts.MAX_YEARS, _neg_years + 1)
-		rebuild.call(), "he prefers %d" % Contracts.preferred_years(s)))
+		rebuild.call(), "prefers %d" % Contracts.preferred_years(s), 80, 100)
+	top_row.add_child(yrs_step)
+	left.add_child(top_row)
 	var bstep := maxi(100, roundi(want * 0.25 / 50.0) * 50)
 	var bmax := mini(Contracts.max_bonus(_neg_salary, _neg_years), maxi(0, roundi(season.revenue.cash_of(user)) - season.fa.committed_bonus(user)))
 	left.add_child(_neg_stepper("%s bonus" % Contracts.money(_neg_bonus), func():
 		_neg_bonus = maxi(0, _neg_bonus - bstep)
 		rebuild.call(), func():
 		_neg_bonus = mini(maxi(bmax, 0), _neg_bonus + bstep)
-		rebuild.call(), "worth +%s / yr to him  -  club fund %s, max %s" % [
-			Contracts.money(roundi(n.term_value(&"bonus", _neg_years, terms))), Contracts.money(roundi(season.revenue.cash_of(user))),
-			Contracts.money(Contracts.max_bonus(_neg_salary, _neg_years))]))
+		rebuild.call(), "worth +%s / yr to him, max %s" % [
+			Contracts.money(roundi(n.term_value(&"bonus", _neg_years, terms))), Contracts.money(Contracts.max_bonus(_neg_salary, _neg_years))]))
 	var flow := HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation", 10)
 	flow.add_theme_constant_override("v_separation", 4)
@@ -6890,14 +6980,34 @@ func _neg_offer_builder(left: VBoxContainer, n: Negotiation, s: Soldier, user: T
 		tabs.add_child(_seg(tab[1], _neg_tab == id, func():
 			_neg_tab = id
 			rebuild.call(), 21))
+	var tab_gap := Control.new()
+	tab_gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tabs.add_child(tab_gap)
+	for preset in [["Balance", false, "The split of salary and bonus that suits the club's cap room and fund."],
+			["Cap-friendly", true, "Salary under the soft cap, the rest as bonus from the fund."]]:
+		var cap_friendly: bool = preset[1]
+		var pb := UiKit.button(preset[0], func():
+			var o := n.balanced_offer(_neg_years, terms, cap_friendly)
+			if o.is_empty():
+				hub.app.toast("No split of salary and bonus reaches his number.")
+				return
+			_neg_salary = o["salary"]
+			_neg_bonus = o["bonus"]
+			rebuild.call(), 16)
+		pb.tooltip_text = preset[2]
+		tabs.add_child(pb)
 	left.add_child(tabs)
 	var psc := ScrollContainer.new()
-	psc.custom_minimum_size = Vector2(0, 150)
+	psc.custom_minimum_size = Vector2(0, 250)
 	psc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	psc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var pmargin := MarginContainer.new()
+	pmargin.add_theme_constant_override("margin_right", 16)
+	pmargin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var pbox := _vbox(4)
 	pbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	psc.add_child(pbox)
+	pmargin.add_child(pbox)
+	psc.add_child(pmargin)
 	left.add_child(psc)
 	if _neg_tab == &"tactics":
 		_neg_tactics(pbox, n, rebuild)
@@ -6917,7 +7027,9 @@ func _neg_offer_builder(left: VBoxContainer, n: Negotiation, s: Soldier, user: T
 	if _neg_pitch != &"":
 		var after := Contracts._round_salary(Contracts.resign_asking(s, _neg_years) * n.tactic_mult(_neg_pitch))
 		with_text = "With \"%s\" he'd ask %s / yr." % [n.argument(_neg_pitch)["title"], Contracts.money(after)]
-	left.add_child(UiKit.label(with_text, 18, UiKit.TEXT))
+	var wt := UiKit.label(with_text, 16, UiKit.TEXT)
+	wt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	left.add_child(wt)
 	var pv := n.preview(_neg_salary, _neg_years, terms, _neg_pitch)
 	var acts := _row(12)
 	var mk := UiKit.action_button("Make Offer  (%s)" % _pct(pv["chance"]), func():
@@ -6944,19 +7056,29 @@ func _neg_offer_builder(left: VBoxContainer, n: Negotiation, s: Soldier, user: T
 	fo.disabled = err != ""
 	fo.tooltip_text = "Take it or leave it: one roll at the odds shown as the final offer. A miss and he walks."
 	acts.add_child(fo)
+	var pad := Control.new()
+	pad.custom_minimum_size.y = 6
+	left.add_child(pad)
 	left.add_child(acts)
+	var pad2 := Control.new()
+	pad2.custom_minimum_size.y = 10
+	left.add_child(pad2)
 
 
 ## "-  value  +  note" row.
-func _neg_stepper(text: String, dec: Callable, inc: Callable, note: String) -> Control:
-	var r := _row(12)
+func _neg_stepper(text: String, dec: Callable, inc: Callable, note: String, label_w := 230, note_w := 60) -> Control:
+	var r := _row(10)
 	r.add_child(UiKit.button("  -  ", dec, 20))
-	var l := UiKit.label(text, 26, Color.WHITE)
-	l.custom_minimum_size.x = 230
+	var l := UiKit.label(text, 24, Color.WHITE)
+	l.custom_minimum_size.x = label_w
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	r.add_child(l)
 	r.add_child(UiKit.button("  +  ", inc, 22))
-	r.add_child(UiKit.label(note, 17, UiKit.MUTED))
+	var nl := UiKit.label(note, 15, UiKit.MUTED)
+	nl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nl.custom_minimum_size.x = note_w
+	r.add_child(nl)
 	return r
 
 
@@ -6967,12 +7089,12 @@ func _neg_pitch_row(n: Negotiation, arg: Dictionary, rebuild: Callable) -> Contr
 	var id: StringName = arg["id"]
 	var picked := _neg_pitch == id
 	var p := UiKit.panel(UiKit.PANEL_HI if picked else UiKit.PANEL, 8)
-	var r := _row(14)
+	var r := _row(10)
 	p.add_child(r)
 	var ab := UiKit.button(arg["title"], func():
 		_neg_pitch = &"" if picked else id
-		rebuild.call(), 23)
-	ab.custom_minimum_size.x = 270
+		rebuild.call(), 18)
+	ab.custom_minimum_size.x = 230
 	ab.disabled = arg["used"]
 	if picked:
 		UiKit.style_primary(ab)
@@ -6983,7 +7105,7 @@ func _neg_pitch_row(n: Negotiation, arg: Dictionary, rebuild: Callable) -> Contr
 		effect = "Backfires: his price goes up" if arg["fit"] < Negotiation.BACKFIRE_FIT else "Cuts his ask by about %.1f%%" % (cut * 100.0)
 	var txt := UiKit.rich("[color=%s]%s evidence[/color]  -  [color=%s]%s[/color]  -  [color=white]%s[/color]\n[color=#8b97ab]%s[/color]" % [
 		UiKit.hex(el[1]), el[0], UiKit.hex(fl[1]), fl[0], effect,
-		UiKit.esc(arg["evidence_text"]) + ("   (used: %s)" % n.used[id] if arg["used"] else "")], 17)
+		UiKit.esc(arg["evidence_text"]) + ("   (used: %s)" % n.used[id] if arg["used"] else "")], 14)
 	txt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	r.add_child(txt)
 	return p
@@ -7005,11 +7127,11 @@ func _neg_tactics(box: VBoxContainer, n: Negotiation, rebuild: Callable) -> void
 		var b := UiKit.button(t[0], func():
 			var res: Dictionary = act.call()
 			hub.app.toast(res["text"])
-			rebuild.call(), 22)
-		b.custom_minimum_size.x = 270
+			rebuild.call(), 18)
+		b.custom_minimum_size.x = 230
 		b.disabled = not t[1]
 		r.add_child(b)
-		var l := UiKit.label(t[2], 17, UiKit.MUTED)
+		var l := UiKit.label(t[2], 14, UiKit.MUTED)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		r.add_child(l)
@@ -7049,7 +7171,7 @@ func _bonus_row(season: Season, user: Team, bonus: int, max_b: int, pending: int
 	row.add_child(UiKit.button("  +  ", func(): set_bonus.call(mini(maxi(top, 0), bonus + step)), 18))
 	var note := UiKit.label("+%s / yr to him  -  max %s  -  fund %s" % [
 		Contracts.money(per_year), Contracts.money(max_b), Contracts.money(roundi(season.revenue.cash_of(user)))], 14, UiKit.MUTED)
-	note.tooltip_text = "Paid from the club fund when he signs, off the cap. Max is half the salary.%s" % (
+	note.tooltip_text = "Paid from the club fund when he signs, off the cap. Max is the yearly salary.%s" % (
 		" %s is promised in other offers." % Contracts.money(pending) if pending > 0 else "")
 	note.mouse_filter = Control.MOUSE_FILTER_PASS
 	row.add_child(note)
@@ -7485,7 +7607,8 @@ func _asset_list(title: String, team: Team, mine: bool) -> Control:
 		var star := UiKit.label("★" if tr.on_block(s, team, so) else "", 16, UiKit.ACCENT)
 		star.custom_minimum_size.x = 24
 		hb.add_child(star)
-		hb.add_child(_two_lines(so.display_name(), Color.WHITE if ok else UiKit.MUTED, "TRADE REQUESTED" if so.trade_request else "", 200, 15))
+		hb.add_child(_two_lines(so.display_name(), Color.WHITE if ok else UiKit.MUTED, "TRADE REQUESTED" if so.trade_request else (
+			"LOCKED %d WK" % so.contract.trade_lock if so.contract != null and so.contract.trade_lock > 0 else ""), 200, 15))
 		hb.add_child(_big_cell(Scheme.ROLE_NAMES[Scheme.best_role(so.stats)], UiKit.TEXT, 70, 14))
 		hb.add_child(_big_cell(str(so.age), UiKit.TEXT, 40, 15))
 		hb.add_child(_pot_cell(so, 58, 18, 8.0))
@@ -7881,8 +8004,9 @@ func trade_log() -> Control:
 		for i in range(cuts.size() - 1, -1, -1):
 			var m: Dictionary = cuts[i]
 			var so: Soldier = m["soldier"]
-			v.add_child(UiKit.rich("[color=#ef4444]CUT[/color]  [color=#8b97ab]%d %s[/color]   [color=white]%s[/color] released %s (%d OVR, age %d)." % [
-				m["year"], m["when"], UiKit.esc(m["team"].name), UiKit.esc(so.display_name()), so.best_ovr(), so.age], 15))
+			v.add_child(UiKit.rich("[color=#ef4444]CUT[/color]  [color=#8b97ab]%d %s[/color]   [color=white]%s[/color] released %s (%d OVR, age %d)%s." % [
+				m["year"], m["when"], UiKit.esc(m["team"].name), UiKit.esc(so.display_name()), so.best_ovr(), so.age,
+				" - " + UiKit.esc(m["reason"]) if m.has("reason") else ""], 15))
 	return v
 
 

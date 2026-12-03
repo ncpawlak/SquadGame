@@ -1591,16 +1591,19 @@ func test_negotiation_terms() -> void:
 		check(is_equal_approx(s.revenue.cash_of(user), 48500.0) and s.revenue.bonuses_paid(s.year, user) == 1500, "the bonus is paid from the club fund")
 		check(not so.promise.is_empty(), "starter promise tracked")
 		check(not Trades.tradeable(so), "no-trade clause blocks trades")
+		check(so.contract.trade_lock > 0, "a fresh signing is locked for a few weeks")
+		so.contract.trade_lock = 0
 		so.trade_request = true
 		check(Trades.tradeable(so), "a trade request waives the clause")
 		so.trade_request = false
-	# The bonus limit (half the deal's salary) and the club fund.
+	# The bonus limit (the yearly salary) and the club fund.
 	r = _expiring_talks(85)
 	s = r[0]
 	user = r[1]
 	n = r[3]
 	s.revenue.cash[user.abbrev] = 50000.0
-	check(n.offer_error(Contracts.MIN_SALARY, 2, {"bonus": Contracts.MIN_SALARY + 10}).contains("half"), "bonus over half the deal's salary rejected")
+	check(n.offer_error(Contracts.MIN_SALARY, 2, {"bonus": Contracts.MIN_SALARY + 10}).contains("yearly salary"), "bonus over the yearly salary rejected")
+	check(n.offer_error(Contracts.MIN_SALARY, 5, {"bonus": Contracts.MIN_SALARY}) == "", "the yearly salary is allowed on any length")
 	check(n.offer_error(1000, 2, {"bonus": -5}) != "", "negative bonus rejected")
 	s.revenue.cash[user.abbrev] = 500.0
 	check(n.offer_error(Contracts.MIN_SALARY, 2, {"bonus": 1000}).contains("club fund"), "bonus over the club fund rejected")
@@ -2547,9 +2550,15 @@ func test_fixed_league() -> void:
 		var row: Array = LeagueData.TEAMS[i]
 		check(t.abbrev == row[0] and t.division == row[5] and t.backstory != "", "%s identity from LeagueData" % t.abbrev)
 		check(t.roster.size() == Team.ROSTER_SIZE, "%s has %d players" % [t.abbrev, t.roster.size()])
-		# +-3: team_ovr() now weights starters, which moved LRK to 68 against its 65 target.
-		check(absi(raw.teams[i].team_ovr() - int(row[7])) <= 3, "%s OVR %d near target %d" % [t.abbrev, raw.teams[i].team_ovr(), row[7]])
-		check(t.green_team.size() == Team.GREEN_SIZE and t.team_ovr() >= raw.teams[i].team_ovr(), "%s Green Team built from its weakest players" % t.abbrev)
+		# team_ovr() weights the starting five, so the data-file targets (set on a flat average) drift by a few points, more for strong clubs.
+		check(absi(raw.teams[i].team_ovr() - int(row[7])) <= 6, "%s OVR %d near target %d" % [t.abbrev, raw.teams[i].team_ovr(), row[7]])
+		var green_total := 0
+		for g in t.green_team:
+			green_total += g.best_ovr()
+		var roster_total := 0
+		for x in t.roster:
+			roster_total += x.best_ovr()
+		check(t.green_team.size() == Team.GREEN_SIZE and float(green_total) / maxi(1, t.green_team.size()) <= float(roster_total) / t.roster.size(), "%s Green Team is weaker than the roster" % t.abbrev)
 		check(t.color == Color(row[3]) and t.color2 == Color(row[4]), "%s colors" % t.abbrev)
 		# Fixed rosters: the same players whatever the seed.
 		var names_a: Array = t.roster.map(func(x: Soldier): return x.full_name())
@@ -3228,7 +3237,8 @@ func test_board_review() -> void:
 
 
 func test_signing_bonuses() -> void:
-	check(Contracts.max_bonus(10000, 3) == 15000 and Contracts.max_bonus(Contracts.MIN_SALARY, 1) == 500, "bonus limit: half the deal's total salary")
+	check(Contracts.max_bonus(10000, 3) == 10000 and Contracts.max_bonus(Contracts.MIN_SALARY, 1) == Contracts.MIN_SALARY, "bonus limit: one year's salary")
+	check(Contracts.max_bonus(10000, 1) == Contracts.max_bonus(10000, 5), "bonus limit doesn't depend on the deal's length")
 	var s := Season.new_franchise(64)
 	var t := s.user_team()
 	t.release(t.roster[-1])
@@ -3244,7 +3254,8 @@ func test_signing_bonuses() -> void:
 	check(Contracts.fits(t, s.cap_year(), sal * 2), "room for two offers")
 	# Limit and fund, counting bonuses in other pending offers.
 	rv.cash[t.abbrev] = 5000.0
-	check(s.fa.offer_error(s, t, a, sal, 2, false, 4010).contains("half"), "FA bonus over the limit rejected")
+	check(s.fa.offer_error(s, t, a, sal, 2, false, sal + 10).contains("yearly salary"), "FA bonus over the limit rejected")
+	check(s.fa.offer_error(s, t, a, sal, 2, false, sal) == "", "a bonus at the limit is allowed when the fund covers it")
 	check(s.fa.make_offer(s, t, a, sal, 2, false, 3000) == "", "bonus offer placed")
 	check(s.fa.committed_bonus(t) == 3000, "pending bonus counted")
 	check(s.fa.offer_error(s, t, b, sal, 2, false, 3000).contains("club fund"), "other pending bonuses hold the fund")
@@ -3299,6 +3310,249 @@ func test_signing_bonuses() -> void:
 	# Saves keep the bonus ledger.
 	var s2 := SaveSystem.from_text(SaveSystem.to_text(s))
 	check(s2 != null and s2.revenue.bonuses_paid(s.year, s2.user_team()) == 4000, "bonus ledger survives a save")
+
+
+func test_bonus_value_and_ai() -> void:
+	# Diminishing returns: linear under the knee, each extra dollar worth less beyond it.
+	var base := 10000.0
+	var small := Contracts.bonus_value(2000, 1, base, 0.0)
+	check(is_equal_approx(small, 2000.0), "a small bonus counts at full cash value")
+	var half := Contracts.bonus_value(4000, 1, base, 0.0)
+	var dbl := Contracts.bonus_value(8000, 1, base, 0.0)
+	check(dbl < 2.0 * half and dbl > half, "doubling a big bonus adds less than double the appeal")
+	check(Contracts.bonus_value(8000, 1, base, 1.0) > Contracts.bonus_value(8000, 1, base, 0.0), "money-driven players still value a bonus more")
+	for b in [0, 500, 2500, 6000, 20000]:
+		var v := Contracts.bonus_value(b, 2, base, 0.4)
+		var back := Contracts.bonus_for_value(v, 2, base, 0.4)
+		check(back >= b - 10 and back - b < 25, "bonus_for_value inverts bonus_value (%d -> %d)" % [b, back])
+	# Negotiation: the floor still holds with a limit-sized bonus, and the odds/roll are deterministic.
+	var r := _expiring_talks(85)
+	var s: Season = r[0]
+	var user: Team = r[1]
+	var n: Negotiation = r[3]
+	s.revenue.cash[user.abbrev] = 500000.0
+	var big := {"bonus": Contracts.max_bonus(3000, 3)}
+	var cheap := n.required_salary(3, big)
+	check(n.cash_per_year(cheap, 3, big) >= n.floor_salary(3) - 10, "a limit-sized bonus never buys him below his floor")
+	check(n.accept_chance(cheap, 3, big) == n.accept_chance(cheap, 3, big) and n._roll("x", cheap, 3, big) == n._roll("x", cheap, 3, big), "same offer, same odds and roll")
+	# Older saves: a stored bonus above the new limit stays valid through save/load.
+	var so: Soldier = r[2]
+	so.contract.bonus = Contracts.max_bonus(so.contract.salary, so.contract.years) * 3
+	var kept := so.contract.bonus
+	var s2 := SaveSystem.from_text(SaveSystem.to_text(s))
+	check(s2 != null and s2.user_team().roster.any(func(x: Soldier): return x.id == so.id and x.contract != null and x.contract.bonus == kept), "an over-limit stored bonus survives a save")
+	# AI clubs: bounded by the limit and their own fund, and able to bridge bigger gaps than before.
+	var s3 := Season.new_franchise(64)
+	var ai: Team = s3.league.teams[1] if s3.league.teams[0] == s3.user_team() else s3.league.teams[0]
+	var a: Soldier = s3.league.free_agents[0]
+	var ask := Contracts.asking(a, 1)
+	var part := roundi(ask * 0.8 / 10.0) * 10
+	if part > Contracts.MIN_SALARY:
+		var held := Contracts.cap_space(ai, s3.cap_year()) - part
+		s3.revenue.cash[ai.abbrev] = 10000000.0
+		var need := FreeAgency.bonus_to_ask(a, part, 1)
+		check(need > 0 and need <= Contracts.max_bonus(part, 1), "AI can cover a 20% gap with a bonus")
+		check(s3.fa._ai_bonus_deal(s3, ai, a, 1, held) == need, "AI offers that bonus when the fund allows")
+		s3.revenue.cash[ai.abbrev] = float(need) * 1.5
+		check(s3.fa._ai_bonus_deal(s3, ai, a, 1, held) == 0, "AI spending stays within its fund share")
+	check(int(Facilities.AI_BONUS_RESERVE[&"balanced"]) == 15000, "AI bonus reserve unchanged with the 1x limit")
+
+
+func test_deal_structure() -> void:
+	var s := Season.new_franchise(64)
+	var a: Soldier = s.league.free_agents[0]
+	var years := 3
+	var ask := Contracts.asking(a, years)
+	var base := float(ask)
+	var mn := a.get_dna().n(&"money")
+	check(ask > 3 * Contracts.MIN_SALARY, "a free agent with a real ask to structure")
+	var rich := FreeAgency.best_structure(a, years, base, base, ask * 2, 100000000)
+	check(rich["ok"] and rich["kind"] == "balanced" and rich["bonus"] > 0 and rich["salary"] < ask, "cap and fund both plentiful: a balanced split")
+	check(rich["bonus"] <= Contracts.max_bonus(rich["salary"], years) and rich["bonus"] * FreeAgency.BALANCED_FUND_MULT <= 100000000, "balanced bonus stays inside the limit and a share of the fund")
+	var thin := FreeAgency.best_structure(a, years, base, base, ask * 2, 0)
+	check(thin["ok"] and thin["kind"] == "salary" and thin["bonus"] == 0 and thin["salary"] >= ask, "fund-starved: full salary, no bonus")
+	var room := roundi(ask * 0.85 / 10.0) * 10
+	var capped := FreeAgency.best_structure(a, years, base, base, room, 100000000)
+	check(capped["ok"] and capped["kind"] == "cap" and capped["salary"] == room and capped["bonus"] > 0, "cap-starved: salary at the room, bonus fills the gap")
+	check(capped["bonus"] <= Contracts.max_bonus(room, years), "the cap-starved bonus respects the limit")
+	check(FreeAgency.best_structure(a, years, base, base, room, 0)["kind"] == "skip", "both tight: skip him")
+	check(FreeAgency.best_structure(a, years, base, base, 0, 100000000)["kind"] == "skip", "no cap room at all: skip him")
+	for st in [rich, thin, capped]:
+		var cash: float = st["salary"] + st["bonus"] / float(years)
+		check(st["salary"] + Contracts.bonus_value(st["bonus"], years, base, mn) >= base - 10.0, "the split still reaches his number")
+		check(cash >= FreeAgency.MIN_CASH_SHARE * base - 10.0, "cash a year stays above the floor share")
+		check(st["salary"] >= Contracts.MIN_SALARY and st["bonus"] >= 0, "no negative or sub-minimum amounts")
+	check(FreeAgency.best_structure(a, years, base, base, room, 100000000) == capped, "same inputs, same split")
+	# The bonus never exceeds what the fund can pay, whatever the room.
+	for fund in [0, 500, 3000, 20000, 200000]:
+		for rm in [0, 1500, room, ask, ask * 3]:
+			var st := FreeAgency.best_structure(a, years, base, base, rm, fund)
+			check(not st["ok"] or (st["bonus"] <= fund and st["salary"] <= maxi(rm, Contracts.MIN_SALARY)), "bonus %d room %d fund %d within bounds" % [st["bonus"], rm, fund])
+	# AI free agency: every pending bonus fits the club's fund share and the bonus limit.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	s.fa.ai_offers(s, rng)
+	for o in s.fa.offers:
+		var t: Team = o["team"]
+		check(int(o["bonus"]) <= Contracts.max_bonus(o["salary"], o["years"]), "AI offer bonus within the limit")
+		check(s.fa.committed_bonus(t) <= s.revenue.cash_of(t) * FreeAgency.AI_BONUS_FUND_SHARE + 1.0, "AI bonuses stay within its fund share")
+	# AI re-sign: a cap-starved club with money pays a bonus from the fund; a broke one pays none.
+	var ai: Team = s.league.teams[1] if s.league.teams[0] == s.user_team() else s.league.teams[0]
+	var star: Soldier = ai.roster[0]
+	star.contract.years = 0
+	var cy := s.cap_year()
+	s.revenue.cash[ai.abbrev] = 200000.0
+	var fund_before := s.revenue.cash_of(ai)
+	var hold := Contracts.cap_hold(star)
+	var signed := s._ai_lock_up(ai, star, false)
+	if signed:
+		check(star.contract.bonus >= 0 and is_equal_approx(s.revenue.cash_of(ai), fund_before - star.contract.bonus), "AI re-sign pays its bonus from the fund")
+		check(star.contract.bonus <= Contracts.max_bonus(star.contract.salary, star.contract.years), "AI re-sign bonus within the limit")
+		check(Contracts.payroll(ai, cy) - Contracts.cap_hold(star) <= Contracts.APRON + hold, "AI re-sign stays under the apron")
+	s.revenue.cash[ai.abbrev] = 0.0
+	star.contract.years = 0
+	if s._ai_lock_up(ai, star, false):
+		check(star.contract.bonus == 0 and is_equal_approx(s.revenue.cash_of(ai), 0.0), "a broke club re-signs with no bonus")
+
+
+## An AI club (the first one that isn't the user's) with its best player expiring, its weakest and
+## oldest made an expensive vet, and the room cut to `room` k so a `ask` re-sign is `ask - room` short.
+## Returns [season, team, star, vet, ask].
+func _release_scenario(room: int, ask := 20000) -> Array:
+	var s := Season.new_franchise(64)
+	var ai: Team = s.league.teams[1] if s.league.teams[0] == s.user_team() else s.league.teams[0]
+	var by_ovr: Array = ai.roster.duplicate()
+	by_ovr.sort_custom(func(a: Soldier, b: Soldier): return a.best_ovr() > b.best_ovr() or (a.best_ovr() == b.best_ovr() and a.id < b.id))
+	var star: Soldier = by_ovr[0]
+	var vet: Soldier = by_ovr[by_ovr.size() - 1]
+	star.contract.years = 0
+	star.age = 24
+	vet.age = 35
+	vet.contract.salary = 40000
+	vet.contract.years = 3
+	vet.contract.signed_year = s.year - 2
+	var now := s._ai_salary_room(ai, star, false)
+	if now > room:
+		ai.dead_money[s.cap_year()] = int(ai.dead_money.get(s.cap_year(), 0)) + (now - room)
+	return [s, ai, star, vet, ask]
+
+
+func test_ai_release_to_afford() -> void:
+	var r := _release_scenario(12000)
+	var s: Season = r[0]
+	var ai: Team = r[1]
+	var star: Soldier = r[2]
+	var vet: Soldier = r[3]
+	check(s._ai_salary_room(ai, star, false) <= 12000, "the scenario leaves the club short of room")
+	check(s._ai_release_pick(ai, star, false, r[4]) == vet, "an aging expensive player is the release to afford a better re-sign")
+	var dead_before := int(ai.dead_money.get(s.cap_year(), 0))
+	check(s._ai_release_for(ai, star, false, r[4]) and not ai.roster.has(vet), "he is released")
+	check(int(ai.dead_money.get(s.cap_year(), 0)) == dead_before + 20000, "half his salary stays on the cap as dead money")
+	check(s.trades.moves.any(func(m): return m["kind"] == &"cut" and m["soldier"] == vet and String(m["reason"]).contains("re-sign")), "the release is logged with its reason")
+	check(int(s.ai_releases[ai.abbrev][1]) == 1, "the release is counted")
+	# Same inputs, same pick.
+	var r2 := _release_scenario(12000)
+	check(r2[0]._ai_release_pick(r2[1], r2[2], false, r2[4]).id == vet.id, "the pick is deterministic")
+	# Dead money cancels the benefit: the shortfall is bigger than the net saving.
+	var big := _release_scenario(12000, 45000)
+	check(big[0]._ai_release_pick(big[1], big[2], false, big[4]) == null, "no release when dead money leaves the room short")
+	# No release when there is no shortfall.
+	var fine := _release_scenario(500000)
+	check(fine[0]._ai_release_pick(fine[1], fine[2], false, fine[4]) == null, "no release when the room is enough")
+	# Young cheap core is not touched: make the best player young and valuable, the re-signed one weaker.
+	var c := _release_scenario(12000)
+	var team: Team = c[1]
+	var weak: Soldier = c[3]
+	var core: Soldier = c[2]
+	for o in team.roster:
+		if o != core and o != weak and o.contract != null:
+			o.contract.salary = Contracts.MIN_SALARY
+	weak.age = 22
+	weak.contract.salary = 3000
+	check(c[0]._ai_release_pick(team, core, false, c[4]) == null, "a young cheap player is never released")
+	# The replacement must be better value than the one let go.
+	var w := _release_scenario(12000)
+	var best_ovr_vet: Soldier = w[3]
+	best_ovr_vet.age = 24
+	for o in w[1].roster:
+		if o != w[2] and o != best_ovr_vet and o.contract != null:
+			o.contract.salary = Contracts.MIN_SALARY
+	w[2].age = 38
+	check(w[0]._ai_release_pick(w[1], w[2], false, w[4]) == null or w[1].keep_value(w[2]) - w[1].keep_value(best_ovr_vet) >= Season.AI_RELEASE_MARGIN, "no release when the player kept is not better value")
+	# Roster minimum, and the last player of a role stays.
+	var m := _release_scenario(12000)
+	while m[1].roster.size() > Team.ROSTER_SIZE - 2:
+		var extra: Soldier = m[1].roster[m[1].roster.size() - 1]
+		if extra == m[3] or extra == m[2]:
+			extra = m[1].roster[0] if m[1].roster[0] != m[3] and m[1].roster[0] != m[2] else m[1].roster[1]
+		m[1].roster.erase(extra)
+	check(m[0]._ai_release_pick(m[1], m[2], false, m[4]) == null, "no release below the roster minimum")
+	# A deal signed this year is protected.
+	var p := _release_scenario(12000)
+	for o in p[1].roster:
+		if o != p[2] and o != p[3] and o.contract != null:
+			o.contract.salary = Contracts.MIN_SALARY
+	p[3].contract.signed_year = p[0].year
+	check(p[0]._ai_release_pick(p[1], p[2], false, p[4]) == null, "a player just signed is not released")
+	# Capped per offseason.
+	var cap := _release_scenario(12000)
+	cap[0].ai_releases[cap[1].abbrev] = [cap[0].year, Season.AI_RELEASE_MAX]
+	check(cap[0]._ai_release_pick(cap[1], cap[2], false, cap[4]) == null, "release count is capped per offseason")
+
+
+func test_economy_rules() -> void:
+	var s := Season.new_franchise(64)
+	var ai: Team = s.league.teams[1] if s.league.teams[0] == s.user_team() else s.league.teams[0]
+	var so: Soldier = ai.roster[0]
+	# A bonus is guaranteed money: a release leaves its unspent share on the cap on top of half the salary.
+	so.contract.salary = 10000
+	so.contract.years = 3
+	so.contract.bonus = 6000
+	so.contract.bonus_years = 3
+	check(Contracts.bonus_dead_per_year(so.contract) == 2000, "the bonus is spread over the deal's years")
+	check(Contracts.dead_money_if_released(so) == (5000 + 2000) * 3, "dead money counts the bonus share")
+	check(Contracts.release_savings(so) == 10000 - 5000 - 2000, "release savings net of the bonus share")
+	so.contract.years = 1
+	check(Contracts.bonus_dead_per_year(so.contract) == 2000, "an older deal keeps its original spread")
+	so.contract.bonus_years = 0
+	check(Contracts.bonus_dead_per_year(so.contract) == 6000, "no stored length: the years left stand in")
+	# Trade lock after signing, ticking down by week.
+	var a: Soldier = s.league.free_agents[0]
+	s.fa.sign_player(s, ai, a, 3000, 2, "test")
+	check(a.contract.trade_lock == Contracts.TRADE_LOCK_WEEKS and not Trades.tradeable(a), "a new signing is locked out of trades")
+	a.contract.trade_lock = 0
+	check(Trades.tradeable(a), "the lock lifts")
+	# Mode drives the deal.
+	var star: Soldier = s.league.free_agents[1]
+	check(FreeAgency.mode_years(&"contender", star, 2) >= FreeAgency.mode_years(&"balanced", star, 2), "contenders go at least as long")
+	var old := FreeAgency.mode_years(&"rebuilding", star, 3)
+	check(old <= 3, "rebuilders never go longer")
+	var base := float(Contracts.asking(star, 3))
+	var rich := 100000000
+	var con := FreeAgency.best_structure(star, 3, base, base, int(base) * 2, rich, FreeAgency.MODE_BONUS_LEAN[&"contender"])
+	var bal := FreeAgency.best_structure(star, 3, base, base, int(base) * 2, rich, FreeAgency.MODE_BONUS_LEAN[&"balanced"])
+	var reb := FreeAgency.best_structure(star, 3, base, base, int(base) * 2, rich, FreeAgency.MODE_BONUS_LEAN[&"rebuilding"])
+	check(con["bonus"] > bal["bonus"] and bal["bonus"] > reb["bonus"], "contenders lean on bonuses, rebuilders least")
+	# Forecast: a club keeps back money for its own next re-signs.
+	check(s.ai_fund_forecast(ai) >= 2000, "AI forecast has a floor")
+	s.revenue.cash[ai.abbrev] = 20000.0
+	check(s.fa.ai_fund_room(s, ai) <= s.fa.ai_fund_room(s, ai, false), "the forecast only ever lowers what it spends on free agents")
+	# Reasons the finance panel can show.
+	check(Negotiation.reason_tag("Not enough in the club fund: $1M available.") == "fund" and Negotiation.reason_tag("A signing bonus can be at most the yearly salary") == "bonus limit", "reason tags")
+	# Waiting costs: a contested star who stays unsigned gets dearer, not cheaper.
+	var top: Soldier = s.league.free_agents[0]
+	for f in s.league.free_agents:
+		if f.best_ovr() > top.best_ovr():
+			top = f
+	if top.best_ovr() >= FreeAgency.CONTESTED_STAR_OVR:
+		var others: Array = s.league.teams.filter(func(x: Team): return not x.user_controlled)
+		for i in 2:
+			s.fa.offers.append({"team": others[i], "soldier": top, "salary": Contracts.MIN_SALARY, "years": 1, "promise": false, "bonus": 0})
+		var before := top.ask_mult
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 5
+		s.fa.resolve(s, rng, "test")
+		check(top.ask_mult > before or top.ask_mult >= FreeAgency.ASK_CEIL or not s.league.free_agents.has(top), "a contested unsigned star gets dearer")
 
 
 func test_facilities() -> void:

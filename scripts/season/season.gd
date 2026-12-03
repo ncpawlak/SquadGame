@@ -55,7 +55,7 @@ const INITIAL_FREE_AGENTS := 18
 const UNDRAFTED_TO_FA := 12
 ## Chance an AI team extends each final-year player it wants to keep, once at midseason.
 const AI_EXTEND_CHANCE := 0.6
-## AI teams only pay luxury tax to keep players this good (see _ai_can_pay).
+## AI teams only pay luxury tax to keep players this good (see _ai_salary_room).
 const AI_TAX_OVR := 85
 
 var league: League
@@ -268,6 +268,7 @@ func ensure_green_team() -> void:
 func _stamp_log() -> void:
 	Relationships.active = relationships
 	Relationships.league_now = league
+	apply_stamina_setting()
 	Soldier.log_year = year
 	if preseason_camp:
 		Soldier.log_when = "Preseason camp"
@@ -574,6 +575,15 @@ func train_user_team() -> Dictionary:
 
 
 ## Team's keep-value statics (draft-bonus year, picks per round) follow whichever season acts.
+## Pushes the Stamina setting into the sim. Off: everyone is at full stamina (weekly fatigue 0) from now on; on again: fatigue
+## builds from whatever it is then (fresh), starting with the next week simmed.
+func apply_stamina_setting() -> void:
+	Conditioning.stamina_enabled = settings.stamina_on
+	if not settings.stamina_on:
+		for so in league.all_soldiers() + league.free_agents:
+			so.fatigue = 0.0
+
+
 func sync_team_statics() -> void:
 	Team.year_now = year
 	Team.league_size = league.teams.size()
@@ -595,7 +605,9 @@ var _week_matches: Array = []
 
 ## Step 1 of sim_week (split so the UI can show progress between steps): prepares the week
 ## and returns its fixtures. Follow with play_week_match for each, then finish_week.
-func begin_week() -> Array:
+## `serial_team`: the fixture of this team is not threaded (the caller will play or watch it itself, e.g. the
+## broadcast recap) - a threaded run cannot be taken back, because the engine records usage on the soldiers.
+func begin_week(serial_team: Team = null) -> Array:
 	if phase == PHASE_OFFSEASON:
 		return []
 	sync_team_statics()
@@ -603,6 +615,8 @@ func begin_week() -> Array:
 	_stamp_log()
 	_week_prepared = false
 	_week_matches = matches_for_week(week)
+	_par_started = false
+	_par_serial = serial_team
 	return _week_matches
 
 
@@ -610,7 +624,10 @@ func begin_week() -> Array:
 func play_week_match(m: ScheduledMatch) -> void:
 	var ctx := {"playoffs": m.stage != STAGE_REGULAR}
 	if not m.is_played():
-		m.play()
+		if not _par_started and _week_matches.has(m):
+			par_start()
+		if not _par_take(m):
+			m.play(sub_modes_for(m))
 		Progression.award_match_xp(m.result, year, ctx)
 		ledger.record_match(self, m)
 		PlayerGrade.record(self, m)
@@ -619,6 +636,200 @@ func play_week_match(m: ScheduledMatch) -> void:
 		ledger.record_match(self, m)
 		PlayerGrade.record(self, m)
 	m.needs_xp = false
+
+
+## Lineup rule for a fixture that is simmed rather than watched: the user's own team follows the "Substitutions in simmed
+## weeks" setting (Auto or Hold lineup), every AI team (and a player-mode club, run by the AI) is always Auto. The choice is
+## made here, on the main thread, and the engine does the swapping, so serial and threaded runs agree.
+func sub_modes_for(m: ScheduledMatch) -> Array[int]:
+	var modes: Array[int] = [MatchEngine.SUBS_AUTO, MatchEngine.SUBS_AUTO]
+	if settings.sim_subs_hold and not player_mode:
+		var ut := user_team()
+		if ut != null:
+			if m.home == ut:
+				modes[0] = MatchEngine.SUBS_HOLD
+			elif m.away == ut:
+				modes[1] = MatchEngine.SUBS_HOLD
+	return modes
+
+
+# --- parallel match simulation --------------------------------------------------------------------
+## The week's fixtures are independent and seeded, so begin_week hands the unplayed ones to worker threads
+## (WorkerThreadPool) and play_week_match collects each result on the main thread, in fixture order, where all
+## the league-state changes (XP, ledger, grades) still happen. Results are bit-identical to the serial path
+## (tests/parallel_sim_tests.gd). Only the pure engine run is threaded. What the engine reads that is shared is
+## either built here on the main thread first (weather climates, field objects, ability index) or only read
+## while the workers run (relationships, scheme and stat tables); what it writes is per soldier / per team /
+## per field, and no two fixtures of a week share any of them (checked in _par_start). Nothing is applied
+## until every worker has finished, so no worker ever sees a half-updated league.
+## Serial fallback: `parallel_sim = false`, fewer than three cores, a web build, fewer than two fixtures, or a
+## team appearing twice in the week.
+## Worker count is capped (`par_max_workers`): on the dev machine (i7-13700HX, 24 threads) 8 matches take
+## 7.4 s on 1 worker, 3.4 on 2, 2.8 on 4, but 4.7 on 6 and 5.4 on 8 - the GDScript engine contends on shared
+## refcounts and allocator, so more threads than ~4 only slow it down.
+
+## Master switch (tests and the web build turn it off; it also falls back by itself, see _par_enabled).
+static var parallel_sim := true
+## Most worker threads a week uses.
+static var par_max_workers := 4
+
+class SimJob extends RefCounted:
+	var m: ScheduledMatch
+	var field: ArenaMap
+	var wx: Weather
+	var crowd := 0.0
+	var sub_modes: Array[int] = [MatchEngine.SUBS_AUTO, MatchEngine.SUBS_AUTO]
+	var result: MatchResult = null
+
+	func run() -> void:
+		result = MatchEngine.simulate(m.home, m.away, m.match_seed, field, wx, crowd, sub_modes)
+
+
+## A set of fixtures run by a few worker tasks that pull "units" (the fixtures of one field, in order) off a
+## shared counter, so two fixtures never touch one field's mutable caches at the same time.
+class SimBatch extends RefCounted:
+	var units: Array = []
+	var total := 0
+	var mutex := Mutex.new()
+	var next := 0
+	var finished := 0
+	var tasks: Array[int] = []
+	var joined := false
+
+	func work() -> void:
+		while true:
+			mutex.lock()
+			var i := next
+			next += 1
+			mutex.unlock()
+			if i >= units.size():
+				return
+			for j: SimJob in units[i]:
+				j.run()
+				mutex.lock()
+				finished += 1
+				mutex.unlock()
+
+	func done_count() -> int:
+		mutex.lock()
+		var n := finished
+		mutex.unlock()
+		return n
+
+	func wait() -> void:
+		if joined:
+			return
+		for t in tasks:
+			WorkerThreadPool.wait_for_task_completion(t)
+		joined = true
+
+
+var _par_batches: Array = []
+var _par_started := false
+var _par_serial: Team = null
+var _par_jobs := {}  # ScheduledMatch -> SimJob
+
+
+static func par_workers_for(cores: int, units: int) -> int:
+	return mini(mini(par_max_workers, cores - 1), units)
+
+
+static func _par_enabled() -> bool:
+	return parallel_sim and not OS.has_feature("web") and OS.get_processor_count() >= 3
+
+
+## Threaded fixtures of the current week that have not been collected yet.
+func par_pending() -> bool:
+	return not _par_jobs.is_empty()
+
+
+## True once every worker of the week has finished (the UI polls this between frames instead of blocking).
+func par_ready() -> bool:
+	for b: SimBatch in _par_batches:
+		if b.done_count() < b.total:
+			return false
+	return true
+
+
+## (finished, total) threaded fixtures.
+func par_progress() -> Vector2i:
+	var done := 0
+	var total := 0
+	for b: SimBatch in _par_batches:
+		total += b.total
+		done += b.done_count()
+	return Vector2i(done, total)
+
+
+## Starts the week's threaded run (once; no-op in serial mode). The UI calls it right after begin_week so the
+## workers overlap with its progress screen; play_week_match calls it itself otherwise. It is separate from
+## begin_week so that a week that is begun again (which re-prepares lineups and training) never has workers
+## running on the old state.
+func par_start() -> void:
+	if _par_started:
+		return
+	_par_started = true
+	_par_start(_week_matches, _par_serial)
+
+
+func _par_start(fixtures: Array, serial_team: Team = null) -> void:
+	if not _par_enabled():
+		return
+	var todo: Array = []
+	var teams := {}
+	for m: ScheduledMatch in fixtures:
+		if m.is_played() or _par_jobs.has(m):
+			continue
+		if serial_team != null and m.involves(serial_team):
+			continue
+		if teams.has(m.home) or teams.has(m.away):
+			return  # a team twice in one week: let the serial path keep its order
+		teams[m.home] = true
+		teams[m.away] = true
+		todo.append(m)
+	if todo.size() < 2:
+		return
+	Abilities.def(&"")  # builds the ability index on this thread
+	var by_field := {}
+	var batch := SimBatch.new()
+	for m: ScheduledMatch in todo:
+		var job := SimJob.new()
+		job.m = m
+		job.field = m.field()  # fills ArenaMap's static cache / reads its json here, not on a worker
+		job.wx = m.weather()   # fills Weather's climate table here
+		job.crowd = Market.crowd_edge(m.home)
+		job.sub_modes = sub_modes_for(m)
+		WarmUp.begin(m.home, m.away)
+		_par_jobs[m] = job
+		if not by_field.has(job.field):
+			by_field[job.field] = []
+			batch.units.append(by_field[job.field])
+		by_field[job.field].append(job)
+		batch.total += 1
+	for i in par_workers_for(OS.get_processor_count(), batch.units.size()):
+		batch.tasks.append(WorkerThreadPool.add_task(batch.work, false, "sim week"))
+	_par_batches.append(batch)
+
+
+## Blocks until every worker of the week is done.
+func par_wait_all() -> void:
+	for b: SimBatch in _par_batches:
+		b.wait()
+
+
+## Gives the finished engine result of `m` to the match (as if `m.play()` had run). False when `m` has no
+## threaded job (serial week, already played): the caller plays it itself.
+func _par_take(m: ScheduledMatch) -> bool:
+	var job: SimJob = _par_jobs.get(m)
+	if job == null:
+		return false
+	par_wait_all()
+	_par_jobs.erase(m)
+	WarmUp.end(m.home, m.away)
+	m.result = job.result
+	if _par_jobs.is_empty():
+		_par_batches.clear()
+	return true
 
 
 ## Step 3 of sim_week: injuries, morale, news, awards and trades, then advances the week.
@@ -637,8 +848,12 @@ func finish_week() -> Array:
 	for m in played:
 		for t: Team in [m.home, m.away]:
 			playing_teams[t] = true
-			for so in t.starters():
-				played_ids[so.id] = true
+			if m.result == null:
+				continue
+			# Everyone who appeared, by the share of the match they were on the floor (subs count, benched starters don't).
+			for sid in m.result.box:
+				if m.result.soldiers.has(sid) and (m.result.soldiers[sid] in t.roster):
+					played_ids[sid] = maxf(float(played_ids.get(sid, 0.0)), m.result.load_share(sid)) if MatchEngine.stamina_v2 else true
 	last_injuries = []
 	for t in league.teams:
 		# Teams without a match this week (bye, or knocked out of the playoffs) recover extra.
@@ -652,6 +867,10 @@ func finish_week() -> Array:
 			if player_mode and inj["soldier"] == player:
 				Wear.record_injury(player, int(inj["weeks"]))
 	GreenTeam.update_covers(self)
+	for t in league.teams:
+		for so in t.org():
+			if so.contract != null and so.contract.trade_lock > 0:
+				so.contract.trade_lock -= 1
 	_track_promises(played)
 	for t in league.teams:
 		Progression.auto_spend_team(t, _rng)
@@ -817,6 +1036,19 @@ func sim_to_end_of_season() -> void:
 		sim_week()
 
 
+## New season: every soldier's progression history of the seasons before it is folded into one XP line and one rating line per season.
+func _collapse_histories() -> void:
+	var seen := {}
+	var all: Array = league.all_soldiers() + league.free_agents
+	for r in retirements:
+		if r is Dictionary and r.get("soldier") is Soldier:
+			all.append(r["soldier"])
+	for so: Soldier in all:
+		if not seen.has(so.id):
+			seen[so.id] = true
+			so.collapse_history(year)
+
+
 func start_next_season() -> void:
 	if phase != PHASE_OFFSEASON:
 		push_warning("start_next_season() is only valid in the offseason.")
@@ -856,6 +1088,7 @@ func start_next_season() -> void:
 		active_ids[so.id] = true
 	relationships.prune(active_ids)
 	year += 1
+	_collapse_histories()
 	for t in league.teams:
 		Conditioning.reset(t)
 		for so in t.org():
@@ -1308,41 +1541,131 @@ func _ai_wants(s: Soldier, bar: int) -> bool:
 	return s.age <= 33 and (s.best_ovr() >= bar - 2 or (s.age <= 25 and s.potential_grade() >= 3))
 
 
-## An AI team re-signs (or extends) `s` at his asking price for his preferred years if it fits
-## (see _ai_can_pay). Returns true if he signed.
+## An AI team re-signs (or extends) `s` at his asking price for his preferred years if it fits (see
+## _ai_salary_room), with the salary / bonus split FreeAgency.best_structure picks. Returns true if he signed.
 func _ai_lock_up(t: Team, s: Soldier, extension: bool) -> bool:
 	var yrs := Contracts.preferred_years(s)
-	var salary := Contracts.resign_asking(s, yrs)
-	if not _ai_can_pay(t, s, salary, extension):
+	var mode := trades.mode(self, t)
+	yrs = FreeAgency.mode_years(mode, s, yrs)
+	var ask := float(Contracts.resign_asking(s, yrs))
+	var lean: float = FreeAgency.MODE_BONUS_LEAN.get(mode, 1.0)
+	var st := FreeAgency.best_structure(s, yrs, ask, ask, _ai_salary_room(t, s, extension), fa.ai_fund_room(self, t, false), lean)
+	if not st["ok"] and _ai_release_for(t, s, extension, int(ask)):
+		st = FreeAgency.best_structure(s, yrs, ask, ask, _ai_salary_room(t, s, extension), fa.ai_fund_room(self, t, false), lean)
+	if not st["ok"]:
 		return false
+	var salary := int(st["salary"])
+	var bonus := int(st["bonus"])
 	if extension:
 		s.ext_salary = salary
 		s.ext_years = yrs
-		s.ext_bonus = 0
+		s.ext_bonus = bonus
 		s.ext_no_trade = false
 	else:
 		s.contract = Contract.make(salary, yrs, year)
-	resign_log.append({"soldier": s, "team": t, "salary": salary, "years": yrs, "year": year, "extension": extension})
+		s.contract.bonus = bonus
+		s.contract.bonus_years = yrs
+	if s.contract != null:
+		s.contract.trade_lock = Contracts.TRADE_LOCK_WEEKS
+	revenue.pay_bonus(self, t, bonus)
+	resign_log.append({"soldier": s, "team": t, "salary": salary, "years": yrs, "year": year, "extension": extension, "bonus": bonus})
 	news.resign(self, t, s, salary, yrs, extension)
+	return true
+
+
+## Fund an AI club keeps back before it spends on free agents, so one signing can't leave it unable to keep
+## its own: a floor, plus a bonus allowance for each wanted player whose deal runs out next year.
+func ai_fund_forecast(t: Team) -> int:
+	var total := 2000
+	var bar := _ai_keep_bar(t)
+	for so in t.roster:
+		if so.contract != null and so.contract.years == 1 and _ai_wants(so, bar):
+			var yrs := Contracts.preferred_years(so)
+			total += mini(6000, roundi(Contracts.resign_asking(so, yrs) * FreeAgency.BALANCED_BONUS * yrs / 10.0) * 10)
+	return total
+
+
+## Releases AI clubs have made this year to free room for a re-sign or extension: {abbrev: [year, count]}.
+var ai_releases: Dictionary = {}
+const AI_RELEASE_MAX := 2
+## The player kept must be worth this many keep_value points more than the one released.
+const AI_RELEASE_MARGIN := 3.0
+
+
+## The release `t` would make to keep `s` (re-sign or extension at `ask` a year), or null: only when the
+## room is short, the player kept is clearly better value (keep_value, which weighs age, upside,
+## role scarcity and contract) than the one let go, the cut frees enough net of dead money, and the
+## roster and its roles survive it. Core players are fair game; a deal signed or extended this year is not.
+func _ai_release_pick(t: Team, s: Soldier, extension: bool, ask: int) -> Soldier:
+	var shortfall := ask - _ai_salary_room(t, s, extension)
+	if shortfall <= 0:
+		return null
+	var done: Array = ai_releases.get(t.abbrev, [year, 0])
+	if int(done[0]) == year and int(done[1]) >= AI_RELEASE_MAX:
+		return null
+	if t.roster.size() - 1 < Team.ROSTER_SIZE - 2:
+		return null
+	var want := t.keep_value(s)
+	var ahead := 1 if extension else 0
+	var best: Soldier = null
+	var best_score := -INF
+	var roster: Array = t.roster.duplicate()
+	roster.sort_custom(func(a: Soldier, b: Soldier): return a.id < b.id)
+	for c: Soldier in roster:
+		if c == s or c.player_controlled or c.contract == null or c.contract.years <= 0 or c.contract.green:
+			continue
+		if c.contract.signed_year >= year or c.has_extension() or c.contract.salary <= Contracts.MIN_SALARY:
+			continue
+		var save := Contracts.release_savings(c, ahead)
+		if save < shortfall:
+			continue
+		var v := t.keep_value(c)
+		if want - v < AI_RELEASE_MARGIN or not _roles_survive(t, c, s):
+			continue
+		var score := float(save) / maxf(1.0, v - 50.0)
+		if score > best_score:
+			best_score = score
+			best = c
+	return best
+
+
+## Whether `t` still has a player of each role its scheme uses once `gone` leaves (`keep` stays).
+func _roles_survive(t: Team, gone: Soldier, keep: Soldier) -> bool:
+	for slot_id in t.scheme.slot_ids():
+		var role := t.scheme.role_for_slot(slot_id)
+		var have := 0
+		for o in t.roster:
+			if o != gone and Scheme.best_role(o.stats) == role:
+				have += 1
+		if have == 0 and Scheme.best_role(gone.stats) == role:
+			return false
+	return true
+
+
+## Makes the release _ai_release_pick finds. True if one was made.
+func _ai_release_for(t: Team, s: Soldier, extension: bool, ask: int) -> bool:
+	var c := _ai_release_pick(t, s, extension, ask)
+	if c == null:
+		return false
+	release_player(t, c)
+	var done: Array = ai_releases.get(t.abbrev, [year, 0])
+	ai_releases[t.abbrev] = [year, (int(done[1]) if int(done[0]) == year else 0) + 1]
+	trades.moves.append({"year": year, "when": trades._when(self), "team": t, "soldier": c, "kind": &"cut", "to": null,
+		"reason": "freed room to %s %s" % ["extend" if extension else "re-sign", s.display_name()]})
 	return true
 
 
 ## AI tax policy: re-sign (Bird rights) or extend over the soft cap up to the tax line; cross it
 ## only for an AI_TAX_OVR+ player while contending, with the cash to pay a year of the tax.
-func _ai_can_pay(t: Team, s: Soldier, salary: int, extension: bool) -> bool:
-	var after := 0
-	if extension:
-		if not Contracts.extension_fits(t, year, salary):
-			return false
-		after = Contracts.payroll(t, year, 1) + salary
+func _ai_salary_room(t: Team, s: Soldier, extension: bool) -> int:
+	var before := Contracts.payroll(t, year, 1) if extension else Contracts.payroll(t, cap_year()) - Contracts.cap_hold(s)
+	var room := Contracts.APRON - before
+	var tax_room := Contracts.TAX_LINE - before
+	if s.best_ovr() >= AI_TAX_OVR and trades.mode(self, t) == Trades.CONTENDER:
+		room = mini(room, tax_room + floori(maxf(0.0, revenue.cash_of(t)) / Contracts.TAX_RATE))
 	else:
-		if not Contracts.resign_fits(t, cap_year(), s, salary):
-			return false
-		after = Contracts.payroll(t, cap_year()) - Contracts.cap_hold(s) + salary
-	if after <= Contracts.TAX_LINE:
-		return true
-	var tax := (after - Contracts.TAX_LINE) * Contracts.TAX_RATE
-	return s.best_ovr() >= AI_TAX_OVR and trades.mode(self, t) == Trades.CONTENDER and revenue.cash_of(t) >= tax
+		room = mini(room, tax_room)
+	return maxi(0, room)
 
 
 func _open_free_agency() -> void:

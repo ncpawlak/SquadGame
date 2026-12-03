@@ -30,9 +30,13 @@ const MAX_SALARY := 60000
 ## 90s $40-60M. [ovr, $K].
 const MARKET_CURVE := [[59, 1000], [60, 2000], [70, 8000], [80, 25000], [90, 40000], [99, 60000]]
 const MAX_YEARS := 5
-## A signing bonus is paid from the club fund, never counts on the cap, and may be at most this share
-## of the deal's total salary (issue #41).
-const BONUS_SHARE := 0.5
+## A signing bonus is paid from the club fund, never counts on the cap, and may be at most this many
+## years of the offered annual salary, whatever the deal's length (issue #41).
+const BONUS_SALARY_MULT := 1.0
+## To the player a bonus has diminishing returns: up to BONUS_KNEE of his ask a year it counts in full,
+## beyond that each extra dollar counts BONUS_TAIL as much. (Cash-per-year floor rules use real cash.)
+const BONUS_KNEE := 0.25
+const BONUS_TAIL := 0.5
 const DEAD_MONEY_SHARE := 0.5
 const YEARS_PREMIUM := 0.06
 const RESIGN_DISCOUNT := 0.95
@@ -213,9 +217,27 @@ static func tax_due(team: Team, cap_year: int) -> int:
 ## Whether a free-agent deal paying `salary` fits under the soft cap. `committed` is money
 ## already promised elsewhere (e.g. pending free-agent offers). Minimum deals always fit, so a
 ## team can fill its roster.
-## The biggest signing bonus allowed on a deal: BONUS_SHARE of its total salary.
-static func max_bonus(salary: int, years: int) -> int:
-	return roundi(salary * maxi(1, years) * BONUS_SHARE / 10.0) * 10
+## The biggest signing bonus allowed on a deal: one year's salary (BONUS_SALARY_MULT) (`years` is
+## unused, kept so callers read the same). Bonuses already stored on older saves may exceed it.
+static func max_bonus(salary: int, _years := 1) -> int:
+	return roundi(salary * BONUS_SALARY_MULT / 10.0) * 10
+
+
+## What a bonus spread over the deal is worth to a player a year, given his ask `base` a year and
+## his money drive (0..1): cash counts up to 1.5x for money-driven players, with diminishing returns.
+static func bonus_value(bonus: int, years: int, base: float, money_n: float) -> float:
+	var per_year := bonus / float(maxi(1, years))
+	var knee := BONUS_KNEE * maxf(1.0, base)
+	var eff := per_year if per_year <= knee else knee + (per_year - knee) * BONUS_TAIL
+	return eff * (1.0 + 0.5 * money_n)
+
+
+## The smallest bonus worth `value` a year to him (inverse of bonus_value), rounded up to $10K.
+static func bonus_for_value(value: float, years: int, base: float, money_n: float) -> int:
+	var eff := value / (1.0 + 0.5 * money_n)
+	var knee := BONUS_KNEE * maxf(1.0, base)
+	var per_year := eff if eff <= knee else knee + (eff - knee) / BONUS_TAIL
+	return ceili(per_year * maxi(1, years) / 10.0 - 0.001) * 10
 
 
 static func fits(team: Team, cap_year: int, salary: int, committed := 0) -> bool:
@@ -244,7 +266,27 @@ static func extension_fits(team: Team, year: int, salary: int, bonus := 0) -> bo
 static func dead_money_if_released(s: Soldier) -> int:
 	if s.contract == null or s.contract.years <= 0:
 		return 0
-	return roundi(s.contract.salary * DEAD_MONEY_SHARE) * s.contract.years
+	return (roundi(s.contract.salary * DEAD_MONEY_SHARE) + bonus_dead_per_year(s.contract)) * s.contract.years
+
+
+## Cap room `ahead` seasons past the cap year that releasing `s` frees: his salary less the dead money
+## left behind (0 when his deal doesn't reach that season).
+static func release_savings(s: Soldier, ahead := 0) -> int:
+	if s.contract == null or s.contract.years <= ahead:
+		return 0
+	return s.contract.salary - roundi(s.contract.salary * DEAD_MONEY_SHARE) - bonus_dead_per_year(s.contract)
+
+
+## Weeks a freshly signed or extended player stays off the trading block.
+const TRADE_LOCK_WEEKS := 4
+
+
+## The bonus counts as guaranteed money: every year left on a released deal keeps this much of it on the
+## cap (the bonus spread over the deal's length).
+static func bonus_dead_per_year(c: Contract) -> int:
+	if c == null or c.bonus <= 0 or c.years <= 0:
+		return 0
+	return roundi(float(c.bonus) / float(maxi(maxi(c.bonus_years, c.years), 1)) / 10.0) * 10
 
 
 ## Books dead money for releasing `s` and clears his contract (an agreed extension is voided; its
@@ -253,7 +295,7 @@ static func charge_release(team: Team, s: Soldier, cap_year: int) -> int:
 	var total := 0
 	if s.contract != null:
 		for k in maxi(s.contract.years, 0):
-			var amount := roundi(s.contract.salary * DEAD_MONEY_SHARE)
+			var amount := roundi(s.contract.salary * DEAD_MONEY_SHARE) + bonus_dead_per_year(s.contract)
 			team.dead_money[cap_year + k] = int(team.dead_money.get(cap_year + k, 0)) + amount
 			total += amount
 	s.contract = null
@@ -271,6 +313,7 @@ static func rollover(league: League, year := 0) -> void:
 				if s.contract.is_expiring() and s.has_extension():
 					s.contract = Contract.make(s.ext_salary, s.ext_years, year)
 					s.contract.bonus = s.ext_bonus
+					s.contract.bonus_years = s.ext_years
 					s.contract.no_trade = s.ext_no_trade
 					s.clear_extension()
 

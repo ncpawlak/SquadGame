@@ -36,7 +36,7 @@ var _content: MarginContainer
 var _scroll: ScrollContainer
 var _root: VBoxContainer
 ## Live match viewer overlay while watching the user's match (hub root hidden meanwhile).
-var viewer: MatchViewer = null
+var viewer: Control = null  # MatchViewer (2D map) or MatchViewer3D
 var play_runner: Node = null
 ## True while a loading screen is up (week sims, Sim To, new season); hub input is ignored.
 var simming := false
@@ -450,7 +450,20 @@ func _on_matchup_page() -> bool:
 func watch_match(m: ScheduledMatch) -> void:
 	if viewer or m.is_played() or _roster_blocked():
 		return
-	viewer = MatchViewer.new()
+	# The 3D broadcast is the only match viewer players see (the 2D map, MatchViewer, is kept in the code but not offered).
+	var v3 := MatchViewer3D.new()
+	v3.auto_quality = season.settings.viewer_auto_quality
+	v3.low_quality = false if v3.auto_quality else season.settings.viewer_low_quality   # Auto always starts on High
+	v3.camo = season.settings.viewer_camo
+	v3.season = season
+	v3.user_team = season.user_team()
+	v3.intro_enabled = season.settings.viewer_intro
+	v3.replay_enabled = season.settings.viewer_replay
+	v3.quality_changed.connect(func(low: bool):
+		season.settings.viewer_low_quality = low
+		season.settings.viewer_auto_quality = false)   # picking by hand turns Auto off
+	v3.uniform_changed.connect(func(on: bool): season.settings.viewer_camo = on)
+	viewer = v3
 	viewer.setup(m)
 	viewer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	viewer.finished.connect(_on_viewer_finished.bind(m))
@@ -515,20 +528,52 @@ func _end_loading(ls: LoadingScreen) -> void:
 
 ## Plays the current week step by step on `ls`, mapping its progress onto [base, base + span]
 ## of `total`. Returns the week's fixtures.
-func _sim_week_steps(ls: LoadingScreen, base: float, span: float, total: float, prefix := "") -> Array:
+func _sim_week_steps(ls: LoadingScreen, base: float, span: float, total: float, prefix := "", recap := false) -> Array:
 	if season.phase == Season.PHASE_OFFSEASON:
 		return []
 	var label := season.week_label(season.week)
 	await ls.step(prefix + "Preparing %s: training, lineups & free-agent bids" % label, base, total)
-	var matches: Array = season.begin_week()
+	var matches: Array = season.begin_week(season.user_team() if recap and season.settings.viewer_recap else null)
 	var units := matches.size() + 2.0
+	season.par_start()
+	# The matches run on worker threads (par_start started them): keep the loading screen alive until they
+	# are done instead of blocking the UI thread, then collect them one by one below.
+	if season.par_pending() and is_inside_tree():
+		var total_n := season.par_progress().y
+		while not season.par_ready():
+			await ls.step(prefix + "Simulating %d matches in parallel  (%d done)" % [total_n, season.par_progress().x], base + span * (season.par_progress().x as float) / units, total)
 	for i in matches.size():
 		var m: ScheduledMatch = matches[i]
 		var what := ("Recording your result: %s @ %s" if m.is_played() else "Playing %s @ %s") % [m.away.abbrev, m.home.abbrev]
 		await ls.step(prefix + "%s  (match %d of %d)" % [what, i + 1, matches.size()], base + span * (i + 1) / units, total)
+		if recap and season.settings.viewer_recap and not m.is_played() and m.involves(season.user_team()):
+			await _play_recap(m)
 		season.play_week_match(m)
+		ls.matches_played += 1
 	await ls.step(prefix + "Wrapping up: injuries, morale, news & trades", base + span * (units - 1) / units, total)
 	return season.finish_week()
+
+
+## The broadcast post-game recap for the user's match when it is simmed rather than watched: the match is played here (the same
+## engine run the plain sim would make, so the result is identical), then the victory screens show the final score, the player
+## of the match and the leaders, minus the 3D celebration. The loading screen waits underneath; Space or a click moves on.
+func _play_recap(m: ScheduledMatch) -> void:
+	var e := m.live_engine()
+	e.record = false
+	var steps := 0
+	while e.step():
+		steps += 1
+		if steps % 400 == 0:
+			await get_tree().process_frame   # keep the window alive while the match plays
+	var r := e.result()
+	m.set_live_result(r)
+	var v := BroadcastVictory.new()
+	v.recap = true
+	add_child(v)
+	v.setup(r, e, [UiKit.accent_of(r.teams[0]), UiKit.accent_of(r.teams[1])])
+	v.start()
+	await v.continued
+	v.queue_free()
 
 
 ## Sim the rest of the week (the user's match too, unless it was already watched) and show results.
@@ -537,14 +582,16 @@ func sim_week() -> void:
 		return
 	var label := season.week_label(season.week)
 	var ls := _begin_loading(label)
-	var played: Array = await _sim_week_steps(ls, 0.0, 0.92, 1.0)
+	var played: Array = await _sim_week_steps(ls, 0.0, 0.92, 1.0, "", true)
 	await ls.step("Saving franchise", 0.92, 1.0)
 	_autosave()
+	var took := ls.summary()
 	_end_loading(ls)
 	page_stack.clear()
 	_build_header()
 	_build_tabs()
 	open("%s Results" % label, func(): return pages.week_results(label, played))
+	app.toast(took)
 	_toast_milestones()
 
 
@@ -778,17 +825,18 @@ func sim_to(target: StringName) -> void:
 		return
 	await ls.step("Saving franchise", total - 0.5, total)
 	_autosave()
+	var took := ls.summary()
 	_end_loading(ls)
 	page_stack.clear()
 	tab_index = 0
 	refresh()
 	match target:
 		&"deadline":
-			app.toast("Simmed %d week%s. Trade deadline week: last chance to deal." % [weeks, "" if weeks == 1 else "s"])
+			app.toast("Simmed %d week%s. Trade deadline week: last chance to deal.  %s" % [weeks, "" if weeks == 1 else "s", took])
 		&"regular":
-			app.toast("Regular season complete. %s" % ("You made the playoffs!" if season.playoff_seeds.has(season.user_team()) else "Your season is over."))
+			app.toast("Regular season complete. %s  %s" % ["You made the playoffs!" if season.playoff_seeds.has(season.user_team()) else "Your season is over.", took])
 		_:
-			app.toast("%s win the title." % (season.champion.name if season.champion else "-"))
+			app.toast("%s win the title.  %s" % [season.champion.name if season.champion else "-", took])
 
 
 ## Opening camp of a new franchise: warn once about unused drills, then close it and go to Week 1.
@@ -2995,6 +3043,52 @@ func _settings_view(v: VBoxContainer) -> void:
 		func():
 			season.settings.reduce_animations = not Fx.is_reduced()
 			season.settings.apply()
+			refresh())
+	add.call("Match Intro", "ON" if season.settings.viewer_intro else "OFF",
+		"The broadcast intro before a watched 3D match: teams, starting fives, stakes and storylines. Space skips it.",
+		func():
+			season.settings.viewer_intro = not season.settings.viewer_intro
+			refresh())
+	add.call("Sim Recap", "ON" if season.settings.viewer_recap else "OFF",
+		"When you sim your match instead of watching it, show the broadcast recap first: final score, player of the match and the leaders. Space or a click skips it. Multi-week sims never show it.",
+		func():
+			season.settings.viewer_recap = not season.settings.viewer_recap
+			refresh())
+	add.call("Stamina", "ON" if season.settings.stamina_on else "OFF",
+		"Off: nobody ever tires, in a match or over the season, so there are no stamina penalties, injury-risk bumps or automatic substitutions. Turn it back on and stamina starts to wear down again from the next week you sim.",
+		func():
+			season.settings.stamina_on = not season.settings.stamina_on
+			season.apply_stamina_setting()
+			refresh())
+	add.call("Subs in Simmed Weeks", "HOLD LINEUP" if season.settings.sim_subs_hold else "AUTO",
+		"When you sim a week instead of watching, tired starters are swapped for rested bench players between games (Auto), or your starting five plays every game (Hold lineup). AI teams always use Auto.",
+		func():
+			season.settings.sim_subs_hold = not season.settings.sim_subs_hold
+			refresh())
+	add.call("Round Replay", "ON" if season.settings.viewer_replay else "OFF",
+		"After each game and sudden-death round, the best play is shown again with slow motion before the result. Space or a click skips it.",
+		func():
+			season.settings.viewer_replay = not season.settings.viewer_replay
+			refresh())
+	add.call("3D Viewer Quality", "AUTO" if season.settings.viewer_auto_quality else ("LOW" if season.settings.viewer_low_quality else "HIGH"),
+		"Auto starts on High and drops to Low by itself if the match cannot hold about 60 fps. High keeps shadows, crowd and full weather. Low turns off shadows and the crowd and thins the weather. Press to cycle. Q while watching switches High / Low by hand.",
+		func():
+			var st := season.settings
+			if st.viewer_auto_quality:
+				st.viewer_auto_quality = false
+				st.viewer_low_quality = false
+			elif not st.viewer_low_quality:
+				st.viewer_low_quality = true
+			else:
+				st.viewer_auto_quality = true
+				st.viewer_low_quality = false
+			refresh())
+	add.call("Uniform Style", "CAMO" if season.settings.viewer_camo else "SOLID",
+		"Solid team kits (the default) or a digital camouflage in the team's colours on the jacket and trousers. Also toggled with U while watching.",
+		func():
+			season.settings.viewer_camo = not season.settings.viewer_camo
+			if viewer is MatchViewer3D:
+				(viewer as MatchViewer3D).set_camo(season.settings.viewer_camo)   # applied live
 			refresh())
 	add.call("Debug Sim Tools", "", "Single matches, batch sims and a raw ratings sandbox.", app.open_debug)
 	add.call("Main Menu", "", "Back to the title screen. Your %s stays loaded." % noun.to_lower(), app.show_title)

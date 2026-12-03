@@ -1,0 +1,618 @@
+## One soldier in the 3D viewer. Feed it a snapshot per engine tick with push_snapshot(); it interpolates, faces,
+## picks an animation state and drives the model (placeholder or a pack). Engine coords (Vector2, metres) map to
+## the floor plane: x -> x, y -> z.
+##
+## Snapshot (Dictionary, all keys optional except pos):
+##   pos: Vector2          where he is after this tick
+##   prev_pos: Vector2     where he was before it (default: pos)
+##   hp: float             max_hp: float (default 100)
+##   alive: bool           (default true)
+##   posture: StringName   a MatchEngine.POSTURE_* value ("advancing", "bounding", "ducked", "peeking",
+##                         "flanking", "falling back", "point")
+##   reload_ticks: int     > 0 while reloading
+##   firing: bool          fired this tick
+##   target_pos: Vector2   what he shoots at; Vector2.INF or absent = none
+##   hit_recently: bool    took damage recently (flinch on the rising edge)
+##   suppressed: bool      fire is keeping his head down (a small flinch on the rising edge)
+##   called: bool          the enemy squad has called him as its target (a faint pulsing mark on the floor)
+##   ground: StringName    &"rain" / &"snow" while he stands in a slowing weather patch, else &""
+##   ground_depth: float   how deep the patch is there (0..1)
+##   threat_pos: Vector2   where he last saw the enemy (faced while ducked and no target)
+##   aim_pos: Vector2      what he keeps his rifle on while engaged (a visible target, else a recent threat);
+##                         Vector2.INF = not engaged. Absent: the target (if any) is used. While engaged he faces it
+##                         whatever way he moves (backpedal, strafe, diagonals); not engaged he faces his travel.
+##   cover_rect: Rect2     the prop he hides behind (absent = none), with cover_h its height in metres: a low cover is
+##                         peeked over (pop up and duck), a tall one is leaned round (the side comes from the geometry)
+## A kill is announced separately with notify_kill() just before the snapshot that has alive = false.
+class_name SoldierActor
+extends Node3D
+
+const ENGINE_TICK := 0.5
+const HIT_TIME := 0.35
+const SPAWN_TIME := 0.4
+const RUN_SPEED_MIN := 0.4      # m/s below which he counts as standing
+const RUN_SPEED := 1.6          # jog from here (below: walk); the sim moves soldiers about 1.8 to 2.7 m/s
+const SPRINT_SPEED := 3.0       # sprint from here, or from RUSH_SPEED when the posture says he is rushing
+const RUSH_SPEED := 2.0
+const LOW_COVER := 1.4
+## Detail by camera distance (metres), with hysteresis so a soldier on a threshold never flickers: HERO up close (and for the
+## followed soldier), GAME on the field, LOW far away. Low quality is always LOW.
+const HERO_NEAR := 17.0
+const HERO_FAR := 21.0
+const HERO_FOLLOW := 45.0       # the followed soldier stays HERO out to here
+const LOW_FAR := 95.0
+const LOW_BACK := 80.0
+## The soldier model every actor starts with: the v2 soldier is the game's soldier. Set this to false to fall back to the
+## placeholder model, which stays in the repo (or call set_model() with it for one actor). A constant on purpose: a static
+## variable here crashed the engine at exit.
+const USE_V2 := true          # cover up to this high is peeked over
+## Soldiers are drawn this much bigger than life so teams read at broadcast distance. The model, its muzzle (tracer
+## and flash origin), the nameplate height and the shot target height all scale together.
+const BODY_SCALE := 1.25
+const CHEST := 1.15 * BODY_SCALE
+
+var callsign := "":
+	set(v):
+		callsign = v
+		if _label:
+			_label.text = v
+var team_color := Color.WHITE
+## Seconds of viewer time per engine tick: 0.5 / viewer speed. Set with set_playback_speed().
+var tick_seconds := ENGINE_TICK
+## Set true by the viewer for a goal / round / match win; overrides everything but death and hit.
+var celebrating := false
+## Splash / snow-kick particles at the feet in a weather patch. The viewer turns this off on the Low quality tier.
+var ground_fx := true
+## Physics ragdoll on death (High tier only; the viewer follows its quality switch). Low uses the authored fall.
+var ragdoll_fx := true
+## Prop footprints the ragdoll collides with, from SoldierRagdoll.pack_props() (shared between the actors; empty = floor only).
+var ragdoll_props: Array = []
+## Uniform style: camouflage (true) or solid kit. Set with set_camo().
+var camo := false
+## Detail level the model is on while High quality (0 HERO, 1 GAME, 2 LOW), see update_lod().
+var _lod := 1
+## Stamina 0..1 (1 - fatigue): a thin bar under the callsign, which dims under DIM_BELOW. Hidden until show_stamina is on.
+const DIM_BELOW := 0.25
+const BAR_W := 0.9
+const BAR_H := 0.07
+const STAMINA_SHADER := preload("res://assets/shaders/stamina_bar.gdshader")
+var stamina := 1.0:
+	set(v):
+		v = clampf(v, 0.0, 1.0)
+		if is_equal_approx(v, stamina):
+			return
+		stamina = v
+		_apply_stamina()
+var show_stamina := false:
+	set(v):
+		show_stamina = v
+		if _bar:
+			_bar.visible = v
+var show_nameplate := true:
+	set(v):
+		show_nameplate = v
+		if _plate:
+			_plate.visible = v
+
+var model: SoldierModel
+var _trim_color := Color.WHITE
+var _base_color := Color(0, 0, 0, 0)   # base layer; alpha 0 = none given (the model derives one from the main colour)
+var fx := ShotFx.new()
+var state: StringName = SoldierModel.IDLE   # current animation state (read-only for callers)
+
+var _from := Vector3.ZERO
+var _to := Vector3.ZERO
+var _elapsed := 0.0
+var _snap: Dictionary = {}
+var _alive := true
+var _hit_left := 0.0
+var _was_suppressed := false
+var _mark: MeshInstance3D
+var _mark_mat: StandardMaterial3D
+var _mark_on := false
+var _mark_t := 0.0
+var _was_hit := false
+var _spawn_left := 0.0
+var _yaw := 0.0
+var _speed := 0.0
+var _fire_left := 0.0
+var _target: Variant = null
+var _plate: Node3D
+var _ground: StringName = &""
+var _ground_depth := 0.0
+var _threat: Variant = null
+var _cover_rect := Rect2()
+var _cover_h := -1.0
+var _lean_default := 1.0
+var _kill_from := Vector2.INF
+var _kill_head := false
+var _just_died := false
+var _aim_at: Variant = null       # engaged: where the rifle points, whatever the legs do
+var _aiming := false              # facing the aim point this frame (false: facing travel)
+var _fleeing := false             # engaged but running away fast with no shot to take: turned to his travel
+var _since_shot := 9.0
+var _kick: GPUParticles3D
+var _kick_kind: StringName = &""
+var _label: Label3D
+var _bar: MeshInstance3D
+var _bar_mat: ShaderMaterial
+const RING_SHADER := preload("res://scripts/ui/franchise/chars/ground_ring.gdshader")
+const RING_SIZE := 2.85         # metres across at ring_scale 1 (1.5x the first version)
+const RING_DRAIN := 0.9         # trailing HP drain, fraction of full HP per second
+## Ground ring (see ground_ring.gdshader): the viewer sets the screen-up direction, a distance-based scale and the
+## followed soldier's emphasis.
+var ring_scale := 1.0
+var emphasised := false
+var _ring: MeshInstance3D
+var _ring_mat: ShaderMaterial
+var _hp := 1.0
+var _hp_trail := 1.0
+var _ring_alpha := 1.0
+
+func _init() -> void:
+	_lean_default = 1.0 if (get_instance_id() & 1) == 0 else -1.0
+	add_child(fx)
+	_build_nameplate()
+	_build_ring()
+	set_model(SoldierV2Model.create(SoldierV2Parts.GAME) if USE_V2 else PlaceholderSoldierModel.new())
+
+func set_playback_speed(speed: float) -> void:
+	tick_seconds = ENGINE_TICK / maxf(speed, 0.1)
+
+func set_team_color(c: Color) -> void:
+	team_color = c
+	if model:
+		model.set_team_color(c)
+	if _label:
+		_label.modulate = c.lightened(0.5)
+		_apply_stamina()
+
+## Two-colour outfit: `main` kit and `trim` accent. The main colour also tints the nameplate, muzzle flash and tracers.
+func set_outfit(main: Color, trim: Color, base := Color(0, 0, 0, 0)) -> void:
+	team_color = main
+	_trim_color = trim
+	_base_color = base
+	if model:
+		model.set_outfit(main, trim, base)
+	if _label:
+		_label.modulate = main.lightened(0.5)
+		_apply_stamina()
+	if _ring_mat:
+		_ring_mat.set_shader_parameter("kit", main)
+	fx.set_tint(main)
+
+## The model seam: replace the placeholder with any SoldierModel (e.g. a pack-backed one). Frees the old one.
+func set_model(m: SoldierModel) -> void:
+	if model:
+		remove_child(model)
+		model.queue_free()
+	model = m
+	add_child(model)
+	model.set_outfit(team_color, _trim_color, _base_color)
+	model.set_camo(camo)
+	model.set_base_detail(_lod)
+	if _plate:
+		_plate.position.y = model.head_height() * BODY_SCALE + 0.45
+
+func set_camo(on: bool) -> void:
+	camo = on
+	if model:
+		model.set_camo(on)
+
+
+## Picks the model's detail level from the camera: HERO within HERO_NEAR (out to HERO_FAR once there, and for the followed
+## soldier), LOW beyond LOW_FAR (back to GAME under LOW_BACK), GAME between. `force` >= 0 fixes the level (intro, podium).
+## Only the meshes change (same skeleton), so pose and animation carry straight over.
+func update_lod(cam_pos: Vector3, force := -1) -> void:
+	var want := _lod
+	if force >= 0:
+		want = force
+	else:
+		var d := global_position.distance_to(cam_pos)
+		match _lod:
+			0:
+				want = 1 if d > (HERO_FOLLOW if emphasised else HERO_FAR) else 0
+			1:
+				want = 0 if d < HERO_NEAR or (emphasised and d < HERO_FOLLOW - 5.0) else (2 if d > LOW_FAR else 1)
+			_:
+				want = 1 if d < LOW_BACK else 2
+	if want != _lod:
+		_lod = want
+		if model:
+			model.set_base_detail(_lod)
+
+
+## The killing shot: where the shooter stood and whether it was a headshot. Call before the snapshot that has alive = false;
+## the fall (backward from the front, a slump from behind, a spin from the flank, a snap-back for a headshot) follows it.
+func notify_kill(killer_pos: Vector2, headshot := false) -> void:
+	_kill_from = killer_pos
+	_kill_head = headshot
+
+
+## Teleport (spawn, round reset) without interpolating.
+func snap_to(p: Vector2) -> void:
+	_from = Vector3(p.x, 0, p.y)
+	_to = _from
+	position = _from
+	_elapsed = tick_seconds
+
+func push_snapshot(s: Dictionary) -> void:
+	var was_alive := _alive
+	_snap = s
+	_alive = bool(s.get("alive", true))
+	var p: Vector2 = s.get("pos", Vector2.ZERO)
+	var pp: Vector2 = s.get("prev_pos", p)
+	_to = Vector3(p.x, 0, p.y)
+	_from = Vector3(pp.x, 0, pp.y)
+	if _from.distance_to(_to) > 8.0:     # respawn / teleport, don't slide across the map
+		_from = _to
+	_elapsed = 0.0
+	var t: Variant = s.get("target_pos", Vector2.INF)
+	if t is Vector2 and (t as Vector2).x < INF:
+		_target = Vector3(t.x, 0, t.y)
+	else:
+		_target = null
+	var av: Variant = s.get("aim_pos", null)
+	if av is Vector2:
+		_aim_at = Vector3((av as Vector2).x, 0, (av as Vector2).y) if (av as Vector2).x < INF else null
+	else:
+		_aim_at = _target   # older callers: the target is what he aims at
+	var tv: Variant = s.get("threat_pos", Vector2.INF)
+	if tv is Vector2 and (tv as Vector2).x < INF:
+		_threat = Vector3((tv as Vector2).x, 0, (tv as Vector2).y)
+	else:
+		_threat = null
+	var cr: Variant = s.get("cover_rect", null)
+	if cr is Rect2:
+		_cover_rect = cr
+		_cover_h = float(s.get("cover_h", 1.2))
+	else:
+		_cover_h = -1.0
+	if was_alive and not _alive:
+		_just_died = true
+	_ground = s.get("ground", &"")
+	_ground_depth = float(s.get("ground_depth", 1.0))
+	var hit := bool(s.get("hit_recently", false))
+	if hit and not _was_hit and _alive:
+		_hit_left = HIT_TIME
+	_was_hit = hit
+	var sup := bool(s.get("suppressed", false))
+	if sup and not _was_suppressed and _alive and _hit_left <= 0.0:
+		_hit_left = HIT_TIME * 0.6
+	_was_suppressed = sup
+	_mark_on = _alive and bool(s.get("called", false))
+	if _alive and not was_alive:
+		_spawn_left = SPAWN_TIME
+	var hp_frac := clampf(float(s.get("hp", 100.0)) / maxf(float(s.get("max_hp", 100.0)), 1.0), 0.0, 1.0)
+	if _alive and not was_alive:
+		_hp_trail = hp_frac   # respawn: no drain trail
+	_hp = hp_frac
+
+func _process(delta: float) -> void:
+	_elapsed += delta
+	var t := clampf(_elapsed / maxf(tick_seconds, 0.01), 0.0, 1.0)
+	var prev := position
+	position = _from.lerp(_to, t)
+	var moved := position - prev
+	var inst := moved.length() / maxf(delta, 0.0001)
+	_speed = lerpf(_speed, inst if t < 1.0 else 0.0, 1.0 - exp(-14.0 * delta))
+	_hit_left = maxf(_hit_left - delta, 0.0)
+	_update_ground()
+	_update_ring(delta)
+	_update_mark(delta)
+	_spawn_left = maxf(_spawn_left - delta, 0.0)
+	var firing := _alive and bool(_snap.get("firing", false)) and t < 1.0
+	_since_shot = 0.0 if firing else _since_shot + delta
+	var sight: Variant = _sight()
+	_update_aiming(sight)
+	state = _resolve_state()
+	_face(delta, moved, sight)
+	var blend := 0.08 if state == SoldierModel.HIT else (0.12 if state == SoldierModel.DEATH else 0.2)
+	if _just_died:
+		_just_died = false
+		model.begin_death(_death_direction(), _kill_head, ragdoll_fx)
+		_kill_from = Vector2.INF
+		_kill_head = false
+	model.set_hint(_hint(sight))
+	model.set_state(state, firing, _speed, blend)
+	model.advance(delta)
+	var pop := 1.0
+	if _spawn_left > 0.0:
+		pop = 1.0 + 0.25 * sin(PI * _spawn_left / SPAWN_TIME)
+	model.scale = Vector3.ONE * pop * BODY_SCALE
+	_do_fire(delta, firing)
+
+## Weather patch cue: the model's heavy stride and wet / snowy legs, and splashes or snow kicked up at the feet.
+func _update_ground() -> void:
+	var on := _ground != &"" and _alive
+	model.set_ground(_ground if on else &"", _ground_depth)
+	var kick := on and ground_fx and _speed > 0.8
+	if kick and (_kick == null or _kick_kind != _ground):
+		_make_kick()
+	if _kick != null:
+		_kick.emitting = kick
+
+func _make_kick() -> void:
+	if _kick != null:
+		_kick.queue_free()
+	_kick_kind = _ground
+	var snow := _ground == &"snow"
+	_kick = GPUParticles3D.new()
+	_kick.amount = 20
+	_kick.lifetime = 0.55
+	_kick.local_coords = false   # drops stay where they were kicked up
+	_kick.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var pm := ParticleProcessMaterial.new()
+	pm.direction = Vector3(0, 1, 0)
+	pm.spread = 55.0
+	pm.initial_velocity_min = 1.0
+	pm.initial_velocity_max = 2.6 if not snow else 1.6
+	pm.gravity = Vector3(0, -9.0 if not snow else -3.5, 0)
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	pm.emission_sphere_radius = 0.22
+	pm.scale_min = 0.6
+	pm.scale_max = 1.4
+	_kick.process_material = pm
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.06 if not snow else 0.075
+	mesh.height = mesh.radius * 2.0
+	mesh.radial_segments = 6
+	mesh.rings = 3
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(0.72, 0.86, 1.0, 0.9) if not snow else Color(0.97, 0.98, 1.0)
+	mesh.material = mat
+	_kick.draw_pass_1 = mesh
+	_kick.position.y = 0.08
+	add_child(_kick)
+
+func _resolve_state() -> StringName:
+	if not _alive:
+		return SoldierModel.DEATH
+	if _hit_left > 0.0:
+		return SoldierModel.HIT
+	if celebrating:
+		return SoldierModel.CELEBRATE
+	if int(_snap.get("reload_ticks", 0)) > 0:
+		return SoldierModel.RELOAD
+	var posture: StringName = _snap.get("posture", &"advancing")
+	if posture == &"ducked":
+		return SoldierModel.CROUCH
+	if posture == &"peeking":
+		return SoldierModel.PEEK
+	if _speed > RUN_SPEED_MIN:
+		var g := _gait(posture)
+		return SoldierModel.RUN if (g == SoldierModel.SPRINT and _aiming) else g   # no sprinting with the rifle up
+	if bool(_snap.get("firing", false)) or _aiming:
+		return SoldierModel.AIM
+	return SoldierModel.IDLE
+
+## Walk, jog or sprint by ground speed (from the position delta); a soldier bounding, flanking or falling back is rushing.
+func _gait(posture: StringName) -> StringName:
+	var rushing := posture == &"bounding" or posture == &"flanking" or posture == &"falling back"
+	if _speed >= SPRINT_SPEED or (rushing and _speed >= RUSH_SPEED):
+		return SoldierModel.SPRINT
+	if _speed >= RUN_SPEED or (rushing and _speed >= 1.0):
+		return SoldierModel.RUN
+	return SoldierModel.WALK
+
+
+## Direction the killing bullet travelled, in the model's frame (x right, y back); a front hit is (0, 1).
+func _death_direction() -> Vector2:
+	if _kill_from.x >= INF:
+		return Vector2(0, 1)
+	var w := Vector3(position.x - _kill_from.x, 0, position.z - _kill_from.y)
+	if w.length() < 0.05:
+		return Vector2(0, 1)
+	var l := Basis(Vector3.UP, -_yaw) * w.normalized()
+	return Vector2(l.x, l.z)
+
+
+## Per-frame context for the model: which way he leans out round cover (and whether it is a low cover he pops over),
+## his velocity in his own frame (strafing, backpedalling) and where the target is relative to him (the scope follows it).
+func _hint(sight: Variant) -> Dictionary:
+	var h := {}
+	var b := Basis(Vector3.UP, _yaw)
+	if _cover_h > 0.0:
+		h["over"] = _cover_h <= LOW_COVER
+		var side := _lean_default
+		if sight != null:
+			var fwd := ((sight as Vector3) - position)
+			fwd.y = 0.0
+			if fwd.length() > 0.1:
+				var right := fwd.normalized().cross(Vector3.UP)    # his right when facing the sight line
+				var lat := (Vector3(_cover_rect.get_center().x, 0, _cover_rect.get_center().y) - position).dot(right)
+				if absf(lat) > 0.2:
+					side = -signf(lat)   # lean toward the open side of the cover
+		h["lean_side"] = side
+	else:
+		h["over"] = false
+	var mv := _to - _from
+	if _speed > RUN_SPEED_MIN and mv.length() > 0.01:
+		var l := b.inverse() * mv.normalized()
+		h["move"] = Vector2(l.x, l.z)
+	h["engaged"] = _aiming
+	if sight != null and _aiming:
+		var chest := Vector3((sight as Vector3).x, CHEST, (sight as Vector3).z) - (position + Vector3(0, CHEST * 0.9, 0))
+		h["aim"] = b.inverse() * chest
+	return h
+
+
+## What he is looking at: the engaged aim point, or (ducked / peeking) the last known threat.
+func _sight() -> Variant:
+	if not _alive:
+		return null
+	if _aim_at != null:
+		return _aim_at
+	var posture: StringName = _snap.get("posture", &"advancing")
+	if _threat != null and (posture == &"ducked" or posture == &"peeking"):
+		return _threat
+	return null
+
+
+## Decides whether the weapon leads (face the aim point, legs go wherever the sim sends them) or the travel does. Engaged,
+## he always aims, backpedalling, strafing or running toward it, unless he is running away fast from an enemy behind him
+## with no shot to take (then he turns and runs); the moment he fires again he turns back and shoots.
+func _update_aiming(sight: Variant) -> void:
+	_aiming = false
+	if sight == null:
+		_fleeing = false
+		return
+	var posture: StringName = _snap.get("posture", &"advancing")
+	var travel := _to - _from
+	travel.y = 0.0
+	if posture == &"ducked" or posture == &"peeking" or _speed <= RUN_SPEED_MIN or travel.length() < 0.01:
+		_fleeing = false
+		_aiming = true
+		return
+	var to_sight := (sight as Vector3) - position
+	to_sight.y = 0.0
+	var ang := absf(angle_difference(atan2(-travel.x, -travel.z), atan2(-to_sight.x, -to_sight.z)))
+	if _fleeing:
+		if ang < 1.4 or _since_shot < 0.25:
+			_fleeing = false
+	elif ang > 1.9 and _speed >= RUSH_SPEED and _since_shot > 0.8:
+		_fleeing = true
+	_aiming = not _fleeing
+
+
+func _face(delta: float, moved: Vector3, sight: Variant) -> void:
+	if not _alive:
+		rotation.y = _yaw
+		return
+	var dir := Vector3.ZERO
+	if _aiming and sight != null:
+		dir = (sight as Vector3) - position
+	elif moved.length() > 0.0005 and _speed > RUN_SPEED_MIN:
+		# Direction of this tick's whole move, not the per-frame step: a frame step is tiny at high fps or low
+		# speed and fell under the 0.05 m turn threshold below, leaving the soldier stuck facing his old heading.
+		dir = _to - _from if _to.distance_to(_from) > 0.05 else moved
+	elif sight != null:
+		dir = (sight as Vector3) - position
+	dir.y = 0.0
+	if dir.length() > 0.05:
+		var want := atan2(-dir.x, -dir.z)
+		_yaw = lerp_angle(_yaw, want, 1.0 - exp(-10.0 * delta))
+	rotation.y = _yaw
+
+func _do_fire(delta: float, firing: bool) -> void:
+	if not firing:
+		_fire_left = 0.0
+		return
+	_fire_left -= delta
+	if _fire_left <= 0.0:
+		_fire_left = clampf(tick_seconds * 0.3, 0.05, 0.2)
+		var end: Variant = null
+		if _target != null:
+			var tp: Vector3 = _target
+			end = Vector3(tp.x, CHEST, tp.z) + Vector3(randf_range(-0.3, 0.3), randf_range(-0.2, 0.2), randf_range(-0.3, 0.3))
+		fx.fire(model.get_muzzle(), end)
+		model.kick()
+
+func _build_nameplate() -> void:
+	_plate = Node3D.new()
+	_plate.position.y = 2.3
+	add_child(_plate)
+	_label = Label3D.new()
+	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_label.no_depth_test = true
+	_label.pixel_size = 0.006
+	_label.font_size = 40
+	_label.outline_size = 12
+	_label.outline_modulate = Color(0, 0, 0, 0.9)
+	_label.position.y = 0.16
+	_label.text = callsign
+	_plate.add_child(_label)
+	_bar = MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(BAR_W, BAR_H)
+	_bar.mesh = qm
+	_bar_mat = ShaderMaterial.new()
+	_bar_mat.shader = STAMINA_SHADER
+	_bar.material_override = _bar_mat
+	_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_bar.position.y = -0.03
+	_bar.visible = show_stamina
+	_plate.add_child(_bar)
+	_apply_stamina()
+
+
+## Bar fill and colour (green, amber, red) and the callsign's dimming when he is nearly spent.
+func _apply_stamina() -> void:
+	if _bar_mat != null:
+		var col := Color("#22c55e") if stamina > 0.5 else (Color("#f59e0b") if stamina > DIM_BELOW else Color("#ef4444"))
+		_bar_mat.set_shader_parameter("fill", stamina)
+		_bar_mat.set_shader_parameter("tint", col)
+	if _label != null:
+		_label.modulate.a = 0.45 if (show_stamina and stamina < DIM_BELOW) else 1.0
+
+func _unshaded(m: StandardMaterial3D, prio: int) -> void:
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	m.no_depth_test = true
+	m.render_priority = 10 + prio
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+func _build_ring() -> void:
+	_ring = MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2.ONE * RING_SIZE
+	_ring.mesh = pm
+	_ring_mat = ShaderMaterial.new()
+	_ring_mat.shader = RING_SHADER
+	_ring_mat.render_priority = 2
+	_ring.material_override = _ring_mat
+	_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ring.top_level = true   # stays flat and screen-aligned whatever way the soldier turns
+	add_child(_ring)
+
+## Ring colour when it should differ from the kit (dark kits get a lifted ring so it reads on a dark floor).
+func set_ring_color(c: Color) -> void:
+	_ring_mat.set_shader_parameter("kit", c)
+
+## Screen-up direction in world (x, z) for the arc's "top" (the viewer sets it from the camera side).
+func set_ring_up(up: Vector2) -> void:
+	_ring_mat.set_shader_parameter("view_up", up)
+
+func _update_ring(delta: float) -> void:
+	_hp_trail = maxf(_hp, _hp_trail - delta * RING_DRAIN) if _hp_trail > _hp else _hp
+	var want := 1.0 if _alive else 0.0
+	_ring_alpha = move_toward(_ring_alpha, want, delta * (6.0 if _alive else 4.0))
+	_ring.visible = _ring_alpha > 0.01
+	if not _ring.visible:
+		return
+	var pop := 1.0 + (0.3 * sin(PI * _spawn_left / SPAWN_TIME) if _spawn_left > 0.0 else 0.0)
+	_ring.global_position = Vector3(global_position.x, 0.12, global_position.z)
+	_ring.scale = Vector3.ONE * ring_scale * pop
+	_ring_mat.set_shader_parameter("hp", _hp if _alive else 0.0)
+	_ring_mat.set_shader_parameter("trail", _hp_trail if _alive else 0.0)
+	_ring_mat.set_shader_parameter("alpha", _ring_alpha)
+	_ring_mat.set_shader_parameter("emphasis", 1.0 if emphasised else 0.0)
+
+
+## A faint, slowly pulsing ring on the floor around a soldier the enemy squad has called as its target.
+func _update_mark(delta: float) -> void:
+	if not _mark_on and _mark == null:
+		return
+	if _mark == null:
+		_mark = MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 1.22
+		tm.outer_radius = 1.34
+		_mark.mesh = tm
+		_mark_mat = StandardMaterial3D.new()
+		_mark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_mark_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_mark_mat.albedo_color = Color(1.0, 0.78, 0.25, 0.0)
+		_mark.material_override = _mark_mat
+		_mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_mark.top_level = true
+		add_child(_mark)
+	_mark_t = move_toward(_mark_t, 1.0 if _mark_on else 0.0, delta * 6.0)
+	_mark.visible = _mark_t > 0.01
+	if not _mark.visible:
+		return
+	var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.006)
+	_mark.global_position = Vector3(global_position.x, 0.16, global_position.z)
+	_mark.scale = Vector3(1.0, 0.04, 1.0) * (1.0 + 0.06 * pulse)
+	_mark_mat.albedo_color.a = _mark_t * (0.35 + 0.25 * pulse)

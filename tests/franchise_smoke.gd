@@ -188,6 +188,8 @@ func _init() -> void:
 	hub.page_stack.clear()
 	hub.refresh()
 
+	# The sim recap waits for a key press (covered by sim_recap_tests); a headless walk-through must not stop on it.
+	hub.season.settings.viewer_recap = false
 	# Play the season week by week through the hub.
 	var guard := 0
 	var saw_matchup := false

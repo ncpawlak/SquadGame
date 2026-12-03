@@ -164,7 +164,7 @@ func term_value(term: StringName, years: int, terms: Dictionary) -> float:
 	var base := float(Contracts.resign_asking(soldier, years))
 	match term:
 		&"bonus":
-			return int(terms.get("bonus", 0)) / float(maxi(1, years)) * (1.0 + 0.5 * d.n(&"money"))
+			return Contracts.bonus_value(int(terms.get("bonus", 0)), years, base, d.n(&"money"))
 		&"no_trade":
 			return (0.02 + 0.08 * maxf(d.n(&"loyalty"), Dna.hometown_pull(soldier, team))) * base
 		&"promise":
@@ -191,6 +191,45 @@ func value_to_him(salary: int, years: int, terms := {}) -> float:
 		if has_term(terms, t):
 			v += term_value(t, years, terms)
 	return v
+
+
+## The salary / bonus split for these terms that the club's money suits best (FreeAgency.best_structure,
+## the same logic the AI clubs use), kept above his cash floor. `cap_friendly` aims the salary at the room
+## under the soft cap instead of the apron. {} when no legal split reaches his number.
+func balanced_offer(years: int, terms := {}, cap_friendly := false) -> Dictionary:
+	var rest := terms.duplicate()
+	rest["bonus"] = 0
+	var target := maxf(float(Contracts.MIN_SALARY), demand(years) - value_to_him(0, years, rest))
+	var room := cap_room()
+	if cap_friendly:
+		room = clampi(room - (Contracts.APRON - Contracts.SALARY_CAP), Contracts.MIN_SALARY, room)
+	var fund := 0 if season.revenue.frozen(team) else maxi(0, floori(season.revenue.cash_of(team)) - season.fa.committed_bonus(team))
+	var st := FreeAgency.best_structure(soldier, years, target, float(Contracts.resign_asking(soldier, years)), room, fund)
+	if not st["ok"]:
+		return {}
+	var salary: int = st["salary"]
+	var bonus: int = st["bonus"]
+	salary = clampi(maxi(salary, ceili((floor_salary(years) - bonus / float(years)) / 10.0) * 10), Contracts.MIN_SALARY, Contracts.MAX_SALARY)
+	return {"salary": salary, "bonus": mini(bonus, Contracts.max_bonus(salary, years)), "kind": st["kind"]}
+
+
+## A short tag for why an offer is blocked (offer_error's text), for the finance panel.
+static func reason_tag(err: String) -> String:
+	if err == "":
+		return ""
+	if err.contains("club fund"):
+		return "fund"
+	if err.contains("frozen"):
+		return "spending frozen"
+	if err.contains("tax line"):
+		return "over the tax line"
+	if err.contains("apron") or err.contains("room"):
+		return "cap room"
+	if err.contains("signing bonus"):
+		return "bonus limit"
+	if err.contains("Salary must") or err.contains("Deals run"):
+		return "salary or years limit"
+	return "talks closed"
 
 
 ## Cash per year: salary plus the bonus spread over the deal.
@@ -307,7 +346,7 @@ func offer_error(salary: int, years: int, terms := {}, tactic: StringName = &"")
 		return "Salary must be %s - %s." % [Contracts.money(Contracts.MIN_SALARY), Contracts.money(Contracts.MAX_SALARY)]
 	var bonus := int(terms.get("bonus", 0))
 	if bonus < 0 or bonus > Contracts.max_bonus(salary, years):
-		return "A signing bonus can be at most half the deal's total salary (%s on this offer)." % Contracts.money(Contracts.max_bonus(salary, years))
+		return "A signing bonus can be at most the yearly salary (%s on this offer)." % Contracts.money(Contracts.max_bonus(salary, years))
 	if extension:
 		if not Contracts.extension_fits(team, season.year, salary):
 			return "Not enough room under the %d apron (%s left next season)." % [deal_year(), Contracts.money(cap_room())]
@@ -385,9 +424,13 @@ func make_offer(salary: int, years: int, terms := {}, tactic: StringName = &"") 
 		# Always quote his standing ask (it only ever falls from his arguments and your offers), never
 		# a number that shifts with the terms in this offer. The Accept button prices the terms.
 		var near := share >= 0.95
-		_say("him", "%s My number is %s a year for %d year%s.%s" % ["Close, but not quite." if near else "Not there yet.",
+		var alt := balanced_offer(years, terms)
+		var alt_text := ""
+		if not alt.is_empty() and int(alt["bonus"]) > 0 and (int(alt["salary"]) != salary or int(alt["bonus"]) != int(terms.get("bonus", 0))):
+			alt_text = " I'd sign for %s a year with a %s bonus." % [Contracts.money(int(alt["salary"])), Contracts.money(int(alt["bonus"]))]
+		_say("him", "%s My number is %s a year for %d year%s.%s%s" % ["Close, but not quite." if near else "Not there yet.",
 			Contracts.money(demand(years)), years, "" if years == 1 else "s",
-			" That's as low as I go." if demand_mult <= floor_mult + 0.0005 else ""])
+			" That's as low as I go." if demand_mult <= floor_mult + 0.0005 else "", alt_text])
 	return {"ok": true, "result": result, "text": _say_last()}
 
 
@@ -744,8 +787,11 @@ func _sign(salary: int, years: int, terms: Dictionary) -> void:
 	else:
 		soldier.contract = Contract.make(salary, years, season.year)
 		soldier.contract.bonus = bonus
+		soldier.contract.bonus_years = years
 		soldier.contract.no_trade = no_trade
 		soldier.callup_pending = false
+	if soldier.contract != null:
+		soldier.contract.trade_lock = Contracts.TRADE_LOCK_WEEKS
 	season.revenue.pay_bonus(season, team, bonus)
 	soldier.morale = maxf(soldier.morale, 82.0)
 	soldier.add_trust(SIGN_TRUST)

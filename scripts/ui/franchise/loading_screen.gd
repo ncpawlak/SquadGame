@@ -12,6 +12,9 @@ var _title: Label
 var _reason: Label
 var _count: Label
 var _bar: ProgressBar
+var _t0 := Time.get_ticks_msec()
+## Matches the caller has played behind this screen (it counts them; used for the finished-in line).
+var matches_played := 0
 
 
 ## `team` sets the colours and logo (null = neutral gold); `abbrev` picks a logo when the team
@@ -92,13 +95,39 @@ func _abbrev_disc(abbrev: String, size: int, accent: Color) -> Control:
 	return p
 
 
+## Seconds since this screen was made.
+func elapsed() -> float:
+	return float(Time.get_ticks_msec() - _t0) / 1000.0
+
+
+static func _fmt(secs: float) -> String:
+	var s := int(round(secs))
+	return "%d:%02d" % [s / 60, s % 60] if s >= 60 else "%d s" % s
+
+
+## What was done and how long it took, for a toast: "Simmed 24 matches in 31 s (1.3 s a match)".
+func summary() -> String:
+	var el := elapsed()
+	if matches_played <= 0:
+		return "Done in %s" % _fmt(el)
+	return "Simmed %d match%s in %s (%.1f s a match)" % [matches_played, "" if matches_played == 1 else "es", _fmt(el), el / float(matches_played)]
+
+
 ## Show what's being worked on and how far along (`done` of `total` finished), then wait two
 ## frames so it draws before the caller's next blocking chunk.
 func step(reason: String, done: float, total: float) -> void:
 	_reason.text = reason
 	_bar.max_value = maxf(total, 0.001)
 	_bar.value = done
-	_count.text = "%d%%" % roundi(100.0 * clampf(done / _bar.max_value, 0.0, 1.0))
+	var frac := clampf(done / _bar.max_value, 0.0, 1.0)
+	var line := "%d%%" % roundi(100.0 * frac)
+	# elapsed time, and once there is enough progress to extrapolate from, how long is left
+	var el := elapsed()
+	if el >= 2.0:
+		line += "   %s" % _fmt(el)
+		if frac >= 0.05 and frac < 0.98:
+			line += "   ~%s left" % _fmt(el * (1.0 - frac) / frac)
+	_count.text = line
 	if not is_inside_tree():
 		return
 	await get_tree().process_frame

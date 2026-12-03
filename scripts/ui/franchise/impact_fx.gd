@@ -1,0 +1,219 @@
+class_name ImpactFx
+extends Node3D
+## Purely visual impact effects for the 3D viewer, three pooled MultiMeshes (so three draw calls however many pieces fly):
+##   shell casings  brass boxes thrown out of the shooter's right side that tumble, bounce on the floor and lie there a while
+##   dust puffs     soft grey clouds where a missed round lands, rising, swelling and fading
+##   scuffs         dark marks left on the floor where rounds landed, fading after a long while
+## The viewer feeds it from the same visual events as its sparks, with its own RandomNumberGenerator (nothing here touches the
+## sim). On the Low quality tier it does nothing at all.
+
+const CASINGS := 48
+const PUFFS := 40
+const SCUFFS := 48
+const FLOOR_Y := 0.02
+const CASING_LIFE := 7.0
+const SCUFF_LIFE := 30.0
+
+## Off on the Low tier: nothing spawns, update does no work and clear() hides what is left.
+var enabled := true:
+	set(v):
+		if enabled and not v:
+			clear()
+		enabled = v
+
+var _cas := _Pool.new()
+var _puf := _Pool.new()
+var _scu := _Pool.new()
+var _cas_mm: MultiMesh
+var _puf_mm: MultiMesh
+var _scu_mm: MultiMesh
+
+
+class _Pool extends RefCounted:
+	var age := PackedFloat32Array()
+	var life := PackedFloat32Array()
+	var pos: Array[Vector3] = []
+	var vel: Array[Vector3] = []
+	var rot: Array[Vector3] = []     # euler angles
+	var spin: Array[Vector3] = []
+	var base := PackedFloat32Array()
+	var next := 0
+	var landed := PackedByteArray()
+
+	func setup(n: int) -> void:
+		age.resize(n)
+		life.resize(n)
+		base.resize(n)
+		landed.resize(n)
+		for i in n:
+			age[i] = 99.0
+			life[i] = 1.0
+			base[i] = 1.0
+			pos.append(Vector3.ZERO)
+			vel.append(Vector3.ZERO)
+			rot.append(Vector3.ZERO)
+			spin.append(Vector3.ZERO)
+
+	func take() -> int:
+		var i := next
+		next = (next + 1) % age.size()
+		age[i] = 0.0
+		landed[i] = 0
+		return i
+
+
+func _init() -> void:
+	_cas.setup(CASINGS)
+	_puf.setup(PUFFS)
+	_scu.setup(SCUFFS)
+	_cas_mm = _make(BoxMesh.new(), CASINGS, Color(0.86, 0.62, 0.2), false)
+	(_cas_mm.mesh as BoxMesh).size = Vector3(0.11, 0.035, 0.035)
+	var sph := SphereMesh.new()
+	sph.radius = 0.5
+	sph.height = 1.0
+	sph.radial_segments = 8
+	sph.rings = 4
+	_puf_mm = _make(sph, PUFFS, Color(0.72, 0.69, 0.62), true)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1, 1)
+	quad.orientation = PlaneMesh.FACE_Y
+	_scu_mm = _make(quad, SCUFFS, Color(0.06, 0.05, 0.05), true)
+
+
+func _make(mesh: Mesh, count: int, col: Color, alpha: bool) -> MultiMesh:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = mesh
+	mm.instance_count = count
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED if alpha else BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_color = col
+	if alpha:
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	else:
+		mat.metallic = 0.8
+		mat.roughness = 0.35
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.extra_cull_margin = 200.0   # the instances spread over the whole field
+	add_child(mi)
+	# everything starts hidden (zero scale)
+	for i in count:
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3.ZERO))
+		mm.set_instance_color(i, Color(1, 1, 1, 0))
+	return mm
+
+
+## A casing leaves the shooter's right side. `from` is the shooter's position on the floor (x, z), `dir` the way he shoots.
+func casing(from: Vector2, dir: Vector2, rng: RandomNumberGenerator) -> void:
+	if not enabled:
+		return
+	var d := dir.normalized()
+	var right := Vector3(-d.y, 0.0, d.x)
+	var i := _cas.take()
+	_cas.pos[i] = Vector3(from.x, 1.25, from.y) + right * 0.25 + Vector3(d.x, 0, d.y) * 0.3
+	_cas.vel[i] = right * rng.randf_range(1.6, 2.6) + Vector3(0, rng.randf_range(1.8, 2.8), 0) + Vector3(d.x, 0, d.y) * rng.randf_range(-0.4, 0.5)
+	_cas.rot[i] = Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU)
+	_cas.spin[i] = Vector3(rng.randf_range(-18, 18), rng.randf_range(-18, 18), rng.randf_range(-18, 18))
+	_cas.life[i] = CASING_LIFE
+
+
+## A dust cloud at a missed round's landing point (x, z on the floor).
+func dust(at: Vector2, n: int, rng: RandomNumberGenerator) -> void:
+	if not enabled:
+		return
+	for k in n:
+		var i := _puf.take()
+		_puf.pos[i] = Vector3(at.x + rng.randf_range(-0.25, 0.25), 0.12, at.y + rng.randf_range(-0.25, 0.25))
+		_puf.vel[i] = Vector3(rng.randf_range(-0.7, 0.7), rng.randf_range(0.5, 1.1), rng.randf_range(-0.7, 0.7))
+		_puf.life[i] = rng.randf_range(0.7, 1.2)
+		_puf.base[i] = rng.randf_range(0.35, 0.6)
+
+
+## A dark scuff mark on the floor where a round landed.
+func scuff(at: Vector2, rng: RandomNumberGenerator) -> void:
+	if not enabled:
+		return
+	var i := _scu.take()
+	_scu.pos[i] = Vector3(at.x, FLOOR_Y, at.y)
+	_scu.rot[i] = Vector3(0, rng.randf() * TAU, 0)
+	_scu.base[i] = rng.randf_range(0.22, 0.4)
+	_scu.life[i] = SCUFF_LIFE
+
+
+## Hide everything (a new game or the Low tier switch).
+func clear() -> void:
+	for pool in [_cas, _puf, _scu]:
+		for i in (pool as _Pool).age.size():
+			(pool as _Pool).age[i] = 99.0
+	_flush(true)
+
+
+func update(delta: float) -> void:
+	if not enabled:
+		return
+	# casings: ballistic with floor bounces, then they lie still until they fade
+	for i in CASINGS:
+		if _cas.age[i] >= _cas.life[i]:
+			continue
+		_cas.age[i] += delta
+		if _cas.landed[i] == 0:
+			_cas.vel[i].y -= 9.8 * delta
+			_cas.pos[i] += _cas.vel[i] * delta
+			_cas.rot[i] += _cas.spin[i] * delta
+			if _cas.pos[i].y <= FLOOR_Y + 0.02:
+				_cas.pos[i].y = FLOOR_Y + 0.02
+				if _cas.vel[i].y < -1.2:
+					_cas.vel[i].y = -_cas.vel[i].y * 0.35
+					_cas.vel[i].x *= 0.5
+					_cas.vel[i].z *= 0.5
+					_cas.spin[i] *= 0.5
+				else:
+					_cas.landed[i] = 1
+					_cas.rot[i] = Vector3(0, _cas.rot[i].y, 0)
+	for i in PUFFS:
+		if _puf.age[i] >= _puf.life[i]:
+			continue
+		_puf.age[i] += delta
+		_puf.pos[i] += _puf.vel[i] * delta
+		_puf.vel[i] *= exp(-1.8 * delta)
+	for i in SCUFFS:
+		if _scu.age[i] < _scu.life[i]:
+			_scu.age[i] += delta
+	_flush(false)
+
+
+func _flush(force: bool) -> void:
+	for i in CASINGS:
+		if _cas.age[i] >= _cas.life[i]:
+			if force or _cas.age[i] < _cas.life[i] + 1.0:
+				_cas_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3.ZERO))
+				_cas.age[i] = _cas.life[i] + 5.0   # settled as hidden
+			continue
+		_cas_mm.set_instance_transform(i, Transform3D(Basis.from_euler(_cas.rot[i]), _cas.pos[i]))
+		var fade := clampf((_cas.life[i] - _cas.age[i]) / 1.0, 0.0, 1.0)
+		_cas_mm.set_instance_color(i, Color(1, 1, 1, fade))
+	for i in PUFFS:
+		if _puf.age[i] >= _puf.life[i]:
+			if force or _puf.age[i] < _puf.life[i] + 1.0:
+				_puf_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3.ZERO))
+				_puf.age[i] = _puf.life[i] + 5.0
+			continue
+		var t := _puf.age[i] / _puf.life[i]
+		var sz := _puf.base[i] * (0.6 + 1.4 * t)
+		_puf_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * sz), _puf.pos[i]))
+		_puf_mm.set_instance_color(i, Color(1, 1, 1, 0.55 * (1.0 - t) * (1.0 - t)))
+	for i in SCUFFS:
+		if _scu.age[i] >= _scu.life[i]:
+			if force or _scu.age[i] < _scu.life[i] + 1.0:
+				_scu_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3.ZERO))
+				_scu.age[i] = _scu.life[i] + 5.0
+			continue
+		_scu_mm.set_instance_transform(i, Transform3D(Basis.from_euler(_scu.rot[i]).scaled(Vector3.ONE * _scu.base[i]), _scu.pos[i]))
+		var a := clampf((_scu.life[i] - _scu.age[i]) / 6.0, 0.0, 1.0) * 0.55
+		_scu_mm.set_instance_color(i, Color(1, 1, 1, a))

@@ -6,6 +6,7 @@ extends SceneTree
 
 const SEEDS := [101, 102, 103]
 const PATH := "res://tests/engine_golden.txt"
+const LEGACY_PATH := "res://tests/engine_golden_legacy.txt"
 ## The box counters that existed before telemetry; new ones are not part of the golden.
 const BOX_KEYS := ["team", "slot", "kills", "deaths", "assists", "shots", "hits", "headshots", "rounds_played",
 	"rounds_survived", "clutches", "saves", "games", "wipes", "caps"]
@@ -17,24 +18,43 @@ func _init() -> void:
 	Season.backfill_careers = false
 	# The golden is the sim without ability effects: it proves they are the only thing that changes a match.
 	Abilities.effects_enabled = false
-	var lines: Array[String] = []
-	for sd in SEEDS:
-		lines.append("%d %s" % [sd, _signature(sd)])
-	if OS.get_environment("GOLDEN_WRITE") == "1":
-		var f := FileAccess.open(PATH, FileAccess.WRITE)
-		f.store_string("\n".join(lines) + "\n")
-		f.close()
-		print("golden written")
-		quit(0)
-		return
-	# Git may check the file out with CRLF line endings, so compare lines stripped.
-	var want := Array(FileAccess.get_file_as_string(PATH).strip_edges().split("\n")).map(func(l: String): return l.strip_edges())
-	var ok := want.size() == lines.size()
-	for i in lines.size():
-		if i >= want.size() or want[i] != lines[i]:
-			ok = false
-			printerr("  seed %s differs:\n    want %s\n    got  %s" % [SEEDS[i], want[i] if i < want.size() else "-", lines[i]])
-	print("Engine golden: %s" % ("PASS" if ok else "FAIL"))
+	# Two goldens: the movement with soldier separation and teammate awareness (the game), and the legacy movement
+	# (soldiers walk through each other, 25-round magazines, no line-of-sight recheck), which must keep reproducing the pre-separation results exactly.
+	# LEGACY=1 limits a GOLDEN_WRITE (or a check) to the legacy golden, LEGACY=0 to the current one.
+	var only := OS.get_environment("LEGACY")
+	var ok := true
+	for legacy in [false, true]:
+		if only != "" and (only == "1") != legacy:
+			continue
+		MatchEngine.legacy_movement = legacy
+		MatchEngine.legacy_combat = legacy
+		MatchEngine.stamina_v2 = MatchEngine.STAMINA_V2_DEFAULT and not legacy  # the legacy golden predates stamina v2 and stays pinned
+		var path := LEGACY_PATH if legacy else PATH
+		var lines: Array[String] = []
+		for sd in SEEDS:
+			lines.append("%d %s" % [sd, _signature(sd)])
+		if OS.get_environment("GOLDEN_WRITE") == "1":
+			var f := FileAccess.open(path, FileAccess.WRITE)
+			f.store_string("
+".join(lines) + "
+")
+			f.close()
+			print("golden written: ", path)
+			continue
+		# Git may check the file out with CRLF line endings, so compare lines stripped.
+		var want := Array(FileAccess.get_file_as_string(path).strip_edges().split("
+")).map(func(l: String): return l.strip_edges())
+		var this_ok := want.size() == lines.size()
+		for i in lines.size():
+			if i >= want.size() or want[i] != lines[i]:
+				this_ok = false
+				printerr("  %s seed %s differs:
+    want %s
+    got  %s" % ["legacy" if legacy else "current", SEEDS[i], want[i] if i < want.size() else "-", lines[i]])
+		print("Engine golden (%s movement): %s" % ["legacy" if legacy else "current", "PASS" if this_ok else "FAIL"])
+		ok = ok and this_ok
+	MatchEngine.legacy_movement = false
+	MatchEngine.legacy_combat = false
 	quit(0 if ok else 1)
 
 

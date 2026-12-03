@@ -639,6 +639,58 @@ func log_cap(reason: String, group: StringName, from: int, to: int, ovr_before: 
 	history.append(e)
 
 
+## Season rollover housekeeping: every season strictly before `before_year` keeps ONE "Season XP" line (all its XP and skill points,
+## with the names of its honors in `honors`) and ONE "Season rating gains" line (the summed stat changes). Entries that moved dev stars,
+## the potential grade or a group cap, and plain notes, are kept as they are. Each collapsed line sits where its season's first
+## such entry was. Idempotent; entries from older saves (no xp / sp keys) are fine.
+func collapse_history(before_year: int) -> void:
+	var out: Array = []
+	var xp_line := {}   # year -> collapsed XP line (also in `out`)
+	var rate_line := {}  # year -> collapsed rating line
+	for e: Dictionary in history:
+		var y := int(e.get("year", 0))
+		if y >= before_year or history_has_grade_change(e) or e.has("caps"):
+			out.append(e)
+			continue
+		var is_xp := e.has("xp") or e.has("sp")
+		var changes: Dictionary = e.get("changes", {})
+		if is_xp:
+			var line: Dictionary = xp_line.get(y, {})
+			if line.is_empty():
+				line = {"year": y, "when": "Season", "reason": "Season XP", "changes": {}, "ovr_from": int(e.get("ovr_from", 0)),
+					"ovr_to": int(e.get("ovr_to", 0)), "dev_from": -1, "dev_to": -1, "xp": 0, "sp": 0, "honors": []}
+				xp_line[y] = line
+				out.append(line)
+			line["xp"] = int(line["xp"]) + int(e.get("xp", 0))
+			line["sp"] = int(line["sp"]) + int(e.get("sp", 0))
+			line["ovr_to"] = int(e.get("ovr_to", line["ovr_to"]))
+			var names: Array = line["honors"]
+			for n in e.get("honors", []):
+				if not names.has(n):
+					names.append(n)
+			var reason := String(e.get("reason", ""))
+			if reason.begins_with("Honor XP: "):
+				reason = reason.substr(10).replace(" (+Marketing Team)", "")
+			elif not reason.ends_with("(Marketing Team)"):
+				reason = ""
+			if reason != "" and not names.has(reason):
+				names.append(reason)
+		elif not changes.is_empty():
+			var line: Dictionary = rate_line.get(y, {})
+			if line.is_empty():
+				line = {"year": y, "when": "Season", "reason": "Season rating gains", "changes": {}, "ovr_from": int(e.get("ovr_from", 0)),
+					"ovr_to": int(e.get("ovr_to", 0)), "dev_from": -1, "dev_to": -1}
+				rate_line[y] = line
+				out.append(line)
+			var sums: Dictionary = line["changes"]
+			for st in changes:
+				sums[st] = int(sums.get(st, 0)) + int(changes[st])
+			line["ovr_to"] = int(e.get("ovr_to", line["ovr_to"]))
+		else:
+			out.append(e)  # a note
+	history = out
+
+
 ## True if a history entry moved his dev stars or his potential grade (a cap change, or the retired
 ## grade in old saves).
 static func history_has_grade_change(e: Dictionary) -> bool:

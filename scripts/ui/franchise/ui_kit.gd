@@ -68,8 +68,15 @@ static func reset_team() -> void:
 	_theme = null
 
 
+## Colours published by the 3D match viewer (team abbrev -> kit colour) so every HUD element and the soldiers use
+## the same colour for a team (see TeamKit). Empty everywhere else.
+static var team_accent := {}
+
+
 ## A bright, readable version of the more vivid of a team's two colours.
 static func accent_of(t: Team) -> Color:
+	if team_accent.has(t.abbrev):
+		return team_accent[t.abbrev]
 	var best: Color = t.color
 	var score := -1.0
 	for c in [t.color, t.color2]:

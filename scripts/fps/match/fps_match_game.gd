@@ -124,6 +124,8 @@ func setup(team_a: Team, team_b: Team, p_seed := 1, p_human: Soldier = null, p_f
 				bots[t].append(unit)
 			_units[t].append(unit)
 			_by_id[s.id] = unit
+			result.starters[t].append(s.id)
+			result.soldiers[s.id] = s
 			result.box[s.id] = FpsMatchRules.box_template(s.id, t, slot)
 			_place(unit, t, slot)
 			unit.died.connect(_on_unit_died.bind(unit))
