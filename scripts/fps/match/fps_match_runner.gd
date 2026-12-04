@@ -4,7 +4,11 @@ extends Control
 ## uses, puts the crosshair HUD and the match HUD on top, spectates a teammate while the player is dead, and offers an Esc pause
 ## menu (RESUME / SIM THE REST). The 3D result (or the sim-the-rest merge) goes to `on_done(result: MatchResult)`.
 ##
-## Usage: FpsMatchRunner.launch(parent, m, func(r: MatchResult): ..., human_soldier_or_null)
+## Usage: FpsMatchRunner.launch(parent, m, func(r: MatchResult): ..., human_soldier_or_null, options)
+##
+## options (all optional): arena3d (draw the field with the franchise Arena3D over the same colliders), quality
+## (Arena3D.Quality), season + intro (play the broadcast intro before kick-off), victory (the broadcast victory screen at
+## the end instead of the plain result card).
 
 signal finished(result: MatchResult)
 
@@ -21,6 +25,9 @@ var human_soldier: Soldier = null
 var result: MatchResult = null
 var paused_menu := false
 var spectating := false
+var options: Dictionary = {}
+var intro: BroadcastIntro = null
+var victory: BroadcastVictory = null
 
 var _on_done: Callable
 var _ended := false
@@ -33,8 +40,9 @@ var _menu_label: Label
 var _busy := false
 
 
-static func launch(parent: Node, m: ScheduledMatch, on_done: Callable, human: Soldier = null) -> FpsMatchRunner:
+static func launch(parent: Node, m: ScheduledMatch, on_done: Callable, human: Soldier = null, opts := {}) -> FpsMatchRunner:
 	var r := FpsMatchRunner.new()
+	r.options = opts
 	r._on_done = on_done
 	r.match_info = m
 	r.human_soldier = human
@@ -78,6 +86,7 @@ func start() -> void:
 		team_id = int(hp.get("team_id"))
 		var ch := FpsHud.new()
 		ch.player = hp as FpsPlayer
+		ch.hill_text_y = 190.0   # below the broadcast scorebug
 		add_child(ch)
 		crosshair = ch
 	elif human != null:
@@ -91,6 +100,52 @@ func start() -> void:
 	if game.has_signal("match_finished"):
 		game.connect("match_finished", _on_match_finished)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if bool(options.get("intro", false)) and options.get("season") is Season and not m.is_scrimmage():
+		_start_intro()
+
+
+## The broadcast intro (matchup, starting fives, cards) over a slow flyover of the arena, the match frozen underneath.
+func _start_intro() -> void:
+	var m := match_info
+	var facts := IntroFacts.build(options["season"], m, true)
+	var soldiers := {}
+	for t: Team in [m.home, m.away]:
+		for so: Soldier in t.roster:
+			soldiers[so.id] = so
+	var kits := TeamKit.outfits(m.home, m.away)
+	intro = BroadcastIntro.new()
+	add_child(intro)
+	intro.setup(facts, [m.home, m.away], TeamKit.ring_colours(kits), soldiers)
+	hud.visible = false
+	if crosshair != null:
+		crosshair.visible = false
+	get_tree().paused = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_spec_cam.make_current()
+	_fly(0.0)
+	intro.finished.connect(_end_intro)
+	intro.start()
+
+
+func _fly(f: float) -> void:
+	var e := 1.0 - pow(1.0 - clampf(f, 0.0, 1.0), 2.0)
+	_spec_cam.global_position = Vector3(-72.0, 46.0, -52.0).lerp(Vector3(72.0, 30.0, 52.0), e)
+	_spec_cam.look_at(Vector3(0.0, 0.0, 0.0))
+
+
+func _end_intro() -> void:
+	if intro == null:
+		return
+	intro.queue_free()
+	intro = null
+	hud.visible = true
+	if crosshair != null:
+		crosshair.visible = true
+	var hp = game.get("human")
+	if hp != null and hp.get("camera") != null:
+		(hp.camera as Camera3D).make_current()
+	get_tree().paused = false
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 func _build_game(parent: Node, m: ScheduledMatch, human: Soldier) -> Node:
@@ -99,7 +154,10 @@ func _build_game(parent: Node, m: ScheduledMatch, human: Soldier) -> Node:
 	if not ResourceLoader.exists(GAME_SCRIPT):
 		return null
 	var g = load(GAME_SCRIPT)
-	return g.launch(parent, m.home, m.away, m.match_seed, human, m.field(), m.weather())
+	var opts := {"arena3d": bool(options.get("arena3d", false))}
+	if options.has("quality"):
+		opts["quality"] = options["quality"]
+	return g.launch(parent, m.home, m.away, m.match_seed, human, m.field(), m.weather(), opts)
 
 
 func _empty_result() -> MatchResult:
@@ -140,7 +198,7 @@ func _build_menu() -> void:
 
 
 func pause_play() -> void:
-	if _ended or _busy or paused_menu or (hud != null and hud.is_result_shown()):
+	if _ended or _busy or paused_menu or intro != null or victory != null or (hud != null and hud.is_result_shown()):
 		return
 	paused_menu = true
 	get_tree().paused = true
@@ -173,6 +231,14 @@ func sim_rest() -> void:
 		r = game.sim_rest()
 	if r == null:
 		r = result if result != null else _empty_result()
+	if bool(options.get("victory", false)):
+		_busy = false
+		_menu.visible = false
+		get_tree().paused = false
+		paused_menu = false
+		result = r
+		_show_final(r)
+		return
 	_finish(r)
 
 
@@ -180,13 +246,34 @@ func _on_match_finished(r: MatchResult) -> void:
 	if _ended or _busy:
 		return
 	result = r
+	_show_final(r)
+
+
+## The end of the match (played out or simmed): the broadcast victory screen (recap form, no 3D stage), or the plain card.
+func _show_final(r: MatchResult) -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if bool(options.get("victory", false)) and hud != null:
+		hud.visible = false
+		if crosshair != null:
+			crosshair.visible = false
+		victory = BroadcastVictory.new()
+		victory.recap = true
+		add_child(victory)
+		victory.setup(r, null, [UiKit.accent_of(r.teams[0]), UiKit.accent_of(r.teams[1])])
+		victory.continued.connect(func(): _finish(r))
+		victory.start()
+		return
 	if hud != null:
 		hud.show_result(r)
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 func _process(delta: float) -> void:
 	if _ended or game == null:
+		return
+	if intro != null:
+		_fly(intro.time() / maxf(intro.duration(), 0.01))
+		return
+	if victory != null:
 		return
 	var showing_card := hud != null and hud.is_result_shown()
 	if not paused_menu and not showing_card and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not _busy:
@@ -268,7 +355,7 @@ func _cycle(step: int) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _ended or _busy:
+	if _ended or _busy or intro != null or victory != null:
 		return
 	if hud != null and hud.is_result_shown():
 		if (event is InputEventKey and event.pressed and not event.echo) or (event is InputEventMouseButton and event.pressed):

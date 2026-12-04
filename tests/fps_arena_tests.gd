@@ -97,6 +97,38 @@ func test_every_field_builds() -> void:
 		_free(a)
 
 
+## Under Arena3D the colliders and cover are exactly the box arena's; only the drawing changes.
+func test_arena3d_keeps_collision_identical() -> void:
+	for ab in ArenaMap.authored().slice(0, 3):
+		var f := ArenaMap.for_team(ab)
+		var plain := _arena(f)
+		var a3 := FpsArena.make(f, {"arena3d": true, "quality": Arena3D.Quality.LOW})
+		root.add_child(a3)
+		check(a3.uses_arena3d() and a3.visuals != null, "%s Arena3D visuals built" % ab)
+		check(plain.visuals == null, "%s plain arena has none" % ab)
+		var rects_plain := _collider_boxes(plain)
+		var rects_3d := _collider_boxes(a3)
+		check(rects_plain.size() > 5 and rects_plain == rects_3d, "%s colliders identical (%d)" % [ab, rects_plain.size()])
+		check(a3.cover_points() == plain.cover_points(), "%s cover points identical" % ab)
+		check(a3.nav_region.navigation_mesh.get_polygon_count() == plain.nav_region.navigation_mesh.get_polygon_count(), "%s nav identical" % ab)
+		var meshes := 0
+		for n in a3.nav_region.find_children("*", "MeshInstance3D", true, false):
+			meshes += 1
+		check(meshes == 0, "%s no box meshes left under Arena3D" % ab)
+		check(a3.find_children("*", "WorldEnvironment", true, false).size() == 1, "%s one environment (Arena3D's)" % ab)
+		_free(plain)
+		_free(a3)
+
+
+func _collider_boxes(a: FpsArena) -> Array:
+	var out: Array = []
+	for b in a.find_children("*", "StaticBody3D", true, false):
+		var cs: CollisionShape3D = b.get_child(0)
+		out.append([snappedf(b.position.x, 0.001), snappedf(b.position.y, 0.001), snappedf(b.position.z, 0.001), (cs.shape as BoxShape3D).size])
+	out.sort_custom(func(x, y): return str(x) < str(y))
+	return out
+
+
 func test_spawns_valid_for_every_scheme() -> void:
 	for ab in ArenaMap.authored():
 		var f := ArenaMap.for_team(ab)

@@ -64,15 +64,17 @@ var _cue_fired := {}
 
 
 ## `known` = combatants the caller has seen over the whole match (a substitute who left the floor is no longer in engine.squads).
+## `engine` may be null (the first-person career match has none): every player is then read from the result's box score rows.
 func setup(r: MatchResult, engine: MatchEngine, hud_colors: Array, known: Dictionary = {}) -> void:
 	result = r
 	teams = r.teams
 	colors = hud_colors
 	winner = r.winner_index
 	var by_id := known.duplicate()
-	for squad in engine.squads:
-		for c in squad:
-			by_id[c.soldier.id] = c
+	if engine != null:
+		for squad in engine.squads:
+			for c in squad:
+				by_id[c.soldier.id] = c
 	for ti in 2:
 		for row in r.players_used(ti):   # substitutes who left the floor before the end still lead the match
 			if not by_id.has(row["id"]) and row["soldier"] != null:

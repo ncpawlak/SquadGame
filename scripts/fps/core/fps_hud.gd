@@ -223,6 +223,10 @@ func _draw_hits(centre: Vector2) -> void:
 		overlay.draw_arc(centre, r, b - PI * 0.5 - 0.3, b - PI * 0.5 + 0.3, 12, Color(1.0, 0.15, 0.1, a), 6.0)
 
 
+## Baseline of the hill readout; a host with a scorebug along the top moves it lower.
+var hill_text_y := 92.0
+
+
 ## Objective IQ sets what the hill readout tells you: 0 a bearing and distance, 1 plus who holds it, 2 plus the timers.
 func _draw_hill(centre: Vector2) -> void:
 	if not FpsHill.active:
@@ -251,4 +255,4 @@ func _draw_hill(centre: Vector2) -> void:
 		var left := float(st.get("time_left", 0.0))
 		text += "   ·   %d / %d   vs   %d / %d   ·   %d:%02d left" % [roundi(mine), roundi(win), roundi(theirs), roundi(win), int(left) / 60, int(left) % 60]
 	var size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 18)
-	overlay.draw_string(font, Vector2(centre.x - size.x * 0.5, 92.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 1, 1, 0.9))
+	overlay.draw_string(font, Vector2(centre.x - size.x * 0.5, hill_text_y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 1, 1, 0.9))

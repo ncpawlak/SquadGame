@@ -45,18 +45,27 @@ func _total_w() -> float:
 
 
 func refresh(engine: MatchEngine) -> void:
-	_mode = engine.mode()
-	_game = maxi(engine.game_number(), 1)
-	var sc := engine.game_score()
-	_score = [sc[0], sc[1]]
 	var r := engine.result()
-	_series = [r.score[0], r.score[1]]
-	_clock = MatchEngine._fmt_secs(engine.clock_s())
-	_hill = engine.hill_state()
-	_round = engine.round_number()
-	_round_winners = []
+	var winners: Array = []
 	for rd in r.rounds:
-		_round_winners.append(int(rd["winner"]))
+		winners.append(int(rd["winner"]))
+	show_state(engine.mode(), engine.game_number(), engine.game_score(), [r.score[0], r.score[1]],
+		MatchEngine._fmt_secs(engine.clock_s()), engine.hill_state(), engine.round_number(), winners)
+
+
+## The same view fed by plain values (the first-person career match has no MatchEngine): game mode, game number, score of
+## the current game per team, series score, clock text, hill state (-1 open, 0 / 1 holder, other = contested), round number and
+## the sudden-death round winners so far.
+func show_state(mode: StringName, game: int, score: Array, series: Array, clock: String, hill: int, round_n: int,
+		round_winners: Array) -> void:
+	_mode = mode
+	_game = maxi(game, 1)
+	_score = [score[0], score[1]]
+	_series = [series[0], series[1]]
+	_clock = clock
+	_hill = hill
+	_round = round_n
+	_round_winners = round_winners.duplicate()
 	queue_redraw()
 
 
