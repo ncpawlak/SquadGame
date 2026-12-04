@@ -296,3 +296,315 @@ func test_stand_fast_and_point_controller_in_the_game() -> void:
 	g._score_hill(10.0)
 	check(with_pc > g.game_scores[0] and is_equal_approx(with_pc, 10.0 * (1.0 + Abilities.POWER[3])), "Point Controller banks %.1f s for 10 s on the point (plain %.1f)" % [with_pc, g.game_scores[0]])
 	_free(g)
+
+
+# --- stamina and substitutions -------------------------------------------------------
+
+## A bot-shaped node that does nothing, so a test drives positions, damage and kills by hand.
+class StubUnit:
+	extends Node3D
+	signal died(source)
+	signal damaged(amount, source)
+	var soldier: Soldier
+	var team_id := 0
+	var alive := true
+	var health := 100.0
+	var world: Object = null
+	var slot: StringName = &""
+	var rng := RandomNumberGenerator.new()
+	var sprinting := false
+	var pace_mult := 1.0
+	var sprint_locked := false
+
+	func setup(s: Soldier, t: int, _role = 0) -> void:
+		soldier = s
+		team_id = t
+
+	func respawn(at: Vector3) -> void:
+		alive = true
+		health = 100.0
+		global_position = at
+
+	func take_damage(amount: float, hit: Dictionary = {}) -> void:
+		if not alive:
+			return
+		health -= amount
+		damaged.emit(amount, hit.get("source"))
+		if health <= 0.0:
+			alive = false
+			died.emit(hit.get("source"))
+
+
+## Ten-man teams (five on the bench), every rating `v`.
+func _stub_game(a_size := 10, human_slot := false) -> FpsMatchGame:
+	var a := _team(1, 100, 60, a_size)
+	var b := _team(2, 200, 60, 10)
+	var g := FpsMatchGame.new()
+	g.bot_factory = func() -> Node3D: return StubUnit.new()
+	root.add_child(g)
+	g.setup(a, b, 7, a.starters()[0] if human_slot else null, ArenaMap.legacy(), null)
+	return g
+
+
+func _alive_of(g: FpsMatchGame, team: int) -> Node3D:
+	for u in g.squad(team):
+		if not g._down.has(u.soldier.id) and u.alive:
+			return u
+	return null
+
+
+func _kill_one(g: FpsMatchGame, kt: int) -> void:
+	var victim: Node3D = _alive_of(g, 1 - kt)
+	if victim == null:
+		g.step(FpsMatchRules.RESPAWN_S + 0.1)
+		victim = _alive_of(g, 1 - kt)
+	var killer: Node3D = _alive_of(g, kt)
+	victim.take_damage(999.0, {"source": killer})
+	g.step(0.0)
+
+
+func _win_tdm(g: FpsMatchGame, kt: int) -> void:
+	var guard := 0
+	while g.phase == FpsMatchGame.Phase.PLAY and g.mode == MatchEngine.MODE_TDM and guard < 400:
+		_kill_one(g, kt)
+		guard += 1
+
+
+func test_stamina_pure_costs_match_the_sim() -> void:
+	var walk := FpsStamina.move_cost(60.0, MatchEngine.TICK_SECONDS, false)
+	var sprint := FpsStamina.move_cost(60.0, MatchEngine.TICK_SECONDS, true)
+	check(is_equal_approx(walk, MatchEngine.ST_WALK * (1.0 - 60.0 / 110.0)), "a tick of walking costs ST_WALK x the Endurance scale")
+	check(is_equal_approx(sprint / walk, MatchEngine.ST_SPRINT / MatchEngine.ST_WALK), "sprinting costs more by the sim ratio")
+	check(FpsStamina.move_cost(40.0, 1.0, false) > FpsStamina.move_cost(95.0, 1.0, false), "Endurance matters: low pays more")
+	check(FpsStamina.move_cost(110.0, 1.0, true) == 0.0, "no cost at the top of the scale")
+	check(is_equal_approx(FpsStamina.death_cost(60.0), MatchEngine.ST_DEATH * (1.0 - 60.0 / 110.0)), "a death costs ST_DEATH scaled")
+	check(FpsStamina.fire_move_cost(60.0) * MatchEngine.ROUNDS_PER_BURST > 0.0 and is_equal_approx(FpsStamina.fire_move_cost(60.0) * MatchEngine.ROUNDS_PER_BURST, MatchEngine.ST_FIRE_MOVE * (1.0 - 60.0 / 110.0)), "a burst on the move costs ST_FIRE_MOVE")
+	check(is_equal_approx(FpsStamina.after_respawn(0.5), 0.5 * MatchEngine.ST_RESPAWN), "respawn relief")
+	check(is_equal_approx(FpsStamina.after_round(0.5), 0.3), "Sudden Death round relief x0.6")
+	check(is_equal_approx(FpsStamina.after_break(0.5, true), 0.5 * MatchEngine.ST_PLAYED_RECOVERY), "played recovery")
+	check(is_equal_approx(FpsStamina.after_break(0.5, false), 0.5 * MatchEngine.ST_BENCH_RECOVERY), "bench recovers more")
+	check(FpsStamina.sprint_locked(MatchEngine.ST_SPRINT_CAP) and not FpsStamina.sprint_locked(MatchEngine.ST_SPRINT_CAP - 0.01), "sprint cap")
+	check(FpsStamina.pace_mult(1.0) < FpsStamina.pace_mult(0.0) and FpsStamina.pace_mult(0.0) == 1.0, "tired is slower")
+	# ratings for a game: the fatigue stats shrink, the others do not
+	var s := _soldier(1, 80)
+	var fresh := FpsStamina.game_stats(s, 0.0)
+	var tired := FpsStamina.game_stats(s, 1.0)
+	check(int(fresh[Stats.SHORT_ACC]) == 80 and int(tired[Stats.SHORT_ACC]) < 80, "a spent soldier shoots worse")
+	check(int(tired[Stats.STRENGTH]) == 80, "ratings fatigue does not touch stay")
+	s.fatigue = 90.0
+	check(int(FpsStamina.game_stats(s, 0.0)[Stats.SHORT_ACC]) < 80, "weekly fatigue lowers the match ratings too")
+	Conditioning.stamina_enabled = false
+	check(not FpsStamina.enabled() and int(FpsStamina.game_stats(s, 1.0)[Stats.SHORT_ACC]) == 80, "Stamina off: nobody tires")
+	Conditioning.stamina_enabled = true
+
+
+func test_lineup_rule_matches_the_engine() -> void:
+	var a := _team(1, 100, 60, 10)
+	var b := _team(2, 200, 60, 10)
+	# vary the bench so the choice is not a tie, and tire two starters
+	var i := 0
+	for s in a.bench():
+		s.stats = Stats.make_uniform(55 + i * 3)
+		i += 1
+	var fat := {}
+	for s in a.starters():
+		fat[s.id] = 0.1
+	fat[a.starters()[1].id] = 0.9
+	fat[a.starters()[3].id] = 0.7
+	var eng := MatchEngine.new()
+	eng.initial_fatigue = fat
+	eng.start(a, b, 7)
+	var want: Array = eng.auto_sub_plan(0)
+	var lu := FpsLineups.new()
+	lu.setup(a, b, MatchResult.new(), null, fat)
+	lu.next_mode = MatchEngine.MODE_TDM
+	var got: Array = lu.auto_sub_plan(0)
+	check(want.size() == 2 and got.size() == want.size(), "both tired starters are replaced (%d vs %d)" % [want.size(), got.size()])
+	var same := got.size() == want.size()
+	for k in mini(got.size(), want.size()):
+		same = same and got[k]["slot"] == want[k]["slot"] and got[k]["out"] == want[k]["out"] and got[k]["in"] == want[k]["in"]
+	check(same, "same swaps as MatchEngine.auto_sub_plan")
+	var info := lu.sub_info(0)
+	check(info["floor"].size() == 5 and info["bench"].size() == 5 and info["suggested"].size() == got.size(), "sub_info has the engine shape")
+	var tired_rows: Array = info["floor"].filter(func(r: Dictionary): return r["tired"])
+	check(tired_rows.size() == 2, "two starters flagged tired")
+
+
+func test_break_recovery_modes_and_human_lock() -> void:
+	var a := _team(1, 100, 60, 10)
+	var b := _team(2, 200, 60, 10)
+	var res := MatchResult.new()
+	res.teams = [a, b]
+	var lu := FpsLineups.new()
+	var human: Soldier = a.starters()[0]
+	lu.setup(a, b, res, human)
+	var tired_starter: Soldier = a.starters()[1]
+	lu.fatigue[human.id] = 0.95
+	lu.fatigue[tired_starter.id] = 0.95
+	var bench0: Soldier = a.bench()[0]
+	lu.fatigue[bench0.id] = 0.8
+	lu.modes = [MatchEngine.SUBS_AUTO, MatchEngine.SUBS_HOLD]
+	var done := lu.open_break(MatchEngine.MODE_KOTH)
+	check(done and not lu.awaiting_lineup(), "auto and hold teams decide at once")
+	check(is_equal_approx(lu.fatigue_of(bench0), 0.8 * MatchEngine.ST_BENCH_RECOVERY), "bench recovery")
+	check(not lu.floors[0].values().has(tired_starter), "the tired starter was taken off")
+	check(lu.floors[0].values().has(human) and lu.fatigue_of(human) > 0.5, "the human stays on despite his stamina")
+	check(lu.floors[1].values().size() == 5 and lu.bench[1].size() == 5, "hold: the other team is unchanged")
+	# manual
+	var lu2 := FpsLineups.new()
+	lu2.setup(a, b, res, null)
+	lu2.modes = [MatchEngine.SUBS_MANUAL, MatchEngine.SUBS_AUTO]
+	check(not lu2.open_break(MatchEngine.MODE_KOTH) and lu2.awaiting_team(0) and not lu2.awaiting_team(1), "a manual team waits")
+	var slot: StringName = a.slot_of(a.starters()[2])
+	var inc: Soldier = lu2.bench[0][0]
+	check(lu2.substitute(0, slot, inc) and lu2.floors[0][slot] == inc, "a manual swap")
+	check(lu2.substitute(1, slot, inc) == false, "no swapping for a team that is not waiting")
+	inc.injury_weeks = 2
+	check(not lu2.substitute(0, a.slot_of(a.starters()[3]), inc), "an injured soldier cannot come on")
+	lu2.confirm_lineup(0)
+	check(not lu2.awaiting_lineup() and lu2.ready(), "confirm releases the match")
+	# Sudden Death: a rested starter returns
+	var lu3 := FpsLineups.new()
+	lu3.setup(a, b, res, null)
+	var weak: Soldier = a.starters()[4]
+	lu3.fatigue[weak.id] = 0.3
+	for s in lu3.bench[0]:
+		lu3.fatigue[s.id] = 0.0
+	lu3.next_mode = MatchEngine.MODE_SUDDEN_DEATH
+	check(not lu3.auto_sub_plan(0).is_empty(), "before Sudden Death every slot is open to a rested soldier")
+
+
+func test_fatigue_accrues_with_movement_and_endurance() -> void:
+	var g := _stub_game()
+	g.step(FpsMatchRules.INTERMISSION_S + 0.1)
+	var u1: StubUnit = g.squad(0)[1]
+	var u2: StubUnit = g.squad(0)[2]
+	u1.soldier.stats = Stats.make_uniform(40)
+	u2.soldier.stats = Stats.make_uniform(95)
+	g._prepare_for_game(u1)
+	g._prepare_for_game(u2)
+	var base1 := g.lineups.fatigue_of(u1.soldier)
+	for k in 20:
+		u1.global_position += Vector3(1.5, 0, 0)  # 3 m/s: walking
+		u2.global_position += Vector3(1.5, 0, 0)
+		g.step(0.5)
+	var f1 := g.lineups.fatigue_of(u1.soldier) - base1
+	var f2 := g.lineups.fatigue_of(u2.soldier)
+	check(f1 > 0.0 and f2 > 0.0 and f1 > f2, "walking tires, and low Endurance tires more (%.4f vs %.4f)" % [f1, f2])
+	# standing is free
+	var still: Node3D = g.squad(0)[3]
+	var before := g.lineups.fatigue_of(still.soldier)
+	g.step(5.0)
+	check(is_equal_approx(g.lineups.fatigue_of(still.soldier), before), "standing still costs nothing")
+	# sprinting costs more than walking
+	var w: StubUnit = g.squad(1)[1]
+	var s: StubUnit = g.squad(1)[2]
+	w.soldier.stats = Stats.make_uniform(60)
+	s.soldier.stats = Stats.make_uniform(60)
+	g._prepare_for_game(w)
+	g._prepare_for_game(s)
+	var w0 := g.lineups.fatigue_of(w.soldier)
+	var s0 := g.lineups.fatigue_of(s.soldier)
+	s.sprinting = true
+	for k in 10:
+		w.global_position += Vector3(0, 0, 1.5)
+		s.global_position += Vector3(0, 0, 1.5)
+		g.step(0.5)
+	check(g.lineups.fatigue_of(s.soldier) - s0 > (g.lineups.fatigue_of(w.soldier) - w0) * 2.0, "sprinting costs several times walking")
+	# a death costs, the respawn gives a little back, and the effects reach the unit
+	var v: StubUnit = g.squad(1)[3]
+	var f_before := g.lineups.fatigue_of(v.soldier)
+	_kill_one(g, 0)
+	var dead_one: Node3D = null
+	for x in g.squad(1):
+		if g._down.has(x.soldier.id):
+			dead_one = x
+	check(dead_one != null and g.lineups.fatigue_of(dead_one.soldier) > 0.0, "a death costs fatigue")
+	var after_death := g.lineups.fatigue_of(dead_one.soldier)
+	g.step(FpsMatchRules.RESPAWN_S + 0.1)
+	check(g.lineups.fatigue_of(dead_one.soldier) < after_death, "a respawn gives a little back")
+	check(f_before >= 0.0 and u1.pace_mult < 1.0, "fatigue reaches the unit as a slower pace (%.3f)" % u1.pace_mult)
+	_free(g)
+
+
+func test_game_break_swaps_units_and_counts_minutes() -> void:
+	var g := _stub_game()
+	var a: Team = g.teams[0]
+	var tired: Soldier = a.starters()[2]
+	var tired_slot: StringName = a.slot_of(tired)
+	g.step(FpsMatchRules.INTERMISSION_S + 0.1)
+	g.lineups.fatigue[tired.id] = 0.95
+	var subs_seen := []
+	g.lineups_changed.connect(func(t: int, s: Array): subs_seen.append([t, s]))
+	_win_tdm(g, 0)
+	check(g.phase == FpsMatchGame.Phase.INTERMISSION and g.game_number == 1, "game 1 over, at the break")
+	check(g.result.subs.size() >= 1, "the auto rule made a substitution")
+	var sb: Dictionary = g.result.subs[0]
+	check(sb["out_id"] == tired.id and sb["team"] == 0 and sb["slot"] == tired_slot and sb["game"] == 2, "recorded: %s" % str(sb))
+	var unit: Node3D = g.unit_of(sb["in_id"])
+	check(unit != null and unit.soldier.id == sb["in_id"] and g.unit_of(tired.id) == null, "the unit now holds the substitute")
+	check(not subs_seen.is_empty() and subs_seen[0][0] == 0, "lineups_changed was emitted")
+	check(g.result.box.has(sb["in_id"]) and g.result.box[sb["in_id"]]["games"] == 0, "the sub has a box line, no games yet")
+	check(g.result.minutes_of(tired.id) > 0.0 and g.result.minutes_of(sb["in_id"]) == 0.0, "minutes: the starter played game 1, the sub did not")
+	check(g.result.game_fatigue.size() == 1 and g.result.game_fatigue[0].has(tired.id), "fatigue at the end of game 1 is logged")
+	check(g.lineups.fatigue_of(tired) < 0.95 * 0.99, "he recovers on the bench")
+	# play game 2 (KOTH) and let team 1 win it on the hill
+	g.step(FpsMatchRules.INTERMISSION_S + 0.1)
+	check(g.mode == MatchEngine.MODE_KOTH and g.result.box[sb["in_id"]]["games"] == 1 and g.result.box[tired.id]["games"] == 1, "games count only for those on the floor")
+	g.sim_rest()
+	var r := g.result
+	check(g.finished and r.winner_index >= 0, "sim the rest finishes the match")
+	check(r.load_share(sb["in_id"]) > 0.0 and r.load_share(sb["in_id"]) < 1.0, "the sub load share is part of the match (%.2f)" % r.load_share(sb["in_id"]))
+	check(r.players_used(0).size() >= 6, "players_used lists the sub too (%d)" % r.players_used(0).size())
+	check(a.lineup[tired_slot] == tired, "the team's own lineup was never touched")
+	_free(g)
+
+
+func test_manual_team_waits_at_the_break() -> void:
+	var g := _stub_game(10, true)
+	check(g.sub_modes[0] == MatchEngine.SUBS_MANUAL and g.sub_modes[1] == MatchEngine.SUBS_AUTO, "the human team decides, the other is automatic")
+	var waits := []
+	g.lineup_wait_started.connect(func(t: int): waits.append(t))
+	g.step(FpsMatchRules.INTERMISSION_S + 0.1)
+	g.lineups.fatigue[g.squad(0)[1].soldier.id] = 0.95
+	_win_tdm(g, 0)
+	await process_frame
+	check(waits == [0], "the sub screen is asked for team 0 only (%s)" % str(waits))
+	check(g.awaiting_lineup(), "the match waits")
+	var left := g.intermission_left
+	g.step(10.0)
+	check(is_equal_approx(g.intermission_left, left) and g.phase == FpsMatchGame.Phase.INTERMISSION, "the clock does not run while he decides")
+	var slot0: StringName = g.teams[0].slot_of(g.squad(0)[0].soldier)
+	check(not g.lineups.substitute(0, slot0, g.lineups.bench[0][0]), "the human soldier is locked in")
+	var slot1: StringName = g.teams[0].slot_of(g.squad(0)[1].soldier)
+	var inc: Soldier = g.lineups.bench[0][0]
+	check(g.lineups.substitute(0, slot1, inc), "he swaps another starter")
+	g.confirm_lineup(0)
+	check(not g.awaiting_lineup() and g.unit_of(inc.id) != null, "confirmed: the unit takes the soldier on")
+	g.step(FpsMatchRules.INTERMISSION_S + 0.1)
+	check(g.phase == FpsMatchGame.Phase.PLAY and g.mode == MatchEngine.MODE_KOTH, "game 2 starts")
+	_free(g)
+
+
+func test_sub_screen_runs_on_the_lineups() -> void:
+	var a := _team(1, 100, 60, 10)
+	var b := _team(2, 200, 60, 10)
+	var res := MatchResult.new()
+	res.teams = [a, b]
+	var lu := FpsLineups.new()
+	lu.setup(a, b, res)
+	lu.modes = [MatchEngine.SUBS_MANUAL, MatchEngine.SUBS_AUTO]
+	lu.open_break(MatchEngine.MODE_KOTH)
+	var scr := SubScreen.new()
+	root.add_child(scr)
+	scr.setup(lu, 0, Color.WHITE)
+	var slot: StringName = a.slot_of(a.starters()[0])
+	scr.pick_starter(slot)
+	scr.pick_bench(lu.bench[0][0])
+	check(scr.swaps == 1, "the screen swapped through FpsLineups")
+	var got := []
+	scr.confirmed.connect(func(): got.append(true))
+	scr.confirm()
+	check(got.size() == 1 and not lu.awaiting_lineup(), "confirm reaches the lineups")
+	root.remove_child(scr)
+	scr.free()

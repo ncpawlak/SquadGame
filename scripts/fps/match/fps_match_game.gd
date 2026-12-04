@@ -22,6 +22,11 @@ signal human_respawned
 ## The pause between games / rounds begins (also once before game 1). `kind` is "game" or "round".
 signal intermission_started(kind: String, number: int, mode: StringName)
 signal match_finished(result: MatchResult)
+## A game break is waiting for `team` to confirm its lineup (a team in SUBS_MANUAL: show the sub screen with `lineups`).
+signal lineup_wait_started(team: int)
+## A team's lineup changed before the next game: [{game, team, slot, out_id, in_id}]. The units keep their nodes, the soldier behind
+## them changes, so a viewer rebuilds what it shows for them.
+signal lineups_changed(team: int, subs: Array)
 
 enum Phase { INTERMISSION, PLAY, DONE }
 
@@ -84,6 +89,15 @@ var _swapped_out := false
 ## Seconds of play (the clock freezes in intermissions) and the play time each soldier last spawned at: spawn protection fades with it.
 var _play_time := 0.0
 var _spawn_at: Dictionary = {}  # soldier id -> _play_time at his last spawn
+## Floor, bench and fatigue (stamina v2, FpsStamina) and the lineup rule between games. The sub screen takes this object.
+var lineups: FpsLineups = FpsLineups.new()
+## Lineup rule per team: MatchEngine.SUBS_AUTO / SUBS_HOLD / SUBS_MANUAL. Default: the team of the human is MANUAL (the sub screen
+## between games), everyone else AUTO. Set before the first game ends.
+var sub_modes: Array[int] = [MatchEngine.SUBS_AUTO, MatchEngine.SUBS_AUTO]
+## A scrimmage: nobody tires (like MatchEngine.fatigue_free).
+var fatigue_free := false
+var _committed_fatigue: Dictionary = {}
+var _gstats: Dictionary = {}  # soldier id -> his ratings for the current game (conditioning applied)
 var _tiers: Dictionary = {}  # soldier id -> active ability tiers {ability: tier}
 var _endangered: Dictionary = {}  # victim id -> {by: Node3D, at: play time} when he fell below the sim's save HP
 var _hill_lost_at: Array[float] = [-1000.0, -1000.0]  # play time each side last lost the hill (Retaker)
@@ -91,11 +105,11 @@ var _hill_lost_at: Array[float] = [-1000.0, -1000.0]  # play time each side last
 
 ## Builds the arena and the soldiers under `parent`. `human` plays his own soldier when he starts for either team.
 static func launch(parent: Node, team_a: Team, team_b: Team, seed_value := 1, p_human: Soldier = null,
-		p_field: ArenaMap = null, wx: Weather = null) -> FpsMatchGame:
+		p_field: ArenaMap = null, wx: Weather = null, p_initial_fatigue := {}) -> FpsMatchGame:
 	var g := FpsMatchGame.new()
 	g.name = "FpsMatchGame"
 	parent.add_child(g)
-	g.setup(team_a, team_b, seed_value, p_human, p_field, wx)
+	g.setup(team_a, team_b, seed_value, p_human, p_field, wx, p_initial_fatigue)
 	return g
 
 
@@ -104,7 +118,7 @@ static func box_template(soldier: Soldier, team: int, slot: StringName) -> Dicti
 
 
 func setup(team_a: Team, team_b: Team, p_seed := 1, p_human: Soldier = null, p_field: ArenaMap = null,
-		wx: Weather = null) -> void:
+		wx: Weather = null, p_initial_fatigue := {}) -> void:
 	teams = [team_a, team_b]
 	seed_value = p_seed
 	_rng.seed = p_seed
@@ -143,6 +157,10 @@ func setup(team_a: Team, team_b: Team, p_seed := 1, p_human: Soldier = null, p_f
 			_wire_unit(unit)
 			_last_pos[s.id] = unit.global_position
 			i += 1
+	lineups.setup(team_a, team_b, result, p_human, p_initial_fatigue)
+	if p_human != null:
+		sub_modes[0 if p_human in team_a.starters() else 1] = MatchEngine.SUBS_MANUAL
+	_committed_fatigue = lineups.fatigue.duplicate()
 	_freeze_all(true)
 	_commit()
 	_next_kind = "game"
@@ -417,6 +435,8 @@ func step(delta: float) -> void:
 	_flush_kills()
 	match phase:
 		Phase.INTERMISSION:
+			if lineups.awaiting_lineup():
+				return  # waiting at a game break for a manual team's sub screen
 			intermission_left -= delta
 			if intermission_left <= 0.0:
 				_begin_play()
@@ -434,8 +454,11 @@ func _step_play(delta: float) -> void:
 			var id: int = u.soldier.id
 			if not _down.has(id):
 				var p: Vector3 = u.global_position
-				result.box[id]["distance"] += Vector2(p.x - _last_pos[id].x, p.z - _last_pos[id].z).length()
+				var moved := Vector2(p.x - _last_pos[id].x, p.z - _last_pos[id].z).length()
+				result.box[id]["distance"] += moved
 				_last_pos[id] = p
+				if _tires():
+					_tire(u, moved, delta)
 	if sd:
 		_step_sudden_death()
 		return
@@ -545,8 +568,14 @@ func _begin_intermission(kind: String) -> void:
 		next_game_number = game_number + 1
 		next_mode = MatchEngine.GAME_ORDER[mini(game_number, MatchEngine.GAME_ORDER.size() - 1)]
 	_freeze_all(true)
+	if kind == "game":
+		_open_break()
 	intermission_started.emit(kind, next_game_number if kind == "game" else round_number + 1,
 		next_mode if kind == "game" else mode)
+	if kind == "game" and lineups.awaiting_lineup():
+		for i in 2:
+			if lineups.awaiting_team(i):
+				lineup_wait_started.emit.call_deferred(i)
 
 
 func _begin_play() -> void:
@@ -570,6 +599,7 @@ func _begin_game() -> void:
 	for t in 2:
 		for u in _units[t]:
 			result.box[u.soldier.id]["games"] += 1
+			_prepare_for_game(u)
 	_game = {"number": game_number, "mode": mode, "score": [0, 0], "winner": -1, "duration_s": 0.0, "rounds": []}
 	var goal := ""
 	match mode:
@@ -596,6 +626,11 @@ func _begin_round() -> void:
 		for u in _units[t]:
 			result.box[u.soldier.id]["rounds_played"] += 1
 	result.events.append("--- Round %d ---" % round_number)
+	if _tires():
+		for t in 2:
+			for u in _units[t]:
+				lineups.fatigue[u.soldier.id] = FpsStamina.after_round(lineups.fatigue_of(u.soldier))
+				_sync_fatigue(u)
 	_respawn_all()
 	round_started.emit(round_number)
 
@@ -608,6 +643,14 @@ func _end_game(winner: int) -> void:
 	games_won[winner] += 1
 	result.score = [games_won[0], games_won[1]]
 	result.games.append(_game)
+	var end_fatigue := {}
+	for t in 2:
+		for u in _units[t]:
+			var pid: int = u.soldier.id
+			result.minutes[pid] = float(result.minutes.get(pid, 0.0)) + float(_game["duration_s"])
+			end_fatigue[pid] = lineups.fatigue_of(u.soldier)
+	if _tires():
+		result.game_fatigue.append(end_fatigue)
 	result.events.append("=== Game %d -> %s %s  (games %d-%d) ===" % [game_number, teams[winner].abbrev,
 		MatchResult.game_score_text(_game), games_won[0], games_won[1]])
 	_commit()
@@ -643,6 +686,120 @@ func _commit() -> void:
 	_committed_rounds = result.rounds.size()
 
 
+# --- stamina and substitutions (the sim's stamina v2 model, see FpsStamina / FpsLineups) -------
+
+## True when this match builds fatigue (stamina v2 on, the franchise Stamina setting on, not a scrimmage).
+func _tires() -> bool:
+	return FpsStamina.enabled() and not fatigue_free
+
+
+func awaiting_lineup() -> bool:
+	return lineups.awaiting_lineup()
+
+
+## Called by the sub screen's confirm (through `lineups`), or by the game when no team has to decide: once every lineup is final
+## the soldiers behind the units change and the intermission clock runs.
+func confirm_lineup(team: int) -> void:
+	lineups.confirm_lineup(team)
+	if not lineups.awaiting_lineup():
+		_materialize_lineups()
+
+
+func _open_break() -> void:
+	lineups.modes = sub_modes
+	if lineups.open_break(next_mode):
+		_materialize_lineups()
+	_committed_fatigue = lineups.fatigue.duplicate()
+
+
+## Puts the decided floors on the pitch: a unit whose slot holds another soldier now takes him on.
+func _materialize_lineups() -> void:
+	for t in 2:
+		var changed: Array = []
+		for u in _units[t]:
+			if u == human:
+				continue
+			var slot := _slot(u)
+			var incoming: Soldier = lineups.floors[t].get(slot)
+			if incoming != null and incoming != u.soldier:
+				changed.append({"unit": u, "slot": slot, "out": u.soldier, "in": incoming})
+		var subs: Array = []
+		for ch in changed:
+			subs.append(_swap_unit(ch["unit"], ch["slot"], ch["out"], ch["in"]))
+		if not subs.is_empty():
+			lineups_changed.emit(t, subs)
+	_commit()
+	_committed_fatigue = lineups.fatigue.duplicate()
+
+
+func _swap_unit(u: Node3D, slot: StringName, out: Soldier, incoming: Soldier) -> Dictionary:
+	var t: int = u.team_id
+	_by_id.erase(out.id)
+	u.setup(incoming, t, Scheme.SLOT_ROLES.get(slot, Scheme.Role.FLEX))
+	if u.has_method("reset_ai"):
+		u.reset_ai()
+	if u.get("slot") != null:
+		u.set("slot", slot)
+	_by_id[incoming.id] = u
+	_down.erase(out.id)
+	_dead_for.erase(out.id)
+	_dmg.erase(out.id)
+	result.soldiers[incoming.id] = incoming
+	if result.box.has(incoming.id):
+		result.box[incoming.id]["slot"] = slot
+	else:
+		result.box[incoming.id] = FpsMatchRules.box_template(incoming.id, t, slot)
+	_last_pos[incoming.id] = u.global_position
+	_spawn_at[incoming.id] = _play_time
+	_wire_unit(u)
+	var sb := {"game": game_number + 1, "team": t, "slot": slot, "out_id": out.id, "in_id": incoming.id}
+	result.subs.append(sb)
+	result.events.append("%s substitution before game %d: %s out, %s in (%s)" % [teams[t].abbrev, game_number + 1, out.tag(), incoming.tag(), slot])
+	return sb
+
+
+## Ratings for the game he is about to play (weekly condition and the stamina he starts with) and the live effects of fatigue.
+func _prepare_for_game(u: Node3D) -> void:
+	var s: Soldier = u.soldier
+	var f := lineups.fatigue_of(s) if _tires() else 0.0
+	var gs := FpsStamina.game_stats(s, f)
+	_gstats[s.id] = gs
+	var w = u.get("weapon")
+	if w is FpsWeapon:
+		(w as FpsWeapon).apply_stats(gs)
+	_sync_fatigue(u)
+
+
+## His fatigue as it acts in real time: a wider cone, a slower pace, no sprinting when spent.
+func _sync_fatigue(u: Node3D) -> void:
+	var f := lineups.fatigue_of(u.soldier) if _tires() else 0.0
+	var w = u.get("weapon")
+	if w is FpsWeapon:
+		(w as FpsWeapon).match_fatigue = f
+	u.set("pace_mult", FpsStamina.pace_mult(f))
+	u.set("sprint_locked", FpsStamina.sprint_locked(f))
+
+
+func _endurance(u: Node3D) -> float:
+	return float(_gstats.get(u.soldier.id, u.soldier.stats).get(Stats.ENDURANCE, 50))
+
+
+func _is_sprinting(u: Node3D) -> bool:
+	if u.get("sprinting") == true:
+		return true
+	return u.has_method("sprinting_now") and u.sprinting_now()
+
+
+## Movement costs for one physics step (standing is free).
+func _tire(u: Node3D, moved: float, delta: float) -> void:
+	if delta <= 0.0 or moved / delta < 0.3:
+		return
+	var f := lineups.fatigue_of(u.soldier)
+	var sprint := _is_sprinting(u) and not FpsStamina.sprint_locked(f)
+	lineups.add_fatigue(u.soldier.id, FpsStamina.move_cost(_endurance(u), delta, sprint))
+	_sync_fatigue(u)
+
+
 # --- units ---------------------------------------------------------------------------
 
 func _respawn_all() -> void:
@@ -656,6 +813,9 @@ func _respawn_all() -> void:
 func _respawn_unit(u: Node3D) -> void:
 	var id: int = u.soldier.id
 	var was_down := _down.has(id)
+	if was_down and _tires() and mode != MatchEngine.MODE_SUDDEN_DEATH:
+		lineups.fatigue[id] = FpsStamina.after_respawn(lineups.fatigue_of(u.soldier))
+		_sync_fatigue(u)
 	var t: int = u.team_id
 	var at := arena.spawn_point(t, teams[t].scheme, _slot(u))
 	_down.erase(id)
@@ -718,6 +878,8 @@ func _on_unit_fired(res: Dictionary, unit: Node3D) -> void:
 		return
 	var line: Dictionary = result.box[unit.soldier.id]
 	line["shots"] += 1
+	if _tires() and unit.has_method("move_fraction_now") and unit.move_fraction_now() > 0.05:
+		lineups.add_fatigue(unit.soldier.id, FpsStamina.fire_move_cost(_endurance(unit)))
 	if res.get("hit", false):
 		line["hits"] += 1
 		var head: bool = res.get("headshot", false)
@@ -741,6 +903,9 @@ func _apply_kill(killer: Node3D, victim: Node3D, dist: float) -> void:
 		return
 	_down[vid] = true
 	result.box[vid]["deaths"] += 1
+	if _tires():
+		lineups.add_fatigue(vid, FpsStamina.death_cost(_endurance(victim)))
+		_sync_fatigue(victim)
 	var vt: int = victim.team_id
 	var kid := -1
 	var wipe := false
@@ -824,11 +989,28 @@ func sim_rest() -> MatchResult:
 	result.events.resize(_committed_events)
 	result.rounds.resize(_committed_rounds)
 	var done := result.games.size()
+	# The sim carries on with the lineups on the floor now and the stamina everyone has (after the last break's recovery); its own
+	# game breaks use the auto rule (a manual team would make the engine wait forever).
+	var saved_lineups: Array = [teams[0].lineup.duplicate(), teams[1].lineup.duplicate()]
+	for t in 2:
+		teams[t].lineup = lineups.floors[t].duplicate()
 	var eng := MatchEngine.new()
+	eng.fatigue_free = fatigue_free
+	eng.initial_fatigue = _committed_fatigue.duplicate()
 	eng.start_from(teams[0], teams[1], seed_value, field, weather, crowd, done, games_won[0], games_won[1])
 	while eng.step():
 		pass
+	for t in 2:
+		teams[t].lineup = saved_lineups[t]
 	var sr := eng.result()
+	for pid in sr.minutes:
+		result.minutes[pid] = float(result.minutes.get(pid, 0.0)) + float(sr.minutes[pid])
+	for sb in sr.subs:
+		result.subs.append(sb)
+	for gf in sr.game_fatigue:
+		result.game_fatigue.append(gf)
+	for pid in sr.soldiers:
+		result.soldiers[pid] = sr.soldiers[pid]
 	for g in sr.games:
 		result.games.append(g)
 	for r in sr.rounds:

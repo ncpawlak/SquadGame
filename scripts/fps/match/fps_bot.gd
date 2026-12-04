@@ -25,6 +25,9 @@ var slot: StringName = &""
 var tun: Dictionary = {}
 ## Active ability tiers {id: tier} (the career match sets them): Stand Fast cuts damage below half health.
 var abil: Dictionary = {}
+## Fatigue as it acts in real time (set by the match: FpsStamina.pace_mult), and no sprinting when spent.
+var pace_mult := 1.0
+var sprint_locked := false
 var health := MAX_HEALTH
 var alive := true
 var weapon  # FpsWeapon (core) or StubFpsWeapon
@@ -394,6 +397,23 @@ func goes_point_now() -> bool:
 	return brain != null and brain.goes_point
 
 
+## A new soldier takes over this unit between games: the brain is rebuilt from his ratings on the next physics frame.
+func reset_ai() -> void:
+	brain = null
+	_arena = null
+	_last_visible = 0
+	target = null
+	_goal2 = Vector2.INF
+	_wp = Vector2.INF
+	_wp_goal = Vector2.INF
+	_set_crouch(false)
+
+
+## Out of contact and on the move: what the sim calls sprinting (no enemy in sight, not shot at lately).
+func sprinting_now() -> bool:
+	return alive and _last_visible == 0 and _since_damaged > 3.0 and move_fraction_now() > 0.3
+
+
 ## A Flex who has landed his flank (the Flanker ability's situation).
 func flanked_now() -> bool:
 	return brain != null and brain.flanked()
@@ -564,7 +584,7 @@ func _role_move(delta: float) -> void:
 		velocity.z = move_toward(velocity.z, 0, 25.0 * delta)
 		_stuck_t = 0.0
 	else:
-		var speed: float = tun["move_speed"]
+		var speed: float = tun["move_speed"] * pace_mult
 		if brain.posture == FpsRoleBrain.POSTURE_BOUND or brain.posture == FpsRoleBrain.POSTURE_FALLBACK:
 			speed *= 1.15
 		elif target != null and brain.posture != FpsRoleBrain.POSTURE_POINT:

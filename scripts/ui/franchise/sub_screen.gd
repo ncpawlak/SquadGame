@@ -15,7 +15,8 @@ const GAP := 8.0
 const SUGGEST := Color("#38bdf8")
 const AMBER := Color("#f59e0b")
 
-var engine: MatchEngine
+## Anything with the engine's sub API: a MatchEngine, or the career match's FpsLineups.
+var engine
 var team_index := 0
 var team: Team
 var accent := Color.WHITE
@@ -35,7 +36,7 @@ var starter_cards := {}   # slot id -> SubCard
 var bench_cards: Array = []
 
 
-func setup(e: MatchEngine, ti: int, accent_colour: Color) -> void:
+func setup(e, ti: int, accent_colour: Color) -> void:
 	engine = e
 	team_index = ti
 	team = e.result().teams[ti]
@@ -167,7 +168,7 @@ func pick_bench(so: Soldier) -> void:
 
 
 func _swap(slot: StringName, so: Soldier) -> void:
-	var ok := engine.substitute(team_index, slot, so)
+	var ok: bool = engine.substitute(team_index, slot, so)
 	if ok:
 		swaps += 1
 	selected_slot = &""

@@ -20,6 +20,8 @@ var crosshair: Node = null
 var human_soldier: Soldier = null
 var result: MatchResult = null
 var paused_menu := false
+## The substitution screen between games (a team the person decides for), or null.
+var subs: Control = null
 var spectating := false
 
 var _on_done: Callable
@@ -90,6 +92,8 @@ func start() -> void:
 	_world.add_child(_spec_cam)
 	if game.has_signal("match_finished"):
 		game.connect("match_finished", _on_match_finished)
+	if game.has_signal("lineup_wait_started"):
+		game.connect("lineup_wait_started", _on_lineup_wait)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -99,7 +103,9 @@ func _build_game(parent: Node, m: ScheduledMatch, human: Soldier) -> Node:
 	if not ResourceLoader.exists(GAME_SCRIPT):
 		return null
 	var g = load(GAME_SCRIPT)
-	return g.launch(parent, m.home, m.away, m.match_seed, human, m.field(), m.weather())
+	var game_node = g.launch(parent, m.home, m.away, m.match_seed, human, m.field(), m.weather())
+	game_node.set("fatigue_free", m.is_scrimmage())  # a scrimmage tires nobody, like the sim
+	return game_node
 
 
 func _empty_result() -> MatchResult:
@@ -139,8 +145,29 @@ func _build_menu() -> void:
 	add_child(_menu)
 
 
+## A game break waits for a lineup (the sub screen, the same one the franchise viewer uses, on the match's FpsLineups).
+func _on_lineup_wait(team: int) -> void:
+	if subs != null or _ended or _busy:
+		return
+	var s := SubScreen.new()
+	add_child(s)
+	s.setup(game.get("lineups"), team, UiKit.accent_of(match_info.home if team == 0 else match_info.away))
+	s.confirmed.connect(_on_subs_confirmed.bind(team))
+	subs = s
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _on_subs_confirmed(team: int) -> void:
+	if subs != null:
+		subs.queue_free()
+		subs = null
+	if game != null and game.has_method("confirm_lineup"):
+		game.confirm_lineup(team)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
 func pause_play() -> void:
-	if _ended or _busy or paused_menu or (hud != null and hud.is_result_shown()):
+	if _ended or _busy or paused_menu or subs != null or (hud != null and hud.is_result_shown()):
 		return
 	paused_menu = true
 	get_tree().paused = true
@@ -189,7 +216,7 @@ func _process(delta: float) -> void:
 	if _ended or game == null:
 		return
 	var showing_card := hud != null and hud.is_result_shown()
-	if not paused_menu and not showing_card and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not _busy:
+	if not paused_menu and not showing_card and subs == null and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not _busy:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED  # a focus change or stray click can release it
 	if hud != null:
 		hud.set_scoreboard_visible(Input.is_key_pressed(KEY_TAB) and not paused_menu)
@@ -275,6 +302,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			_finish(result)
 		return
+	if subs != null:
+		return  # the sub screen has the keyboard and the mouse
 	if event.is_action_pressed(&"ui_cancel"):
 		get_viewport().set_input_as_handled()
 		if paused_menu:
