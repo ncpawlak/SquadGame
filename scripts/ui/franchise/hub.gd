@@ -957,12 +957,12 @@ func _slide_in(view: Control, slide := true) -> void:
 		_slide_tw.kill()
 	view.modulate.a = 0.0
 	_slide_tw = create_tween().set_parallel()
-	_slide_tw.tween_property(view, "modulate:a", 1.0, 0.18)
+	_slide_tw.tween_property(view, "modulate:a", 1.0, 0.12)
 	if not slide:
 		_content.add_theme_constant_override("margin_top", CONTENT_TOP)
 		return
-	_content.add_theme_constant_override("margin_top", CONTENT_TOP + 26)
-	_slide_tw.tween_method(func(x: float): _content.add_theme_constant_override("margin_top", roundi(x)), float(CONTENT_TOP + 26), float(CONTENT_TOP), 0.3) \
+	_content.add_theme_constant_override("margin_top", CONTENT_TOP + 14)
+	_slide_tw.tween_method(func(x: float): _content.add_theme_constant_override("margin_top", roundi(x)), float(CONTENT_TOP + 14), float(CONTENT_TOP), 0.18) \
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 
