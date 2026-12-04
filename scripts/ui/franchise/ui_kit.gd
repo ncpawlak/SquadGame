@@ -311,6 +311,7 @@ static func style_button(b: Button, base := PANEL_HI, accent := Color.TRANSPAREN
 	b.add_theme_color_override("font_pressed_color", Color.WHITE)
 	b.add_theme_color_override("font_disabled_color", MUTED)
 	b.focus_mode = Control.FOCUS_ALL
+	_hook_unselect(b)
 	if pop:
 		_hook_pop(b)
 
@@ -344,6 +345,7 @@ static func style_primary(b: Button, color := Color.TRANSPARENT, skewed := true)
 	install_fonts()
 	b.add_theme_font_override("font", font_display)
 	b.focus_mode = Control.FOCUS_ALL
+	_hook_unselect(b)
 	_hook_pop(b)
 
 
@@ -381,6 +383,7 @@ static func style_ghost(b: Button, accent := Color.TRANSPARENT, size := 0) -> vo
 	if size > 0:
 		b.add_theme_font_size_override("font_size", size)
 	b.focus_mode = Control.FOCUS_ALL
+	_hook_unselect(b)
 
 
 ## Text tab for the hub's tab and sub-tab bars: muted text, white with an accent underline when selected.
@@ -406,6 +409,7 @@ static func style_tab(b: Button, selected: bool, size := 20) -> void:
 	install_fonts()
 	b.add_theme_font_override("font", font_display)
 	b.add_theme_font_size_override("font_size", size)
+	_hook_unselect(b)
 
 
 ## Standard button: slanted broadcast secondary (dark plate, accent rim on hover/focus).
@@ -486,6 +490,7 @@ static func _style_back(b: Button) -> void:
 	install_fonts()
 	b.add_theme_font_override("font", font_display)
 	b.focus_mode = Control.FOCUS_ALL
+	_hook_unselect(b)
 	_hook_pop(b)
 
 
@@ -980,6 +985,38 @@ static func grow(c: Control, ratio: float, delay := 0.0, dur := 0.6) -> void:
 			return
 		var tw := c.create_tween()
 		tw.tween_property(c, "size_flags_stretch_ratio", maxf(0.001, ratio), dur).set_delay(delay).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT))
+
+
+## When a focused/hovered button loses that state, its focus/hover plate fades out (and the rim
+## collapses with the pop) instead of snapping to the normal look. No-op when animations are reduced
+## or the button is not in a tree (headless tests), and never blocks.
+static func _hook_unselect(b: Control) -> void:
+	if b.has_meta(&"_unselect") or not (b is BaseButton):
+		return
+	b.set_meta(&"_unselect", true)
+	var bb := b as BaseButton
+	var ghost := func(state: String):
+		if Fx.is_reduced() or not is_instance_valid(b) or not b.is_inside_tree() or bb.disabled:
+			return
+		if bb.has_focus() or bb.is_hovered() or b.size.x < 2.0:
+			return
+		var sb := b.get_theme_stylebox(state)
+		if sb == null:
+			return
+		var g := Panel.new()
+		g.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		g.focus_mode = Control.FOCUS_NONE
+		g.add_theme_stylebox_override("panel", sb)
+		g.set_anchors_preset(Control.PRESET_FULL_RECT)
+		g.z_index = 1
+		b.add_child(g)
+		g.pivot_offset = b.size / 2.0
+		var tw := g.create_tween().set_parallel()
+		tw.tween_property(g, "modulate:a", 0.0, 0.2).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tw.tween_property(g, "scale", Vector2(0.94, 0.94), 0.2).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tw.chain().tween_callback(g.queue_free)
+	bb.focus_exited.connect(func(): ghost.call("focus"))
+	bb.mouse_exited.connect(func(): ghost.call("hover"))
 
 
 ## Hover/focus "pop": scale up a touch (less for wide controls), press in on button_down.
