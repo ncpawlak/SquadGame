@@ -2,7 +2,7 @@ class_name Camp
 extends RefCounted
 ## Offseason training camp (after the draft and roster review, before Week 1): a focus camp.
 ## Every player in the org (roster and Green Team) trains ONE rating group, picked once and confirmed once.
-## Players without a pick get Auto-fit (the best group for their role). The rating points a player earns depend on his
+## Players without a pick get Auto-Set (the best group for their role). The rating points a player earns depend on his
 ## dev stars, age, how far he is from his potential, the Drill Rooms and whether he is on the Green Team; they are
 ## spread at random over the group's stats (max MAX_STAT_GAIN per stat, 99 max, group caps respected).
 ## Camp hands out rating points only. Dev stars come from the scrimmage (see Scrimmage), never from the focus plan.
@@ -28,7 +28,7 @@ const REHAB_MULT := 0.5
 const MAX_STAT_GAIN := 3
 
 var year := 0
-## Soldier id -> focus group picked so far (Auto-fit fills the rest when the camp is confirmed).
+## Soldier id -> focus group picked so far (Auto-Set fills the rest when the camp is confirmed).
 var focus := {}
 ## Team -> { soldier id -> {soldier, group, auto, gains (stat -> points), before (stat -> rating), points, rolled,
 ## ovr_before, ovr_after, dev_up, dev_from, dev_to} }
@@ -156,7 +156,7 @@ static func is_maxed(s: Soldier, group: StringName) -> bool:
 	return true
 
 
-## Auto-fit: the group that matters most to his role's OVR among the ones with room (&"" if every group is maxed).
+## Auto-Set: the group that matters most to his role's OVR among the ones with room (&"" if every group is maxed).
 static func auto_group(team: Team, s: Soldier) -> StringName:
 	var slot := team.slot_of(s)
 	var role := team.scheme.role_for_slot(slot) if slot != &"" else Scheme.best_role(s.stats)
@@ -197,7 +197,7 @@ func clear_focus(s: Soldier) -> void:
 	focus.erase(s.id)
 
 
-## The group `s` will train: his pick, otherwise what Auto-fit would choose.
+## The group `s` will train: his pick, otherwise what Auto-Set would choose.
 func group_for(team: Team, s: Soldier) -> StringName:
 	if focus.has(s.id) and not is_maxed(s, focus[s.id]):
 		return focus[s.id]
@@ -269,7 +269,7 @@ func _train(team: Team, s: Soldier, group: StringName, auto: bool, rng: RandomNu
 		"mult": mult, "base": base, "ceiling": ceiling(s, group)}
 
 
-## Confirms the camp for `team`: everyone trains (their pick, or Auto-fit). Returns soldier id -> result.
+## Confirms the camp for `team`: everyone trains (their pick, or Auto-Set). Returns soldier id -> result.
 ## Soldiers with every group maxed (or `skip`) train nothing. One-way: a second call does nothing.
 func run_all(team: Team, rng: RandomNumberGenerator, skip := Callable()) -> Dictionary:
 	if is_confirmed(team):
@@ -309,6 +309,6 @@ func _merge_breakout(team: Team) -> void:
 		r[k] = info.get(k, "")
 
 
-## AI camp: Auto-fit for everyone. Career-mode players (the user's own soldier) are left to their camp plan.
+## AI camp: Auto-Set for everyone. Career-mode players (the user's own soldier) are left to their camp plan.
 func ai_run(team: Team, rng: RandomNumberGenerator) -> void:
 	run_all(team, rng, func(s: Soldier) -> bool: return s.player_controlled)

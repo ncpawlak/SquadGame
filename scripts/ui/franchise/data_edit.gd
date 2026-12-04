@@ -53,10 +53,7 @@ func _build() -> void:
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 16)
 	root.add_child(head)
-	var back := UiKit.button("< Back", go_back, 18)
-	back.custom_minimum_size = Vector2(120, 48)
-	back.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	head.add_child(back)
+	head.add_child(UiKit.back_button(go_back))
 	var tt := VBoxContainer.new()
 	tt.add_child(UiKit.display("DATA EDIT", 44, Color.WHITE, true))
 	tt.add_child(UiKit.label("Edits the base league in data/league.json: every new franchise starts from it. Saved franchises keep their own copy.", 14, UiKit.MUTED))

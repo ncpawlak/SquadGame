@@ -86,7 +86,7 @@ func _build_ui() -> void:
 	roster_team_pick = OptionButton.new()
 	roster_team_pick.item_selected.connect(func(_i): _refresh_roster())
 	roster_bar.add_child(roster_team_pick)
-	roster_bar.add_child(_button("Auto Lineup", func():
+	roster_bar.add_child(_button("Auto-Set Lineup", func():
 		_roster_team().auto_lineup()
 		_refresh_roster()))
 	var caps_check := CheckBox.new()
@@ -463,7 +463,7 @@ func _refresh_card() -> void:
 			team.assign(team.scheme.slot_ids()[slot_pick.selected], s)
 			_refresh_team_names()
 			_refresh_roster()))
-		actions.add_child(_button("Auto-spend SP", func():
+		actions.add_child(_button("Auto-Set SP", func():
 			Progression.auto_spend(s, team.scheme.role_for_slot(slot) if slot != &"" else Scheme.best_role(s.stats), rng)
 			_refresh_roster()))
 		card_box.add_child(actions)

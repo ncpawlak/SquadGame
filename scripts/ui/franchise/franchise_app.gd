@@ -79,12 +79,7 @@ func show_mode_select() -> void:
 
 	var head := HBoxContainer.new()
 	root.add_child(head)
-	var back := UiKit.button("< Back", show_title, 18)
-	UiKit.style_skewed(back)
-	back.custom_minimum_size = Vector2(110, 40)
-	back.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	back.set_meta(&"skip_autofocus", true)
-	head.add_child(back)
+	head.add_child(UiKit.back_button(show_title))
 	head.add_child(_spacer_w(12))
 	var tt := VBoxContainer.new()
 	tt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -256,12 +251,7 @@ func show_team_select() -> void:
 
 	var head := HBoxContainer.new()
 	root.add_child(head)
-	var back := UiKit.button("< Back", show_mode.bind("franchise"), 18)
-	UiKit.style_skewed(back)
-	back.custom_minimum_size = Vector2(120, 48)
-	back.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	back.set_meta(&"skip_autofocus", true)
-	head.add_child(back)
+	head.add_child(UiKit.back_button(show_mode.bind("franchise")))
 	head.add_child(_spacer_w(16))
 	var tt := VBoxContainer.new()
 	tt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -678,11 +668,9 @@ func open_debug() -> void:
 	add_child(debug_layer)
 	var dbg: Control = DEBUG_SCENE.instantiate()
 	debug_layer.add_child(dbg)
-	var close := UiKit.button("Close Debug Tools (Esc)", close_debug, 14)
-	close.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	close.position = Vector2(-260, -48)
-	close.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	close.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	var close := UiKit.back_button(close_debug, "< Close")
+	close.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	close.position = Vector2(12, 8)
 	debug_layer.add_child(close)
 	if screen:
 		screen.visible = false

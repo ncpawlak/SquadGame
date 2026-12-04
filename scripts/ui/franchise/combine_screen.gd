@@ -41,6 +41,9 @@ static func make(season: Season, on_done: Callable, on_back: Callable) -> Contro
 	stage.add_theme_constant_override("separation", 10)
 	stage.name = "Stage"
 	right.add_child(stage)
+	# The forward action ("Lock in combine") lives in the standard bottom-right footer, only while the drill list shows.
+	var foot := UiKit.nav_footer(null)
+	root.add_child(foot)
 
 	var fns := {}
 	var clear := func(box: Control):
@@ -93,8 +96,9 @@ static func make(season: Season, on_done: Callable, on_back: Callable) -> Contro
 		lv.add_child(sp)
 		var fin := UiKit.primary_button("Lock in combine", on_done, 20)
 		fin.disabled = not combine.is_complete()
-		fin.custom_minimum_size.y = 50
-		lv.add_child(fin)
+		fin.custom_minimum_size = UiKit.NAV_PRIMARY_SIZE
+		clear.call(foot)
+		foot.add_child(fin)
 
 	fns["hub"] = func():
 		clear.call(stage)
@@ -122,6 +126,7 @@ static func make(season: Season, on_done: Callable, on_back: Callable) -> Contro
 			stage.add_child(UiKit.display("OVERALL  %d - %d   (capped at %d)" % [r.x, r.y, Archetypes.START_OVR_CAP], 26, Color.WHITE))
 
 	fns["drill"] = func(group: StringName):
+		clear.call(foot)
 		var tasks: Array = Combine.drill_tasks(group)
 		var run := {"i": 0, "scores": {}}
 		fns["brief"] = func():

@@ -93,6 +93,3 @@ func _fill(box: VBoxContainer, fns: Dictionary) -> void:
 			PlayerRequest.withdraw(s)
 			fns["answer"] = "You told the club you are staying."
 			fns["render"].call(), 15))
-	var foot := HBoxContainer.new()
-	foot.add_child(UiKit.button("Back", func(): hub.go_back(), 16))
-	box.add_child(foot)

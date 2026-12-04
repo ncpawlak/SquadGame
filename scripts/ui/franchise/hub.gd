@@ -242,13 +242,8 @@ func back_to_home() -> void:
 
 
 func _back_home_button() -> Button:
-	var b := UiKit.button("<  BACK TO HOME", back_to_home, 20)
+	var b := UiKit.back_button(back_to_home, "< Back to Home")
 	b.name = "BackToHome"
-	UiKit.style_primary(b)
-	b.custom_minimum_size = Vector2(280, 50)
-	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	b.tooltip_text = "Esc / B"
-	b.set_meta(&"skip_autofocus", true)
 	return b
 
 
@@ -702,14 +697,14 @@ func _roster_blocked() -> bool:
 var _camp_skip_warned := false
 
 
-## What the user has not done in the open camp yet: the focus plan (skipping it trains everyone on Auto-fit) and the scrimmage
+## What the user has not done in the open camp yet: the focus plan (skipping it trains everyone on Auto-Set) and the scrimmage
 ## (skipping it means no scrimmage XP and no chance of a breakout).
 func _camp_pending() -> PackedStringArray:
 	var out: PackedStringArray = []
 	if season.camp == null or not season.camp_open():
 		return out
 	if not season.camp.is_confirmed(season.user_team()):
-		out.append("the focus plan is not confirmed (everyone trains on Auto-fit)")
+		out.append("the focus plan is not confirmed (everyone trains on Auto-Set)")
 	if season.camp.scrimmage.is_empty() and season.scrimmage_block() == "":
 		out.append("the scrimmage has not been played (no scrimmage XP, no breakout chance)")
 	return out
@@ -996,11 +991,7 @@ func _page_frame(title: String, body: Control) -> Control:
 	head.add_theme_constant_override("separation", 14)
 	v.add_child(head)
 	if not page_stack[-1].get("no_back", false):
-		var back := UiKit.button("< Back", go_back, 18)
-		back.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		back.custom_minimum_size.y = 34
-		back.set_meta(&"skip_autofocus", true)
-		head.add_child(back)
+		head.add_child(UiKit.back_button(go_back))
 	var crumbs := "%s  /  " % tab_label(tab_index).to_upper()
 	for i in page_stack.size() - 1:
 		crumbs += "%s  /  " % page_stack[i]["title"]
@@ -1017,13 +1008,40 @@ func _page_frame(title: String, body: Control) -> Control:
 	head.add_child(crumb_l)
 	_scroll = _make_scroll()
 	v.add_child(_scroll)
-	_scroll.add_child(body)
+	# A page's nav footer (Continue / Confirm, bottom-right) is pinned under the scroll area, so it never moves.
+	var bar := MarginContainer.new()
+	bar.name = "NavBar"
+	bar.add_theme_constant_override("margin_top", 6)
+	bar.add_theme_constant_override("margin_bottom", 4)
+	bar.visible = false
+	v.add_child(bar)
+	v.set_meta(&"nav_bar", bar)   # UiKit.dock_footer finds this when a page re-renders in place
+	var foot: Control = body.get_meta(&"nav_footer") if body.has_meta(&"nav_footer") else null
+	if foot != null and is_instance_valid(foot) and foot.get_parent() != null:
+		foot.get_parent().remove_child(foot)
+		bar.add_child(foot)
+		bar.visible = true
+	var padded := _pad_scroll_body(body)
+	_scroll.add_child(padded)
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if body.has_meta(&"fixed_page"):
 		# A page that fits the window: the page itself never scrolls (only lists inside it do), the body fills the height.
 		_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		padded.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	return v
+
+
+## Wraps a pane's body with side padding: a ScrollContainer clips to its rect, and slanted buttons / tabs
+## draw a few pixels past their own edge, so the leftmost one lost its corner.
+func _pad_scroll_body(body: Control) -> Control:
+	var m := MarginContainer.new()
+	m.add_theme_constant_override("margin_left", 14)
+	m.add_theme_constant_override("margin_right", 14)
+	m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	m.size_flags_vertical = body.size_flags_vertical
+	m.add_child(body)
+	return m
 
 
 func _make_scroll() -> ScrollContainer:
@@ -1093,7 +1111,7 @@ func _ovr_dial(ovr: int, tip: String, diameter := 60) -> Control:
 	return dial
 
 
-## "2026 | WEEK 3 of 12" chip, slanted like a TV score bug.
+## "2026 | WEEK 3 of 12" status read-out: plain text with an accent rule, deliberately not button-shaped.
 func _score_bug() -> Control:
 	var bug := HBoxContainer.new()
 	bug.add_theme_constant_override("separation", 0)
@@ -1101,20 +1119,27 @@ func _score_bug() -> Control:
 	var badge := FrontEnd.league_emblem(46)
 	badge.custom_minimum_size.x = 52
 	bug.add_child(badge)
-	var mk := func(bg: Color, border: Color, text: String, size: int, color: Color) -> PanelContainer:
-		var p := PanelContainer.new()
-		var sb := UiKit.flat(bg, 2, 1, border)
-		sb.skew = Vector2(UiKit.SKEW, 0)
-		sb.content_margin_left = 22
-		sb.content_margin_right = 22
-		sb.content_margin_top = 2
-		sb.content_margin_bottom = 2
-		p.add_theme_stylebox_override("panel", sb)
-		p.add_child(UiKit.display(text, size, color))
-		return p
-	bug.add_child(mk.call(Color(0, 0, 0, 0.55), Color(1, 1, 1, 0.12), "%d" % season.year, 22, Color(1, 1, 1, 0.8)))
-	var a := UiKit.ACCENT
-	bug.add_child(mk.call(Color.from_hsv(a.h, clampf(a.s, 0.0, 0.9), 0.45), a, _phase_text(), 22, Color.WHITE))
+	# Plain text, no plate or border: a status read-out, so it cannot be mistaken for a button.
+	var gap := Control.new()
+	gap.custom_minimum_size.x = 14
+	bug.add_child(gap)
+	var yr := UiKit.display("%d" % season.year, 22, Color(1, 1, 1, 0.7))
+	yr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bug.add_child(yr)
+	var rule := ColorRect.new()
+	rule.color = Color(UiKit.ACCENT, 0.85)
+	rule.custom_minimum_size = Vector2(2, 26)
+	rule.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var rule_wrap := MarginContainer.new()
+	rule_wrap.add_theme_constant_override("margin_left", 14)
+	rule_wrap.add_theme_constant_override("margin_right", 14)
+	rule_wrap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	rule_wrap.add_child(rule)
+	bug.add_child(rule_wrap)
+	var ph := UiKit.display(_phase_text(), 22, Color.WHITE)
+	ph.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bug.add_child(ph)
 	return bug
 
 
@@ -1259,7 +1284,41 @@ func _tab_view(i: int) -> Control:
 			_club_view(v)
 		Tab.SETTINGS:
 			_settings_view(v)
+	if i == Tab.HOME:
+		return _home_with_footer(_scroll)
 	return _scroll
+
+
+## Home: the week card's actions (Preview / Sim To / Play) are the screen's forward actions, so they live in the
+## standard bottom-right footer, pinned under the scrolling content, with Play rightmost.
+func _home_with_footer(scroll: ScrollContainer) -> Control:
+	var actions: Control = scroll.find_child("CardActions", true, false)
+	if actions == null:
+		return scroll
+	actions.get_parent().remove_child(actions)
+	var h := actions as HBoxContainer
+	h.alignment = BoxContainer.ALIGNMENT_END
+	h.add_theme_constant_override("separation", 14)
+	for b in h.get_children():
+		var bb := b as Control
+		bb.size_flags_horizontal = Control.SIZE_SHRINK_END
+		bb.size_flags_stretch_ratio = 1.0
+		bb.custom_minimum_size = Vector2(maxf(bb.custom_minimum_size.x, UiKit.NAV_SECONDARY_SIZE.x), 54)
+	var play: Control = h.find_child("PlayButton", true, false)
+	if play != null:
+		play.custom_minimum_size.x = 300
+	var wrap := VBoxContainer.new()
+	wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	wrap.add_theme_constant_override("separation", 6)
+	wrap.add_child(scroll)
+	var bar := MarginContainer.new()
+	bar.name = "NavBar"
+	bar.add_theme_constant_override("margin_top", 6)
+	bar.add_theme_constant_override("margin_bottom", 4)
+	bar.add_child(h)
+	wrap.add_child(bar)
+	return wrap
 
 
 ## Done this week -> the results; otherwise the intensity screen (Confirm & Train).
@@ -2393,7 +2452,7 @@ func _fill_team_box(keep := false) -> void:
 		3: body = pages.team_stats()
 		_: body = pages.roster()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc.add_child(body)
+	sc.add_child(_pad_scroll_body(body))
 	if keep and _scroll and is_instance_valid(_scroll):
 		_restore_pane(_scroll, scroll_pos, focus_index, _team_box)
 	else:
@@ -2573,7 +2632,7 @@ func _fill_league_box(keep := false) -> void:
 	_scroll = sc
 	var body: Control = modes[mode][2].call()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc.add_child(body)
+	sc.add_child(_pad_scroll_body(body))
 	if keep:
 		_restore_pane(sc, scroll_pos, -1, _league_box)
 	else:
@@ -2934,7 +2993,7 @@ func _fill_personnel_box(keep := false) -> void:
 	_scroll = sc
 	var body: Control = modes[mode][2].call()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc.add_child(body)
+	sc.add_child(_pad_scroll_body(body))
 	if keep:
 		_restore_pane(sc, scroll_pos, focus_index, _pers_box)
 	else:

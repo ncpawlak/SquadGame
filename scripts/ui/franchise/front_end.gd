@@ -364,13 +364,9 @@ static func glass(pad := 18, accent := Color.TRANSPARENT) -> PanelContainer:
 	return p
 
 
-## "< Back" as quiet text.
+## The standard themed "< Back" button (same as every other screen).
 static func back_link(cb: Callable) -> Button:
-	var b := MenuText.new("< Back", 24, UiKit.MUTED, "", 130)
-	b.rest_alpha = 0.55
-	b.pressed.connect(cb)
-	b.set_meta(&"skip_autofocus", true)
-	return b
+	return UiKit.back_button(cb)
 
 
 ## A text option in a row of choices: muted text, white with an accent underline when selected.

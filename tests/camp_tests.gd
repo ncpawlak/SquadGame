@@ -121,7 +121,7 @@ func test_group_choice_and_ceiling() -> void:
 	check(c.set_focus(t, s, &"nonsense") != "", "unknown groups are refused")
 	check(c.set_focus(t, s, Stats.ACCURACY) == "" and c.group_for(t, s) == Stats.ACCURACY, "a pick sticks")
 	c.clear_focus(s)
-	check(c.group_for(t, s) == Camp.auto_group(t, s) and Camp.auto_group(t, s) != Stats.HANDLING, "Auto-fit never picks a maxed group")
+	check(c.group_for(t, s) == Camp.auto_group(t, s) and Camp.auto_group(t, s) != Stats.HANDLING, "Auto-Set never picks a maxed group")
 	for g in Camp.focus_groups():
 		s.group_caps[g] = s.group_rating(g)
 	check(Camp.is_maxed_all(s) and Camp.auto_group(t, s) == &"", "a fully maxed player has no group")
@@ -155,7 +155,7 @@ func test_run_all_trains_everyone_once() -> void:
 			gained += d
 		check(gained == r["points"] and r["points"] <= r["rolled"], "points add up (%d)" % gained)
 		check(r["dev_up"] == false and s.dev == r["dev_from"], "camp never moves dev stars")
-	check(autos == 15, "15 players on Auto-fit")
+	check(autos == 15, "15 players on Auto-Set")
 	var snap := {}
 	for s in t.org():
 		snap[s.id] = s.stats.duplicate()

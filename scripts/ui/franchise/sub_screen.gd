@@ -88,7 +88,7 @@ func setup(e: MatchEngine, ti: int, accent_colour: Color) -> void:
 	var foot := HBoxContainer.new()
 	foot.alignment = BoxContainer.ALIGNMENT_END
 	foot.add_theme_constant_override("separation", 12)
-	_auto_btn = UiKit.button("Auto", use_auto, 20)
+	_auto_btn = UiKit.button("Auto-Set", use_auto, 20)
 	_auto_btn.custom_minimum_size = Vector2(120, 46)
 	UiKit.style_button(_auto_btn, UiKit.PANEL_HI)
 	foot.add_child(_auto_btn)
