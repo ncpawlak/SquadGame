@@ -23,6 +23,8 @@ var team_id := 0
 var role: int = Scheme.Role.FLEX
 var slot: StringName = &""
 var tun: Dictionary = {}
+## Active ability tiers {id: tier} (the career match sets them): Stand Fast cuts damage below half health.
+var abil: Dictionary = {}
 var health := MAX_HEALTH
 var alive := true
 var weapon  # FpsWeapon (core) or StubFpsWeapon
@@ -179,7 +181,7 @@ func take_damage(amount: float, hit: Dictionary = {}) -> void:
 		brain.shot_at(Vector2(global_position.x, global_position.z), _arena, Vector2(src.global_position.x, src.global_position.z))
 	# Strength absorbs damage; on the hill, anchor does too (same rating map as the player).
 	var st: Dictionary = soldier.stats if soldier != null else {}
-	amount *= FpsRatings.damage_taken_mult(st)
+	amount *= FpsRatings.damage_taken_mult(st) * FpsAbilityFx.damage_taken_mult(abil, health)
 	if FpsHill.on_hill(global_position):
 		amount *= FpsRatings.anchor_damage_mult(st)
 	if weapon != null and weapon.has_method("suppress"):
@@ -390,6 +392,15 @@ func cover_spot_2d() -> Vector2:
 
 func goes_point_now() -> bool:
 	return brain != null and brain.goes_point
+
+
+## A Flex who has landed his flank (the Flanker ability's situation).
+func flanked_now() -> bool:
+	return brain != null and brain.flanked()
+
+
+func in_cover_now() -> bool:
+	return brain != null and brain.in_cover(_pos2())
 
 
 func _pos2() -> Vector2:

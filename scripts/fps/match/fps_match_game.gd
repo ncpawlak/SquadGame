@@ -84,6 +84,9 @@ var _swapped_out := false
 ## Seconds of play (the clock freezes in intermissions) and the play time each soldier last spawned at: spawn protection fades with it.
 var _play_time := 0.0
 var _spawn_at: Dictionary = {}  # soldier id -> _play_time at his last spawn
+var _tiers: Dictionary = {}  # soldier id -> active ability tiers {ability: tier}
+var _endangered: Dictionary = {}  # victim id -> {by: Node3D, at: play time} when he fell below the sim's save HP
+var _hill_lost_at: Array[float] = [-1000.0, -1000.0]  # play time each side last lost the hill (Retaker)
 
 
 ## Builds the arena and the soldiers under `parent`. `human` plays his own soldier when he starts for either team.
@@ -137,8 +140,7 @@ func setup(team_a: Team, team_b: Team, p_seed := 1, p_human: Soldier = null, p_f
 			var w = unit.get("weapon")
 			if w != null and w is Object and (w as Object).has_signal("fired"):
 				w.fired.connect(_on_unit_fired.bind(unit))
-			if w is FpsWeapon:
-				(w as FpsWeapon).fire_gate = may_fire.bind(unit)
+			_wire_unit(unit)
 			_last_pos[s.id] = unit.global_position
 			i += 1
 	_freeze_all(true)
@@ -190,6 +192,92 @@ func _make_human(s: Soldier, t: int) -> Node3D:
 	p.damage_gate = func(pl: FpsPlayer) -> bool: return not spawn_protected(pl)
 	human = p
 	return p
+
+
+## Ties one unit to the match rules: spawn gate on his weapon and the ability knobs of his soldier (abilities.gd tiers; empty while
+## Abilities.effects_enabled is off). Safe to call again when the soldier behind a unit changes.
+func _wire_unit(unit: Node3D) -> void:
+	var tiers := Abilities.active_tiers(unit.soldier)
+	_tiers[unit.soldier.id] = tiers
+	unit.set("abil", tiers)
+	var w = unit.get("weapon")
+	if w is FpsWeapon:
+		var fw := w as FpsWeapon
+		fw.fire_gate = may_fire.bind(unit)
+		fw.spread_mult_hook = _shot_spread.bind(unit)
+		fw.reload_mult = FpsAbilityFx.reload_mult(tiers)
+		fw.headshot_bonus = FpsAbilityFx.headshot_bonus(tiers)
+		fw.move_cut = FpsAbilityFx.move_cut(tiers)
+		fw.fatigue_cut = FpsAbilityFx.fatigue_cut(tiers)
+
+
+func tiers_of(u: Node) -> Dictionary:
+	if u == null or not ("soldier" in u) or u.soldier == null:
+		return {}
+	return _tiers.get(u.soldier.id, {})
+
+
+## The spread-cone multiplier the weapon asks for on every shot: 1 / (the ability hit-chance multiplier for this shooter,
+## target and moment). Follow-up bullets of a burst also get the Suppressor bonus.
+func _shot_spread(dist: float, target: Node, u: Node3D) -> float:
+	var tiers := tiers_of(u)
+	if tiers.is_empty() and tiers_of(target).is_empty():
+		var leader := _leader_tier(u)
+		if leader == 0:
+			return 1.0
+	var w = u.get("weapon")
+	var ctx := ability_ctx(u, target, dist, w.is_fresh() if w is FpsWeapon else false)
+	var m := FpsAbilityFx.hit_mult(ctx)
+	if w is FpsWeapon and (w as FpsWeapon).follow_up:
+		m *= FpsAbilityFx.follow_mult(tiers)
+	return FpsAbilityFx.spread_mult(m)
+
+
+func _leader_tier(u: Node3D) -> int:
+	var best := 0
+	for a in _units[u.team_id]:
+		if a != u and not _down.has(a.soldier.id):
+			best = maxi(best, FpsAbilityFx.t(tiers_of(a), &"field_general"))
+	return best
+
+
+## The situation of one shot for FpsAbilityFx.hit_mult (the sim's _ability_hit_mult inputs, in play time).
+func ability_ctx(u: Node3D, target: Node, dist: float, fresh := false) -> Dictionary:
+	var t: int = u.team_id
+	var ctx := {"shooter": tiers_of(u), "target": tiers_of(target), "band": FpsMatchRules.band(dist),
+		"since_spawn_s": spawn_age(u), "fresh": fresh,
+		"flanked": u.has_method("flanked_now") and u.flanked_now(),
+		"outnumbered": alive_count(t) < alive_count(1 - t), "late": is_late(), "leader": _leader_tier(u)}
+	if mode == MatchEngine.MODE_KOTH:
+		ctx["koth"] = true
+		ctx["on_point"] = _on_hill(u)
+		ctx["goes_point"] = u.has_method("goes_point_now") and u.goes_point_now()
+		ctx["target_on_point"] = target is Node3D and "soldier" in target and _on_hill(target)
+		ctx["since_hill_lost_s"] = _play_time - _hill_lost_at[t]
+	if target is Node3D and "soldier" in target:
+		ctx["target_moving"] = target.has_method("move_fraction_now") and target.move_fraction_now() > 0.05
+		ctx["target_in_cover"] = target.has_method("in_cover_now") and target.in_cover_now()
+		var tw = target.get("weapon")
+		ctx["target_reloading"] = tw != null and tw.get("reloading") == true
+		for a in _units[t]:
+			if a == u or _down.has(a.soldier.id):
+				continue
+			if a.get("target") == target:
+				ctx["backed"] = true
+			var e: Dictionary = _endangered.get(a.soldier.id, {})
+			if not e.is_empty() and e["by"] == target and _play_time - float(e["at"]) <= FpsAbilityFx.save_window_s():
+				ctx["saves"] = true
+	return ctx
+
+
+## A game is "late" once the leader has LATE_SHARE of what wins it; sudden death always counts (MatchEngine._late).
+func is_late() -> bool:
+	match mode:
+		MatchEngine.MODE_TDM:
+			return maxf(game_scores[0], game_scores[1]) >= FpsMatchRules.TDM_POINTS_TO_WIN * MatchEngine.LATE_SHARE
+		MatchEngine.MODE_KOTH:
+			return maxf(game_scores[0], game_scores[1]) >= FpsMatchRules.KOTH_HOLD_TO_WIN_S * MatchEngine.LATE_SHARE
+	return true
 
 
 func _place(unit: Node3D, t: int, slot: StringName) -> void:
@@ -380,9 +468,15 @@ func _score_hill(delta: float) -> void:
 	elif st >= 0:
 		var before: float = game_scores[st]
 		game_scores = FpsMatchRules.koth_step(game_scores, on[0].size(), on[1].size(), delta)
+		var tiers_on: Array = []
+		for u in on[st]:
+			tiers_on.append(tiers_of(u))
+		game_scores[st] += FpsAbilityFx.hold_pressure(tiers_on) * delta  # Point Controller banks hold time faster
 		for u in on[st]:
 			result.box[u.soldier.id]["hill_s"] += delta
 		if hill_holder != st:
+			if hill_holder == 1 - st:
+				_hill_lost_at[1 - st] = _play_time
 			hill_holder = st
 			for u in on[st]:
 				result.box[u.soldier.id]["caps"] += 1
@@ -569,6 +663,10 @@ func _respawn_unit(u: Node3D) -> void:
 	_dmg.erase(id)
 	u.respawn(at)
 	_spawn_at[id] = _play_time
+	var uw = u.get("weapon")
+	if uw is FpsWeapon:
+		(uw as FpsWeapon).fresh = true  # Gunslinger: the first burst after spawning
+	_endangered.erase(id)
 	u.global_position = at
 	u.rotation.y = arena.spawn_facing_yaw(t)
 	if u == human:
@@ -608,6 +706,9 @@ func _on_unit_damaged(amount: float, source, victim: Node3D) -> void:
 	if not _dmg.has(vid):
 		_dmg[vid] = {}
 	_dmg[vid][aid] = float(_dmg[vid].get(aid, 0.0)) + amount
+	var vhp = victim.get("health")
+	if vhp != null and float(vhp) > 0.0 and float(vhp) < MatchEngine.SAVE_HP:
+		_endangered[vid] = {"by": source, "at": _play_time}
 	if result.box.has(aid):
 		result.box[aid]["damage"] += amount
 

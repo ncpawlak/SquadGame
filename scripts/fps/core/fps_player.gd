@@ -38,6 +38,8 @@ var alive: bool:
 var controls_enabled: bool = true
 ## Optional Callable(player) -> bool; when it returns false the player takes no damage (the match's spawn-zone safety).
 var damage_gate: Callable = Callable()
+## Active ability tiers {id: tier} (the career match sets them): Stand Fast cuts damage below half health.
+var abil: Dictionary = {}
 ## Standing drills pin him to the spot: he can still look and shoot, but not walk, sprint or jump.
 var lock_movement: bool = false
 ## Drills that must not allow a reload switch it off (R then does nothing).
@@ -327,7 +329,7 @@ func take_damage(amount: float, hit: Dictionary = {}) -> float:
 	if damage_gate.is_valid() and not damage_gate.call(self):
 		return 0.0
 	# Strength absorbs damage; standing on the hill, anchor does too; teamwork helps a little.
-	amount *= FpsRatings.damage_taken_mult(_stats) * (1.0 - team_bonus * 0.5)
+	amount *= FpsRatings.damage_taken_mult(_stats) * (1.0 - team_bonus * 0.5) * FpsAbilityFx.damage_taken_mult(abil, health)
 	if FpsHill.on_hill(global_position):
 		amount *= FpsRatings.anchor_damage_mult(_stats)
 	if weapon:
