@@ -499,6 +499,12 @@ static func grade_for_ceiling(ceiling: int) -> int:
 	return g
 
 
+## Sort key for a POT column: letter grade first, dev stars as the tiebreak within a grade, so a C
+## with 1 star beats a D with 3 stars and a D with 3 stars beats a D with 1 star.
+func potential_sort_key() -> int:
+	return potential_grade() * (DEV_MAX + 1) + clampi(dev, DEV_MIN, DEV_MAX)
+
+
 func potential_letter() -> String:
 	return POTENTIAL_LETTERS[potential_grade()]
 

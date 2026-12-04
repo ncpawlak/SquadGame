@@ -1213,7 +1213,7 @@ func _sort_value(s: Soldier, key: StringName, team: Team) -> Variant:
 	match key:
 		&"name": return s.last_name + " " + s.first_name
 		&"age": return s.age
-		&"pot": return s.potential_ovr() * 10 + s.dev
+		&"pot": return s.potential_sort_key()
 		&"ovr": return _row_ovr(team, s)
 		&"slot": return _slot_order(team, s) if team != null else 0
 		&"morale": return s.morale

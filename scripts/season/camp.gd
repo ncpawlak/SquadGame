@@ -2,7 +2,7 @@ class_name Camp
 extends RefCounted
 ## Offseason training camp (after the draft and roster review, before Week 1): a focus camp.
 ## Every player in the org (roster and Green Team) trains ONE rating group, picked once and confirmed once.
-## Players without a pick get Auto-Set (the best group for their role). The rating points a player earns depend on his
+## Players without a pick get Auto-Set (the group that moves their OVR most, weighted by room to max). The rating points a player earns depend on his
 ## dev stars, age, how far he is from his potential, the Drill Rooms and whether he is on the Green Team; they are
 ## spread at random over the group's stats (max MAX_STAT_GAIN per stat, 99 max, group caps respected).
 ## Camp hands out rating points only. Dev stars come from the scrimmage (see Scrimmage), never from the focus plan.
@@ -26,6 +26,8 @@ const GREEN_MULT := 1.25
 ## Injured players still train, at this share of the points.
 const REHAB_MULT := 0.5
 const MAX_STAT_GAIN := 3
+## Auto-Set: a group with this much room (or more) counts as fully open; less room scales its score down.
+const ROOM_FULL := 12.0
 
 var year := 0
 ## Soldier id -> focus group picked so far (Auto-Set fills the rest when the camp is confirmed).
@@ -156,7 +158,27 @@ static func is_maxed(s: Soldier, group: StringName) -> bool:
 	return true
 
 
-## Auto-Set: the group that matters most to his role's OVR among the ones with room (&"" if every group is maxed).
+## Rating points left in `group` before it stops growing: the lower of the group ceiling and the average room under the
+## stats' own caps (0 = maxed).
+static func room(s: Soldier, group: StringName) -> float:
+	var members: Array = Stats.group_stats(group)
+	var stat_room := 0.0
+	for st in members:
+		stat_room += maxi(0, mini(Stats.MAX_RATING, s.stat_cap(st)) - int(s.stats[st]))
+	stat_room /= members.size()
+	var cap_room := float(ceiling(s, group) - s.group_rating(group))
+	return maxf(0.0, minf(stat_room, cap_room))
+
+
+## How much a camp point in `group` is worth to the player's OVR: the group's share of his role's rating weight per stat
+## (camp points are spread over the stats), scaled by how much of ROOM_FULL the group still has left.
+static func auto_score(role: Scheme.Role, s: Soldier, group: StringName) -> float:
+	var drive := Progression.group_value(role, group) / float(Stats.group_stats(group).size())
+	return drive * clampf(room(s, group) / ROOM_FULL, 0.0, 1.0)
+
+
+## Auto-Set: the group whose points move his role's OVR most, weighted by its room to max. Groups at their ceiling are
+## excluded (&"" if every group is maxed).
 static func auto_group(team: Team, s: Soldier) -> StringName:
 	var slot := team.slot_of(s)
 	var role := team.scheme.role_for_slot(slot) if slot != &"" else Scheme.best_role(s.stats)
@@ -165,7 +187,7 @@ static func auto_group(team: Team, s: Soldier) -> StringName:
 	for g in DRILLS:
 		if is_maxed(s, g):
 			continue
-		var v := Progression.group_value(role, g)
+		var v := auto_score(role, s, g)
 		if v > best_v:
 			best_v = v
 			best = g
