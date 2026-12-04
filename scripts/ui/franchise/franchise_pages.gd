@@ -4459,17 +4459,14 @@ func _prospect_header(rebuild: Callable) -> Control:
 	return _sort_header(&"prospects", cols, rebuild, PCOL_TRAIL)
 
 
-## Sort value for a prospect column: a group sorts by the middle of its scouted window
-## (unscouted groups sink to the bottom).
+## Sort value for a prospect column: a group sorts by its displayed window (middle, then floor), with the hidden scout
+## grade as the last tiebreak (unscouted groups sink to the bottom).
 func _prospect_value(p: Prospect, key: StringName) -> Variant:
 	match key:
 		&"name": return p.soldier.last_name + " " + p.soldier.first_name
 		&"proj": return p.projected_rank
 		&"area": return -_area_rank(p.scout_grade().trim_suffix("?"))
-	var w: Variant = p.reveals.get(key)
-	if w == null:
-		return -1.0
-	return ((w as Vector2i).x + (w as Vector2i).y) / 2.0
+	return Draft.group_sort_key(p, key)
 
 
 func _area_rank(g: String) -> int:
