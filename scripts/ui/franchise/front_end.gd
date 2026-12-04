@@ -9,6 +9,8 @@ const FRANCHISE := Color("#f59e0b")
 ## The league. Its emblem lives at LOGO_PATH (see tools/prep_psl_logo.py); until it exists a drawn placeholder shows.
 const LEAGUE_NAME := "PRO SQUAD LEAGUE"
 const LEAGUE_SHORT := "PSL"
+## The game's official title (window title, wordmark, intro).
+const GAME_SHORT := "PSL27"
 const LOGO_PATH := "res://assets/branding/psl_logo.png"
 const PSL_NAVY := Color("#0b2150")
 const PSL_RED := Color("#b8001a")
@@ -53,6 +55,7 @@ class Scene extends Control:
 				tr.position = Vector2(c * 255 + (r % 2) * 127, r * 205)
 				tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				_wall.add_child(tr)
+		add_child(Ambience.new())
 		add_child(FrontEnd.radial(Color(FRANCHISE, 0.20), Color(FRANCHISE, 0.0), Vector2(0.18, 0.1), Vector2(0.75, 0.1)))
 		add_child(FrontEnd.radial(Color(CAREER, 0.16), Color(CAREER, 0.0), Vector2(0.85, 0.95), Vector2(0.85, 0.35)))
 		add_child(FrontEnd.radial(Color(0, 0, 0, 0.0), Color(0.01, 0.02, 0.05, 0.88), Vector2(0.5, 0.5), Vector2(1.05, 0.5)))
@@ -75,6 +78,64 @@ class Scene extends Control:
 			_drift = _wall.create_tween().set_loops()
 			_drift.tween_property(_wall, "position", home + Vector2(-90, -24), 38.0).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 			_drift.tween_property(_wall, "position", home + Vector2(90, 24), 38.0).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+
+## Live layer over the crest wall: searchlight beams sweeping up from below, red and blue light streaks crossing the
+## screen, team crests floating up with a soft glow, and rising embers. Static (nothing drawn) with reduced animations.
+class Ambience extends Control:
+	const CRESTS := 14
+	var _t := 0.0
+	var _tex: Array = []
+
+	func _init() -> void:
+		set_anchors_preset(Control.PRESET_FULL_RECT)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		for t in LeagueData.TEAMS:
+			var tx := UiKit.logo_tex(t[0])
+			if tx != null:
+				_tex.append(tx)
+		set_process(not Fx.is_reduced())
+
+	func _process(delta: float) -> void:
+		_t += delta
+		queue_redraw()
+
+	static func _h(n: int) -> float:
+		return fposmod(sin(float(n) * 12.9898) * 43758.5453, 1.0)
+
+	func _draw() -> void:
+		if Fx.is_reduced():
+			return
+		var sz := size
+		for i in 5:
+			var base := Vector2(sz.x * (0.35 + 0.16 * i), sz.y + 20.0)
+			var dir := Vector2(0, -1).rotated(sin(_t * 0.25 + i * 1.7) * 0.45 + (i - 2.0) * 0.1)
+			var perp := dir.orthogonal() * 60.0
+			var tip := base + dir * sz.y * 1.5
+			draw_colored_polygon(PackedVector2Array([base - perp * 0.2, base + perp * 0.2, tip + perp, tip - perp]), Color(0.75, 0.85, 1.0, 0.075))
+		# A light streak crossing every ~9 s, alternating league red and blue.
+		var cyc := _t / 9.0
+		var ph := cyc - floorf(cyc)
+		if ph < 0.35:
+			var p := ph / 0.35
+			var col := FrontEnd.PSL_RED.lightened(0.25) if int(cyc) % 2 == 0 else Color("#38bdf8")
+			var x := lerpf(-sz.x * 0.3, sz.x * 1.2, p)
+			var y := sz.y * (0.25 + 0.4 * _h(int(cyc)))
+			draw_colored_polygon(PackedVector2Array([Vector2(x, y), Vector2(x + 420, y - 90), Vector2(x + 430, y - 70), Vector2(x + 20, y + 24)]),
+				Color(col, 0.24 * sin(p * PI)))
+		# Crests drifting upward with a bob and a fade at both ends.
+		if not _tex.is_empty():
+			for i in CRESTS:
+				var life := fposmod(_t * (0.012 + 0.01 * _h(i + 5)) + _h(i), 1.0)
+				var cs := 70.0 + 70.0 * _h(i + 17)
+				var pos := Vector2(sz.x * (0.3 + 0.7 * _h(i + 31)) + sin(_t * 0.6 + i) * 22.0, sz.y * (1.1 - life * 1.25))
+				var fade := sin(life * PI)
+				draw_circle(pos, cs * 0.62, Color(1, 1, 1, 0.04 * fade))
+				draw_texture_rect(_tex[(i * 3) % _tex.size()], Rect2(pos - Vector2(cs, cs) / 2.0, Vector2(cs, cs)), false, Color(1, 1, 1, 0.32 * fade))
+		for i in 40:
+			var life := fposmod(_t * 0.05 + _h(i + 300), 1.0)
+			var pos := Vector2(sz.x * _h(i + 77) + sin(_t + i) * 14.0, sz.y * (1.05 - life * 1.1))
+			draw_circle(pos, 1.5 + _h(i + 9) * 2.0, Color(1.0, 0.8, 0.45, 0.5 * sin(life * PI)))
 
 
 static func radial(inner: Color, outer: Color, from: Vector2, to: Vector2) -> TextureRect:
@@ -142,7 +203,7 @@ class Emblem extends Control:
 		draw_string(font, Vector2(size.x / 2.0 - w / 2.0, size.y * 0.58), FrontEnd.LEAGUE_SHORT, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
 
 
-## The "PRO SQUAD LEAGUE" wordmark: emblem, name, and PSL.
+## The "PRO SQUAD LEAGUE" wordmark: emblem, name, and PSL27.
 static func wordmark(size := 46) -> Control:
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 16)
@@ -151,7 +212,7 @@ static func wordmark(size := 46) -> Control:
 	col.add_theme_constant_override("separation", -2)
 	col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	col.add_child(UiKit.display(LEAGUE_NAME, size, Color.WHITE, true))
-	col.add_child(UiKit.display(LEAGUE_SHORT, int(size * 0.5), PSL_RED.lightened(0.25)))
+	col.add_child(UiKit.display(GAME_SHORT, int(size * 0.5), PSL_RED.lightened(0.25)))
 	bar.add_child(col)
 	return bar
 

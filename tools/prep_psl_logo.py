@@ -19,8 +19,57 @@ OUT = ROOT / "assets" / "branding" / "psl_logo.png"
 THRESH = 235  # a pixel counts as background white when all channels are above this
 
 
+def defringe(img: Image.Image, band: int = 4) -> Image.Image:
+    """The source was anti-aliased against white, so the outermost pixels are pale and show as a faint light line on
+    dark backgrounds. Recolour every pixel within `band` px of transparency with the nearest interior colour (alpha is
+    kept, so the edge stays smooth)."""
+    w, h = img.size
+    px = img.load()
+    dist = [[-1] * w for _ in range(h)]
+    q = deque()
+    for y in range(h):
+        for x in range(w):
+            if px[x, y][3] < 128:
+                dist[y][x] = 0
+                q.append((x, y))
+    while q:
+        x, y = q.popleft()
+        d = dist[y][x]
+        if d >= band:
+            continue
+        for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if 0 <= nx < w and 0 <= ny < h and dist[ny][nx] < 0:
+                dist[ny][nx] = d + 1
+                q.append((nx, ny))
+    src = {}
+    out = img.copy()
+    op = out.load()
+    # Walk outward-in: take colours from pixels just past the band and bleed them over the band.
+    ring = deque()
+    done = [[False] * w for _ in range(h)]
+    for y in range(h):
+        for x in range(w):
+            if dist[y][x] < 0 and px[x, y][3] > 0:
+                done[y][x] = True
+                ring.append((x, y))
+    while ring:
+        x, y = ring.popleft()
+        for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if 0 <= nx < w and 0 <= ny < h and not done[ny][nx] and dist[ny][nx] >= 0:
+                done[ny][nx] = True
+                r, g, b, _ = op[x, y]
+                op[nx, ny] = (r, g, b, px[nx, ny][3])
+                ring.append((nx, ny))
+    return out
+
+
 def main() -> None:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    if "--defringe-only" in sys.argv:  # clean up the existing assets/branding/psl_logo.png in place
+        defringed = defringe(Image.open(OUT).convert("RGBA"))
+        defringed.save(OUT)
+        print("defringed", OUT)
+        return
     if not args:
         sys.exit(__doc__)
     img = Image.open(args[0]).convert("RGBA")
@@ -44,6 +93,7 @@ def main() -> None:
         seen[y * w + x] = 1
         px[x, y] = (255, 255, 255, 0)
         q.extend(((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)))
+    img = defringe(img)
     bbox = img.getbbox()
     img = img.crop(bbox)
     side = max(img.size)

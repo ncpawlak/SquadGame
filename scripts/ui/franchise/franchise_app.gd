@@ -22,11 +22,23 @@ func _ready() -> void:
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg)
 	randomize()
-	DisplayServer.window_set_title(FrontEnd.LEAGUE_NAME)
+	DisplayServer.window_set_title(FrontEnd.GAME_SHORT + " - " + FrontEnd.LEAGUE_NAME)
 	UiKit.install_fonts()
 	theme = UiKit.theme()
 	_free_space_key()
-	show_title()
+	if IntroSequence.should_play(self):
+		show_intro()
+	else:
+		show_title()
+
+
+## Launch intros (Kinesys card, PSL27 opening); any key or click skips. Lands on the title screen.
+func show_intro() -> void:
+	var intro := IntroSequence.new()
+	intro.finished.connect(func():
+		if screen == intro:
+			show_title())
+	_set_screen(intro)
 
 
 ## Space is the franchise "advance week" key, so it must not also activate the focused button.

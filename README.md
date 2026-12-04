@@ -1,6 +1,6 @@
-# Pro Squad League (PSL)
+# PSL27: Pro Squad League
 
-> Codename and repository: **SquadGame**. The game is called **Pro Squad League**, PSL for short. The league emblem lives at
+> Codename and repository: **SquadGame**. The game is officially **PSL27** (Pro Squad League). At launch it plays a Kinesys card and a PSL27 opening intro; any key or click skips, and `PSL_SKIP_INTRO=1` disables them. The league emblem lives at
 > `assets/branding/psl_logo.png` (generate it from the source art with `python tools/prep_psl_logo.py <source image>`).
 
 A squad-based 5v5 shooter that runs like a pro sports franchise: teams, rosters, soldier stats and
