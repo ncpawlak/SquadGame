@@ -462,9 +462,7 @@ func preview(m: ScheduledMatch) -> Control:
 	v.add_child(h)
 	if not m.is_played() and m.week == s.week and m.involves(s.user_team()):
 		var play := UiKit.primary_button("Play %s  >>" % s.week_label(m.week), hub.advance, 22)
-		play.custom_minimum_size = Vector2(300, 52)
-		play.size_flags_horizontal = Control.SIZE_SHRINK_END
-		v.add_child(play)
+		UiKit.dock_footer(v, UiKit.nav_footer(play))
 	return v
 
 
@@ -3153,18 +3151,15 @@ func training() -> Control:
 			v.add_child(_training_row(ctx, so, minf(0.6, 0.03 * n)))
 			n += 1
 
-	var foot := _row()
 	if not season.can_train_user_team():
 		pass  # (the "training starts in Week 1" note is stashed in HelpText)
 	elif season.user_trained():
-		foot.add_child(UiKit.button("View Results", func(): hub.open("Training Results", training_results, true)))
+		UiKit.dock_footer(v, UiKit.nav_footer(UiKit.action_button("View Results", func(): hub.open("Training Results", training_results, true), 18)))
 	else:
 		var go := UiKit.action_button("Confirm & Train", func():
 			season.train_user_team()
-			hub.replace("Training Results", training_results, true))
-		go.custom_minimum_size = Vector2(240, 52)
-		foot.add_child(go)
-	v.add_child(foot)
+			hub.replace("Training Results", training_results, true), 18)
+		UiKit.dock_footer(v, UiKit.nav_footer(go))
 	_training_refresh_all(ctx, true)
 	return v
 
@@ -3575,10 +3570,8 @@ func training_results() -> Control:
 	summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	summary.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	top.add_child(summary)
-	var cont := UiKit.button("Continue  >>", func(): hub.go_home(), 20)
-	cont.custom_minimum_size = Vector2(200, 40)
-	top.add_child(cont)
 	v.add_child(top)
+	UiKit.dock_footer(v, UiKit.nav_footer(UiKit.action_button("Continue", func(): hub.go_home(), 20)))
 	var list: Array = team.org().filter(func(x: Soldier): return report.has(x.id))
 	list.sort_custom(func(a: Soldier, b: Soldier): return _slot_order(team, a) < _slot_order(team, b))
 	# The bars replay once per week's results, not every time the page is reopened.
@@ -4294,12 +4287,14 @@ func sim_options() -> Control:
 	var s := _season()
 	var v := _vbox(14)
 	v.add_child(UiKit.label("Current: %d season, %s" % [s.year, hub._phase_text()], 18, Color.WHITE))
-	var b1 := UiKit.button("Sim to end of regular season", func():
+	var b1 := UiKit.action_button("Sim to end of regular season", func():
 		s.sim_to_end_of_regular_season()
 		hub.page_stack.clear()
 		hub.refresh()
 		hub.app.toast("Regular season complete."), 18)
 	b1.disabled = s.phase != Season.PHASE_REGULAR
+	b1.custom_minimum_size = Vector2(420, 52)
+	b1.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	v.add_child(b1)
 	var b2 := UiKit.button("Sim to end of season (through the Final)", func():
 		s.sim_to_end_of_season()
@@ -4307,6 +4302,9 @@ func sim_options() -> Control:
 		hub.refresh()
 		hub.app.toast("%s win the title." % (s.champion.name if s.champion else "-")), 18)
 	b2.disabled = s.phase == Season.PHASE_OFFSEASON
+	b2.custom_minimum_size = Vector2(420, 52)
+	UiKit.style_button(b2)
+	b2.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	v.add_child(b2)
 	return v
 
@@ -4319,9 +4317,6 @@ func coming_soon(title: String, bullets: Array) -> Control:
 		var p := UiKit.panel(UiKit.PANEL, 8)
 		p.add_child(UiKit.label("-  " + str(b), 17))
 		v.add_child(p)
-	var back := UiKit.button("Back", hub.go_back)
-	back.custom_minimum_size.x = 160
-	v.add_child(back)
 	return v
 
 
@@ -5351,7 +5346,8 @@ func training_camp() -> Control:
 	if tab == &"report" and not done:
 		tab = &"plan"
 	v.set_meta(&"fixed_page", true)
-	v.add_child(_camp_header(s, open, done, tab))
+	var camp_head := _camp_header(s, open, done, tab)
+	v.add_child(camp_head)
 	var tabs := _row(6)
 	tabs.add_child(_camp_tab_button("FOCUS PLAN", &"plan", tab == &"plan", "  ✓" if done else "", done))
 	tabs.add_child(_camp_tab_button("SCRIMMAGE", &"scr", tab == &"scr", "  ✓" if played and tab != &"scr" else ""))
@@ -5364,6 +5360,8 @@ func training_camp() -> Control:
 	else:
 		v.add_child(_camp_report_tab(s))
 	v.get_child(v.get_child_count() - 1).size_flags_vertical = Control.SIZE_EXPAND_FILL
+	if camp_head.has_meta(&"camp_go"):
+		UiKit.dock_footer(v, UiKit.nav_footer(camp_head.get_meta(&"camp_go")))
 	return v
 
 
@@ -5426,8 +5424,7 @@ func _camp_header(s: Season, open: bool, done: bool, tab: StringName) -> Control
 				hub.app.toast("Focus plan confirmed.")
 				_camp_refresh()), 18)
 		go.name = "ConfirmCampButton"
-		go.custom_minimum_size = Vector2(220, 56)
-		btns.add_child(go)
+		h.set_meta(&"camp_go", go)   # the page docks it bottom-right (UI button standard)
 	h.add_child(btns)
 	return h
 
@@ -5759,15 +5756,13 @@ func camp_result(so: Soldier) -> Control:
 	chips.add_child(_camp_chip("Rolled  +%d" % res["rolled"]))
 	chips.add_child(_camp_chip("%s ceiling  %d  ·  %d left" % [Stats.GROUP_LABELS[g], res["ceiling"], left]))
 	v.add_child(chips)
-	var nav := _row()
-	nav.add_child(UiKit.button("Back to Training Camp", func():
+	UiKit.dock_footer(v, UiKit.nav_footer(UiKit.action_button("Back to Camp", func():
 		hub.go_back()
 		if hub.page_stack.is_empty() or hub.page_stack[-1]["title"] != "Training Camp":
 			hub.open("Training Camp", training_camp)
 		else:
-			hub.replace("Training Camp", training_camp), 18))
-	nav.add_child(UiKit.button("View player", func(): open_player(so), 18))
-	v.add_child(nav)
+			hub.replace("Training Camp", training_camp), 18),
+		[UiKit.button("View player", func(): open_player(so), 18)]))
 	return v
 
 
@@ -6194,13 +6189,13 @@ func scrimmage_result() -> Control:
 	var fill2 := Control.new()
 	fill2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	foot.add_child(fill2)
-	foot.add_child(UiKit.action_button("Back to Camp", func():
+	v.add_child(foot)
+	UiKit.dock_footer(v, UiKit.nav_footer(UiKit.action_button("Back to Camp", func():
 		hub.go_back()
 		if hub.page_stack.is_empty() or hub.page_stack[-1]["title"] != "Training Camp":
 			hub.open("Training Camp", training_camp)
 		else:
-			hub.replace("Training Camp", training_camp), 18))
-	v.add_child(foot)
+			hub.replace("Training Camp", training_camp), 18)))
 	return v
 
 
@@ -7080,9 +7075,9 @@ func negotiate() -> Control:
 	elif n.extension:
 		if n.is_resting():
 			left.add_child(UiKit.label("He's taking the week to think it over. Come back after the next match.", 20, UiKit.MUTED))
-		left.add_child(UiKit.button("Back to Re-sign", func(): hub.replace("Re-sign Players", resign), 20))
+		UiKit.dock_footer(v, UiKit.nav_footer(UiKit.action_button("Back to Re-sign", func(): hub.replace("Re-sign Players", resign), 18)))
 	else:
-		left.add_child(UiKit.button("Back to Re-sign Players", func(): hub.replace("Re-sign Players", resign), 20))
+		UiKit.dock_footer(v, UiKit.nav_footer(UiKit.action_button("Back to Re-sign", func(): hub.replace("Re-sign Players", resign), 18)))
 	var right := _vbox(10)
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_child(right)
@@ -7797,7 +7792,7 @@ func trade_center() -> Control:
 				_trade_msg_color = UiKit.BAD
 		_trade_rebuild(), 18)
 	propose.disabled = err != "" or _trade_get.is_empty() or not open
-	actions.add_child(propose)
+	UiKit.dock_footer(v, UiKit.nav_footer(propose))   # forward action: pinned bottom-right
 	var wwit := UiKit.button("What would it take?", func():
 		var g := tr.what_would_it_take(s, ai, _trade_give, _trade_get)
 		_trade_counter = {}
@@ -8266,9 +8261,9 @@ func trade_block() -> Control:
 	var v := _vbox(8)
 	var roster: Array = user.org()
 	roster.sort_custom(func(a: Soldier, b: Soldier): return a.best_ovr() > b.best_ovr())
-	var head := _row(14)
+	var head := _row(8)
 	var spacer := Control.new()
-	spacer.custom_minimum_size.x = 14 + 48 + 14 + 300
+	spacer.custom_minimum_size.x = 14 + 48 + 8 + 230
 	head.add_child(spacer)
 	for c in [["OVR", 64], ["POT", 64]]:
 		head.add_child(_col_head(c[0], c[1]))
@@ -8286,19 +8281,20 @@ func trade_block() -> Control:
 		info.custom_minimum_size.y = 64
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		info.pressed.connect(func(): open_player(p))
-		var hb := _row(14)
+		var hb := _row(8)
 		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		hb.set_anchors_preset(Control.PRESET_FULL_RECT)
 		hb.offset_left = 14
 		hb.offset_right = -14
 		info.add_child(hb)
+		info.custom_minimum_size.x = 14 + 48 + 8 + 230 + 8 + 64 + 8 + 64 + 8 + 92 * Stats.GROUP_ORDER.size() + 8 * Stats.GROUP_ORDER.size() + 150 + 8 + 70 + 14
 		var por := Portrait.new(so, 48, user.color, user)
 		por.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		hb.add_child(por)
 		var sub := "%s  ·  age %d" % [Scheme.ROLE_NAMES[Scheme.best_role(so.stats)], so.age]
 		if so.trade_request:
 			sub += "  ·  [TRADE REQUESTED]"
-		var nm := _two_lines(("★ " if on else "") + so.display_name(), Color.WHITE, sub, 300, 17)
+		var nm := _two_lines(("★ " if on else "") + so.display_name(), Color.WHITE, sub, 230, 17)
 		if so.trade_request:
 			nm.get_child(1).add_theme_color_override("font_color", UiKit.ACCENT.lightened(0.2))
 		hb.add_child(nm)
@@ -8319,7 +8315,7 @@ func trade_block() -> Control:
 				tr.block[p.id] = true
 			hub.replace("Trade Block", trade_block)
 		var b := UiKit.action_button("★ On the block", toggle, 15) if on else UiKit.button("Add to block", toggle, 15)
-		b.custom_minimum_size = Vector2(160, 64)
+		b.custom_minimum_size = Vector2(140, 64)
 		b.disabled = not Trades.tradeable(so)
 		if not Trades.tradeable(so):
 			b.text = "Expiring"

@@ -242,13 +242,8 @@ func back_to_home() -> void:
 
 
 func _back_home_button() -> Button:
-	var b := UiKit.button("<  BACK TO HOME", back_to_home, 20)
+	var b := UiKit.back_button(back_to_home, "< Back to Home")
 	b.name = "BackToHome"
-	UiKit.style_primary(b)
-	b.custom_minimum_size = Vector2(280, 50)
-	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	b.tooltip_text = "Esc / B"
-	b.set_meta(&"skip_autofocus", true)
 	return b
 
 
@@ -996,11 +991,7 @@ func _page_frame(title: String, body: Control) -> Control:
 	head.add_theme_constant_override("separation", 14)
 	v.add_child(head)
 	if not page_stack[-1].get("no_back", false):
-		var back := UiKit.button("< Back", go_back, 18)
-		back.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		back.custom_minimum_size.y = 34
-		back.set_meta(&"skip_autofocus", true)
-		head.add_child(back)
+		head.add_child(UiKit.back_button(go_back))
 	var crumbs := "%s  /  " % tab_label(tab_index).to_upper()
 	for i in page_stack.size() - 1:
 		crumbs += "%s  /  " % page_stack[i]["title"]
@@ -1017,6 +1008,19 @@ func _page_frame(title: String, body: Control) -> Control:
 	head.add_child(crumb_l)
 	_scroll = _make_scroll()
 	v.add_child(_scroll)
+	# A page's nav footer (Continue / Confirm, bottom-right) is pinned under the scroll area, so it never moves.
+	var bar := MarginContainer.new()
+	bar.name = "NavBar"
+	bar.add_theme_constant_override("margin_top", 6)
+	bar.add_theme_constant_override("margin_bottom", 4)
+	bar.visible = false
+	v.add_child(bar)
+	v.set_meta(&"nav_bar", bar)   # UiKit.dock_footer finds this when a page re-renders in place
+	var foot: Control = body.get_meta(&"nav_footer") if body.has_meta(&"nav_footer") else null
+	if foot != null and is_instance_valid(foot) and foot.get_parent() != null:
+		foot.get_parent().remove_child(foot)
+		bar.add_child(foot)
+		bar.visible = true
 	_scroll.add_child(body)
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if body.has_meta(&"fixed_page"):
@@ -1259,7 +1263,41 @@ func _tab_view(i: int) -> Control:
 			_club_view(v)
 		Tab.SETTINGS:
 			_settings_view(v)
+	if i == Tab.HOME:
+		return _home_with_footer(_scroll)
 	return _scroll
+
+
+## Home: the week card's actions (Preview / Sim To / Play) are the screen's forward actions, so they live in the
+## standard bottom-right footer, pinned under the scrolling content, with Play rightmost.
+func _home_with_footer(scroll: ScrollContainer) -> Control:
+	var actions: Control = scroll.find_child("CardActions", true, false)
+	if actions == null:
+		return scroll
+	actions.get_parent().remove_child(actions)
+	var h := actions as HBoxContainer
+	h.alignment = BoxContainer.ALIGNMENT_END
+	h.add_theme_constant_override("separation", 14)
+	for b in h.get_children():
+		var bb := b as Control
+		bb.size_flags_horizontal = Control.SIZE_SHRINK_END
+		bb.size_flags_stretch_ratio = 1.0
+		bb.custom_minimum_size = Vector2(maxf(bb.custom_minimum_size.x, UiKit.NAV_SECONDARY_SIZE.x), 54)
+	var play: Control = h.find_child("PlayButton", true, false)
+	if play != null:
+		play.custom_minimum_size.x = 300
+	var wrap := VBoxContainer.new()
+	wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	wrap.add_theme_constant_override("separation", 6)
+	wrap.add_child(scroll)
+	var bar := MarginContainer.new()
+	bar.name = "NavBar"
+	bar.add_theme_constant_override("margin_top", 6)
+	bar.add_theme_constant_override("margin_bottom", 4)
+	bar.add_child(h)
+	wrap.add_child(bar)
+	return wrap
 
 
 ## Done this week -> the results; otherwise the intensity screen (Confirm & Train).

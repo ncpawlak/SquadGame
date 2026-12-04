@@ -101,7 +101,6 @@ func _fill_plan(box: VBoxContainer, camp: bool, st: Dictionary, fns: Dictionary)
 	var err := WeeklyPlan.error(plan, camp)
 	if err != "":
 		box.add_child(_label(err, 15, UiKit.BAD))
-	var foot := _hbox(12)
 	var confirm := UiKit.primary_button("Confirm plan", func():
 		if camp:
 			p.camp_plan = plan.duplicate()
@@ -112,9 +111,7 @@ func _fill_plan(box: VBoxContainer, camp: bool, st: Dictionary, fns: Dictionary)
 		hub.app.toast("Camp plan confirmed." if camp else "Weekly plan confirmed. It repeats until you change it.")
 		hub.go_back(), 22)
 	confirm.disabled = err != ""
-	foot.add_child(confirm)
-	foot.add_child(UiKit.button("Cancel", func(): hub.go_back(), 16))
-	box.add_child(foot)
+	UiKit.dock_footer(box, UiKit.nav_footer(confirm, [UiKit.button("Cancel", func(): hub.go_back(), 18)]))
 
 
 ## The fatigue meter: the four bands, a marker for fatigue now, and the bar for where it ends this week.
@@ -308,7 +305,6 @@ func _fill_placement(box: VBoxContainer, group: StringName, st: Dictionary, fns:
 		err = ""
 	if err != "":
 		box.add_child(_label(err, 15, UiKit.GOLD if placed < n else UiKit.BAD))
-	var foot := _hbox(12)
 	var confirm := UiKit.primary_button("Confirm", func():
 		var gains := Progression.place_group(p, group, alloc)
 		if not gains.is_empty():
@@ -319,6 +315,4 @@ func _fill_placement(box: VBoxContainer, group: StringName, st: Dictionary, fns:
 			hub.app.toast("%s %d  (%s)" % [Stats.GROUP_LABELS[group], p.group_rating(group), ", ".join(parts)])
 		hub.go_back(), 22)
 	confirm.disabled = placed < n or Progression.placement_error(p, group, alloc) != ""
-	foot.add_child(confirm)
-	foot.add_child(UiKit.button("Cancel", func(): hub.go_back(), 16))
-	box.add_child(foot)
+	UiKit.dock_footer(box, UiKit.nav_footer(confirm, [UiKit.button("Cancel", func(): hub.go_back(), 18)]))

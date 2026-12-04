@@ -112,9 +112,6 @@ func _fill_loadout(box: VBoxContainer, st: Dictionary, fns: Dictionary) -> void:
 		box.add_child(_label("%s:  base %d  +%d gear  =  %d%s" % [Stats.LABELS[stat], p.base_stat(stat), d, int(p.stats[stat]), "   (gear cap %d)" % Gear.STAT_CAP if capped else ""], 15, UiKit.TEXT))
 	if not any:
 		box.add_child(_label("No gear bonuses yet.", 15, UiKit.MUTED))
-	var foot := _hbox(12)
-	foot.add_child(UiKit.button("Back", func(): hub.go_back(), 16))
-	box.add_child(foot)
 
 
 func _empty_reason(p: Soldier, slot: StringName) -> String:
@@ -282,10 +279,7 @@ func _fill_sponsors(box: VBoxContainer, fns: Dictionary) -> void:
 			_tab_shop(box, s, p, fns)
 		_:
 			_tab_deals(box, s, p, fns)
-	var foot := _hbox(12)
-	foot.add_child(UiKit.button("Loadout", func(): hub.open("Loadout", func(): return loadout_page()), 16))
-	foot.add_child(UiKit.button("Back", func(): hub.go_back(), 16))
-	box.add_child(foot)
+	box.add_child(UiKit.button("Loadout", func(): hub.open("Loadout", func(): return loadout_page()), 16))
 
 
 func _gauge_card(caption: String, value: String, v: float, maximum: float, color: Color, sub: String, tip := "") -> Control:
@@ -570,6 +564,3 @@ func _fill_stories(box: VBoxContainer, fns: Dictionary) -> void:
 				if msg != "":
 					hub.app.toast(msg)
 				fns["render"].call(), 15))
-	var foot := _hbox(12)
-	foot.add_child(UiKit.button("Back", func(): hub.go_back(), 16))
-	box.add_child(foot)

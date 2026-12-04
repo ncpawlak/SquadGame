@@ -170,9 +170,11 @@ static func night(season: Season, res: Dictionary, on_done: Callable) -> Control
 		timer.wait_time = SUSPENSE_SECS if (mine > 0 and until >= 0 and until < SUSPENSE_PICKS) else REVEAL_SECS
 
 	timer.timeout.connect(step)
-	foot.add_child(UiKit.button("Skip to my pick", func():
+	var skip := UiKit.button("Skip to my pick", func():
 		while not st["done"]:
-			step.call(), 16))
+			step.call(), 18)
+	skip.custom_minimum_size = UiKit.NAV_SECONDARY_SIZE
+	foot.add_child(skip)
 	timer.autostart = true
 	return f[0]
 
@@ -211,10 +213,13 @@ static func offers(season: Season, on_signed: Callable) -> Control:
 static func landing(season: Season, on_continue: Callable) -> Control:
 	var team := season.player_team
 	var s := season.player
+	var page := VBoxContainer.new()
+	page.name = "DraftLanding"
 	var root := HBoxContainer.new()
-	root.name = "DraftLanding"
+	root.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_theme_constant_override("separation", 70)
-	var shell := FrontEnd.backdrop_wrap(FrontEnd.margin(root, 80, 60))
+	page.add_child(root)
+	var shell := FrontEnd.backdrop_wrap(FrontEnd.margin(page, 80, 60))
 	var crest := FrontEnd.team_accent(team.abbrev)
 	var art := FrontEnd.disc_art(crest, UiKit.logo_tex(team.abbrev), 380, false)
 	art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -237,6 +242,5 @@ static func landing(season: Season, on_continue: Callable) -> Control:
 	col.add_child(pad2)
 	var go := UiKit.primary_button("Begin your rookie season", on_continue, 24)
 	go.custom_minimum_size = Vector2(380, 58)
-	go.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	col.add_child(go)
+	page.add_child(UiKit.nav_footer(go))
 	return shell

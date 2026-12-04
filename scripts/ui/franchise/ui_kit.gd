@@ -448,6 +448,104 @@ static func primary_button(text: String, cb: Callable, size := 20) -> Button:
 	return b
 
 
+# --- navigation buttons: the one standard placement -------------------------------------------
+# See docs/ui-button-standard.md.
+#   TOP-LEFT      Back / Cancel / Home / Close: leave this screen without finishing it.
+#   BOTTOM-RIGHT  Continue / Next / Confirm / Done: the one forward action, rightmost.
+#   Left of it    Secondary footer actions (Skip, Auto, View player), same row.
+# Never put Back at the bottom, and never put Continue at the top or left.
+
+const NAV_BACK_SIZE := Vector2(120, 40)
+const NAV_PRIMARY_SIZE := Vector2(240, 48)
+const NAV_SECONDARY_SIZE := Vector2(140, 48)
+
+
+## Back's look: a slanted dark plate with a visible rim at rest (so it reads as a button on every background),
+## lighting to the accent on hover / focus. Deliberately quieter than the accent-filled forward button.
+static func _style_back(b: Button) -> void:
+	var mk := func(bg: Color, border: Color, bw: int, glow: float) -> StyleBoxFlat:
+		var s := flat(bg, 3, bw, border)
+		s.skew = Vector2(SKEW, 0)
+		s.content_margin_left = 20
+		s.content_margin_right = 20
+		s.content_margin_top = 6
+		s.content_margin_bottom = 6
+		if glow > 0.0:
+			s.shadow_color = Color(ACCENT, glow)
+			s.shadow_size = 8
+		return s
+	b.add_theme_stylebox_override("normal", mk.call(Color(0.05, 0.08, 0.14, 0.82), Color(1, 1, 1, 0.28), 1, 0.0))
+	b.add_theme_stylebox_override("hover", mk.call(Color(ACCENT, 0.22), ACCENT, 2, 0.35))
+	b.add_theme_stylebox_override("focus", mk.call(Color(ACCENT, 0.22), ACCENT, 2, 0.35))
+	b.add_theme_stylebox_override("pressed", mk.call(Color(ACCENT, 0.36), Color.WHITE, 2, 0.2))
+	b.add_theme_stylebox_override("disabled", mk.call(Color(0.05, 0.08, 0.14, 0.5), LINE, 1, 0.0))
+	b.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
+	for k in ["font_hover_color", "font_focus_color", "font_pressed_color"]:
+		b.add_theme_color_override(k, Color.WHITE)
+	b.add_theme_color_override("font_disabled_color", MUTED)
+	install_fonts()
+	b.add_theme_font_override("font", font_display)
+	b.focus_mode = Control.FOCUS_ALL
+	_hook_pop(b)
+
+
+## The standard "< Back" button. Always the first thing in the top-left of a screen's header row.
+## `label` can name a different exit ("< Home", "< Cancel", "< Close") but stays in the same spot.
+static func back_button(cb: Callable, label := "< Back") -> Button:
+	var b := Button.new()
+	b.text = label
+	b.add_theme_font_size_override("font_size", bfs(18))
+	_style_back(b)
+	b.pressed.connect(cb)
+	b.custom_minimum_size = NAV_BACK_SIZE
+	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	b.tooltip_text = "Esc / B"
+	b.set_meta(&"skip_autofocus", true)
+	return b
+
+
+## The standard footer: pinned to the bottom-right, `primary` rightmost, `secondary` buttons to its left.
+## Sizes are normalised here so the row looks the same on every screen.
+static func nav_footer(primary: Button, secondary: Array = []) -> HBoxContainer:
+	var f := HBoxContainer.new()
+	f.name = "NavFooter"
+	f.alignment = BoxContainer.ALIGNMENT_END
+	f.add_theme_constant_override("separation", 14)
+	for s in secondary:
+		var sb: Button = s
+		sb.custom_minimum_size = Vector2(maxf(sb.custom_minimum_size.x, NAV_SECONDARY_SIZE.x), NAV_SECONDARY_SIZE.y)
+		f.add_child(sb)
+	if primary != null:
+		primary.custom_minimum_size = Vector2(maxf(primary.custom_minimum_size.x, NAV_PRIMARY_SIZE.x), NAV_PRIMARY_SIZE.y)
+		f.add_child(primary)
+	return f
+
+
+## Adds `footer` (from nav_footer) to a hub page body and marks it so the page frame pins it to the bottom
+## of the screen, outside the scroll area, where the primary button never moves. (Without a frame, e.g. a page
+## shown inline on a tab, it simply stays at the end of the body.)
+static func dock_footer(body: Control, footer: Control) -> void:
+	# Already inside a page frame (the page re-rendered itself in place): swap the pinned footer.
+	var n: Node = body
+	while n != null:
+		if n.has_meta(&"nav_bar"):
+			var bar: Control = n.get_meta(&"nav_bar")
+			for c in bar.get_children():
+				bar.remove_child(c)
+				c.queue_free()
+			bar.add_child(footer)
+			bar.visible = true
+			return
+		n = n.get_parent()
+	# Still being built: keep it in the body and mark the page's root, so the frame can pin it.
+	body.add_child(footer)
+	var top: Node = body
+	while top.get_parent() != null:
+		top = top.get_parent()
+	top.set_meta(&"nav_footer", footer)
+
+
 ## Madden-style menu tile: accent swoosh on top, a soft accent glow, title, subtitle and an
 ## optional badge ("SOON" for laid-out-but-not-built features).
 static func tile(title: String, subtitle: String, size: Vector2, accent: Color, cb: Callable, badge := "") -> Button:

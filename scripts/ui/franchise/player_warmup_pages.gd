@@ -84,9 +84,6 @@ func _fill_hub(box: VBoxContainer, fns: Dictionary) -> void:
 		auto.disabled = err != ""
 		rv.add_child(auto)
 		box.add_child(row)
-	var foot := _hbox(12)
-	foot.add_child(UiKit.button("Back", func(): hub.go_back(), 16))
-	box.add_child(foot)
 
 
 ## Runs the group's drill task by task; the mean score is the warm-up score.

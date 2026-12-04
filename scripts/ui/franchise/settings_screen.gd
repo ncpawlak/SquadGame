@@ -29,11 +29,7 @@ func _ready() -> void:
 	left.custom_minimum_size.x = 760
 	left.add_theme_constant_override("separation", 6)
 	root.add_child(left)
-	var back := MenuText.new("< Back", 26, UiKit.MUTED, "", 160)
-	back.rest_alpha = 0.55
-	back.pressed.connect(app.show_title)
-	back.set_meta(&"skip_autofocus", true)
-	left.add_child(back)
+	left.add_child(UiKit.back_button(app.show_title))
 	var gap := Control.new()
 	gap.custom_minimum_size.y = 28
 	left.add_child(gap)

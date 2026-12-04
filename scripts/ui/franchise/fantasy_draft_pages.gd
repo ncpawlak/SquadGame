@@ -478,8 +478,7 @@ func _recap(d) -> Control:
 	v.add_child(UiKit.label("Fantasy Draft complete", 28, Color.WHITE))
 	var cont := UiKit.primary_button("Continue", _continue, 20)
 	cont.name = "FantasyContinue"
-	cont.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	v.add_child(cont)
+	UiKit.dock_footer(v, UiKit.nav_footer(cont))
 	v.add_child(_section("YOUR DRAFT CLASS"))
 	v.add_child(_picks_list(d.team_picks(user), 30))
 	v.add_child(_section("FINAL BOARD"))
