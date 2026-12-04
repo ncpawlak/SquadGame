@@ -81,6 +81,9 @@ var _committed_events := 0
 var _committed_rounds := 0
 var _emitted_final := false
 var _swapped_out := false
+## Seconds of play (the clock freezes in intermissions) and the play time each soldier last spawned at: spawn protection fades with it.
+var _play_time := 0.0
+var _spawn_at: Dictionary = {}  # soldier id -> _play_time at his last spawn
 
 
 ## Builds the arena and the soldiers under `parent`. `human` plays his own soldier when he starts for either team.
@@ -128,11 +131,14 @@ func setup(team_a: Team, team_b: Team, p_seed := 1, p_human: Soldier = null, p_f
 			result.soldiers[s.id] = s
 			result.box[s.id] = FpsMatchRules.box_template(s.id, t, slot)
 			_place(unit, t, slot)
+			_spawn_at[s.id] = 0.0
 			unit.died.connect(_on_unit_died.bind(unit))
 			unit.damaged.connect(_on_unit_damaged.bind(unit))
 			var w = unit.get("weapon")
 			if w != null and w is Object and (w as Object).has_signal("fired"):
 				w.fired.connect(_on_unit_fired.bind(unit))
+			if w is FpsWeapon:
+				(w as FpsWeapon).fire_gate = may_fire.bind(unit)
 			_last_pos[s.id] = unit.global_position
 			i += 1
 	_freeze_all(true)
@@ -181,7 +187,7 @@ func _make_human(s: Soldier, t: int) -> Node3D:
 	p.team_id = t
 	add_child(p)
 	p.setup(s)
-	p.damage_gate = func(pl: FpsPlayer) -> bool: return not in_spawn_zone(pl.team_id, pl.global_position)
+	p.damage_gate = func(pl: FpsPlayer) -> bool: return not spawn_protected(pl)
 	human = p
 	return p
 
@@ -286,9 +292,25 @@ func scheme_of(team_id: int) -> Scheme:
 	return teams[team_id].scheme
 
 
-## In `team`'s own spawn zone (nobody can be shot there).
+## In `team`'s own spawn zone.
 func in_spawn_zone(team: int, v: Vector3) -> bool:
 	return arena.in_spawn_zone(team, v)
+
+
+## Seconds since this unit last spawned (play time only).
+func spawn_age(u: Node3D) -> float:
+	return _play_time - float(_spawn_at.get(u.soldier.id, -1000.0))
+
+
+## Spawn protection (the sim's rule, see FpsSpawnRules): in a spawn zone within the protection window after spawning, nobody can
+## hit him. It fades: a soldier who sits in a zone is fair game after FpsSpawnRules.protect_s().
+func spawn_protected(u: Node3D) -> bool:
+	return FpsSpawnRules.protected(Vector2(u.global_position.x, u.global_position.z), spawn_age(u))
+
+
+## Nobody fires out of a spawn zone.
+func may_fire(u: Node3D) -> bool:
+	return FpsSpawnRules.may_fire(Vector2(u.global_position.x, u.global_position.z))
 
 
 func _on_hill(u: Node3D) -> bool:
@@ -316,6 +338,7 @@ func step(delta: float) -> void:
 
 func _step_play(delta: float) -> void:
 	clock_s += delta
+	_play_time += delta
 	var sd := mode == MatchEngine.MODE_SUDDEN_DEATH
 	time_left = maxf(0.0, (FpsMatchRules.ROUND_TIME_LIMIT_S if sd else FpsMatchRules.ARENA_SAFETY_LIMIT_S) - clock_s)
 	for t in 2:
@@ -545,6 +568,7 @@ func _respawn_unit(u: Node3D) -> void:
 	_dead_for.erase(id)
 	_dmg.erase(id)
 	u.respawn(at)
+	_spawn_at[id] = _play_time
 	u.global_position = at
 	u.rotation.y = arena.spawn_facing_yaw(t)
 	if u == human:

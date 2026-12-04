@@ -40,6 +40,8 @@ var team := 0
 var slot: StringName = &""
 var scheme: Scheme = null
 var koth := false
+## The sim's spawn-zone rules (FpsSpawnRules): no cover inside a zone, and a soldier in a zone leaves it. Off for the pure 2D tests.
+var zones_rule := false
 var rng := RandomNumberGenerator.new()
 
 # ratings, 0..1
@@ -228,6 +230,16 @@ func standoff() -> float:
 
 ## Where he is headed this tick, and his posture (MatchEngine._goal). Call once per tick.
 func goal(pos: Vector2, arena: ArenaMap, allies: Array, enemies: Array, reloading := false) -> Vector2:
+	if zones_rule and FpsSpawnRules.in_any_zone(pos):
+		# Inside a zone: no sitting behind cover, just walk out.
+		cover_spot = Vector2.INF
+		var out := _goal_open(pos, arena, allies, enemies, reloading)
+		posture = POSTURE_ADVANCE
+		return out
+	return _goal_open(pos, arena, allies, enemies, reloading)
+
+
+func _goal_open(pos: Vector2, arena: ArenaMap, allies: Array, enemies: Array, reloading := false) -> Vector2:
 	var goer := koth and goes_point
 	if goer and ArenaMap.HILL.grow(COMMIT_DIST).has_point(pos):
 		posture = POSTURE_POINT
@@ -290,7 +302,7 @@ func choose_cover(pos: Vector2, arena: ArenaMap, allies: Array, want: Vector2, g
 			taken.append(c)
 	var spot := arena.cover_toward(pos, want, threat_pos, lerpf(BOUND_RADIUS_MIN, BOUND_RADIUS_MAX, aw),
 		gain, taken, 6.0 * tw)
-	if spot == Vector2.INF:
+	if spot == Vector2.INF or (zones_rule and not FpsSpawnRules.cover_ok(spot)):
 		return false
 	cover_spot = spot
 	peeking = false
@@ -326,7 +338,7 @@ func shot_at(pos: Vector2, arena: ArenaMap, shooter_pos: Vector2) -> void:
 	if rng.randf() > 0.15 + aw * 0.6:
 		return
 	var spot := arena.find_cover(pos, shooter_pos, COVER_SEARCH_RADIUS)
-	if spot != Vector2.INF:
+	if spot != Vector2.INF and not (zones_rule and not FpsSpawnRules.cover_ok(spot)):
 		cover_spot = spot
 		peeking = false
 		phase_end = 0

@@ -63,6 +63,8 @@ var mag_limit: int = -1
 ## Optional active-reload sweet spot as fractions of the reload (x = start, y = end); x < 0 means none. The HUD draws it.
 var sweet_spot: Vector2 = Vector2(-1.0, -1.0)
 var trigger_held: bool = false
+## Optional Callable() -> bool: false while he may not fire (the career match's spawn zones). A held trigger does nothing, no ammo is used.
+var fire_gate: Callable = Callable()
 var _cooldown: float = 0.0
 var _burst_left: int = 0
 var _trigger_released: bool = true
@@ -418,6 +420,8 @@ func _space() -> PhysicsDirectSpaceState3D:
 ## distance, headshot, damage}. In burst mode this starts the burst (the rest follow in tick).
 func try_fire() -> Dictionary:
 	if reloading or _cooldown > 0.0:
+		return _empty_result()
+	if fire_gate.is_valid() and not fire_gate.call():
 		return _empty_result()
 	if ammo <= 0:
 		empty.emit()

@@ -171,8 +171,8 @@ func respawn(at: Vector3) -> void:
 func take_damage(amount: float, hit: Dictionary = {}) -> void:
 	if not alive:
 		return
-	# Nobody can be shot in their own spawn zone (the sim's rule).
-	if _arena != null and ArenaMap.in_spawn_zone(team_id, Vector2(global_position.x, global_position.z)):
+	# Spawn protection (the sim's rule): untouchable in a spawn zone while it lasts; the game owns the clock and fades it.
+	if _spawn_protected():
 		return
 	var src = hit.get("source", null)
 	if brain != null and src is Node3D and is_instance_valid(src):
@@ -402,6 +402,7 @@ func _role_init() -> void:
 	brain = FpsRoleBrain.new()
 	var sch: Scheme = world.scheme_of(team_id) if world.has_method("scheme_of") else null
 	brain.setup(soldier, team_id, role, slot, sch, rng)
+	brain.zones_rule = world.has_method("spawn_protected")  # the match game owns the zone clock
 	_role_refresh_mode()
 	brain.reset_life()
 
@@ -443,6 +444,16 @@ func _aim_height(n: Node3D) -> float:
 	return 0.55 if down else EYE_HEIGHT * 0.8
 
 
+## In a spawn zone within the protection window. Worlds that keep the clock (FpsMatchGame) answer; others get the plain rule
+## (own zone, forever).
+func _spawn_protected() -> bool:
+	if world != null and world.has_method("spawn_protected"):
+		return world.spawn_protected(self)
+	if _arena == null:
+		return false
+	return ArenaMap.in_spawn_zone(team_id, _pos2())
+
+
 func _role_scan() -> void:
 	var best: Node3D = null
 	var best_d := INF
@@ -453,7 +464,10 @@ func _role_scan() -> void:
 		if not e.alive:
 			continue
 		var ep := Vector2(e.global_position.x, e.global_position.z)
-		if ArenaMap.in_spawn_zone(other, ep):
+		if world.has_method("spawn_protected"):
+			if world.spawn_protected(e):
+				continue  # untouchable while his protection lasts
+		elif ArenaMap.in_spawn_zone(other, ep):
 			continue  # untouchable in his spawn zone
 		var d: float = e.global_position.distance_to(global_position)
 		if d > tun["spot_range"]:
@@ -485,7 +499,10 @@ func _role_tick() -> void:
 	var other := 1 - team_id
 	for e in world.enemies_of(team_id):
 		var u := _unit(e)
-		if not ArenaMap.in_spawn_zone(other, u["pos"]):
+		if world.has_method("spawn_protected"):
+			if not world.spawn_protected(e):
+				enemies.append(u)
+		elif not ArenaMap.in_spawn_zone(other, u["pos"]):
 			enemies.append(u)
 	_role_refresh_mode()
 	if brain.koth:
@@ -495,6 +512,8 @@ func _role_tick() -> void:
 		squad.append(me)
 		brain.point_decisions(pos2, health, squad, enemies)
 	_goal2 = brain.goal(pos2, _arena, allies, enemies, weapon.reloading if "reloading" in weapon else false)
+	if brain.zones_rule:
+		_goal2 = FpsSpawnRules.clamp_goal(pos2, _goal2)  # out of the zone promptly, and nobody chases into one
 	state = brain.posture
 	_set_crouch(brain.ducked(pos2))
 
