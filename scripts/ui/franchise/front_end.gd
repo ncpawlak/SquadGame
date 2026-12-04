@@ -9,6 +9,8 @@ const FRANCHISE := Color("#f59e0b")
 ## The league. Its emblem lives at LOGO_PATH (see tools/prep_psl_logo.py); until it exists a drawn placeholder shows.
 const LEAGUE_NAME := "PRO SQUAD LEAGUE"
 const LEAGUE_SHORT := "PSL"
+## The game's official title (window title, wordmark, intro).
+const GAME_SHORT := "PSL27"
 const LOGO_PATH := "res://assets/branding/psl_logo.png"
 const PSL_NAVY := Color("#0b2150")
 const PSL_RED := Color("#b8001a")
@@ -142,7 +144,7 @@ class Emblem extends Control:
 		draw_string(font, Vector2(size.x / 2.0 - w / 2.0, size.y * 0.58), FrontEnd.LEAGUE_SHORT, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
 
 
-## The "PRO SQUAD LEAGUE" wordmark: emblem, name, and PSL.
+## The "PRO SQUAD LEAGUE" wordmark: emblem, name, and PSL27.
 static func wordmark(size := 46) -> Control:
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 16)
@@ -151,7 +153,7 @@ static func wordmark(size := 46) -> Control:
 	col.add_theme_constant_override("separation", -2)
 	col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	col.add_child(UiKit.display(LEAGUE_NAME, size, Color.WHITE, true))
-	col.add_child(UiKit.display(LEAGUE_SHORT, int(size * 0.5), PSL_RED.lightened(0.25)))
+	col.add_child(UiKit.display(GAME_SHORT, int(size * 0.5), PSL_RED.lightened(0.25)))
 	bar.add_child(col)
 	return bar
 
