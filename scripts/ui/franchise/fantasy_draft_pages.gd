@@ -189,7 +189,7 @@ func _filter_row() -> Control:
 func _sort_value(x: Soldier) -> Variant:
 	match sort_key:
 		&"name": return x.full_name().to_lower()
-		&"pot": return x.potential_ovr()
+		&"pot": return x.potential_sort_key()
 		&"age": return x.age
 		&"ovr": return x.best_ovr()
 	return x.group_rating(sort_key)
