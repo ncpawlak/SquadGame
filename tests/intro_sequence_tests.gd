@@ -31,7 +31,7 @@ func _run() -> void:
 	_check(fired[0] == 1, "finished fires once")
 	var j := IntroSequence.new()
 	root.add_child(j)
-	for n in 200:
+	for n in int((IntroSequence.KINESYS_LEN + IntroSequence.PSL_LEN) / 0.05) + 5:
 		j.advance(0.05)
 	_check(j.done, "runs to completion by itself")
 	var ev := InputEventKey.new()
