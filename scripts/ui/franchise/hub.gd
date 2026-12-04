@@ -519,7 +519,16 @@ func play_match(m: ScheduledMatch) -> void:
 		return
 	_root.visible = false
 	_bg.visible = false  # the team-gradient backdrop would cover the 3D scene
-	play_runner = FpsMatchRunner.launch(self, m, _on_play_finished.bind(m), season.player)
+	play_runner = FpsMatchRunner.launch(self, m, _on_play_finished.bind(m), season.player, play_options())
+
+
+## The franchise presentation settings for a played match: the 3D arena (off where the 3D viewer is off, e.g. the web build's
+## default), its quality tier, the broadcast intro and the victory screen.
+func play_options() -> Dictionary:
+	var low: bool = season.settings.viewer_low_quality and not season.settings.viewer_auto_quality
+	return {"arena3d": season.settings.viewer_3d,
+		"quality": Arena3D.Quality.LOW if low else Arena3D.default_quality,
+		"season": season, "intro": season.settings.viewer_intro, "victory": true}
 
 
 func _on_play_finished(r: MatchResult, m: ScheduledMatch) -> void:
