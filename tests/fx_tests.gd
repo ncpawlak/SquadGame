@@ -33,6 +33,22 @@ func _normal_mode() -> void:
 	_check(l.text == "40", "skipped count lands on the final value (%s)" % l.text)
 	_check(not Fx.busy(), "nothing is running after a skip")
 
+	# A styled button that loses focus leaves a fading plate behind (no snap), which frees itself.
+	var fb := Button.new()
+	fb.text = "Focus me"
+	fb.custom_minimum_size = Vector2(120, 40)
+	UiKit.style_ghost(fb)
+	holder.add_child(fb)
+	await process_frame
+	await process_frame
+	fb.grab_focus()
+	await process_frame
+	var kids := fb.get_child_count()
+	fb.release_focus()
+	_check(fb.get_child_count() == kids + 1, "unfocus leaves a fading plate")
+	await create_timer(0.4).timeout
+	_check(fb.get_child_count() == kids, "the fading plate cleans itself up")
+
 	# count_memo: first show is static, a later change animates from the old number.
 	var m := Label.new()
 	holder.add_child(m)
@@ -60,6 +76,16 @@ func _reduced_mode() -> void:
 	var holder := Control.new()
 	root.add_child(holder)
 	_check(Fx.dur(1.0) == 0.0, "durations collapse to zero")
+	var rb := Button.new()
+	rb.custom_minimum_size = Vector2(120, 40)
+	UiKit.style_ghost(rb)
+	holder.add_child(rb)
+	await process_frame
+	rb.grab_focus()
+	await process_frame
+	var rk := rb.get_child_count()
+	rb.release_focus()
+	_check(rb.get_child_count() == rk, "reduced mode: unfocus adds no plate")
 	var l := Label.new()
 	holder.add_child(l)
 	Fx.count_between(l, 0, 25, "%d", 1.0)
