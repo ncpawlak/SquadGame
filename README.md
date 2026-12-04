@@ -624,6 +624,7 @@ godot --headless --path . --script res://tests/fantasy_draft_ui.gd  # fantasy dr
 godot --headless --path . --script res://tests/fx_tests.gd  # UI animation helpers and CapBar end states
 godot --headless --path . --script res://tests/data_edit_tests.gd  # Data Edit model on a scratch copy of league.json
 godot --headless --path . --script res://tests/camp_tests.gd  # focus camp: formula, groups, run-all, determinism
+godot --headless --path . --script res://tests/potential_sort_tests.gd  # POT sort key: grade first, stars tiebreak
 godot --headless --path . --script res://tests/scrimmage_tests.gd  # scrimmage: splits, XP, breakouts
 godot --headless --path . --script res://tools/camp_probe.gd  # camp points balance
 godot --headless --path . --script res://tools/scrimmage_probe.gd  # breakout rate and AI impact XP
