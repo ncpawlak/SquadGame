@@ -496,6 +496,28 @@ func test_season_review_and_aging() -> void:
 	check(rookies > 0, "drafted soldiers record their draft year")
 
 
+func test_group_sort_uses_range_then_hidden_grade() -> void:
+	var d := Season.new_franchise(21).draft
+	var g: StringName = Stats.GROUP_ORDER[0]
+	var mk := func(lo: int, hi: int, grade: String) -> Prospect:
+		var p := Prospect.new()
+		p.reveals[g] = Vector2i(lo, hi)
+		p.true_grade = grade
+		return p
+	var good: Prospect = mk.call(3, 4, "C")
+	var avg_best: Prospect = mk.call(2, 4, "A")
+	var avg_mid: Prospect = mk.call(2, 4, "B")
+	var avg_low: Prospect = mk.call(2, 4, "D")
+	var unscouted := Prospect.new()
+	unscouted.true_grade = "A"
+	var list: Array = [avg_low, avg_best, unscouted, good, avg_mid]
+	list.sort_custom(func(a: Prospect, b: Prospect): return Draft.group_sort_key(a, g) > Draft.group_sort_key(b, g))
+	check(list[0] == good, "good-to-elite ranks above every average-to-elite, whatever its hidden grade")
+	check(list[1] == avg_best and list[2] == avg_mid and list[3] == avg_low, "equal ranges order by hidden scout grade")
+	check(list[4] == unscouted, "an unscouted group sinks")
+	check(d != null, "draft exists")
+
+
 func test_draft_class_and_points() -> void:
 	var s := Season.new_franchise(21)
 	var d := s.draft

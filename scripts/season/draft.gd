@@ -519,6 +519,23 @@ static func window_text(group: StringName, window: Variant) -> String:
 	return "%s - %s" % [tier_name(group, w.x), tier_name(group, w.y)]
 
 
+## Sort key for a stat-group column, best first when larger: the middle of the displayed window,
+## then its floor (so "good to elite" always beats "average to elite"), then the hidden scout grade as the
+## last tiebreak. An unscouted group has no window, so it sinks and the hidden grade is not consulted.
+static func group_sort_key(p: Prospect, group: StringName) -> Array:
+	var w: Variant = p.reveals.get(group)
+	if w == null:
+		return [-1, -1, 0]
+	var win: Vector2i = w
+	var grade := p.true_grade if p.true_grade != "" else p.area_grade
+	var rank := AREA_GRADES.size()
+	for i in AREA_GRADES.size():
+		if AREA_GRADES[i][0] == grade:
+			rank = i
+			break
+	return [win.x + win.y, win.x, -rank]
+
+
 # --- scouting ----------------------------------------------------------------------
 
 func can_scout(p: Prospect) -> bool:
