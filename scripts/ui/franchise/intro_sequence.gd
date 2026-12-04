@@ -215,14 +215,20 @@ func _draw_psl(sz: Vector2, k: float) -> void:
 		else:
 			draw_circle(ec, es * 0.4, Color(FrontEnd.PSL_RED, a * em))
 	# 7.5-10.5: PSL27 slams in letter by letter with a white flash.
-	var title := FrontEnd.GAME_SHORT
+	# Laid out at the final size with natural letter spacing; "PSL" and "27" are separated by one word space.
+	var title := "PSL 27"
+	var fin := 190
+	var tf: Font = UiKit.font_heavy
+	var tw := tf.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, fin).x
+	var pen := c.x - tw / 2.0
 	for i in title.length():
+		var ch := title.substr(i, 1)
+		var adv := tf.get_string_size(ch, HORIZONTAL_ALIGNMENT_LEFT, -1, fin).x
 		var lt := _ease((k - 7.9 - i * 0.12) / 0.4)
-		if lt <= 0.0:
-			continue
-		var fs := int(lerpf(420.0, 170.0, lt))
-		var cx := c.x + (i - (title.length() - 1) / 2.0) * 150.0
-		_text(title.substr(i, 1), Vector2(cx, c.y + 90.0), fs, Color(1, 1, 1, a * lt), true)
+		if lt > 0.0 and ch != " ":
+			var fs := int(lerpf(420.0, float(fin), lt))
+			_text(ch, Vector2(pen + adv / 2.0, c.y + 90.0), fs, Color(1, 1, 1, a * lt), true)
+		pen += adv
 	var flash := clampf(1.0 - (k - 7.9) / 0.5, 0.0, 1.0) if k >= 7.9 else 0.0
 	flash = maxf(flash, clampf(1.0 - (k - 5.5) / 0.3, 0.0, 1.0) * 0.7 if k >= 5.5 else 0.0)
 	draw_rect(Rect2(Vector2.ZERO, sz), Color(1, 1, 1, 0.35 * flash * a))
