@@ -1135,7 +1135,7 @@ func test_training_camp_and_offseason_xp() -> void:
 	check(s.camp_open() and s.free_agency_open(), "camp open; unsigned players still sign")
 	check(_xp_total(probe) - x0 == (3 + Season.FA_DAYS) * step, "draft and review weeks are xp weeks")
 	check(rookie == null or rookie.xp > 0 or rookie.level > 1, "draftees earn xp too")
-	# Focus plan: one group per player, picked once; the unplanned train on Auto-fit when camp closes.
+	# Focus plan: one group per player, picked once; the unplanned train on Auto-Set when camp closes.
 	var a: Soldier = user.roster.filter(func(x: Soldier): return not Camp.is_maxed(x, Stats.PHYSICALITY) and not x.is_injured())[0]
 	var b: Soldier = user.roster.filter(func(x: Soldier): return x != a and not x.is_injured())[0]
 	check(s.set_camp_focus(a, Stats.PHYSICALITY) == "" and s.camp.focus[a.id] == Stats.PHYSICALITY, "focus is set")
@@ -1147,7 +1147,7 @@ func test_training_camp_and_offseason_xp() -> void:
 	var before := a.stats.duplicate()
 	var res := s.confirm_camp()
 	check(res.size() >= user.org().size() - 1 and s.camp.is_confirmed(user), "confirming trains the whole org (%d)" % res.size())
-	check(s.camp.result_for(user, a)["group"] == Stats.PHYSICALITY and not s.camp.result_for(user, b).is_empty() and s.camp.result_for(user, b)["auto"], "picked and Auto-fit groups")
+	check(s.camp.result_for(user, a)["group"] == Stats.PHYSICALITY and not s.camp.result_for(user, b).is_empty() and s.camp.result_for(user, b)["auto"], "picked and Auto-Set groups")
 	var ra: Dictionary = s.camp.result_for(user, a)
 	var total := 0
 	for st in Stats.ALL:
@@ -1161,7 +1161,7 @@ func test_training_camp_and_offseason_xp() -> void:
 	check(a.group_rating(Stats.PHYSICALITY) <= a.group_cap(Stats.PHYSICALITY), "focus never passes the cap")
 	check(s.set_camp_focus(a, Stats.ACCURACY) != "", "no changes once confirmed")
 	check(s.confirm_camp().size() == res.size() and s.camp.result_for(user, a) == ra, "confirming twice changes nothing")
-	# Camp week: AI teams train on Auto-fit and everyone gets the same camp-week xp (no attendee bonus).
+	# Camp week: AI teams train on Auto-Set and everyone gets the same camp-week xp (no attendee bonus).
 	var x1 := _xp_total(other)
 	var xa := _xp_total(a)
 	var dm := Facilities.drill_mult(user)

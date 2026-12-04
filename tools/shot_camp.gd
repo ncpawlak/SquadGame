@@ -32,7 +32,7 @@ func _main() -> void:
 	hub.open("Training Camp", hub.pages.training_camp)
 	for i in 20: await process_frame
 	await _save("1a_plan_empty")
-	# Pick a few by hand, Auto-fit the rest.
+	# Pick a few by hand, Auto-Set the rest.
 	var groups := Camp.focus_groups()
 	var n := 0
 	for so in user.org():

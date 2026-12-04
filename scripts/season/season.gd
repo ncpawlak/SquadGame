@@ -1236,7 +1236,7 @@ func focus_check(s: Soldier, group: StringName) -> String:
 	return camp.check_focus(user_team(), s, group)
 
 
-## Confirms the user's camp plan: everyone trains their focus (Auto-fit for the unplanned). Returns soldier id -> result.
+## Confirms the user's camp plan: everyone trains their focus (Auto-Set for the unplanned). Returns soldier id -> result.
 func confirm_camp() -> Dictionary:
 	if not camp_open() or camp == null:
 		return {}
@@ -1274,8 +1274,8 @@ func quick_sim_scrimmage() -> Dictionary:
 	return Scrimmage.finish(self, m, result, false)
 
 
-## Closes the camp: AI teams train on Auto-fit (and get their scrimmage stand-in), and the user's plan is confirmed with
-## Auto-fit if it never was.
+## Closes the camp: AI teams train on Auto-Set (and get their scrimmage stand-in), and the user's plan is confirmed with
+## Auto-Set if it never was.
 func _run_camps() -> void:
 	if camp == null:
 		return

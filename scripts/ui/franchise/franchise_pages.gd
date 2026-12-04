@@ -983,7 +983,7 @@ func _build_progression(root: VBoxContainer, focus_group: StringName = &"") -> v
 		return a.skill_points > b.skill_points if a.skill_points != b.skill_points else a.id < b.id)
 	var ready_n := eligible.filter(func(x: Soldier): return Progression.can_level_up(x)).size()
 	var actions := _row()
-	var auto := UiKit.button("Auto-progress all (%d can level up)" % ready_n, func():
+	var auto := UiKit.button("Auto-Set all (%d can level up)" % ready_n, func():
 		var raised := 0
 		var players := 0
 		for s in team.org():
@@ -3093,7 +3093,7 @@ func training() -> Control:
 	v.add_child(_training_summary(ctx))
 
 	var top := _row()
-	top.add_child(UiKit.button("Auto-set intensities", func():
+	top.add_child(UiKit.button("Auto-Set intensities", func():
 		Training.ai_set_intensities(team)
 		_training_refresh_all(ctx)))
 	top.add_child(UiKit.button("All Normal", func():
@@ -4946,7 +4946,7 @@ func draft_room() -> Control:
 			v.add_child(UiKit.label("PAUSED  -  the clock is stopped and no team will pick until you resume.", 15, UiKit.ACCENT))
 		var actions := _row()
 		if t.user_controlled:
-			actions.add_child(UiKit.button("Auto-pick for me", func():
+			actions.add_child(UiKit.button("Auto-Set picks", func():
 				var p := d.ai_pick()
 				hub.app.toast("You select %s (%s). He joins your Green Team." % [p.soldier.full_name(), Scheme.ROLE_NAMES[p.listed_role]])
 				hub.app.stamp("Drafted", p.soldier.full_name())
@@ -5405,7 +5405,7 @@ func _camp_header(s: Season, open: bool, done: bool, tab: StringName) -> Control
 	var btns := _row(10)
 	btns.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	if open and not done and tab == &"plan":
-		btns.add_child(_camp_text_btn("Auto-fit", func():
+		btns.add_child(_camp_text_btn("Auto-Set", func():
 			for so in user.org():
 				if not camp.focus.has(so.id) and Camp.auto_group(user, so) != &"":
 					camp.set_focus(user, so, Camp.auto_group(user, so))
@@ -6047,7 +6047,7 @@ func _scr_finish(s: Season, report: Dictionary) -> void:
 		hub.app.toast(s.scrimmage_block())
 		return
 	_camp_tab = &"report"   # backing out of the result lands on the camp report
-	hub.open("Scrimmage Result", scrimmage_result)
+	hub.open("Scrimmage Result", scrimmage_result, true)
 
 
 func _scr_played_card(s: Season) -> Control:
@@ -6062,7 +6062,7 @@ func _scr_played_card(s: Season) -> Control:
 	var fill := Control.new()
 	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hb.add_child(fill)
-	hb.add_child(UiKit.action_button("View result", func(): hub.open("Scrimmage Result", scrimmage_result), 18))
+	hb.add_child(UiKit.action_button("View result", func(): hub.open("Scrimmage Result", scrimmage_result, true), 18))
 	card.add_child(hb)
 	return card
 
@@ -6190,7 +6190,7 @@ func scrimmage_result() -> Control:
 	fill2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	foot.add_child(fill2)
 	v.add_child(foot)
-	UiKit.dock_footer(v, UiKit.nav_footer(UiKit.action_button("Back to Camp", func():
+	UiKit.dock_footer(v, UiKit.nav_footer(UiKit.action_button("Continue", func():
 		hub.go_back()
 		if hub.page_stack.is_empty() or hub.page_stack[-1]["title"] != "Training Camp":
 			hub.open("Training Camp", training_camp)

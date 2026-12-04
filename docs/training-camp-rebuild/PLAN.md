@@ -26,7 +26,7 @@ Out of scope: career/player mode (it has its own Camp Plan, `WeeklyPlan.apply_ca
 
 ### 3.1 Rules
 - Focus groups: Accuracy, Handling, Physicality, Mentality, Objective (the 5 existing). Injury/Toughness stay with the Medical Center.
-- Every org player gets exactly one focus. Unassigned players at confirm time get **Auto-fit** (the best group for their role: `Progression.group_value`).
+- Every org player gets exactly one focus. Unassigned players at confirm time get **Auto-Set** (the best group for their role: `Progression.group_value`).
 - Capped groups are not selectable for that player (existing `group_caps` rules). If every group is capped the player gets nothing and is shown as "Capped".
 - Injured players: shown as REHAB and get half points (decision Q3).
 - Confirm is one-way. The screen then shows the Camp Report.
@@ -69,7 +69,7 @@ Camp is about 16 rolls per team per year instead of 5, so rating points rise lea
 
 ### 3.6 UI (see screenshots)
 **Standard:** the screens are built to the game's own UI kit, not a new look. The mock-ups use the real header and nav bar, the real team-tinted gradient with the logo watermark, `UiKit` colours (PANEL, LINE, ACCENT gold, GOOD, INFO), Barlow and Barlow Condensed (plus Lora italic for news-style lines), the real `Portrait` faces of the actual Los Angeles roster, the real `DevInsignia` star formations, `UiKit.ovr_color` bands and the row/cell/bar patterns of today's camp board (`_camp_board`, `_rating_cell`, `_pot_cell`, `_camp_report`, `drill_result`). The gold primary button is `UiKit.primary_button` (skewed), the dialog is `_confirm_modal`. The phase chip in the header is whatever the game shows at that point (the real capture reads PRESEASON). Nothing new is invented except the spotlight card, which reuses the selected-row gold (`#f2b632` border on the dark-gold fill).
-1. `1_focus_plan.png`: the camp page. Tabs: FOCUS PLAN / SCRIMMAGE / CAMP REPORT. One scrolling table of all 16 players (no group cards above it, so the list gets the room), Roster then Green Team. The five group ratings are the controls: click a cell to set that player's focus (gold cell, same gold as a selected row). **Each cell shows the rating with the group's ceiling beside it (`89 /94`, from `Soldier.group_cap`). A group at its ceiling is greyed out, reads `MAX` and cannot be picked** (it replaces today's "Capped" tag; a player with every group maxed shows as Capped and is skipped). Header: focused counter, facility chips, Auto-fit (never picks a maxed group), Set all..., Clear, Confirm Camp.
+1. `1_focus_plan.png`: the camp page. Tabs: FOCUS PLAN / SCRIMMAGE / CAMP REPORT. One scrolling table of all 16 players (no group cards above it, so the list gets the room), Roster then Green Team. The five group ratings are the controls: click a cell to set that player's focus (gold cell, same gold as a selected row). **Each cell shows the rating with the group's ceiling beside it (`89 /94`, from `Soldier.group_cap`). A group at its ceiling is greyed out, reads `MAX` and cannot be picked** (it replaces today's "Capped" tag; a player with every group maxed shows as Capped and is skipped). Header: focused counter, facility chips, Auto-Set (never picks a maxed group), Set all..., Clear, Confirm Camp.
 2. `2_confirm.png`: confirm dialog (`_confirm_modal`) with the group counts, the total expected points and a sample of the plan.
 3. `3_camp_report.png`: CAMP COMPLETE header (breakouts, total points, average OVR), the Breakout card (only when the scrimmage produced one), the report in today's row format (`OVR 62 > 63 (+1)`, stat gains) and the rare league breakouts strip. The report opens as soon as the plan is confirmed; the breakout card appears once the scrimmage is played.
 4. `4_player_result.png`: per-player result (click a report row), same layout as today's `drill_result` (big portrait, `+4 rating points`, stat bars), plus the breakout card when he earned one and a "how the points were worked out" strip (dev base, age, gap, Green Team, facilities, rolled, his group ceiling). Replaces `drill_result`.
@@ -113,7 +113,7 @@ Removed: the five drill cards, `drill_pick`, the one-player-per-drill confirm ca
 
 ## 5. Offseason flow
 - Camp stays the `OFF_CAMP` stage. The page gains the three tabs; the report tab unlocks after you confirm.
-- Advancing while the focus plan is unconfirmed or the scrimmage unplayed shows the existing one-time warning (extended to name both), then skips them (focus plan unconfirmed = Auto-fit applied so nobody is left out; scrimmage skipped).
+- Advancing while the focus plan is unconfirmed or the scrimmage unplayed shows the existing one-time warning (extended to name both), then skips them (focus plan unconfirmed = Auto-Set applied so nobody is left out; scrimmage skipped).
 - `close_preseason_camp` and the OFF_CAMP step apply the same defaults.
 - Player/career mode: unchanged.
 

@@ -697,14 +697,14 @@ func _roster_blocked() -> bool:
 var _camp_skip_warned := false
 
 
-## What the user has not done in the open camp yet: the focus plan (skipping it trains everyone on Auto-fit) and the scrimmage
+## What the user has not done in the open camp yet: the focus plan (skipping it trains everyone on Auto-Set) and the scrimmage
 ## (skipping it means no scrimmage XP and no chance of a breakout).
 func _camp_pending() -> PackedStringArray:
 	var out: PackedStringArray = []
 	if season.camp == null or not season.camp_open():
 		return out
 	if not season.camp.is_confirmed(season.user_team()):
-		out.append("the focus plan is not confirmed (everyone trains on Auto-fit)")
+		out.append("the focus plan is not confirmed (everyone trains on Auto-Set)")
 	if season.camp.scrimmage.is_empty() and season.scrimmage_block() == "":
 		out.append("the scrimmage has not been played (no scrimmage XP, no breakout chance)")
 	return out
@@ -1021,13 +1021,27 @@ func _page_frame(title: String, body: Control) -> Control:
 		foot.get_parent().remove_child(foot)
 		bar.add_child(foot)
 		bar.visible = true
-	_scroll.add_child(body)
+	var padded := _pad_scroll_body(body)
+	_scroll.add_child(padded)
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if body.has_meta(&"fixed_page"):
 		# A page that fits the window: the page itself never scrolls (only lists inside it do), the body fills the height.
 		_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		padded.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	return v
+
+
+## Wraps a pane's body with side padding: a ScrollContainer clips to its rect, and slanted buttons / tabs
+## draw a few pixels past their own edge, so the leftmost one lost its corner.
+func _pad_scroll_body(body: Control) -> Control:
+	var m := MarginContainer.new()
+	m.add_theme_constant_override("margin_left", 14)
+	m.add_theme_constant_override("margin_right", 14)
+	m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	m.size_flags_vertical = body.size_flags_vertical
+	m.add_child(body)
+	return m
 
 
 func _make_scroll() -> ScrollContainer:
@@ -1097,7 +1111,7 @@ func _ovr_dial(ovr: int, tip: String, diameter := 60) -> Control:
 	return dial
 
 
-## "2026 | WEEK 3 of 12" chip, slanted like a TV score bug.
+## "2026 | WEEK 3 of 12" status read-out: plain text with an accent rule, deliberately not button-shaped.
 func _score_bug() -> Control:
 	var bug := HBoxContainer.new()
 	bug.add_theme_constant_override("separation", 0)
@@ -1105,20 +1119,27 @@ func _score_bug() -> Control:
 	var badge := FrontEnd.league_emblem(46)
 	badge.custom_minimum_size.x = 52
 	bug.add_child(badge)
-	var mk := func(bg: Color, border: Color, text: String, size: int, color: Color) -> PanelContainer:
-		var p := PanelContainer.new()
-		var sb := UiKit.flat(bg, 2, 1, border)
-		sb.skew = Vector2(UiKit.SKEW, 0)
-		sb.content_margin_left = 22
-		sb.content_margin_right = 22
-		sb.content_margin_top = 2
-		sb.content_margin_bottom = 2
-		p.add_theme_stylebox_override("panel", sb)
-		p.add_child(UiKit.display(text, size, color))
-		return p
-	bug.add_child(mk.call(Color(0, 0, 0, 0.55), Color(1, 1, 1, 0.12), "%d" % season.year, 22, Color(1, 1, 1, 0.8)))
-	var a := UiKit.ACCENT
-	bug.add_child(mk.call(Color.from_hsv(a.h, clampf(a.s, 0.0, 0.9), 0.45), a, _phase_text(), 22, Color.WHITE))
+	# Plain text, no plate or border: a status read-out, so it cannot be mistaken for a button.
+	var gap := Control.new()
+	gap.custom_minimum_size.x = 14
+	bug.add_child(gap)
+	var yr := UiKit.display("%d" % season.year, 22, Color(1, 1, 1, 0.7))
+	yr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bug.add_child(yr)
+	var rule := ColorRect.new()
+	rule.color = Color(UiKit.ACCENT, 0.85)
+	rule.custom_minimum_size = Vector2(2, 26)
+	rule.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var rule_wrap := MarginContainer.new()
+	rule_wrap.add_theme_constant_override("margin_left", 14)
+	rule_wrap.add_theme_constant_override("margin_right", 14)
+	rule_wrap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	rule_wrap.add_child(rule)
+	bug.add_child(rule_wrap)
+	var ph := UiKit.display(_phase_text(), 22, Color.WHITE)
+	ph.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bug.add_child(ph)
 	return bug
 
 
@@ -2431,7 +2452,7 @@ func _fill_team_box(keep := false) -> void:
 		3: body = pages.team_stats()
 		_: body = pages.roster()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc.add_child(body)
+	sc.add_child(_pad_scroll_body(body))
 	if keep and _scroll and is_instance_valid(_scroll):
 		_restore_pane(_scroll, scroll_pos, focus_index, _team_box)
 	else:
@@ -2611,7 +2632,7 @@ func _fill_league_box(keep := false) -> void:
 	_scroll = sc
 	var body: Control = modes[mode][2].call()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc.add_child(body)
+	sc.add_child(_pad_scroll_body(body))
 	if keep:
 		_restore_pane(sc, scroll_pos, -1, _league_box)
 	else:
@@ -2972,7 +2993,7 @@ func _fill_personnel_box(keep := false) -> void:
 	_scroll = sc
 	var body: Control = modes[mode][2].call()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc.add_child(body)
+	sc.add_child(_pad_scroll_body(body))
 	if keep:
 		_restore_pane(sc, scroll_pos, focus_index, _pers_box)
 	else:

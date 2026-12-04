@@ -193,7 +193,7 @@ func _init() -> void:
 		so.skill_points += 3
 	hub.open("Player Progression", hub.pages.progression)
 	await process_frame
-	_check(_press(hub, "Auto-progress all"), "auto-progress button")
+	_check(_press(hub, "Auto-Set all"), "auto-progress button")
 	await process_frame
 	var left := 0
 	for so in hub.season.user_team().roster:
