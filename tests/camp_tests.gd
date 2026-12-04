@@ -127,6 +127,34 @@ func test_group_choice_and_ceiling() -> void:
 	check(Camp.is_maxed_all(s) and Camp.auto_group(t, s) == &"", "a fully maxed player has no group")
 
 
+func test_auto_set_weighs_ovr_drive_and_room() -> void:
+	var rng := _rng(31)
+	var t := _team_with(rng, 2, 0)
+	var s: Soldier = t.roster[0]
+	_open_up(s)
+	for st in Stats.ALL:
+		s.stats[st] = 40
+	for g in Camp.focus_groups():
+		s.group_caps[g] = 99
+	var slot := t.slot_of(s)
+	var role := t.scheme.role_for_slot(slot) if slot != &"" else Scheme.best_role(s.stats)
+	var top: StringName = &""
+	var top_v := -INF
+	for g in Camp.focus_groups():
+		var v := Progression.group_value(role, g) / float(Stats.group_stats(g).size())
+		if v > top_v:
+			top_v = v
+			top = g
+	# Plenty of room everywhere: the group with the highest per-stat OVR weight wins.
+	check(Camp.auto_group(t, s) == top, "the biggest OVR driver wins when every group is open")
+	# Squeeze the top group's room to almost nothing: it loses to a group with room.
+	s.group_caps[top] = s.group_rating(top) + 1
+	check(Camp.auto_group(t, s) != top, "a group nearly at its ceiling is outweighed by one with room")
+	# Maxed groups stay excluded however much they drive OVR.
+	s.group_caps[top] = s.group_rating(top)
+	check(Camp.is_maxed(s, top) and Camp.auto_group(t, s) != top, "a maxed group is never picked")
+
+
 func test_run_all_trains_everyone_once() -> void:
 	var rng := _rng(8)
 	var t := _team_with(rng, 10, 6)
