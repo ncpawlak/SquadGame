@@ -252,3 +252,70 @@ func test_real_game_sim_rest_if_present() -> void:
 		check(m.is_played(), "match accepts the real result")
 	parent.queue_free()
 	m.result = null
+
+
+## The franchise presentation on a real played match: Arena3D drawing, the broadcast scorebug and feed, the victory screen at
+## the end (also after SIM THE REST) and a result that is identical with and without it.
+func test_runner_broadcast_presentation() -> void:
+	if not ResourceLoader.exists(FpsMatchRunner.GAME_SCRIPT):
+		return
+	var results: Array = []
+	for presented in [false, true]:
+		var m := _fixture()
+		var parent := Control.new()
+		root.add_child(parent)
+		var done: Array = []
+		var opts := {}
+		if presented:
+			opts = {"arena3d": true, "quality": Arena3D.Quality.LOW, "season": _hub.season, "intro": false, "victory": true}
+		var r := FpsMatchRunner.launch(parent, m, func(res: MatchResult) -> void: done.append(res), null, opts)
+		for i in 5:
+			await process_frame
+		if presented:
+			check(r.game.arena.visuals != null, "game arena drawn by Arena3D")
+			check(r.hud.bug != null and r.hud.bfeed != null and r.hud.performers != null, "hud has the broadcast scorebug, feed and performers")
+			check(not r.hud._top.visible, "plain text bar replaced by the scorebug")
+		r.sim_rest()
+		for i in 6:
+			await process_frame
+		if presented:
+			check(r.victory != null and done.is_empty(), "victory screen shows after sim the rest and waits")
+			r.victory.continued.emit()
+			await process_frame
+		check(done.size() == 1, "runner finishes (presented=%s)" % presented)
+		if done.size() == 1:
+			results.append(done[0])
+		parent.queue_free()
+		m.result = null
+	if results.size() == 2:
+		var a: MatchResult = results[0]
+		var b: MatchResult = results[1]
+		check(a.score == b.score and a.winner_index == b.winner_index and a.mvp_id == b.mvp_id, "same result with or without the 3D presentation")
+		check(a.box == b.box, "same box score with or without the 3D presentation")
+
+
+## The broadcast intro runs over the frozen match and hands the controls over when it ends.
+func test_runner_intro_then_play() -> void:
+	if not ResourceLoader.exists(FpsMatchRunner.GAME_SCRIPT):
+		return
+	var m := _fixture()
+	var parent := Control.new()
+	root.add_child(parent)
+	var done: Array = []
+	var opts := {"arena3d": true, "quality": Arena3D.Quality.LOW, "season": _hub.season, "intro": true, "victory": true}
+	var r := FpsMatchRunner.launch(parent, m, func(res: MatchResult) -> void: done.append(res), null, opts)
+	for i in 3:
+		await process_frame
+	check(r.intro != null and get_root().get_tree().paused and not r.hud.visible, "intro plays over a frozen match, hud hidden")
+	r.intro.finished.emit()
+	await process_frame
+	check(r.intro == null and not get_root().get_tree().paused and r.hud.visible, "intro hands over to the match")
+	r.sim_rest()
+	for i in 6:
+		await process_frame
+	check(r.victory != null, "victory screen after the intro'd match")
+	r.victory.continued.emit()
+	await process_frame
+	check(done.size() == 1, "finished")
+	parent.queue_free()
+	m.result = null

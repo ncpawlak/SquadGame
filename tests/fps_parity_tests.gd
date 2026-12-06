@@ -654,7 +654,7 @@ func test_bench_returns_when_the_coach_brings_him_back() -> void:
 		var g := FpsMatchGame.new()
 		g.bot_factory = func() -> Node3D: return StubUnit.new()
 		root.add_child(g)
-		g.setup(a, b, seed_value, star, ArenaMap.legacy(), null, st["fatigue"], st["result"], st["floors"])
+		g.setup(a, b, seed_value, star, ArenaMap.legacy(), null, {"fatigue": st["fatigue"], "prefix": st["result"], "floors": st["floors"]})
 		check(g.game_number == 2 and g.next_game_number == 3 and g.next_mode == MatchEngine.MODE_SUDDEN_DEATH, "the game resumes at game 3: Sudden Death")
 		check(g.human != null and g.human.soldier == star and is_equal_approx(g.lineups.fatigue_of(star), float(st["fatigue"][star.id])), "he is the person again, at his current stamina")
 		check(g.games_won[0] + g.games_won[1] == 2, "games won carried over")

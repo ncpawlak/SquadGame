@@ -108,12 +108,11 @@ var _hill_lost_at: Array[float] = [-1000.0, -1000.0]  # play time each side last
 
 ## Builds the arena and the soldiers under `parent`. `human` plays his own soldier when he starts for either team.
 static func launch(parent: Node, team_a: Team, team_b: Team, seed_value := 1, p_human: Soldier = null,
-		p_field: ArenaMap = null, wx: Weather = null, p_initial_fatigue := {}, p_prefix: MatchResult = null,
-		p_floors: Array = []) -> FpsMatchGame:
+		p_field: ArenaMap = null, wx: Weather = null, p_opts := {}) -> FpsMatchGame:
 	var g := FpsMatchGame.new()
 	g.name = "FpsMatchGame"
 	parent.add_child(g)
-	g.setup(team_a, team_b, seed_value, p_human, p_field, wx, p_initial_fatigue, p_prefix, p_floors)
+	g.setup(team_a, team_b, seed_value, p_human, p_field, wx, p_opts)
 	return g
 
 
@@ -121,11 +120,16 @@ static func box_template(soldier: Soldier, team: int, slot: StringName) -> Dicti
 	return FpsMatchRules.box_template(soldier.id, team, slot)
 
 
-## `p_prefix` + `p_floors` resume a match part-way (the person was on the bench for some games, see FpsBench): `p_prefix` is the
-## result so far (games already played, which this game keeps adding to), `p_floors` the lineups for the next game (slot -> Soldier
-## per team) and `p_initial_fatigue` the stamina everyone has after the break that already decided them.
+## `p_opts`: arena3d (bool) draws the field with the franchise's Arena3D (props, floor, floodlights, weather) over the same
+## colliders; quality (Arena3D.Quality) picks its tier. Left out, the plain box arena is built (tests, low-end fallback).
+## To resume a match part-way (the person was on the bench for some games, see FpsBench): `prefix` is the result so far (games already
+## played, which this game keeps adding to), `floors` the lineups for the next game (slot -> Soldier per team) and `fatigue` the stamina
+## everyone has after the break that already decided them.
 func setup(team_a: Team, team_b: Team, p_seed := 1, p_human: Soldier = null, p_field: ArenaMap = null,
-		wx: Weather = null, p_initial_fatigue := {}, p_prefix: MatchResult = null, p_floors: Array = []) -> void:
+		wx: Weather = null, p_opts := {}) -> void:
+	var p_initial_fatigue: Dictionary = p_opts.get("fatigue", {})
+	var p_prefix: MatchResult = p_opts.get("prefix")
+	var p_floors: Array = p_opts.get("floors", [])
 	var saved_lineups: Array = []
 	if not p_floors.is_empty():
 		saved_lineups = [team_a.lineup.duplicate(), team_b.lineup.duplicate()]
@@ -138,7 +142,13 @@ func setup(team_a: Team, team_b: Team, p_seed := 1, p_human: Soldier = null, p_f
 	field.ensure_built()
 	weather = wx
 	crowd = Market.crowd_edge(team_a)
-	arena = FpsArena.make(field)
+	var ao := {}
+	if bool(p_opts.get("arena3d", false)):
+		var kits := TeamKit.outfits(team_a, team_b)
+		ao = {"arena3d": true, "weather": weather, "home": team_a.abbrev, "away": team_b.abbrev,
+			"team_colors": [kits[0]["main"], kits[1]["main"]],
+			"quality": p_opts.get("quality", Arena3D.default_quality)}
+	arena = FpsArena.make(field, ao)
 	add_child(arena)
 	_hill = arena.hill_rect()
 	FpsHill.set_rect(_hill)
