@@ -105,34 +105,95 @@ static func bonus_xp(score: float) -> float:
 	return clampf((score - BASE) * XP_PER_POINT, 0.0, MAX_BONUS_XP)
 
 
+## What the post-game screen compares against: his progression state at one moment.
+static func snapshot(p: Soldier) -> Dictionary:
+	return {"xp": p.xp, "level": p.level, "skill_points": p.skill_points, "brand": p.brand, "wear": p.wear,
+		"fatigue": p.fatigue, "study": p.study_progress, "dev": p.dev, "ovr": p.best_ovr(), "games": p.wear_games,
+		"meters": p.meters.duplicate()}
+
+
+## The log key of one fixture (one entry per match).
+static func key_of(season: Season, m: ScheduledMatch) -> String:
+	return "%d:%d:%d" % [season.year, m.week, m.stage.hash()]
+
+
+## Called by Season.play_week_match just before the XP is paid: remembers where he stood (and the XP the match
+## itself paid him, `base_xp`, once known) so `record` can write the difference into the log entry.
+static func note_before(season: Season, m: ScheduledMatch) -> void:
+	season.player_pre = {}
+	if season.player_mode and season.player != null:
+		season.player_pre = {"key": key_of(season, m), "before": snapshot(season.player), "base_xp": 0}
+
+
+## The XP the match paid him (from Progression.award_match_xp's reports); pairs with `note_before`.
+static func note_base_xp(season: Season, reports: Dictionary) -> void:
+	if season.player_pre.is_empty() or season.player == null:
+		return
+	season.player_pre["base_xp"] = int(reports.get(season.player.id, {}).get("xp", 0))
+
+
 ## Adds this match to the season's player log (once) and pays the XP. Called when the match has been played.
-## Entry: {year, week, stage, opp (Team), home (bool), played (bool), reason, score_line, won, + the grade's fields}.
+## Entry: {year, week, stage, opp (Team), home (bool), played (bool), reason, score_line, won, + the grade's fields, and
+## for a played match `prog` (what it did for him) and `coach` (the coach's note), written here so the post-game
+## screen reads what was recorded and never recomputes it}. Recording the same match again changes nothing.
 static func record(season: Season, m: ScheduledMatch) -> void:
 	if not season.player_mode or season.player == null or m.result == null or PlayerLegacy.retired(season):
 		return
 	var team := season.user_team()
 	if team == null or not m.involves(team):
 		return
-	var key := "%d:%d:%d" % [season.year, m.week, m.stage.hash()]
+	var key := key_of(season, m)
 	for e in season.player_log:
 		if e.get("key", "") == key:
 			return
 	var entry := {"key": key, "year": season.year, "week": m.week, "stage": m.stage, "opp": m.away if m.home == team else m.home,
 		"home": m.home == team, "score_line": m.result.score_line(), "played": false, "reason": ""}
-	var g := grade(m.result, season.player, team)
+	var p := season.player
+	var pre: Dictionary = season.player_pre if season.player_pre.get("key", "") == key else {}
+	var before: Dictionary = pre.get("before", snapshot(p))
+	var g := grade(m.result, p, team)
+	var seed_value := PlayerCoach.voice_seed(season) + m.week * 31
+	var st_where := PlayerCoach.WHERE_BENCH
+	var st := {}
 	if g.is_empty():
 		entry["reason"] = PlayerCoach.reason_for_absence(season)
+		st = PlayerCoach.status(season)
+		st_where = st["where"]
 	else:
 		entry["played"] = true
 		entry.merge(g, true)
-		Progression.gain_xp(season.player, bonus_xp(float(g["score"])))
-		entry["brand"] = WeeklyPlan.apply_brand(season, float(g["score"]))
-		Wear.record_game(season.player)
+		var mine: Dictionary = m.result.box[p.id]
+		entry["minutes"] = m.result.minutes_of(p.id)
+		entry["shots"] = int(mine.get("shots", 0))
+		entry["hits"] = int(mine.get("hits", 0))
+		entry["hill_s"] = float(mine.get("hill_s", 0.0))
+		entry["caps"] = int(mine.get("caps", 0))
+		entry["games"] = int(mine.get("games", 0))
+		var bonus_rep := Progression.gain_xp(p, bonus_xp(float(g["score"])))
+		var brand_gain := WeeklyPlan.apply_brand(season, float(g["score"]))
+		Wear.record_game(p)
 		Sponsors.after_match(season, entry)
-		CapMeters.after_match(season, m.result.box[season.player.id], float(g["score"]))
+		CapMeters.after_match(season, mine, float(g["score"]))
+		entry["brand"] = brand_gain
+		var meters := {}
+		for grp in Stats.UPGRADABLE_GROUPS:
+			var d := CapMeters.value(p, grp) - float(before["meters"].get(grp, 0.0))
+			if d > 0.0:
+				meters[grp] = d
+		entry["prog"] = {"xp_base": int(pre.get("base_xp", 0)), "xp_bonus": int(bonus_rep["xp"]),
+			"level_before": int(before["level"]), "level_after": p.level, "xp_before": int(before["xp"]), "xp_after": p.xp,
+			"points": p.skill_points - int(before["skill_points"]), "meters": meters, "brand_gain": brand_gain,
+			"brand_after": p.brand, "study_before": float(before["study"]), "study_after": p.study_progress,
+			"fatigue_after": p.fatigue, "wear_games": p.wear_games, "wear_tier": Wear.tier_of(p.wear)}
+		st = {"where": PlayerCoach.WHERE_STARTER}
+	entry["seed"] = seed_value
 	season.player_log.append(entry)
 	Stories.after_match(season, entry, m.winner() == team)
-	PlayerLegacy.update(season)
+	var fresh := PlayerLegacy.update(season)
+	entry["milestones"] = fresh.map(func(e: Dictionary) -> String: return String(e["name"]))
+	entry["coach"] = CoachVoice.postgame_note({"played": entry["played"], "started": true, "score": float(entry.get("score", 0.0)),
+		"where": st_where, "holder": st.get("holder"), "gap": st.get("gap", 0), "fatigue": p.fatigue, "seed": seed_value})
+	season.player_pre = {}
 
 
 ## The log entries for one season (default the current), oldest first.

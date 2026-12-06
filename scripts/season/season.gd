@@ -86,6 +86,8 @@ var player_team: Team = null
 ## Player mode: one entry per match he was in the squad for (see PlayerGrade.record), and the coach's notes
 ## ({year, week, text}).
 var player_log: Array = []
+## Scratch for PlayerGrade.record: his state just before a match's XP was paid (never saved).
+var player_pre: Dictionary = {}
 var player_notes: Array = []
 ## His OVR the day he was drafted, for "since you were drafted" lines.
 var player_start_ovr := 0
@@ -628,11 +630,13 @@ func play_week_match(m: ScheduledMatch) -> void:
 			par_start()
 		if not _par_take(m):
 			m.play(sub_modes_for(m))
-		Progression.award_match_xp(m.result, year, ctx)
+		PlayerGrade.note_before(self, m)
+		PlayerGrade.note_base_xp(self, Progression.award_match_xp(m.result, year, ctx))
 		ledger.record_match(self, m)
 		PlayerGrade.record(self, m)
 	elif m.needs_xp:
-		Progression.award_match_xp(m.result, year, ctx)
+		PlayerGrade.note_before(self, m)
+		PlayerGrade.note_base_xp(self, Progression.award_match_xp(m.result, year, ctx))
 		ledger.record_match(self, m)
 		PlayerGrade.record(self, m)
 	m.needs_xp = false
