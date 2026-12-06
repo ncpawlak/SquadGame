@@ -20,6 +20,7 @@ var pages: FranchisePages
 var club: ClubPages
 var legacy_pages: LegacyPages
 var player_ui: PlayerPages
+var post_game_ui: PostGamePage
 var stats_pages: StatsPages
 var fantasy: FantasyDraftPages
 
@@ -57,6 +58,8 @@ func _ready() -> void:
 	fantasy.hub = self
 	player_ui = PlayerPages.new()
 	player_ui.hub = self
+	post_game_ui = PostGamePage.new()
+	post_game_ui.hub = self
 	_bg = Control.new()
 	_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -618,6 +621,7 @@ func sim_week() -> void:
 	if simming or _roster_blocked():
 		return
 	var label := season.week_label(season.week)
+	var mine := user_match_this_week() if season.player_mode else null
 	var ls := _begin_loading(label)
 	var played: Array = await _sim_week_steps(ls, 0.0, 0.92, 1.0, "", true)
 	await ls.step("Saving franchise", 0.92, 1.0)
@@ -627,9 +631,23 @@ func sim_week() -> void:
 	page_stack.clear()
 	_build_header()
 	_build_tabs()
+	# Career mode: the player's post-game page reads what PlayerGrade.record wrote while the week was played (once per match,
+	# whether he played it, watched it or simmed it). Continue goes back to the hub.
+	var entry := PostGame.entry_for(season, mine) if mine != null else {}
+	if not entry.is_empty():
+		PlayerLegacy.take_unseen(season)   # the page lists them, so no toast for them
+		open("Post-Game", func(): return post_game_ui.page(entry, mine, _leave_post_game), true)
+		app.toast(took)
+		return
 	open("%s Results" % label, func(): return pages.week_results(label, played))
 	app.toast(took)
 	_toast_milestones()
+
+
+## Continue on the post-game page: back to the hub.
+func _leave_post_game() -> void:
+	page_stack.clear()
+	refresh()
 
 
 ## Player mode: tells the player about milestones he has just reached.
