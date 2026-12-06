@@ -19,32 +19,44 @@ const WHERE_INJURED := &"injured"
 
 
 ## Where the player is and why. {where, team, role (Scheme.Role), ovr, holder (Soldier or null), gap (OVR points
-## behind the soldier he is chasing; <= 0 means ahead), target (OVR needed), text (one line)}.
+## behind the soldier he is chasing; <= 0 means ahead), target (OVR needed), text (the coach's words, see CoachVoice),
+## detail (the same standing with the exact OVR figures, for the pages that show numbers)}.
 static func status(season: Season) -> Dictionary:
+	var out := _status(season)
+	out["text"] = CoachVoice.standing_line(out, voice_seed(season), season.player.fatigue)
+	return out
+
+
+## Seed for the coach's wording: the same line all week, a new one next week.
+static func voice_seed(season: Season) -> int:
+	return season.year * 100 + season.week + (season.player.id if season.player != null else 0)
+
+
+static func _status(season: Season) -> Dictionary:
 	var s := season.player
 	var team := season.user_team()
 	var role := Scheme.best_role(s.stats)
 	var ovr := s.ovr_at_role(role)
-	var out := {"where": WHERE_BENCH, "team": team, "role": role, "ovr": ovr, "holder": null, "gap": 0, "target": ovr, "text": ""}
+	var out := {"where": WHERE_BENCH, "team": team, "role": role, "ovr": ovr, "holder": null, "gap": 0, "target": ovr, "text": "", "detail": ""}
 	if s.is_injured():
 		out["where"] = WHERE_INJURED
-		out["text"] = "Injured (%s): out %d more week%s." % [s.injury_name if s.injury_name != "" else "hurt", s.injury_weeks, "" if s.injury_weeks == 1 else "s"]
+		out["detail"] = "Injured (%s): out %d more week%s." % [s.injury_name if s.injury_name != "" else "hurt", s.injury_weeks, "" if s.injury_weeks == 1 else "s"]
 		return out
 	if team.green_team.has(s):
 		out["where"] = WHERE_GREEN
 		var worst := _call_up_target(season, team)
 		if worst == null:
-			out["text"] = "On the Green Team. No healthy player on the roster to pass right now."
+			out["detail"] = "On the Green Team. No healthy player on the roster to pass right now."
 		else:
 			var need := ceili(_worth(team, worst) + CALLUP_MARGIN - (team.start_adjust(s) if Team.career_mode else 0.0))
 			out["holder"] = worst
 			out["target"] = need
 			out["gap"] = need - s.best_ovr()
-			out["text"] = "On the Green Team. Reach %d OVR (you are %d) to pass %s and be called up." % [need, s.best_ovr(), worst.short_name()]
+			out["detail"] = "On the Green Team. Reach %d OVR (you are %d) to pass %s and be called up." % [need, s.best_ovr(), worst.short_name()]
 		return out
 	if team.slot_of(s) != &"":
 		out["where"] = WHERE_STARTER
-		out["text"] = "Starting."
+		out["detail"] = "Starting."
 		return out
 	var holder := _holder(team, role)
 	out["holder"] = holder
@@ -59,14 +71,14 @@ static func status(season: Season) -> Dictionary:
 			out["target"] = need
 			out["gap"] = need - ovr
 			if h - ovr > 0:
-				out["text"] = "On the bench. %s starts ahead of you at %s. The coach counts age and potential too: reach %d OVR (you are %d)." % [holder.short_name(), Scheme.ROLE_NAMES[role], need, ovr]
+				out["detail"] = "On the bench. %s starts ahead of you at %s. The coach counts age and potential too: reach %d OVR (you are %d)." % [holder.short_name(), Scheme.ROLE_NAMES[role], need, ovr]
 			else:
-				out["text"] = "On the bench. You match %s at %s, but the coach prefers his age and potential: reach %d OVR (you are %d)." % [holder.short_name(), Scheme.ROLE_NAMES[role], need, ovr]
+				out["detail"] = "On the bench. You match %s at %s, but the coach prefers his age and potential: reach %d OVR (you are %d)." % [holder.short_name(), Scheme.ROLE_NAMES[role], need, ovr]
 		else:
 			out["gap"] = 0
-			out["text"] = "On the bench. You match %s at %s, but the coach is sticking with the starter." % [holder.short_name(), Scheme.ROLE_NAMES[role]]
+			out["detail"] = "On the bench. You match %s at %s, but the coach is sticking with the starter." % [holder.short_name(), Scheme.ROLE_NAMES[role]]
 	else:
-		out["text"] = "On the bench."
+		out["detail"] = "On the bench."
 	return out
 
 

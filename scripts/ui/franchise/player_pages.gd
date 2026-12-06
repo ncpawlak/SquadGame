@@ -178,6 +178,11 @@ func _banner() -> Control:
 	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	msg.custom_minimum_size.x = COL_W - 34
 	v.add_child(msg)
+	if String(st.get("detail", "")) != "" and st["where"] != PlayerCoach.WHERE_STARTER:
+		var det := _label(String(st["detail"]), 12, UiKit.MUTED)
+		det.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		det.custom_minimum_size.x = COL_W - 34
+		v.add_child(det)
 	if s.player_start_ovr > 0:
 		var d := p.best_ovr() - s.player_start_ovr
 		v.add_child(_label("%+d OVR since you were drafted" % d, 13, UiKit.GOOD if d > 0 else UiKit.MUTED))
