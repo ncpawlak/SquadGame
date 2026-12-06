@@ -238,16 +238,19 @@ func tiers_of(u: Node) -> Dictionary:
 ## The spread-cone multiplier the weapon asks for on every shot: 1 / (the ability hit-chance multiplier for this shooter,
 ## target and moment). Follow-up bullets of a burst also get the Suppressor bonus.
 func _shot_spread(dist: float, target: Node, u: Node3D) -> float:
+	var m := 1.0
+	# The sim's fight behaviours: planted and aiming is steadier, a target mid-strafe is harder to hit.
+	if u.has_method("plant_mult"):
+		m *= u.plant_mult()
+	if target != null and target.has_method("strafing_now") and target.strafing_now():
+		m *= FpsFight.strafe_dodge_mult(target.agility_rating())
 	var tiers := tiers_of(u)
-	if tiers.is_empty() and tiers_of(target).is_empty():
-		var leader := _leader_tier(u)
-		if leader == 0:
-			return 1.0
-	var w = u.get("weapon")
-	var ctx := ability_ctx(u, target, dist, w.is_fresh() if w is FpsWeapon else false)
-	var m := FpsAbilityFx.hit_mult(ctx)
-	if w is FpsWeapon and (w as FpsWeapon).follow_up:
-		m *= FpsAbilityFx.follow_mult(tiers)
+	if not tiers.is_empty() or not tiers_of(target).is_empty() or _leader_tier(u) > 0:
+		var w = u.get("weapon")
+		var ctx := ability_ctx(u, target, dist, w.is_fresh() if w is FpsWeapon else false)
+		m *= FpsAbilityFx.hit_mult(ctx)
+		if w is FpsWeapon and (w as FpsWeapon).follow_up:
+			m *= FpsAbilityFx.follow_mult(tiers)
 	return FpsAbilityFx.spread_mult(m)
 
 
@@ -396,6 +399,13 @@ func game_mode() -> StringName:
 
 func scheme_of(team_id: int) -> Scheme:
 	return teams[team_id].scheme
+
+
+## How far `team_id` leads (+) or trails (-) on what decides this game, -1..1 (the sim's mood, read by the bots).
+func mood_of(team_id: int) -> float:
+	if phase != Phase.PLAY:
+		return 0.0
+	return FpsFight.mood(mode, game_scores, team_id)
 
 
 ## In `team`'s own spawn zone.

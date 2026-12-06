@@ -608,3 +608,290 @@ func test_sub_screen_runs_on_the_lineups() -> void:
 	check(got.size() == 1 and not lu.awaiting_lineup(), "confirm reaches the lineups")
 	root.remove_child(scr)
 	scr.free()
+
+
+# --- soldier AI (the sim's fight behaviours) -----------------------------------------
+
+func _fight_brain(role: int, v := 70, flags := {}) -> FpsRoleBrain:
+	var tm := _team(1, 10, v)
+	var slot := &""
+	for s: Soldier in tm.starters():
+		var sl: StringName = tm.slot_of(s)
+		if Scheme.SLOT_ROLES.get(sl, -1) == role:
+			slot = sl
+	var so := _soldier(1, v)
+	var b := FpsRoleBrain.new()
+	b.rng.seed = 5
+	b.setup(so, 0, role, slot, tm.scheme)
+	b.enable_fight(so)
+	for k in flags:
+		b.set(k, flags[k])
+	return b
+
+
+func _arena() -> ArenaMap:
+	var a := ArenaMap.legacy()
+	a.ensure_built()
+	return a
+
+
+func test_fight_constants_match_the_sim() -> void:
+	for v in [45, 70, 95]:
+		var s := _soldier(1, v)
+		s.stats[Stats.COMPOSURE] = v - 10 if v > 50 else v
+		s.stats[Stats.AWARENESS] = v + 3 if v < 90 else v
+		var c := MatchEngine.Combatant.new()
+		c.soldier = s
+		c.role = Scheme.Role.FRONTMAN
+		c.setup()
+		var d := FpsFight.derive(s.effective_stats(), Scheme.Role.FRONTMAN)
+		check(is_equal_approx(d["rate_mult"], c.rate_mult) and is_equal_approx(d["close_gain"], c.close_gain) and is_equal_approx(d["react_floor"], c.react_floor), "fire constants at %d" % v)
+		check(d["commit_ticks"] == c.commit_ticks and is_equal_approx(d["strafe_duty"], c.strafe_duty) and is_equal_approx(d["strafe_speed"], c.strafe_speed), "commit and strafe at %d" % v)
+		check(is_equal_approx(d["cq_break_hp"], c.cq_break_hp) and is_equal_approx(d["cq_target"], c.cq_target) and is_equal_approx(d["retreat_hp"], c.retreat_hp), "close quarters and health at %d" % v)
+		check(d["ammo_call"] == c.ammo_call and d["react_delay"] == c.react_delay and d["surprise_ticks"] == c.surprise_ticks and is_equal_approx(d["cover_sense"], c.cover_sense) and is_equal_approx(d["mood_iq"], c.mood_iq), "reaction, ammo and cover sense at %d" % v)
+	var weak := FpsFight.derive(Stats.make_uniform(45), Scheme.Role.FLEX)
+	var elite := FpsFight.derive(Stats.make_uniform(95), Scheme.Role.FLEX)
+	check(elite["commit_ticks"] > weak["commit_ticks"] and elite["rate_mult"] > weak["rate_mult"] and elite["retreat_hp"] < weak["retreat_hp"], "the same ratings, the same direction")
+
+
+func test_shot_chance_matches_the_sim() -> void:
+	var a := _team(1, 100, 60)
+	var b := _team(2, 200, 60)
+	var eng := MatchEngine.new()
+	eng.start(a, b, 7)
+	var shooter: MatchEngine.Combatant = eng.squads[0][0]
+	var target: MatchEngine.Combatant = eng.squads[1][0]
+	target._stats[Stats.AGILITY] = 60.0  # the career leaves the target's Agility out of the fire rate (nothing to roll in 3D)
+	var d := FpsFight.derive(shooter._stats, shooter.role)
+	for dist in [1.5, 6.0, 15.0, 30.0, 50.0]:
+		for still in [true, false]:
+			shooter.pos = Vector2(0, 0)
+			target.pos = Vector2(dist, 0)
+			shooter.prev_pos = shooter.pos if still else Vector2(0.4, 0)
+			var want := eng.shot_chance(shooter, target, dist)
+			var got := FpsFight.shot_chance(d, dist, still)
+			check(is_equal_approx(want, got), "shot chance at %.1f m still=%s: sim %.4f, career %.4f" % [dist, still, want, got])
+	check(FpsFight.shot_chance(d, 2.0, false) > FpsFight.shot_chance(d, 20.0, false) and FpsFight.shot_chance(d, 20.0, false) > FpsFight.shot_chance(d, 50.0, false), "fire rate rises as the range closes")
+	check(FpsFight.settle_scale(0.6) < FpsFight.settle_scale(0.1) and FpsFight.settle_scale(0.6) >= FpsFight.SETTLE_MIN, "a higher chance means a shorter pause between bursts")
+	check(FpsFight.shot_chance(d, 20.0, false, true) < FpsFight.shot_chance(d, 20.0, false), "reacting halves it")
+
+
+func test_mood_and_hold_distance() -> void:
+	check(is_zero_approx(FpsFight.mood(MatchEngine.MODE_TDM, [10.0, 10.0], 0)), "level game: no mood")
+	var lead := FpsFight.mood(MatchEngine.MODE_TDM, [30.0, 10.0], 0)
+	var trail := FpsFight.mood(MatchEngine.MODE_TDM, [30.0, 10.0], 1)
+	check(lead > 0.0 and is_equal_approx(trail, -lead), "leading is positive, trailing negative")
+	check(absf(FpsFight.mood(MatchEngine.MODE_TDM, [40.0, 20.0], 0)) > absf(FpsFight.mood(MatchEngine.MODE_TDM, [4.0, 2.0], 0)), "stronger as the game goes on")
+	check(FpsFight.mood(MatchEngine.MODE_KOTH, [60.0, 0.0], 0) > 0.0 and FpsFight.mood(MatchEngine.MODE_SUDDEN_DEATH, [3, 1], 1) < 0.0, "KOTH and Sudden Death too")
+	var base := FpsFight.hold_distance(Scheme.Role.FRONTMAN, 12.0, false, 0.0, 1.0, true)
+	check(is_equal_approx(base, 12.0), "no mood, not committed: his role standoff")
+	check(FpsFight.hold_distance(Scheme.Role.FRONTMAN, 12.0, false, 1.0, 1.0, true) > base and FpsFight.hold_distance(Scheme.Role.FRONTMAN, 12.0, false, -1.0, 1.0, true) < base, "leading holds back, trailing presses")
+	check(is_equal_approx(FpsFight.hold_distance(Scheme.Role.FRONTMAN, 12.0, true, 0.0, 1.0, true), MatchEngine.FIGHT_HOLD_M[Scheme.Role.FRONTMAN]), "committed: the fight hold distance")
+	check(is_equal_approx(FpsFight.hold_distance(Scheme.Role.FRONTMAN, 12.0, false, 1.0, 0.0, true), 12.0), "a soldier who cannot read the score ignores it")
+
+
+func test_engagement_commitment_and_hold() -> void:
+	var arena := _arena()
+	var b := _fight_brain(Scheme.Role.FRONTMAN, 99, {"f_cover": false})
+	b.tick = 100
+	var pos := Vector2(-10, 0)
+	var threat := Vector2(8, 0)
+	b.note_visible(threat)
+	b.update_fight(pos, arena, threat, 100.0, 1.0, false, false)
+	check(b.eng_until == 100 + int(b.fight["commit_ticks"]) and b.near_d == 18.0, "a sighting commits him")
+	# contact memory lapses (16 ticks) but the commitment (24 for top Composure) does not: he pushes the last contact
+	b.tick = 100 + FpsRoleBrain.CONTACT_MEMORY + 2
+	b.near_d = INF
+	var g := b.goal(pos, arena, [], [])
+	check(g.is_equal_approx(threat) and b.posture == FpsRoleBrain.POSTURE_ADVANCE, "committed, he pushes the last known contact")
+	var plain := _fight_brain(Scheme.Role.FRONTMAN, 99)
+	plain.f_states = false
+	plain.f_cq = false
+	plain.f_react = false
+	plain.f_health = false
+	plain.tick = b.tick
+	plain.threat_pos = threat
+	plain.threat_tick = 100
+	plain.last_contact_tick = 100
+	check(not plain.fight_any() and not plain.goal(pos, arena, [], []).is_equal_approx(threat), "without the behaviours he drifts back to his role goal")
+	# hold distance: 15 m from the threat in the open, with contact. Standoff 12 would keep closing; committed holds at 20.
+	var c := _fight_brain(Scheme.Role.FRONTMAN, 99, {"f_cover": false, "f_strafe": false})
+	c.tick = 200
+	var p2 := Vector2(-7, 0)
+	c.note_visible(threat)
+	c.update_fight(p2, arena, threat, 100.0, 1.0, false, false)
+	check(c.goal(p2, arena, [], []).is_equal_approx(p2), "committed at 15 m (inside his 20 m hold) he plants and fights")
+	var d := _fight_brain(Scheme.Role.FRONTMAN, 99, {"f_states": false, "f_cover": false, "f_cq": false, "f_react": false, "f_health": false})
+	d.tick = 200
+	d.note_visible(threat)
+	check(not d.goal(p2, arena, [], []).is_equal_approx(p2), "legacy: 15 m is outside his 12 m standoff, so he keeps closing")
+
+
+func test_close_quarters_and_break_away() -> void:
+	var arena := _arena()
+	var b := _fight_brain(Scheme.Role.FRONTMAN, 70, {"f_cover": false})
+	b.tick = 50
+	var pos := Vector2(0, 0)
+	var enemy := Vector2(2, 0)
+	b.note_visible(enemy)
+	b.update_fight(pos, arena, enemy, 100.0, 1.0, false, false)
+	check(b.goal(pos, arena, [], []).is_equal_approx(pos), "an enemy on top of him: stand and fight, never walk past")
+	# hurt below his break HP: backs off along the line away
+	var h := _fight_brain(Scheme.Role.FRONTMAN, 70, {"f_cover": false})
+	h.tick = 50
+	h.note_visible(enemy)
+	h.update_fight(pos, arena, enemy, 10.0, 1.0, false, false)
+	check(h.break_until == 50 + MatchEngine.CQ_BREAK_TICKS, "hurt close to an enemy: breaks away")
+	var g := h.goal(pos, arena, [], [])
+	check(h.posture == FpsRoleBrain.POSTURE_FALLBACK and g.x < pos.x - 5.0, "...backing off, away from him")
+	h.tick += MatchEngine.CQ_BREAK_TICKS + 1
+	h.update_fight(pos, arena, enemy, 10.0, 1.0, false, false)
+	check(h.break_until < h.tick, "then a cooldown before he can break again")
+
+
+func test_health_and_ammo_fall_back() -> void:
+	var arena := _arena()
+	var spot: Vector2 = arena.cover_spots[0]
+	var threat := spot + Vector2(10, 0)
+	var pos := spot + Vector2(3, 0)
+	var found := arena.find_cover(pos, threat, MatchEngine.FALLBACK_RADIUS)
+	if found == Vector2.INF:
+		for s in arena.cover_spots:
+			threat = s + Vector2(10, 0)
+			pos = s + Vector2(2, 0)
+			found = arena.find_cover(pos, threat, MatchEngine.FALLBACK_RADIUS)
+			if found != Vector2.INF:
+				break
+	check(found != Vector2.INF, "the test arena offers cover")
+	var hurt := _fight_brain(Scheme.Role.FLEX, 70, {"f_cover": false})
+	hurt.update_fight(pos, arena, threat, 5.0, 1.0, false, false)
+	check(hurt.cover_spot != Vector2.INF and hurt.hold_until > hurt.tick and not hurt.peeking, "badly hurt: falls back to cover and holds")
+	var healthy := _fight_brain(Scheme.Role.FLEX, 70, {"f_cover": false})
+	healthy.update_fight(pos, arena, threat, 100.0, 1.0, false, false)
+	check(healthy.cover_spot == Vector2.INF, "healthy and loaded: stays")
+	var aware := _fight_brain(Scheme.Role.FLEX, 99, {"f_cover": false})
+	check(int(aware.fight["ammo_call"]) > 0, "a top-Awareness soldier calls his ammo")
+	aware.update_fight(pos, arena, threat, 100.0, 0.05, false, false)
+	check(aware.cover_spot != Vector2.INF, "nearly out of ammo: falls back to reload in cover")
+	var reloading := _fight_brain(Scheme.Role.FLEX, 99, {"f_cover": false})
+	reloading.update_fight(pos, arena, threat, 100.0, 0.05, true, false)
+	check(reloading.cover_spot == Vector2.INF, "already reloading: no need")
+	var off := _fight_brain(Scheme.Role.FLEX, 70, {"f_cover": false, "f_health": false})
+	off.update_fight(pos, arena, threat, 5.0, 1.0, false, false)
+	check(off.cover_spot == Vector2.INF, "behaviour off: no fall-back")
+
+
+func test_reaction_and_surprise() -> void:
+	var arena := _arena()
+	var b := _fight_brain(Scheme.Role.FLEX, 45)
+	b.tick = 40
+	var pos := Vector2(0, 0)
+	b.facing = Vector2(-1, 0)
+	b.update_fight(pos, arena, Vector2(10, 0), 100.0, 1.0, false, false)
+	check(int(b.fight["react_delay"]) > 0 and b.react_until == 40 + int(b.fight["react_delay"]) and b.slowed(), "first sighting behind him: slow to answer")
+	var c := _fight_brain(Scheme.Role.FLEX, 45)
+	c.tick = 40
+	c.facing = Vector2(1, 0)
+	c.update_fight(pos, arena, Vector2(10, 0), 100.0, 1.0, false, false)
+	check(c.react_until < c.tick and not c.slowed(), "in front of him: no delay")
+	var d := _fight_brain(Scheme.Role.FLEX, 45)
+	d.tick = 40
+	d.facing = Vector2(-1, 0)
+	d.update_fight(pos, arena, Vector2(10, 0), 100.0, 1.0, false, false)
+	d.tick = 41
+	d.react_until = -1
+	d.update_fight(pos, arena, Vector2(10, 0), 100.0, 1.0, false, false)
+	check(d.react_until < d.tick, "no second delay inside a fight (only after a quiet spell)")
+	var s := _fight_brain(Scheme.Role.FLEX, 45)
+	s.tick = 60
+	s.surprised_by(pos, Vector2(0, 10))
+	check(s.slowed() and s.facing.is_equal_approx(Vector2(0, 1)), "hit from the side: caught out and turned toward it")
+	var aw99 := FpsFight.derive(Stats.make_uniform(99), Scheme.Role.FLEX)
+	check(aw99["react_delay"] == 0 and aw99["surprise_ticks"] < FpsFight.derive(Stats.make_uniform(45), Scheme.Role.FLEX)["surprise_ticks"], "Awareness shortens both")
+
+
+func test_cover_before_the_fight() -> void:
+	var arena := _arena()
+	var pos := Vector2.INF
+	var threat := Vector2.INF
+	for sp in arena.cover_spots:
+		var t: Vector2 = sp + Vector2(12, 0)
+		var p: Vector2 = sp + Vector2(3, 0)
+		if arena.find_cover(p, t, MatchEngine.COVER_SEEK_RADIUS_MAX) != Vector2.INF:
+			pos = p
+			threat = t
+			break
+	check(pos != Vector2.INF, "found a spot with cover nearby")
+	var b := _fight_brain(Scheme.Role.FRONTMAN, 99)
+	b.tick = 30
+	b.threat_pos = threat
+	check(b.open_cover(pos, arena) and b.cover_spot != Vector2.INF and not b.peeking, "planted in the open at range: he takes cover first")
+	var again := _fight_brain(Scheme.Role.FRONTMAN, 99)
+	again.tick = 30
+	again.threat_pos = threat
+	again.seek_tick = 29
+	check(not again.open_cover(pos, arena), "he only looks every few ticks")
+	var none := _fight_brain(Scheme.Role.FRONTMAN, 99)
+	none.tick = 30
+	none.threat_pos = Vector2(-900, -900)
+	check(not none.open_cover(Vector2(-950, -950), arena) and none.open_until > none.tick, "no cover: he fights and does not look again for a while")
+
+
+func test_strafe_phases_and_leash() -> void:
+	var b := _fight_brain(Scheme.Role.FRONTMAN, 70)
+	b.threat_pos = Vector2(20, 0)
+	check(b.strafe_vec(Vector2.ZERO) == Vector2.ZERO, "not planted and committed: no strafing")
+	b.strafe_ok = true
+	b.tick = 10
+	var dirs := {}
+	var on_ticks := 0
+	var pos := Vector2.ZERO
+	for t in range(10, 80):
+		b.tick = t
+		var v := b.strafe_vec(pos)
+		if v != Vector2.ZERO:
+			on_ticks += 1
+			dirs[signf(v.y)] = true
+			check(absf(v.dot((b.threat_pos - pos).normalized())) < 0.01, "the step is across the line to the threat")
+			check(b.strafing_now(), "marked as a mover for the dodge bonus while stepping")
+			pos += v * 0.2
+	var duty := float(on_ticks) / 70.0
+	check(dirs.size() == 2, "alternates sides")
+	check(absf(duty - float(b.fight["strafe_duty"])) < 0.2, "the share of time follows his Sway/Agility duty (%.2f vs %.2f)" % [duty, b.fight["strafe_duty"]])
+	check(absf(pos.y) <= MatchEngine.STRAFE_LEASH_M + 2.0, "kept near where he stood")
+	check(FpsFight.strafe_dodge_mult(90.0) < FpsFight.strafe_dodge_mult(30.0) and FpsFight.strafe_dodge_mult(30.0) < 1.0, "a strafing target is harder to hit, more so with Agility")
+
+
+func test_bot_wires_the_fight_behaviours() -> void:
+	var g := _real_game()
+	var bot: FpsBot = g.bots[0][1]
+	bot._role_init()
+	check(bot.brain.fight_any() and bot.brain.f_rate and not bot.brain.fight.is_empty(), "role-mode bots run the fight behaviours")
+	FpsBot.fight_behaviours = false
+	var other: FpsBot = g.bots[0][2]
+	other._role_init()
+	FpsBot.fight_behaviours = true
+	check(not other.brain.fight_any() and other.brain.settle_scale(10.0, false, Vector2.ZERO) == 1.0, "switched off: the older bot exactly")
+	# planted accuracy through the weapon hook
+	bot.brain.near_d = 10.0
+	bot.velocity = Vector3.ZERO
+	var planted: float = bot.weapon.current_spread(30.0, null)
+	bot.velocity = Vector3(5, 0, 0)
+	var moving: float = bot.weapon.current_spread(30.0, null)
+	check(planted < moving, "planted in a fight he is steadier (%.3f vs %.3f)" % [planted, moving])
+	# tactical reload: ducked in cover with a low magazine
+	bot.velocity = Vector3.ZERO
+	bot.brain.cover_spot = Vector2(bot.global_position.x, bot.global_position.z)
+	bot.brain.peeking = false
+	bot.weapon.ammo = 2
+	bot._tactical_reload()
+	check(bot.weapon.reloading, "low on ammo and ducked in cover: he reloads")
+	# surprise: shot by an enemy he cannot see
+	var shooter: Node3D = g.bots[1][0]
+	shooter.global_position = Vector3(0, 0.1, 0)
+	bot.global_position = Vector3(5, 0.1, 5)
+	bot._vis.clear()
+	bot.take_damage(5.0, {"source": shooter})
+	check(bot.brain.slowed() and bot.brain.surprise_until > bot.brain.tick, "hit from an unseen shooter: surprised")
+	check(is_equal_approx(g.mood_of(0), 0.0), "no mood before play")
+	_free(g)

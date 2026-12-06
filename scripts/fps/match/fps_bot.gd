@@ -28,6 +28,11 @@ var abil: Dictionary = {}
 ## Fatigue as it acts in real time (set by the match: FpsStamina.pace_mult), and no sprinting when spent.
 var pace_mult := 1.0
 var sprint_locked := false
+## The sim's fight behaviours (FpsFight) for role-mode bots: engagement states, fire rate by distance, strafe, close quarters,
+## health and ammo fall-backs, reaction and surprise, cover before the fight, score awareness. Off = the older bot exactly.
+static var fight_behaviours := true
+var _vis: Dictionary = {}  # instance ids of the enemies he sees right now
+var _slow_seen := -1
 var health := MAX_HEALTH
 var alive := true
 var weapon  # FpsWeapon (core) or StubFpsWeapon
@@ -182,6 +187,13 @@ func take_damage(amount: float, hit: Dictionary = {}) -> void:
 	var src = hit.get("source", null)
 	if brain != null and src is Node3D and is_instance_valid(src):
 		brain.shot_at(Vector2(global_position.x, global_position.z), _arena, Vector2(src.global_position.x, src.global_position.z))
+		if brain.f_react and not _vis.has(src.get_instance_id()) and brain.tick >= brain.surprise_until:
+			# Hit from a shooter he could not see: caught out for a moment, and he turns toward it.
+			var sp := Vector2(src.global_position.x, src.global_position.z)
+			brain.surprised_by(_pos2(), sp)
+			var d := sp - _pos2()
+			if d.length() > 0.05:
+				rotation.y = atan2(-d.x, -d.y)
 	# Strength absorbs damage; on the hill, anchor does too (same rating map as the player).
 	var st: Dictionary = soldier.stats if soldier != null else {}
 	amount *= FpsRatings.damage_taken_mult(st) * FpsAbilityFx.damage_taken_mult(abil, health)
@@ -434,6 +446,8 @@ func _role_init() -> void:
 	var sch: Scheme = world.scheme_of(team_id) if world.has_method("scheme_of") else null
 	brain.setup(soldier, team_id, role, slot, sch, rng)
 	brain.zones_rule = world.has_method("spawn_protected")  # the match game owns the zone clock
+	if fight_behaviours:
+		brain.enable_fight(soldier)
 	_role_refresh_mode()
 	brain.reset_life()
 
@@ -489,6 +503,7 @@ func _role_scan() -> void:
 	var best: Node3D = null
 	var best_d := INF
 	var count := 0
+	_vis.clear()
 	var from := global_position + Vector3(0, EYE_HEIGHT, 0)  # a ducked soldier still reads the field when he peeks
 	var other := 1 - team_id
 	for e in world.enemies_of(team_id):
@@ -509,6 +524,7 @@ func _role_scan() -> void:
 		if not (r.is_empty() or r["collider"] == e):
 			continue
 		count += 1
+		_vis[e.get_instance_id()] = true
 		if d < best_d:
 			best_d = d
 			best = e
@@ -536,6 +552,15 @@ func _role_tick() -> void:
 		elif not ArenaMap.in_spawn_zone(other, u["pos"]):
 			enemies.append(u)
 	_role_refresh_mode()
+	if brain.fight_any():
+		brain.facing = facing2()
+		if world.has_method("mood_of"):
+			brain.mood = world.mood_of(team_id)
+		var near := Vector2.INF
+		if target != null and is_instance_valid(target) and target.alive:
+			near = Vector2(target.global_position.x, target.global_position.z)
+		brain.update_fight(pos2, _arena, near, health, ammo_fraction(), weapon.reloading if "reloading" in weapon else false,
+			FpsHill.on_hill(global_position))
 	if brain.koth:
 		var squad := allies.duplicate()
 		var me := _unit(self)
@@ -549,9 +574,51 @@ func _role_tick() -> void:
 	_set_crouch(brain.ducked(pos2))
 
 
+## Ammo as a share of the magazine (1 for a weapon with no count).
+func ammo_fraction() -> float:
+	if weapon is FpsWeapon:
+		return float((weapon as FpsWeapon).ammo) / maxf(1.0, float((weapon as FpsWeapon).mag_size()))
+	return 1.0
+
+
+## Where he faces, in the 2D frame (forward is -Z).
+func facing2() -> Vector2:
+	return Vector2(-sin(rotation.y), -cos(rotation.y))
+
+
+## The sim's tactical reload: low on ammo (the sim's LOW_MAG, or his own ammo call) he tops up when he can do it safely,
+## ducked in cover or out of contact, instead of waiting to run dry in the open.
+func _tactical_reload() -> void:
+	if not (weapon is FpsWeapon) or not brain.f_health or (weapon as FpsWeapon).reloading:
+		return
+	var low := float(maxi(MatchEngine.LOW_MAG, int(brain.fight.get("ammo_call", 0)))) / float(MatchEngine.MAG_SIZE)
+	if ammo_fraction() > low or ammo_fraction() >= 1.0:
+		return
+	if (brain.in_cover(_pos2()) and not brain.peeking) or _last_visible == 0:
+		(weapon as FpsWeapon).reload()
+
+
+## Planted and aiming (the sim's PLANT_ACC_BONUS): a multiplier on his hit chance for the match game's spread hook.
+func plant_mult() -> float:
+	if brain == null:
+		return 1.0
+	return brain.plant_mult(Vector2(velocity.x, velocity.z).length() > 0.5)
+
+
+## He side-stepped a moment ago: harder to hit (STRAFE_DODGE x his Agility).
+func strafing_now() -> bool:
+	return brain != null and brain.strafing_now()
+
+
+func agility_rating() -> float:
+	return float(soldier.stats.get(Stats.AGILITY, 50)) if soldier != null else 50.0
+
+
 func _role_process(delta: float) -> void:
 	state_time += delta
 	_since_damaged += delta
+	if brain != null:
+		_tactical_reload()
 	_scan_t -= delta
 	if _scan_t <= 0.0:
 		_scan_t = 0.2
@@ -580,8 +647,17 @@ func _role_move(delta: float) -> void:
 		else:
 			dir = to.normalized()
 	if stop:
-		velocity.x = move_toward(velocity.x, 0, 25.0 * delta)
-		velocity.z = move_toward(velocity.z, 0, 25.0 * delta)
+		var side := Vector2.ZERO
+		if brain.strafe_ok and target != null and is_instance_valid(target) and not brain.ducked(pos2):
+			side = brain.strafe_vec(pos2)
+		if side != Vector2.ZERO:
+			# Planted in the open and committed: side-steps across the line to the threat (the sim's strafe-and-fire).
+			var sp: float = tun["move_speed"] * pace_mult * float(brain.fight.get("strafe_speed", 0.55))
+			velocity.x = side.x * sp
+			velocity.z = side.y * sp
+		else:
+			velocity.x = move_toward(velocity.x, 0, 25.0 * delta)
+			velocity.z = move_toward(velocity.z, 0, 25.0 * delta)
 		_stuck_t = 0.0
 	else:
 		var speed: float = tun["move_speed"] * pace_mult
@@ -601,6 +677,8 @@ func _role_move(delta: float) -> void:
 	_last_pos2 = pos2
 	velocity.y = 0.0 if is_on_floor() else velocity.y - 20.0 * delta
 	move_and_slide()
+	if brain.strafe_on and is_on_wall():
+		brain.strafe_dir = -brain.strafe_dir  # bumped into something: back the other way
 	if weapon is FpsWeapon:
 		weapon.move_fraction = move_fraction_now()
 		weapon.crouched = crouched
@@ -628,6 +706,12 @@ func _role_aim(delta: float) -> void:
 	var pos2 := _pos2()
 	if brain.in_cover(pos2) and not brain.peeking:
 		return  # head down behind cover until the next peek
+	if brain.slowed():
+		# First sighting outside his cone, or hit from a side he could not see: a short hesitation before he answers.
+		var until := maxi(brain.react_until, brain.surprise_until)
+		if until > _slow_seen:
+			_slow_seen = until
+			_settle_t = maxf(_settle_t, 0.25 * float(until - brain.tick) * FpsRoleBrain.TICK_S)
 	if _settle_t > 0.0:
 		_settle_t -= delta
 		return
@@ -641,7 +725,9 @@ func _role_aim(delta: float) -> void:
 		_burst_n += 1
 		if _burst_n >= BURST:
 			_burst_n = 0
-			_settle_t = 0.45 + rng.randf() * 0.5
+			# Fire rate by distance: the sim's shot chance (close = quick, far = slow, planted = faster) sets the pause.
+			var moving := Vector2(velocity.x, velocity.z).length() > 0.5
+			_settle_t = (0.45 + rng.randf() * 0.5) * brain.settle_scale(global_position.distance_to(target.global_position), moving, pos2)
 	if res.get("hit", false):
 		var c = res.get("collider")
 		if apply_damage_itself and c != null and c.is_in_group(&"damageable") and c.has_method("take_damage"):

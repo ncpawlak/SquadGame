@@ -69,6 +69,40 @@ var phase_end := 0
 var plan_tick := -100
 var posture: StringName = POSTURE_ADVANCE
 
+# --- the sim's fight behaviours (FpsFight): off until enable_fight() ------------------------------------
+var f_states := false
+var f_rate := false
+var f_strafe := false
+var f_cq := false
+var f_mood := false
+var f_health := false
+var f_react := false
+var f_cover := false
+## Derived constants for this soldier (FpsFight.derive) and the team mood (-1..1, set by the match each tick).
+var fight: Dictionary = {}
+var mood := 0.0
+## Where he faces (2D), for the first-sighting reaction cone.
+var facing := Vector2.RIGHT
+var eng_until := -1  ## committed to the fight until this tick
+var near_d := INF  ## distance to the nearest visible enemy
+var break_until := -1
+var break_ready := -1
+var break_dir := Vector2.ZERO
+var fall_ready := -1
+var hold_until := -1
+var seen_tick := -100
+var react_until := -1
+var surprise_until := -1
+var seek_tick := -100
+var open_until := -1
+var strafe_ok := false
+var strafe_until := -1
+var strafe_on := false
+var strafe_dir := 1.0
+var strafe_anchor := Vector2.INF
+var strafe_tick := -100
+var steer_bias := 1.0
+
 var _acc := 0.0
 
 
@@ -113,8 +147,44 @@ func reset_life() -> void:
 	goes_point = false
 	hill_spot = Vector2.INF
 	posture = POSTURE_ADVANCE
+	eng_until = -1
+	near_d = INF
+	break_until = -1
+	break_ready = -1
+	fall_ready = -1
+	hold_until = -1
+	seen_tick = -100
+	react_until = -1
+	surprise_until = -1
+	seek_tick = -100
+	open_until = -1
+	strafe_ok = false
+	strafe_until = -1
+	strafe_on = false
+	strafe_anchor = Vector2.INF
+	strafe_tick = -100
 	if koth and role == Scheme.Role.CENTER:
 		_set_goes_point(true)
+
+
+## Switches the sim's fight behaviours on for this soldier (honouring MatchEngine's own switches), from his ratings.
+func enable_fight(soldier: Soldier) -> void:
+	var fl := FpsFight.flags()
+	f_states = fl["states"]
+	f_rate = fl["rate"]
+	f_strafe = fl["strafe"]
+	f_cq = fl["cq"]
+	f_mood = fl["mood"]
+	f_health = fl["health"]
+	f_react = fl["react"]
+	f_cover = fl["cover"]
+	fight = FpsFight.derive(soldier.stats if soldier != null else {}, role)
+	steer_bias = 1.0 if (int(soldier.id if soldier != null else 0) + team) % 2 == 0 else -1.0
+	strafe_dir = steer_bias
+
+
+func fight_any() -> bool:
+	return f_states or f_cq or f_react or f_health
 
 
 func set_koth(value: bool) -> void:
@@ -245,10 +315,26 @@ func _goal_open(pos: Vector2, arena: ArenaMap, allies: Array, enemies: Array, re
 		posture = POSTURE_POINT
 		cover_spot = Vector2.INF
 		return hill_spot
+	strafe_ok = false
+	var committed := false
+	if fight_any():
+		if f_cq and tick < break_until:
+			posture = POSTURE_FALLBACK  # breaking away from an enemy on top of him
+			return pos + break_dir * 6.0
+		committed = f_states and tick < eng_until
+		if f_cq and near_d < MatchEngine.CQ_RANGE and not goer and not in_cover(pos):
+			posture = POSTURE_ADVANCE  # an enemy is on top of him: stand and fight, never walk past
+			return pos
 	var want := hill_spot if goer else role_goal(pos, allies, enemies)
 	var contact := threat_pos != Vector2.INF and tick - threat_tick <= CONTACT_MEMORY
 	var flank_run := role == Scheme.Role.FLEX and flank_progress < 1.0
 	if not contact:
+		if committed and not goer and not hunting and not flank_run and not falling_back and threat_pos != Vector2.INF:
+			# Committed to the fight: push the last known contact instead of drifting back to the role goal.
+			if pos.distance_squared_to(threat_pos) > 16.0:
+				posture = POSTURE_ADVANCE
+				return threat_pos
+			eng_until = -1
 		if not hunting and not flank_run and not falling_back and (not koth or role == Scheme.Role.FRONTMAN):
 			var quiet := tick - last_contact_tick
 			var read := HUNT_AFTER_TICKS * (1.3 - aw * 0.6)
@@ -265,12 +351,16 @@ func _goal_open(pos: Vector2, arena: ArenaMap, allies: Array, enemies: Array, re
 
 	var dist := pos.distance_to(threat_pos)
 	var stand := 0.0 if goer else standoff()
+	if fight_any():
+		stand = FpsFight.hold_distance(role, stand, committed, mood, float(fight.get("mood_iq", 0.0)), f_mood)
 	if in_cover(pos):
 		_rhythm(reloading)
 		posture = POSTURE_PEEK if peeking else POSTURE_DUCK
 		var far := pos.distance_to(want) > AT_SPOT and (dist > stand or falling_back)
 		var urgency := 0.6 + aw * 0.4 if (goer or falling_back) else 0.15 + aw * 0.5
-		if far and not peeking and tick - plan_tick >= PLAN_EVERY and rng.randf() < urgency:
+		if committed and not goer and not falling_back:
+			urgency *= MatchEngine.COMMIT_BOUND_MULT
+		if far and not peeking and tick - plan_tick >= PLAN_EVERY and not (f_health and tick < hold_until) and rng.randf() < urgency:
 			plan_tick = tick
 			if choose_cover(pos, arena, allies, want, 1.0):
 				posture = POSTURE_BOUND
@@ -284,13 +374,136 @@ func _goal_open(pos: Vector2, arena: ArenaMap, allies: Array, enemies: Array, re
 	if tick - plan_tick >= PLAN_EVERY:
 		plan_tick = tick
 		var preplan := clampf((aw - 0.35) / 0.5, 0.0, 1.0)
-		if rng.randf() < preplan and choose_cover(pos, arena, allies, want, -4.0):
+		# Committed and already inside his hold range he stays put instead of hopping on to more cover.
+		var settled := committed and stand > 0.0 and dist <= stand and not goer and not falling_back
+		if not settled and not (f_health and tick < hold_until) and rng.randf() < preplan and choose_cover(pos, arena, allies, want, -4.0):
 			posture = POSTURE_BOUND
 			return cover_spot
 	posture = POSTURE_POINT if goer else (POSTURE_FLANK if flank_run else (POSTURE_FALLBACK if falling_back else POSTURE_ADVANCE))
 	if dist > stand or falling_back or goer:
 		return want
+	if f_cover and not goer and not flank_run and not falling_back and near_d >= MatchEngine.CQ_RANGE and open_cover(pos, arena):
+		posture = POSTURE_BOUND  # he stopped to fight at range in the open: cover first
+		return cover_spot
+	strafe_ok = f_strafe and committed and dist <= MatchEngine.STRAFE_RANGE_MAX
 	return pos
+
+
+## A soldier standing in the open to fight at range looks for cover nearby first (MatchEngine._open_cover). True when he has a spot.
+func open_cover(pos: Vector2, arena: ArenaMap) -> bool:
+	if tick < open_until or tick - seek_tick < MatchEngine.COVER_SEEK_RETRY:
+		return false
+	seek_tick = tick
+	var sense := float(fight.get("cover_sense", 0.5))
+	if rng.randf() > lerpf(MatchEngine.COVER_SEEK_MIN, 1.0, sense):
+		return false
+	var spot := arena.find_cover(pos, threat_pos, lerpf(MatchEngine.COVER_SEEK_RADIUS_MIN, MatchEngine.COVER_SEEK_RADIUS_MAX, sense))
+	if spot == Vector2.INF or (zones_rule and not FpsSpawnRules.cover_ok(spot)):
+		open_until = tick + MatchEngine.COVER_SEEK_GIVEUP  # out of options: he stands and fights
+		return false
+	cover_spot = spot
+	peeking = false
+	phase_end = 0
+	plan_tick = tick
+	return true
+
+
+## Once per tick, before goal(): what the nearest visible enemy (INF = none in sight) means for him (MatchEngine._update_fight with
+## _react_check and _health_check). `mag_frac` is ammo / magazine size, `on_hill` for the point-holder exceptions.
+func update_fight(pos: Vector2, arena: ArenaMap, near_pos: Vector2, hp: float, mag_frac: float, reloading: bool, on_hill: bool) -> void:
+	strafe_ok = false
+	if near_pos == Vector2.INF:
+		near_d = INF
+		return
+	if f_states:
+		eng_until = tick + int(fight.get("commit_ticks", 6))
+	near_d = pos.distance_to(near_pos)
+	var to := near_pos - pos
+	if f_react:
+		var fresh := tick - seen_tick > MatchEngine.REACT_QUIET_TICKS
+		seen_tick = tick
+		if fresh and int(fight.get("react_delay", 0)) > 0 and to.length_squared() > 0.01 and facing.dot(to.normalized()) < MatchEngine.REACT_CONE_COS:
+			react_until = tick + int(fight.get("react_delay", 0))
+	if f_health and tick >= fall_ready and cover_spot == Vector2.INF and not (koth and on_hill):
+		var ammo_call := int(fight.get("ammo_call", 0))
+		var mag := mag_frac * float(MatchEngine.MAG_SIZE)
+		var low := ammo_call > 0 and mag <= float(ammo_call) and not reloading
+		if hp < float(fight.get("retreat_hp", 0.0)) or low:
+			fall_ready = tick + MatchEngine.FALLBACK_COOLDOWN
+			var spot := arena.find_cover(pos, near_pos, MatchEngine.FALLBACK_RADIUS)
+			if spot != Vector2.INF and not (zones_rule and not FpsSpawnRules.cover_ok(spot)):
+				cover_spot = spot
+				peeking = false
+				phase_end = 0
+				plan_tick = tick
+				hold_until = tick + MatchEngine.FALLBACK_HOLD_TICKS
+	if f_cq and near_d < MatchEngine.CQ_RANGE and hp < float(fight.get("cq_break_hp", 0.0)) and tick >= break_ready \
+			and not (koth and on_hill):
+		break_until = tick + MatchEngine.CQ_BREAK_TICKS
+		break_ready = break_until + 3 * MatchEngine.CQ_BREAK_TICKS
+		var away := pos - near_pos
+		break_dir = away.normalized() if away.length_squared() > 1e-6 else Vector2.from_angle(steer_bias * 1.3 + float(role))
+
+
+## A hit from a shooter he could not see: caught out for a moment and turned toward it (MatchEngine._fire, `fight_react`).
+func surprised_by(pos: Vector2, shooter_pos: Vector2) -> void:
+	if not f_react or tick < surprise_until:
+		return
+	surprise_until = tick + int(fight.get("surprise_ticks", 2))
+	var to := shooter_pos - pos
+	if to.length_squared() > 0.01:
+		facing = to.normalized()
+
+
+## Slowed by a first sighting outside his cone, or by being hit from behind.
+func slowed() -> bool:
+	return f_react and (tick < react_until or tick < surprise_until)
+
+
+## Hit multiplier for being planted and aiming (in the open fighting, or in cover), 1.0 otherwise.
+func plant_mult(moving: bool) -> float:
+	if not f_states or moving or near_d == INF:
+		return 1.0
+	return FpsFight.plant_mult(fight)
+
+
+## Multiplier on the pause between his bursts: the sim's shot chance at this distance against a reference chance.
+func settle_scale(dist: float, moving: bool, pos: Vector2) -> float:
+	if not f_rate or fight.is_empty():
+		return 1.0
+	return FpsFight.settle_scale(FpsFight.shot_chance(fight, dist, in_cover(pos) or not moving, slowed(), true))
+
+
+## Side-step while fighting (MatchEngine._strafe_step): the lateral unit vector this frame (ZERO = not strafing now).
+## Phase is counted in ticks like the sim: STRAFE_ON_TICKS on, then off for the rest of the duty cycle; alternating sides, leashed.
+func strafe_vec(pos: Vector2) -> Vector2:
+	if not strafe_ok or threat_pos == Vector2.INF:
+		strafe_on = false
+		return Vector2.ZERO
+	if tick >= strafe_until:
+		var duty := float(fight.get("strafe_duty", 0.3))
+		if strafe_on:
+			strafe_on = false
+			strafe_until = tick + maxi(1, roundi(MatchEngine.STRAFE_ON_TICKS * (1.0 - duty) / duty))
+		else:
+			strafe_on = true
+			strafe_until = tick + MatchEngine.STRAFE_ON_TICKS
+			strafe_dir = -strafe_dir
+			if strafe_anchor == Vector2.INF:
+				strafe_anchor = pos
+	if not strafe_on:
+		return Vector2.ZERO
+	var u := (threat_pos - pos).normalized()
+	var perp := Vector2(-u.y, u.x)
+	if strafe_anchor != Vector2.INF and absf((pos - strafe_anchor).dot(perp)) > MatchEngine.STRAFE_LEASH_M \
+			and (pos - strafe_anchor).dot(perp) * strafe_dir > 0.0:
+		strafe_dir = -strafe_dir
+	strafe_tick = tick
+	return perp * strafe_dir
+
+
+func strafing_now() -> bool:
+	return strafe_on and tick - strafe_tick <= 1
 
 
 ## Next cover toward `want`, hidden from the known threat, spread from allies (MatchEngine._choose_cover).
