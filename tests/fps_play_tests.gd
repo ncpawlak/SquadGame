@@ -131,8 +131,8 @@ func test_play_button_rules_in_career_mode() -> void:
 	var ut := s.user_team()
 	var starter: Soldier = ut.starters()[0]
 	var bench: Soldier = null
-	for so in ut.org():
-		if not (so in ut.starters()):
+	for so in ut.roster:
+		if not (so in ut.starters()) and not so.is_injured():
 			bench = so
 			break
 	s.player_team = ut
@@ -144,7 +144,7 @@ func test_play_button_rules_in_career_mode() -> void:
 	if bench != null:
 		s.player = bench
 		b = _play_button(m)
-		check(b != null and b.disabled and b.tooltip_text != "", "career bench player: PLAY disabled with a tooltip")
+		check(b != null and not b.disabled and _hub.play_block_reason(m) == "", "career bench player: PLAY enabled (the coach decides when he goes on)")
 	s.player_mode = false
 	s.player = null
 	s.player_team = null

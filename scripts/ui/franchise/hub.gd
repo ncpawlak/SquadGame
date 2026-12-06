@@ -506,8 +506,8 @@ func play_block_reason(m: ScheduledMatch) -> String:
 	var ut := season.user_team()
 	if ut == null or not m.involves(ut):
 		return "Your club is not in this fixture."
-	if not (season.player in ut.starters()):
-		return "You are not in the starting squad for this match. Set your lineup first."
+	if not (season.player in ut.roster) or season.player.is_injured():
+		return "You are not available for this match."  # a bench start is fine: the coach decides when you go on
 	if m.is_played():
 		return "This match has already been played."
 	return ""

@@ -163,7 +163,7 @@ static func step_stamina(cur: float, mv: Dictionary, wants_sprint: bool, locked:
 
 func setup(p_soldier: Soldier) -> void:
 	soldier = p_soldier
-	_stats = soldier.stats if soldier else {}
+	_stats = soldier.effective_stats() if soldier else {}
 	move = derive_movement(_stats)
 	stamina = move["stamina_max"]
 	if weapon:

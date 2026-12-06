@@ -23,6 +23,7 @@ var team_id := 0
 var role: int = Scheme.Role.FLEX
 var slot: StringName = &""
 var tun: Dictionary = {}
+var _eff: Dictionary = {}  # his ratings as the sim reads them (effective_stats), cached at setup
 ## Active ability tiers {id: tier} (the career match sets them): Stand Fast cuts damage below half health.
 var abil: Dictionary = {}
 ## Fatigue as it acts in real time (set by the match: FpsStamina.pace_mult), and no sprinting when spent.
@@ -77,6 +78,7 @@ func setup(p_soldier: Soldier, p_team_id: int, p_role = Scheme.Role.FLEX) -> voi
 	soldier = p_soldier
 	team_id = p_team_id
 	role = int(p_role)
+	_eff = soldier.effective_stats() if soldier != null else {}  # base + gear + warm-up (folded into stats) + morale and chemistry: what the sim reads
 	tun = FpsBotBrain.tuning(soldier, role)
 	add_to_group(StringName("fps_team_%d" % team_id))
 	if _nav == null:
@@ -85,7 +87,7 @@ func setup(p_soldier: Soldier, p_team_id: int, p_role = Scheme.Role.FLEX) -> voi
 		# The core weapon: it aims from the bot's head, uses his ratings for spread, recoil and reload, and deals the
 		# damage itself (so the bot must not apply it a second time).
 		var fw := weapon as FpsWeapon
-		fw.setup(null, soldier.stats if soldier != null else {}, self)
+		fw.setup(null, _eff, self)
 		fw.aim_source = func() -> Transform3D: return _head.global_transform
 		fw.infinite_reserve = true
 		fw.equip(&"rifle")
@@ -141,7 +143,7 @@ func suppress(amount: float) -> void:
 
 
 func rating_stats() -> Dictionary:
-	return soldier.stats if soldier != null else {}
+	return _eff
 
 
 func move_fraction_now() -> float:
@@ -195,7 +197,7 @@ func take_damage(amount: float, hit: Dictionary = {}) -> void:
 			if d.length() > 0.05:
 				rotation.y = atan2(-d.x, -d.y)
 	# Strength absorbs damage; on the hill, anchor does too (same rating map as the player).
-	var st: Dictionary = soldier.stats if soldier != null else {}
+	var st: Dictionary = _eff
 	amount *= FpsRatings.damage_taken_mult(st) * FpsAbilityFx.damage_taken_mult(abil, health)
 	if FpsHill.on_hill(global_position):
 		amount *= FpsRatings.anchor_damage_mult(st)
@@ -611,7 +613,7 @@ func strafing_now() -> bool:
 
 
 func agility_rating() -> float:
-	return float(soldier.stats.get(Stats.AGILITY, 50)) if soldier != null else 50.0
+	return float(_eff.get(Stats.AGILITY, 50)) if soldier != null else 50.0
 
 
 func _role_process(delta: float) -> void:

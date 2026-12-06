@@ -108,7 +108,7 @@ var _acc := 0.0
 
 static func _n(soldier: Soldier, stat: StringName) -> float:
 	if soldier != null and soldier.stats.has(stat):
-		return clampf(float(soldier.get_stat(stat)) / 100.0, 0.0, 1.1)
+		return clampf(float(soldier.eff_stat(stat)) / 100.0, 0.0, 1.1)
 	return 0.5
 
 
@@ -178,7 +178,7 @@ func enable_fight(soldier: Soldier) -> void:
 	f_health = fl["health"]
 	f_react = fl["react"]
 	f_cover = fl["cover"]
-	fight = FpsFight.derive(soldier.stats if soldier != null else {}, role)
+	fight = FpsFight.derive(soldier.effective_stats() if soldier != null else {}, role)
 	steer_bias = 1.0 if (int(soldier.id if soldier != null else 0) + team) % 2 == 0 else -1.0
 	strafe_dir = steer_bias
 

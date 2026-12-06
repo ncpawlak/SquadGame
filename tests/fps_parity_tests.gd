@@ -560,54 +560,220 @@ func test_game_break_swaps_units_and_counts_minutes() -> void:
 	_free(g)
 
 
-func test_manual_team_waits_at_the_break() -> void:
+func _tire_out(g: FpsMatchGame, s: Soldier) -> void:
+	g.lineups.fatigue[s.id] = 0.95
+
+
+func test_career_subs_are_automatic() -> void:
 	var g := _stub_game(10, true)
-	check(g.sub_modes[0] == MatchEngine.SUBS_MANUAL and g.sub_modes[1] == MatchEngine.SUBS_AUTO, "the human team decides, the other is automatic")
-	var waits := []
-	g.lineup_wait_started.connect(func(t: int): waits.append(t))
+	check(g.sub_modes[0] == MatchEngine.SUBS_AUTO and g.sub_modes[1] == MatchEngine.SUBS_AUTO, "the coach decides for both teams: no SUBS_MANUAL")
+	check(g.lineups.human == null, "nobody is locked into a slot")
+	var out_signals := []
+	g.human_subbed_out.connect(func(i: Dictionary): out_signals.append(i))
 	g.step(FpsMatchRules.INTERMISSION_S + 0.1)
-	g.lineups.fatigue[g.squad(0)[1].soldier.id] = 0.95
+	var other: Soldier = g.squad(0)[1].soldier
+	_tire_out(g, other)
 	_win_tdm(g, 0)
 	await process_frame
-	check(waits == [0], "the sub screen is asked for team 0 only (%s)" % str(waits))
-	check(g.awaiting_lineup(), "the match waits")
-	var left := g.intermission_left
-	g.step(10.0)
-	check(is_equal_approx(g.intermission_left, left) and g.phase == FpsMatchGame.Phase.INTERMISSION, "the clock does not run while he decides")
-	var slot0: StringName = g.teams[0].slot_of(g.squad(0)[0].soldier)
-	check(not g.lineups.substitute(0, slot0, g.lineups.bench[0][0]), "the human soldier is locked in")
-	var slot1: StringName = g.teams[0].slot_of(g.squad(0)[1].soldier)
-	var inc: Soldier = g.lineups.bench[0][0]
-	check(g.lineups.substitute(0, slot1, inc), "he swaps another starter")
-	g.confirm_lineup(0)
-	check(not g.awaiting_lineup() and g.unit_of(inc.id) != null, "confirmed: the unit takes the soldier on")
-	g.step(FpsMatchRules.INTERMISSION_S + 0.1)
-	check(g.phase == FpsMatchGame.Phase.PLAY and g.mode == MatchEngine.MODE_KOTH, "game 2 starts")
+	check(out_signals.is_empty() and not g.benched, "a tired teammate is swapped by the rule, no screen, the person plays on")
+	check(g.result.subs.size() >= 1 and g.result.subs[0]["out_id"] == other.id, "the auto rule took the tired teammate off")
+	check(not g.lineups.awaiting_lineup(), "nothing waits for a lineup")
 	_free(g)
 
 
-func test_sub_screen_runs_on_the_lineups() -> void:
+func test_tired_player_is_subbed_out_and_the_match_is_handed_over() -> void:
+	var g := _stub_game(10, true)
+	var human: Soldier = g.human.soldier
+	var out_signals := []
+	g.human_subbed_out.connect(func(i: Dictionary): out_signals.append(i))
+	g.step(FpsMatchRules.INTERMISSION_S + 0.1)
+	# his stamina drains from what he does (the sim's costs): run him around until the rule would take him off
+	var guard := 0
+	while (not g.lineups.is_tired(human) or g.lineups.fatigue_of(human) < 0.6) and guard < 5000:
+		g._tire(g.human, 4.0, 1.0)
+		guard += 1
+	check(g.lineups.fatigue_of(human) > 0.0, "movement costs stamina for the person too")
+	g.lineups.fatigue[human.id] = 0.95
+	_win_tdm(g, 0)
+	await process_frame
+	check(g.benched and out_signals.size() == 1, "the coach took him off at the break: play stops")
+	var st: Dictionary = out_signals[0]
+	check(not st["floors"][0].values().has(human), "he is not in the next lineup")
+	check(st["result"].games.size() == 1 and float(st["fatigue"][human.id]) > 0.5, "the state carries the games so far and his stamina (%.2f)" % float(st["fatigue"][human.id]))
+	var left := g.intermission_left
+	g.step(20.0)
+	check(is_equal_approx(g.intermission_left, left) and g.phase == FpsMatchGame.Phase.INTERMISSION, "nothing plays while he is on the bench")
+	_free(g)
+
+
+func test_bench_start_equals_simulate() -> void:
 	var a := _team(1, 100, 60, 10)
 	var b := _team(2, 200, 60, 10)
-	var res := MatchResult.new()
-	res.teams = [a, b]
-	var lu := FpsLineups.new()
-	lu.setup(a, b, res)
-	lu.modes = [MatchEngine.SUBS_MANUAL, MatchEngine.SUBS_AUTO]
-	lu.open_break(MatchEngine.MODE_KOTH)
-	var scr := SubScreen.new()
-	root.add_child(scr)
-	scr.setup(lu, 0, Color.WHITE)
-	var slot: StringName = a.slot_of(a.starters()[0])
-	scr.pick_starter(slot)
-	scr.pick_bench(lu.bench[0][0])
-	check(scr.swaps == 1, "the screen swapped through FpsLineups")
+	var field := ArenaMap.legacy()
+	var ref := MatchEngine.simulate(a, b, 11, field, null, 0.0)
+	var benchman: Soldier = a.bench()[0]
+	var fb := FpsBench.begin(a, b, 11, field, null, 0.0, benchman)
+	check(not fb.user_on_floor(), "he starts on the bench")
+	fb.sim_to_end()
+	var r := fb.commit()
+	check(r.score_line() == ref.score_line() and r.winner_index == ref.winner_index and r.mvp_id == ref.mvp_id, "same score, winner and MVP as MatchEngine.simulate (%s vs %s)" % [r.score_line(), ref.score_line()])
+	check(r.events == ref.events and str(r.games) == str(ref.games), "same events and games")
+	check(r.minutes_of(benchman.id) == ref.minutes_of(benchman.id) and r.subs.size() == ref.subs.size(), "same minutes and subs")
+	# the same lineups passed as floors do not change a thing
+	var floors: Array = [a.lineup.duplicate(), b.lineup.duplicate()]
+	var fb2 := FpsBench.begin(a, b, 11, field, null, 0.0, benchman, null, floors)
+	fb2.sim_to_end()
+	check(fb2.commit().events == ref.events, "floors from the current lineups: identical again")
+	check(a.lineup == floors[0], "the team's own lineup is untouched")
+
+
+func test_bench_returns_when_the_coach_brings_him_back() -> void:
+	var found := false
+	for seed_value in range(1, 25):
+		var a := _team(1, 100, 60, 10)
+		var b := _team(2, 200, 60, 10)
+		a.bench()[0].stats = Stats.make_uniform(99)  # a star on the bench: the rule brings him on at the next chance
+		var star: Soldier = a.bench()[0]
+		var res := MatchResult.new()
+		res.teams = [a, b]
+		res.score = [1, 0]
+		var prefix := MatchResult.new()
+		prefix.teams = [a, b]
+		prefix.score = [1, 0]
+		prefix.games.append({"number": 1, "mode": MatchEngine.MODE_TDM, "score": [50, 40], "winner": 0, "duration_s": 100.0, "rounds": []})
+		var fb := FpsBench.begin(a, b, seed_value, ArenaMap.legacy(), null, 0.0, star, prefix, [a.lineup.duplicate(), b.lineup.duplicate()], {})
+		if not fb.sim_until_return():
+			continue
+		found = true
+		check(fb.user_on_floor() and not fb.finished(), "back on the floor with the match still on")
+		check(fb.games_done() == 1 and prefix.games.size() == 1, "one game played by the engine from game 2")
+		var st := fb.resume_state()
+		check(st["floors"][0].values().has(star) and st["result"].games.size() == 2 and st["result"] == prefix, "the state resumes game 3 with him in it, results merged into one")
+		check(st["fatigue"].has(star.id), "his stamina carries over (%.2f)" % float(st["fatigue"][star.id]))
+		# the first-person game carries on from there
+		var g := FpsMatchGame.new()
+		g.bot_factory = func() -> Node3D: return StubUnit.new()
+		root.add_child(g)
+		g.setup(a, b, seed_value, star, ArenaMap.legacy(), null, st["fatigue"], st["result"], st["floors"])
+		check(g.game_number == 2 and g.next_game_number == 3 and g.next_mode == MatchEngine.MODE_SUDDEN_DEATH, "the game resumes at game 3: Sudden Death")
+		check(g.human != null and g.human.soldier == star and is_equal_approx(g.lineups.fatigue_of(star), float(st["fatigue"][star.id])), "he is the person again, at his current stamina")
+		check(g.games_won[0] + g.games_won[1] == 2, "games won carried over")
+		g.step(FpsMatchRules.INTERMISSION_S + 0.1)
+		check(g.phase == FpsMatchGame.Phase.PLAY and g.mode == MatchEngine.MODE_SUDDEN_DEATH and g.game_number == 3, "game 3 plays")
+		g.sim_rest()
+		check(g.finished and g.result.games.size() == 3 and not g.result.events.is_empty(), "sim the rest finishes the whole match")
+		_free(g)
+		break
+	check(found, "within 24 seeds the coach brought him back at least once")
+
+
+func test_bench_menu_and_coach_card() -> void:
+	for kind in [FpsCoachCard.PULLED, FpsCoachCard.BENCH_START, FpsCoachCard.RETURNS]:
+		var ctx := {"kind": kind, "name": "X", "game": 2, "stamina": 0.4}
+		check(FpsCoachCard.message(ctx).contains("game 2") and not FpsCoachCard.title_of(ctx).is_empty(), "a placeholder line for %s" % kind)
+	var menu := FpsBenchMenu.make({"kind": FpsCoachCard.PULLED, "game": 2, "stamina": 0.5})
+	root.add_child(menu)
 	var got := []
-	scr.confirmed.connect(func(): got.append(true))
-	scr.confirm()
-	check(got.size() == 1 and not lu.awaiting_lineup(), "confirm reaches the lineups")
-	root.remove_child(scr)
-	scr.free()
+	menu.chosen.connect(func(k: StringName): got.append(k))
+	check(menu.button(FpsBenchMenu.WATCH).text.begins_with("WATCH") and menu.button(FpsBenchMenu.SIM_RETURN).text.contains("NEXT APPEARANCE") and menu.button(FpsBenchMenu.SIM_END).text == "SIM TO END", "the three options")
+	menu.button(FpsBenchMenu.SIM_RETURN).pressed.emit()
+	check(got == [FpsBenchMenu.SIM_RETURN], "a choice is reported")
+	check(menu.find_child("CoachCard", true, false) != null, "the coach card is on the menu")
+	root.remove_child(menu)
+	menu.free()
+
+
+func test_runner_bench_start_sim_to_end() -> void:
+	var a := _team(1, 100, 60, 10)
+	var b := _team(2, 200, 60, 10)
+	var m := ScheduledMatch.new()
+	m.home = a
+	m.away = b
+	m.match_seed = 21
+	m.stage = &"scrimmage"  # clear weather, nobody tires, no season needed
+	var benchman: Soldier = a.bench()[0]
+	var got := []
+	var r := FpsMatchRunner.launch(root, m, func(res: MatchResult): got.append(res), benchman)
+	check(r.bench != null and r.bench_menu != null and r.game == null, "he starts on the bench: the menu, no first-person game")
+	r.bench_menu.chosen.emit(FpsBenchMenu.SIM_END)
+	for i in 5:
+		await process_frame
+	check(got.size() == 1, "the match finished")
+	if got.size() == 1:
+		var ref := m.live_engine()
+		while ref.step():
+			pass
+		check(got[0].events == ref.result().events, "the result is the engine's for the same seed")
+	if is_instance_valid(r):
+		r.queue_free()
+
+
+func test_ratings_read_effective_stats() -> void:
+	var g := _real_game()
+	var bot: FpsBot = g.bots[0][1]
+	var s: Soldier = bot.soldier
+	var before := int(bot.rating_stats()[Stats.AGILITY])
+	s.set_match_bonus({Stats.AGILITY: 4})  # warm-up (gear works the same way) sits on his stats
+	bot.setup(s, 0, bot.role)
+	check(int(bot.rating_stats()[Stats.AGILITY]) == mini(before + 4, Stats.MAX_RATING), "a warm-up bonus shows in his ratings")
+	var hp := FpsPlayer.new()
+	hp.setup(s)
+	check(int(hp._stats[Stats.AGILITY]) == int(s.effective_stats()[Stats.AGILITY]), "the player reads effective ratings too")
+	hp.free()
+	s.set_match_bonus({})
+	_free(g)
+
+
+func _bench_viewer(seed_value: int, star: bool) -> Dictionary:
+	var a := _team(1, 100, 60, 10)
+	var b := _team(2, 200, 60, 10)
+	var benchman: Soldier = a.bench()[0]
+	if star:
+		benchman.stats = Stats.make_uniform(99)
+	var m := ScheduledMatch.new()
+	m.home = a
+	m.away = b
+	m.match_seed = seed_value
+	var fb := FpsBench.begin(a, b, seed_value, m.field(), Weather.clear(), 0.0, benchman, null, [], {}, false)
+	var v := MatchViewer3D.new()
+	v.low_quality = true
+	v.stop_for = benchman
+	v.setup_engine(m, fb.engine)
+	v.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var out := {"returned": false, "finished": false}
+	v.returned.connect(func(): out["returned"] = true)
+	v.finished.connect(func(_r): out["finished"] = true)
+	root.add_child(v)
+	await process_frame
+	return {"v": v, "fb": fb, "out": out, "man": benchman}
+
+
+func test_viewer_sim_to_return_and_sim_to_end() -> void:
+	# Sim to my return: stops at the break after which he is on the floor, or finishes when he never gets on.
+	var got_return := false
+	for seed_value in range(1, 30):
+		var d: Dictionary = await _bench_viewer(seed_value, true)
+		var v: MatchViewer3D = d["v"]
+		check(v._return_btn != null, "the viewer offers Sim to my return while he is off")
+		v.sim_to_return()
+		var out: Dictionary = d["out"]
+		if out["returned"]:
+			got_return = true
+			check(not v.engine.finished and v._user_on_floor(), "stopped at a break with him in the next lineup")
+			check(d["fb"].user_on_floor() and d["fb"].games_done() >= 1, "the bench session agrees")
+			root.remove_child(v)
+			v.free()
+			break
+		check(out["finished"] or v._hold, "or the match ran to its end")
+		root.remove_child(v)
+		v.free()
+	check(got_return, "the viewer handed the match back at least once")
+	var d2: Dictionary = await _bench_viewer(5, false)
+	var v2: MatchViewer3D = d2["v"]
+	v2.sim_to_end()
+	check(v2.engine.finished, "Sim to End still finishes the match")
+	root.remove_child(v2)
+	v2.free()
 
 
 # --- soldier AI (the sim's fight behaviours) -----------------------------------------

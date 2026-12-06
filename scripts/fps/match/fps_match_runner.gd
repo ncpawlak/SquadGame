@@ -20,8 +20,11 @@ var crosshair: Node = null
 var human_soldier: Soldier = null
 var result: MatchResult = null
 var paused_menu := false
-## The substitution screen between games (a team the person decides for), or null.
-var subs: Control = null
+## The match while the person is not on the floor (FpsBench), its menu and the franchise 3D viewer when he chooses to watch.
+var bench: FpsBench = null
+var bench_menu: FpsBenchMenu = null
+var viewer: MatchViewer3D = null
+var coach_card: FpsCoachCard = null
 var spectating := false
 
 var _on_done: Callable
@@ -67,13 +70,29 @@ func start() -> void:
 	_world.process_mode = Node.PROCESS_MODE_PAUSABLE  # the runner is ALWAYS (for the menu); the match itself must pause
 	add_child(_world)
 	var human: Soldier = human_soldier
-	if human != null and not (human in m.home.starters() or human in m.away.starters()):
+	if human != null and not (human in m.home.roster or human in m.away.roster):
 		human = null
+	human_soldier = human
+	_spec_cam = Camera3D.new()
+	_spec_cam.fov = 75.0
+	_world.add_child(_spec_cam)
+	_build_menu()
+	if human != null and not (human in m.home.starters() or human in m.away.starters()):
+		# He starts on the bench: the match is the numeric sim, shown through the franchise 3D viewer if he wants.
+		_begin_bench({})
+		return
 	game = _build_game(_world, m, human)
 	if game == null:
 		push_error("FpsMatchRunner: no match game available")
 		_finish(_empty_result())
 		return
+	_mount_game()
+
+
+## The crosshair and match HUD over the game in `game`, and the signals the runner listens to.
+func _mount_game() -> void:
+	var m := match_info
+	var human: Soldier = human_soldier
 	var team_id := 0
 	var hp = game.get("human")
 	if hp != null:
@@ -83,17 +102,14 @@ func start() -> void:
 		add_child(ch)
 		crosshair = ch
 	elif human != null:
-		team_id = 0 if human in m.home.starters() else 1
+		team_id = 0 if human in m.home.roster else 1
 	hud = FpsMatchHud.make(game, m.home, m.away, team_id)
 	add_child(hud)
-	_build_menu()
-	_spec_cam = Camera3D.new()
-	_spec_cam.fov = 75.0
-	_world.add_child(_spec_cam)
+	move_child(_menu, get_child_count() - 1)
 	if game.has_signal("match_finished"):
 		game.connect("match_finished", _on_match_finished)
-	if game.has_signal("lineup_wait_started"):
-		game.connect("lineup_wait_started", _on_lineup_wait)
+	if game.has_signal("human_subbed_out"):
+		game.connect("human_subbed_out", _begin_bench)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -145,29 +161,139 @@ func _build_menu() -> void:
 	add_child(_menu)
 
 
-## A game break waits for a lineup (the sub screen, the same one the franchise viewer uses, on the match's FpsLineups).
-func _on_lineup_wait(team: int) -> void:
-	if subs != null or _ended or _busy:
+# --- the bench: the coach decides who plays, the person never makes a substitution --------------------------
+
+## The person is off the floor: the coach took him off at a game break (`state` is the game's bench_state) or he starts on the bench
+## (`state` empty). The first-person match is put away and the numeric sim carries on, from the same lineups and stamina.
+func _begin_bench(state: Dictionary) -> void:
+	if _ended or bench != null:
 		return
-	var s := SubScreen.new()
-	add_child(s)
-	s.setup(game.get("lineups"), team, UiKit.accent_of(match_info.home if team == 0 else match_info.away))
-	s.confirmed.connect(_on_subs_confirmed.bind(team))
-	subs = s
+	var m := match_info
+	var prefix: MatchResult = state.get("result")
+	var crowd := 0.0 if m.is_scrimmage() else Market.crowd_edge(m.home)
+	if game != null:
+		crowd = float(game.get("crowd"))
+	_clear_play()
+	bench = FpsBench.begin(m.home, m.away, m.match_seed, m.field(), m.weather(), crowd, human_soldier, prefix,
+		state.get("floors", []), state.get("fatigue", {}), m.is_scrimmage())
+	var next_game := (prefix.games.size() + 1) if prefix != null else 1
+	var stamina := 1.0 - float(state.get("fatigue", {}).get(human_soldier.id, 0.0))
+	_show_bench_menu({"kind": FpsCoachCard.PULLED if prefix != null else FpsCoachCard.BENCH_START, "name": human_soldier.tag(),
+		"game": next_game, "stamina": stamina})
+
+
+## Takes the first-person match down (its HUD, crosshair and game); the result lives on in the state handed to FpsBench.
+func _clear_play() -> void:
+	if hud != null:
+		hud.queue_free()
+		hud = null
+	if crosshair != null:
+		crosshair.queue_free()
+		crosshair = null
+	if game != null:
+		game.queue_free()
+		game = null
+	spectating = false
+	if is_instance_valid(_spec_cam):
+		_spec_cam.current = false
+
+
+func _user_accent() -> Color:
+	return UiKit.accent_of(match_info.home if human_soldier in match_info.home.roster else match_info.away)
+
+
+func _show_bench_menu(context: Dictionary) -> void:
+	if bench_menu != null:
+		bench_menu.queue_free()
+	bench_menu = FpsBenchMenu.make(context, _user_accent())
+	bench_menu.chosen.connect(_on_bench_choice)
+	add_child(bench_menu)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
-func _on_subs_confirmed(team: int) -> void:
-	if subs != null:
-		subs.queue_free()
-		subs = null
-	if game != null and game.has_method("confirm_lineup"):
-		game.confirm_lineup(team)
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+func _on_bench_choice(kind: StringName) -> void:
+	if bench_menu != null:
+		bench_menu.queue_free()
+		bench_menu = null
+	match kind:
+		FpsBenchMenu.WATCH:
+			_watch_bench()
+		FpsBenchMenu.SIM_RETURN:
+			_busy = true
+			if is_inside_tree():
+				await get_tree().process_frame
+			var back := bench.sim_until_return()
+			_busy = false
+			if back:
+				_return_to_play()
+			else:
+				_finish(bench.commit())
+		_:
+			_busy = true
+			if is_inside_tree():
+				await get_tree().process_frame
+			bench.sim_to_end()
+			_busy = false
+			_finish(bench.commit())
+
+
+## The match through the franchise 3D viewer, broadcast style (he can be subbed back in at any time).
+func _watch_bench() -> void:
+	viewer = MatchViewer3D.new()
+	viewer.stop_for = human_soldier
+	viewer.setup_engine(match_info, bench.engine)
+	viewer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	viewer.finished.connect(_on_bench_viewer_finished)
+	viewer.returned.connect(_on_bench_viewer_returned)
+	add_child(viewer)
+
+
+func _drop_viewer() -> void:
+	if viewer != null:
+		viewer.queue_free()
+		viewer = null
+
+
+func _on_bench_viewer_finished(_r: MatchResult) -> void:
+	_drop_viewer()
+	_finish(bench.commit())
+
+
+func _on_bench_viewer_returned() -> void:
+	_drop_viewer()
+	_return_to_play()
+
+
+## The coach brought him back: a new first-person game carries on from where the sim left the match, with him at the stamina he has.
+func _return_to_play() -> void:
+	var m := match_info
+	var st := bench.resume_state()
+	var prefix: MatchResult = st["result"]
+	var stamina := 1.0 - float(st["fatigue"].get(human_soldier.id, 0.0))
+	game = FpsMatchGame.launch(_world, m.home, m.away, m.match_seed, human_soldier, m.field(), m.weather(), st["fatigue"], prefix, st["floors"])
+	game.fatigue_free = m.is_scrimmage()
+	bench = null
+	_mount_game()
+	_show_coach_card({"kind": FpsCoachCard.RETURNS, "name": human_soldier.tag(), "game": prefix.games.size() + 1, "stamina": stamina})
+
+
+## A card over the game for a few seconds.
+func _show_coach_card(context: Dictionary) -> void:
+	if coach_card != null:
+		coach_card.queue_free()
+	var c := FpsCoachCard.make(context, _user_accent())
+	c.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	c.position = Vector2(-260, 80)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(c)
+	coach_card = c
+	get_tree().create_timer(6.0).timeout.connect(func():
+		if is_instance_valid(c):
+			c.queue_free())
 
 
 func pause_play() -> void:
-	if _ended or _busy or paused_menu or subs != null or (hud != null and hud.is_result_shown()):
+	if _ended or _busy or game == null or bench != null or paused_menu or (hud != null and hud.is_result_shown()):
 		return
 	paused_menu = true
 	get_tree().paused = true
@@ -186,7 +312,7 @@ func resume_play() -> void:
 
 ## Stops the 3D play and finishes the rest of the match with the numeric sim; hands the merged result back.
 func sim_rest() -> void:
-	if _ended or _busy:
+	if _ended or _busy or game == null:
 		return
 	_busy = true
 	_menu_label.text = "SIMULATING..."
@@ -216,7 +342,7 @@ func _process(delta: float) -> void:
 	if _ended or game == null:
 		return
 	var showing_card := hud != null and hud.is_result_shown()
-	if not paused_menu and not showing_card and subs == null and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not _busy:
+	if not paused_menu and not showing_card and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not _busy:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED  # a focus change or stray click can release it
 	if hud != null:
 		hud.set_scoreboard_visible(Input.is_key_pressed(KEY_TAB) and not paused_menu)
@@ -302,8 +428,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			_finish(result)
 		return
-	if subs != null:
-		return  # the sub screen has the keyboard and the mouse
+	if game == null:
+		return  # on the bench: the menu or the viewer has the keyboard and the mouse
 	if event.is_action_pressed(&"ui_cancel"):
 		get_viewport().set_input_as_handled()
 		if paused_menu:

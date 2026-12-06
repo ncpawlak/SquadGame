@@ -22,8 +22,9 @@ signal human_respawned
 ## The pause between games / rounds begins (also once before game 1). `kind` is "game" or "round".
 signal intermission_started(kind: String, number: int, mode: StringName)
 signal match_finished(result: MatchResult)
-## A game break is waiting for `team` to confirm its lineup (a team in SUBS_MANUAL: show the sub screen with `lineups`).
-signal lineup_wait_started(team: int)
+## The coach took the person's soldier off at a game break (or he starts on the bench): play stops here until the runner hands the
+## match to FpsBench (bench_state) and, when he is back, resumes a new game from that state.
+signal human_subbed_out(info: Dictionary)
 ## A team's lineup changed before the next game: [{game, team, slot, out_id, in_id}]. The units keep their nodes, the soldier behind
 ## them changes, so a viewer rebuilds what it shows for them.
 signal lineups_changed(team: int, subs: Array)
@@ -91,11 +92,13 @@ var _play_time := 0.0
 var _spawn_at: Dictionary = {}  # soldier id -> _play_time at his last spawn
 ## Floor, bench and fatigue (stamina v2, FpsStamina) and the lineup rule between games. The sub screen takes this object.
 var lineups: FpsLineups = FpsLineups.new()
-## Lineup rule per team: MatchEngine.SUBS_AUTO / SUBS_HOLD / SUBS_MANUAL. Default: the team of the human is MANUAL (the sub screen
-## between games), everyone else AUTO. Set before the first game ends.
+## Lineup rule per team. Career: the CPU coach decides for both teams (MatchEngine.SUBS_AUTO), never SUBS_MANUAL, whatever the
+## franchise hold-subs setting says.
 var sub_modes: Array[int] = [MatchEngine.SUBS_AUTO, MatchEngine.SUBS_AUTO]
 ## A scrimmage: nobody tires (like MatchEngine.fatigue_free).
 var fatigue_free := false
+## True once the coach has taken the person off: nothing plays until the runner takes the match over.
+var benched := false
 var _committed_fatigue: Dictionary = {}
 var _gstats: Dictionary = {}  # soldier id -> his ratings for the current game (conditioning applied)
 var _tiers: Dictionary = {}  # soldier id -> active ability tiers {ability: tier}
@@ -105,11 +108,12 @@ var _hill_lost_at: Array[float] = [-1000.0, -1000.0]  # play time each side last
 
 ## Builds the arena and the soldiers under `parent`. `human` plays his own soldier when he starts for either team.
 static func launch(parent: Node, team_a: Team, team_b: Team, seed_value := 1, p_human: Soldier = null,
-		p_field: ArenaMap = null, wx: Weather = null, p_initial_fatigue := {}) -> FpsMatchGame:
+		p_field: ArenaMap = null, wx: Weather = null, p_initial_fatigue := {}, p_prefix: MatchResult = null,
+		p_floors: Array = []) -> FpsMatchGame:
 	var g := FpsMatchGame.new()
 	g.name = "FpsMatchGame"
 	parent.add_child(g)
-	g.setup(team_a, team_b, seed_value, p_human, p_field, wx, p_initial_fatigue)
+	g.setup(team_a, team_b, seed_value, p_human, p_field, wx, p_initial_fatigue, p_prefix, p_floors)
 	return g
 
 
@@ -117,8 +121,16 @@ static func box_template(soldier: Soldier, team: int, slot: StringName) -> Dicti
 	return FpsMatchRules.box_template(soldier.id, team, slot)
 
 
+## `p_prefix` + `p_floors` resume a match part-way (the person was on the bench for some games, see FpsBench): `p_prefix` is the
+## result so far (games already played, which this game keeps adding to), `p_floors` the lineups for the next game (slot -> Soldier
+## per team) and `p_initial_fatigue` the stamina everyone has after the break that already decided them.
 func setup(team_a: Team, team_b: Team, p_seed := 1, p_human: Soldier = null, p_field: ArenaMap = null,
-		wx: Weather = null, p_initial_fatigue := {}) -> void:
+		wx: Weather = null, p_initial_fatigue := {}, p_prefix: MatchResult = null, p_floors: Array = []) -> void:
+	var saved_lineups: Array = []
+	if not p_floors.is_empty():
+		saved_lineups = [team_a.lineup.duplicate(), team_b.lineup.duplicate()]
+		team_a.lineup = p_floors[0].duplicate()
+		team_b.lineup = p_floors[1].duplicate()
 	teams = [team_a, team_b]
 	seed_value = p_seed
 	_rng.seed = p_seed
@@ -130,7 +142,12 @@ func setup(team_a: Team, team_b: Team, p_seed := 1, p_human: Soldier = null, p_f
 	add_child(arena)
 	_hill = arena.hill_rect()
 	FpsHill.set_rect(_hill)
-	_start_result()
+	if p_prefix != null:
+		result = p_prefix
+		game_number = p_prefix.games.size()
+		games_won = [int(p_prefix.score[0]), int(p_prefix.score[1])]
+	else:
+		_start_result()
 	for t in 2:
 		var tm: Team = teams[t]
 		var i := 0
@@ -144,9 +161,13 @@ func setup(team_a: Team, team_b: Team, p_seed := 1, p_human: Soldier = null, p_f
 				bots[t].append(unit)
 			_units[t].append(unit)
 			_by_id[s.id] = unit
-			result.starters[t].append(s.id)
+			if p_prefix == null:
+				result.starters[t].append(s.id)
 			result.soldiers[s.id] = s
-			result.box[s.id] = FpsMatchRules.box_template(s.id, t, slot)
+			if p_prefix == null or not result.box.has(s.id):
+				result.box[s.id] = FpsMatchRules.box_template(s.id, t, slot)
+			else:
+				result.box[s.id]["slot"] = slot
 			_place(unit, t, slot)
 			_spawn_at[s.id] = 0.0
 			unit.died.connect(_on_unit_died.bind(unit))
@@ -157,15 +178,16 @@ func setup(team_a: Team, team_b: Team, p_seed := 1, p_human: Soldier = null, p_f
 			_wire_unit(unit)
 			_last_pos[s.id] = unit.global_position
 			i += 1
-	lineups.setup(team_a, team_b, result, p_human, p_initial_fatigue)
-	if p_human != null:
-		sub_modes[0 if p_human in team_a.starters() else 1] = MatchEngine.SUBS_MANUAL
+	lineups.setup(team_a, team_b, result, null, p_initial_fatigue)  # career: nobody is locked in, the coach decides for everyone
+	if not saved_lineups.is_empty():
+		team_a.lineup = saved_lineups[0]
+		team_b.lineup = saved_lineups[1]
 	_committed_fatigue = lineups.fatigue.duplicate()
 	_freeze_all(true)
 	_commit()
 	_next_kind = "game"
-	next_game_number = 1
-	next_mode = MatchEngine.GAME_ORDER[0]
+	next_game_number = game_number + 1
+	next_mode = MatchEngine.GAME_ORDER[mini(game_number, MatchEngine.GAME_ORDER.size() - 1)]
 	intermission_left = INTERMISSION_S
 	phase = Phase.INTERMISSION
 	intermission_started.emit.call_deferred("game", next_game_number, next_mode)
@@ -445,8 +467,8 @@ func step(delta: float) -> void:
 	_flush_kills()
 	match phase:
 		Phase.INTERMISSION:
-			if lineups.awaiting_lineup():
-				return  # waiting at a game break for a manual team's sub screen
+			if benched:
+				return  # the person is on the bench: the runner takes the match over
 			intermission_left -= delta
 			if intermission_left <= 0.0:
 				_begin_play()
@@ -582,10 +604,9 @@ func _begin_intermission(kind: String) -> void:
 		_open_break()
 	intermission_started.emit(kind, next_game_number if kind == "game" else round_number + 1,
 		next_mode if kind == "game" else mode)
-	if kind == "game" and lineups.awaiting_lineup():
-		for i in 2:
-			if lineups.awaiting_team(i):
-				lineup_wait_started.emit.call_deferred(i)
+	if kind == "game" and human != null and not lineups.is_on_floor(human.soldier):
+		benched = true
+		human_subbed_out.emit.call_deferred(bench_state())
 
 
 func _begin_play() -> void:
@@ -703,22 +724,20 @@ func _tires() -> bool:
 	return FpsStamina.enabled() and not fatigue_free
 
 
-func awaiting_lineup() -> bool:
-	return lineups.awaiting_lineup()
-
-
-## Called by the sub screen's confirm (through `lineups`), or by the game when no team has to decide: once every lineup is final
-## the soldiers behind the units change and the intermission clock runs.
-func confirm_lineup(team: int) -> void:
-	lineups.confirm_lineup(team)
-	if not lineups.awaiting_lineup():
-		_materialize_lineups()
+## Where the match stands at a game break, for FpsBench: the result so far (complete games only), the lineups decided for the next
+## game and everyone's stamina after the break's recovery.
+func bench_state() -> Dictionary:
+	return {"result": result, "floors": [lineups.floors[0].duplicate(), lineups.floors[1].duplicate()],
+		"fatigue": lineups.fatigue.duplicate(), "fatigue_free": fatigue_free}
 
 
 func _open_break() -> void:
 	lineups.modes = sub_modes
-	if lineups.open_break(next_mode):
-		_materialize_lineups()
+	lineups.open_break(next_mode)
+	if human != null and not lineups.is_on_floor(human.soldier):
+		_committed_fatigue = lineups.fatigue.duplicate()
+		return  # he is going to the bench: the runner takes the match over, nothing changes on this pitch
+	_materialize_lineups()
 	_committed_fatigue = lineups.fatigue.duplicate()
 
 
@@ -1013,29 +1032,7 @@ func sim_rest() -> MatchResult:
 	for t in 2:
 		teams[t].lineup = saved_lineups[t]
 	var sr := eng.result()
-	for pid in sr.minutes:
-		result.minutes[pid] = float(result.minutes.get(pid, 0.0)) + float(sr.minutes[pid])
-	for sb in sr.subs:
-		result.subs.append(sb)
-	for gf in sr.game_fatigue:
-		result.game_fatigue.append(gf)
-	for pid in sr.soldiers:
-		result.soldiers[pid] = sr.soldiers[pid]
-	for g in sr.games:
-		result.games.append(g)
-	for r in sr.rounds:
-		result.rounds.append(r)
-	result.box = FpsMatchRules.merge_box(result.box, sr.box)
-	result.events.append("--- the rest of the match is simulated ---")
-	var from := 0
-	for i in sr.events.size():
-		if sr.events[i].begins_with("=== GAME"):
-			from = i
-			break
-	for i in range(from, sr.events.size()):
-		result.events.append(sr.events[i])
-	result.score = [sr.score[0], sr.score[1]]
-	result.winner_index = sr.winner_index
+	FpsBench.merge_segment(result, sr, "--- the rest of the match is simulated ---")
 	games_won = [sr.score[0], sr.score[1]]
 	result.mvp_id = FpsMatchRules.pick_mvp(result.box, result.winner_index)
 	_conclude()
