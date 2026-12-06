@@ -58,7 +58,15 @@ func _set_screen(c: Control) -> void:
 	add_child(c)
 	if _toast:
 		move_child(_toast, -1)
+	_transition_in(c)
 	focus_first.call_deferred(c)
+
+
+## Quick fade + settle for a new top-level screen (no-op when animations are reduced).
+func _transition_in(c: Control) -> void:
+	if Fx.is_reduced() or not is_inside_tree() or c is IntroSequence:
+		return
+	Fx.reveal(c, 0.0, 0.16)
 
 
 func show_title() -> void:
