@@ -28,17 +28,28 @@ const ZONE_COLORS := [Color(0.25, 0.5, 0.95, 0.35), Color(0.9, 0.3, 0.25, 0.35)]
 const HILL_COLOR := Color(1.0, 0.85, 0.2, 0.4)
 
 var field: ArenaMap
+## Set by make() with `arena3d: true`: the franchise's Arena3D draws the field (props, floor, floodlights, weather) while the
+## boxes built here keep every collider and the nav mesh, so collision and cover are exactly the ArenaMap's.
+var visuals: Arena3D = null
+var _opts: Dictionary = {}
 var nav_region: NavigationRegion3D
 var _cover3: Array = []
 var _mats: Dictionary = {}
 var _built := false
 
 
-static func make(p_field: ArenaMap) -> FpsArena:
+## `opts` (all optional): arena3d (bool, draw with Arena3D), weather (Weather), home / away (team abbreviations),
+## team_colors (Array of 2 Colors), quality (Arena3D.Quality).
+static func make(p_field: ArenaMap, opts := {}) -> FpsArena:
 	var a := FpsArena.new()
 	a.name = "FpsArena"
 	a.field = p_field
+	a._opts = opts
 	return a
+
+
+func uses_arena3d() -> bool:
+	return bool(_opts.get("arena3d", false))
 
 
 static func to3(p: Vector2, y := 0.0) -> Vector3:
@@ -77,7 +88,8 @@ func build() -> void:
 	if field == null:
 		field = ArenaMap.legacy()
 	field.ensure_built()
-	_build_light()
+	if not uses_arena3d():
+		_build_light()
 	nav_region = NavigationRegion3D.new()
 	nav_region.name = "Nav"
 	add_child(nav_region)
@@ -89,6 +101,8 @@ func build() -> void:
 	for s in field.cover_spots:
 		_cover3.append(to3(s))
 	_bake_nav()
+	if uses_arena3d():
+		_build_visuals()
 
 
 # --- queries ------------------------------------------------------------------------
@@ -134,6 +148,8 @@ func _mat(c: Color) -> StandardMaterial3D:
 
 
 func _box(parent: Node, size: Vector3, pos: Vector3, c: Color, collide: bool) -> Node3D:
+	if uses_arena3d() and not collide:
+		return null   # decals, zones and the hill marker come from Arena3D
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = size
@@ -151,7 +167,10 @@ func _box(parent: Node, size: Vector3, pos: Vector3, c: Color, collide: bool) ->
 	else:
 		holder = Node3D.new()
 	holder.position = pos
-	holder.add_child(mi)
+	if not uses_arena3d():
+		holder.add_child(mi)   # collider-only under Arena3D
+	else:
+		mi.free()
 	parent.add_child(holder)
 	return holder
 
@@ -163,6 +182,8 @@ func _build_floor() -> void:
 
 
 func _build_zones() -> void:
+	if uses_arena3d():
+		return
 	var w := ArenaMap.HALF.x - ArenaMap.START_X
 	var d := ArenaMap.HALF.y * 2.0
 	for team in 2:
@@ -194,11 +215,24 @@ func _build_prop(p: Dictionary) -> void:
 		col = Color.html(hex)
 	var c := r.get_center()
 	if def.is_empty():
+		if uses_arena3d():
+			return
 		_box(self, Vector3(r.size.x, DECAL_H, r.size.y), Vector3(c.x, 0.02 + DECAL_H * 0.5, c.y), col, false)
 		return
 	var h := WALL_H if def["tall"] else (COVER_H if def["cover"] else FENCE_H)
 	var n := _box(nav_region, Vector3(r.size.x, h, r.size.y), Vector3(c.x, h * 0.5, c.y), col, true)
 	n.name = String(kind)
+
+
+func _build_visuals() -> void:
+	if Arena3D.prop_library == null:
+		Arena3D.prop_library = ProceduralProps.library()
+	var o := {"home": _opts.get("home", field.id), "away": _opts.get("away", ""),
+		"quality": _opts.get("quality", Arena3D.default_quality)}
+	if _opts.has("team_colors"):
+		o["team_colors"] = _opts["team_colors"]
+	visuals = Arena3D.build(field, _opts.get("weather", null), o)
+	add_child(visuals)
 
 
 func _bake_nav() -> void:

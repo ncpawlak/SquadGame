@@ -22,6 +22,12 @@ var _feed_lines: Array = []  # {text, t}
 var _banner_t := 0.0
 var _board_t := 0.0
 var _by_id := {}  # soldier id -> {name, team}
+## Franchise broadcast pieces (scorebug, kill feed, top performers) replace the plain text bar and feed when true.
+var broadcast := true
+var bug: BroadcastScorebug
+var bfeed: BroadcastKillFeed
+var performers: BroadcastPerformers
+var _perf_t := 0.0
 
 
 static func make(p_game: Node, home: Team, away: Team, p_human_team: int) -> FpsMatchHud:
@@ -72,12 +78,42 @@ func _ready() -> void:
 	_card_text = _rich_in(_card, Vector2(620, 420), 20)
 	_card.visible = false
 	add_child(_card)
+	if broadcast:
+		_build_broadcast()
 	if game != null:
 		_connect(game, "game_started", _on_game_started)
 		_connect(game, "game_ended", _on_game_ended)
 		_connect(game, "round_started", _on_round_started)
 		_connect(game, "kill_happened", _on_kill)
 		_connect(game, "match_finished", _on_match_finished)
+
+
+func _build_broadcast() -> void:
+	UiKit.install_fonts()
+	_top.visible = false
+	_feed.visible = false
+	bug = BroadcastScorebug.new()
+	add_child(bug)
+	bug.setup(teams, 1)
+	bfeed = BroadcastKillFeed.new()
+	add_child(bfeed)
+	performers = BroadcastPerformers.new()
+	performers.visible = false
+	add_child(performers)
+	resized.connect(_layout_broadcast)
+	_layout_broadcast()
+
+
+func _layout_broadcast() -> void:
+	if bug == null:
+		return
+	var st := BroadcastSafe.hud_rect(size)
+	bug.size = Vector2(minf(st.size.x, 1100.0), bug.custom_minimum_size.y)
+	bug.position = Vector2(st.position.x + (st.size.x - bug.size.x) / 2.0, st.position.y)
+	bfeed.size = bfeed.custom_minimum_size
+	bfeed.position = Vector2(st.position.x, st.end.y - bfeed.size.y - 70.0)   # clear of the weapon / health HUD
+	performers.size = performers.custom_minimum_size
+	performers.position = Vector2(st.end.x - performers.size.x, st.position.y + 150.0)
 
 
 func _connect(obj: Object, sig: String, cb: Callable) -> void:
@@ -211,6 +247,8 @@ func _process(delta: float) -> void:
 	if game == null or not is_instance_valid(game):
 		return
 	_top.text = top_text()
+	if bug != null:
+		_refresh_bug(delta)
 	if _banner_t > 0.0:
 		_banner_t -= delta
 		if _banner_t <= 0.0:
@@ -238,6 +276,48 @@ func _process(delta: float) -> void:
 		_board_t -= delta
 		if _board_t <= 0.0:
 			_refresh_board()
+
+
+## Feeds the scorebug from the game's fields; the kill feed fades by the same clock.
+func _refresh_bug(delta: float) -> void:
+	var mode: StringName = game.get("mode")
+	var gw: Array = game.get("games_won") if game.get("games_won") != null else [0, 0]
+	var gs: Array = game.get("game_scores") if game.get("game_scores") != null else [0, 0]
+	var sd := mode == MatchEngine.MODE_SUDDEN_DEATH
+	var clock := fmt_clock(float(game.get("time_left"))) if sd and game.get("time_left") != null else fmt_clock(float(game.get("clock_s")))
+	var hill := -1
+	if mode == MatchEngine.MODE_KOTH and game.has_method("count_on_point"):
+		var a: bool = game.count_on_point(0) > 0
+		var b: bool = game.count_on_point(1) > 0
+		hill = 2 if (a and b) else (0 if a else (1 if b else -1))
+	var rounds: Array = []
+	var res = game.get("result")
+	if res is MatchResult:
+		for rd in (res as MatchResult).rounds:
+			rounds.append(int(rd["winner"]))
+	bug.show_state(mode, int(game.get("game_number")), gs, gw, clock, hill, int(game.get("round_number")), rounds)
+	bug.tick(delta)
+	bfeed.tick(delta)
+	_perf_t -= delta
+	if _perf_t <= 0.0:
+		_perf_t = 1.0
+		_refresh_performers()
+
+
+## The five best lines so far, by MatchResult.impact (same ranking as the broadcast).
+func _refresh_performers() -> void:
+	if not game.has_method("scoreboard") or not (game.get("result") is MatchResult):
+		return
+	var box: Dictionary = (game.get("result") as MatchResult).box
+	var rows: Array = game.scoreboard()
+	rows.sort_custom(func(a, b): return MatchResult.impact(box[a["id"]]) > MatchResult.impact(box[b["id"]]))
+	var out: Array = []
+	for row in rows:
+		if int(row["kills"]) + int(row["assists"]) == 0 or out.size() >= BroadcastPerformers.ROWS:
+			continue
+		out.append({"tag": row["tag"], "color": UiKit.accent_of(teams[int(row["team"])]), "k": row["kills"], "d": row["deaths"], "a": row["assists"]})
+	performers.set_rows(out)
+	performers.visible = not out.is_empty() and not _card.visible
 
 
 func _refresh_feed() -> void:
@@ -289,6 +369,15 @@ func _on_kill(info: Dictionary) -> void:
 		tail += " [HS]"
 	if info.has("dist"):
 		tail += "  %dm" % roundi(float(info["dist"]))
+	if bfeed != null:
+		var tags: Array[String] = []
+		if bool(info.get("wipe", false)):
+			tags.append("WIPE")
+		bfeed.add_kill({"killer": k["name"], "kcol": UiKit.accent_of(teams[int(k["team"])]), "victim": v["name"],
+			"vcol": UiKit.accent_of(teams[int(v["team"])]), "hs": bool(info.get("headshot", false)),
+			"dist": float(info.get("dist", 0.0)), "tags": tags})
+		if bool(info.get("wipe", false)) and bug != null:
+			bug.notice("%s TEAM WIPE" % _abbrev(int(k["team"])), UiKit.accent_of(teams[int(k["team"])]), 3.2)
 	_feed_lines.append({"text": "[color=#%s]%s[/color]  >  [color=#%s]%s[/color]%s" % [_hex(int(k["team"])), k["name"], _hex(int(v["team"])), v["name"], tail], "t": 6.0})
 	if _feed_lines.size() > 7:
 		_feed_lines.pop_front()
