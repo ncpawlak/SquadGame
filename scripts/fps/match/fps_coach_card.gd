@@ -1,26 +1,23 @@
 class_name FpsCoachCard
 extends PanelContainer
-## The coach's line at a pull or a return, as a card. The text comes from `message(context)`, a placeholder behind one function:
-## when the post-game session's CoachVoice.sub_message(context) lands, return that from `message` (and, if it ships a card
-## component, build it in `make`). Nothing else in the match reads the text.
+## The coach's line at a pull or a return, as a card. The text comes from `message(context)`, which maps the
+## context onto CoachVoice.sub_message. Nothing else in the match reads the text.
 ##
 ## context: {kind: &"pulled" | &"bench_start" | &"returns", name: String (his tag), game: int (the next game, 1-based),
-##           stamina: float (0..1, his stamina now), coach: String (the club's coach, if known)}
+##           stamina: float (0..1, only picks the wording), seed: int (optional), coach: String (the club's coach, if known)}
 
 const PULLED := &"pulled"
 const BENCH_START := &"bench_start"
 const RETURNS := &"returns"
 
 
-## PLACEHOLDER line. Swap for CoachVoice.sub_message(context) when it exists.
+## The coach's words (CoachVoice.sub_message), never a number: only the fatigue band picks the wording. A start on the bench reads as
+## a pull with no fatigue. The seed makes a replayed match say the same thing.
 static func message(context: Dictionary) -> String:
-	var stamina := int(round(float(context.get("stamina", 1.0)) * 100.0))
-	match StringName(context.get("kind", PULLED)):
-		BENCH_START:
-			return "You are on the bench for game %d. Stay ready; I will bring you on when I need you." % int(context.get("game", 1))
-		RETURNS:
-			return "You are back in for game %d. You are at %d%% stamina, so pace yourself." % [int(context.get("game", 1)), stamina]
-	return "I am taking you off for game %d. Get your breath back (%d%% stamina); you may be back on soon." % [int(context.get("game", 1)), stamina]
+	var kind := CoachVoice.BACK if StringName(context.get("kind", PULLED)) == RETURNS else CoachVoice.PULLED
+	var tired := (1.0 - float(context.get("stamina", 1.0))) * 100.0 if StringName(context.get("kind", PULLED)) != BENCH_START else 0.0
+	var seed_value := int(context.get("seed", int(context.get("game", 1)) * 31 + int(context.get("kind", PULLED) == RETURNS)))
+	return CoachVoice.sub_message({"kind": kind, "seed": seed_value, "fatigue": clampf(tired, 0.0, 100.0)})
 
 
 static func title_of(context: Dictionary) -> String:
