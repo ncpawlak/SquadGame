@@ -21,6 +21,7 @@ func _init() -> void:
 	var heads: Array = FaceSpec.db()["heads"].keys()
 	heads.sort()
 	season.player_mode = true
+	season.settings.viewer_recap = false  # the post-game recap waits for a click when the user's match is simmed; this test never clicks
 	season.player_archetype = &"sniper"
 	season.player = PlayerCareer.create_soldier(season.league.next_soldier_id, "Ada", "Stone", "Zzyzx", heads[0], 1, &"sniper")
 	season.league.next_soldier_id += 1
@@ -59,7 +60,10 @@ func _init() -> void:
 	for b in hub._tab_bar.get_children():
 		if b is Button:
 			labels.append(b.text)
-	_check(labels == ["HOME", "CAREER", "LEAGUE", "SETTINGS"], "tab bar shows %s" % [labels])
+	# The bar also carries the help button ("?", last) next to the four tabs.
+	_check(labels == ["HOME", "CAREER", "LEAGUE", "SETTINGS", "?"], "tab bar shows %s" % [labels])
+	var help_btn: Button = hub._tab_bar.get_child(hub._tab_bar.get_child_count() - 1) as Button
+	_check(help_btn != null and help_btn.text == "?" and help_btn.tooltip_text == "Help (F1)", "the help button ends the bar")
 	for i in hub.visible_tabs():
 		hub.select_tab(i)
 		await process_frame
