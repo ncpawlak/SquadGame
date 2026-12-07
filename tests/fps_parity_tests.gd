@@ -670,7 +670,13 @@ func test_bench_returns_when_the_coach_brings_him_back() -> void:
 func test_bench_menu_and_coach_card() -> void:
 	for kind in [FpsCoachCard.PULLED, FpsCoachCard.BENCH_START, FpsCoachCard.RETURNS]:
 		var ctx := {"kind": kind, "name": "X", "game": 2, "stamina": 0.4}
-		check(FpsCoachCard.message(ctx).contains("game 2") and not FpsCoachCard.title_of(ctx).is_empty(), "a placeholder line for %s" % kind)
+		var line := FpsCoachCard.message(ctx)
+		check(not line.is_empty() and not FpsCoachCard.title_of(ctx).is_empty(), "a coach line for %s" % kind)
+		var digits := RegEx.create_from_string("[0-9]")
+		check(digits.search(line) == null and not line.contains("%"), "no numbers in the line for %s" % kind)
+	var tired := FpsCoachCard.message({"kind": FpsCoachCard.PULLED, "game": 2, "stamina": 0.2})
+	check(CoachVoice.PULLED_TIRED.has(tired) and CoachVoice.BACK_LINES.has(FpsCoachCard.message({"kind": FpsCoachCard.RETURNS, "game": 3, "stamina": 0.5})), "the lines come from CoachVoice")
+	check(CoachVoice.PULLED_PLAIN.has(FpsCoachCard.message({"kind": FpsCoachCard.BENCH_START, "game": 1})), "a bench start gets the plain pull line")
 	var menu := FpsBenchMenu.make({"kind": FpsCoachCard.PULLED, "game": 2, "stamina": 0.5})
 	root.add_child(menu)
 	var got := []
