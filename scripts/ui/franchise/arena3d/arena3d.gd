@@ -30,6 +30,12 @@ static var default_quality: int = Quality.LOW if OS.has_feature("web") else Qual
 ## procedurally, exactly as before. Kinds the library has no model for fall back to the procedural prop.
 static var prop_library: PropLibrary = null
 
+
+## Drop the shared prop library. PropModel.accept holds lambda Callables, and a static var that still owns them at
+## shutdown crashes the engine on exit (exit code 139). Call before quit(); the next arena rebuilds it on demand.
+static func release_shared() -> void:
+	prop_library = null
+
 const FLOOR_SHADER := preload("res://scripts/ui/franchise/arena3d/arena3d_floor.gdshader")
 const PROPS_SHADER := preload("res://scripts/ui/franchise/arena3d/arena3d_props.gdshader")
 const VIGNETTE_SHADER := preload("res://scripts/ui/franchise/arena3d/venue_vignette.gdshader")

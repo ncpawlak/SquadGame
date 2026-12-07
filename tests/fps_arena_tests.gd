@@ -28,6 +28,7 @@ func _run() -> void:
 		else:
 			print("  FAIL  %s" % t)
 	print("\n%d passed, %d failed" % [_passes, tests.size() - _passes])
+	Arena3D.release_shared()   # a static holding lambdas segfaults at exit
 	quit(0 if _passes == tests.size() else 1)
 
 
@@ -46,6 +47,13 @@ func _arena(f: ArenaMap) -> FpsArena:
 func _free(a: Node) -> void:
 	root.remove_child(a)
 	a.free()
+
+
+func test_release_shared_clears_prop_library() -> void:
+	# Regression: the static library owns lambda Callables (PropModel.accept); left set at quit it segfaults (exit 139).
+	Arena3D.prop_library = ProceduralProps.library()
+	Arena3D.release_shared()
+	check(Arena3D.prop_library == null, "release_shared drops the static prop library")
 
 
 func test_hill_rect() -> void:

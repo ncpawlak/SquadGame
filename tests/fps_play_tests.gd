@@ -87,6 +87,7 @@ func _run() -> void:
 				print("  FAIL  %s" % _current)
 	print("
 %d passed, %d failed" % [_passes, _fail_tests])
+	Arena3D.release_shared()   # a static holding lambdas segfaults at exit
 	quit(0 if _failures == 0 else 1)
 
 

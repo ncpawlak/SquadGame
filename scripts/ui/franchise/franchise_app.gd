@@ -14,6 +14,10 @@ var _toast: PanelContainer
 var settings_popup: Control
 
 
+func _exit_tree() -> void:
+	Arena3D.release_shared()   # quit-time crash: see Arena3D.release_shared
+
+
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	var bg := ColorRect.new()
