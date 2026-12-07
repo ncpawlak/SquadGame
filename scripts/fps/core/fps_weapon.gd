@@ -63,11 +63,29 @@ var mag_limit: int = -1
 ## Optional active-reload sweet spot as fractions of the reload (x = start, y = end); x < 0 means none. The HUD draws it.
 var sweet_spot: Vector2 = Vector2(-1.0, -1.0)
 var trigger_held: bool = false
+## Optional Callable() -> bool: false while he may not fire (the career match's spawn zones). A held trigger does nothing, no ammo is used.
+var fire_gate: Callable = Callable()
+## Optional Callable(distance: float, target: Node) -> float multiplying the spread cone (the career match's abilities and fight
+## behaviours: a hit-chance bonus m is a cone of 1/m). 1.0 when unset.
+var spread_mult_hook: Callable = Callable()
+## Ability knobs (FpsAbilityFx), all neutral by default: reload time multiplier, extra headshot chance per hit, the share of the
+## movement spread and of fatigue he shrugs off, the fatigue the match itself builds (added to the owner's), and the flags the
+## hook reads: this shot follows another within FOLLOW_UP_S; `fresh` = the next burst is the first after a spawn or reload.
+var reload_mult: float = 1.0
+var headshot_bonus: float = 0.0
+var move_cut: float = 0.0
+var fatigue_cut: float = 0.0
+var match_fatigue: float = 0.0
+var fresh: bool = true
+var follow_up: bool = false
+var _last_shot_t: float = -99.0
+var _fresh_until: float = -1.0
 var _cooldown: float = 0.0
 var _burst_left: int = 0
 var _trigger_released: bool = true
 var _time: float = 0.0
 var _rng := RandomNumberGenerator.new()
+const FOLLOW_UP_S := 0.3
 
 
 func _init() -> void:
@@ -245,7 +263,7 @@ func extend_reload(secs: float) -> void:
 
 
 func reload_duration() -> float:
-	return reload_time(def, stats)
+	return reload_time(def, stats) * reload_mult
 
 
 func can_fire() -> bool:
@@ -253,8 +271,16 @@ func can_fire() -> bool:
 
 
 func current_spread(distance: float = 20.0, target: Node = null) -> float:
-	return compute_spread(def, stats, distance, bloom, move_fraction, crouched, airborne, fatigue, suppression,
-		team_bonus, hill_spread_mult(target))
+	var extra := hill_spread_mult(target)
+	if spread_mult_hook.is_valid():
+		extra *= float(spread_mult_hook.call(distance, target))
+	return compute_spread(def, stats, distance, bloom, move_fraction * (1.0 - move_cut), crouched, airborne,
+		clampf(fatigue + match_fatigue, 0.0, 1.0) * (1.0 - fatigue_cut), suppression, team_bonus, extra)
+
+
+## The next shot belongs to the first burst after a spawn or reload (Gunslinger).
+func is_fresh() -> bool:
+	return fresh or _time <= _fresh_until
 
 
 static func _gpos(n: Node3D) -> Vector3:
@@ -328,6 +354,7 @@ func _finish_reload() -> void:
 		ammo += take
 		reserve -= take
 	ammo_changed.emit(ammo, reserve)
+	fresh = true
 	reloaded.emit()
 
 
@@ -419,6 +446,8 @@ func _space() -> PhysicsDirectSpaceState3D:
 func try_fire() -> Dictionary:
 	if reloading or _cooldown > 0.0:
 		return _empty_result()
+	if fire_gate.is_valid() and not fire_gate.call():
+		return _empty_result()
 	if ammo <= 0:
 		empty.emit()
 		if auto_reload:
@@ -449,6 +478,10 @@ static func _empty_result() -> Dictionary:
 
 func _shoot() -> Dictionary:
 	ammo -= 1
+	follow_up = _time - _last_shot_t <= FOLLOW_UP_S
+	if fresh:
+		_fresh_until = _time + FOLLOW_UP_S  # the whole first burst counts as fresh
+	_last_shot_t = _time
 	var xf := _aim_transform()
 	var origin := xf.origin
 	var fwd := -xf.basis.z.normalized()
@@ -466,6 +499,7 @@ func _shoot() -> Dictionary:
 		if not p2.is_empty():
 			probe_target = find_damageable(p2["collider"])
 	var spread := current_spread(aim_dist, probe_target)
+	fresh = false  # (after the spread: the shot that starts the burst is still fresh)
 	var dir := _scatter(xf.basis, spread)
 	_suppress_near(origin, dir, rng_len)
 	var result := _empty_result()
@@ -478,6 +512,8 @@ func _shoot() -> Dictionary:
 			var dist := origin.distance_to(pos)
 			var target := find_damageable(collider)
 			var head := is_headshot_hit(collider, target, pos)
+			if not head and headshot_bonus > 0.0 and target != null and _rng.randf() < headshot_bonus:
+				head = true  # Headhunter: a body hit that lands as a headshot
 			var dmg := final_damage(def, dist, head) * damage_mult(target)
 			result["hit"] = true
 			result["collider"] = collider

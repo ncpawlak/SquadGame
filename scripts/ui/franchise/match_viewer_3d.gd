@@ -16,6 +16,9 @@ extends Control
 ## F follow the selected soldier, Q low/high quality, Tab (held) box score.
 
 signal finished(result: MatchResult)
+## Career bench flow (`stop_for`): the coach brought the person back on at a game break. The engine is left at that break; the
+## owner takes the match back into first person.
+signal returned
 ## Emitted when the viewer's quality switch is toggled, so the owner can persist it.
 signal quality_changed(low: bool)
 ## Emitted when Auto quality dropped the viewer to Low (not a choice: the owner must not persist it).
@@ -57,6 +60,10 @@ var camo := false
 ## break; everyone else subs automatically. Null = nobody (both sides auto, no screen).
 var user_team: Team
 var subs: SubScreen
+## Career bench flow: the person's soldier, who is not on the floor. The viewer stops at the first game break after which he is
+## (`returned`), and offers "Sim to my return". Null = a normal viewer.
+var stop_for: Soldier = null
+var _return_btn: Button
 var _ragdoll_props: Array = []
 
 var hud: BroadcastHud
@@ -144,7 +151,16 @@ func setup(m: ScheduledMatch) -> void:
 	if m.is_scrimmage():
 		intro_enabled = false   # a scrimmage gets a plain SCRIMMAGE title instead of the broadcast intro / victory / replays
 		replay_enabled = false
-	engine = m.live_engine()
+	setup_engine(m, m.live_engine())
+
+
+## Like setup, with the engine already built (the career bench flow starts it part-way with start_from, see FpsBench).
+func setup_engine(m: ScheduledMatch, eng: MatchEngine) -> void:
+	match_ref = m
+	if m.is_scrimmage():
+		intro_enabled = false
+		replay_enabled = false
+	engine = eng
 	engine.record = true
 	teams = [m.home, m.away]
 	if MatchEngine.stamina_v2 and user_team != null and teams.has(user_team):
@@ -397,6 +413,54 @@ func sim_to_end() -> void:
 	_hold = true
 
 
+## Career bench flow: plays on at once until the person is back on the floor after a game break (or the match is over).
+func sim_to_return() -> void:
+	if stop_for == null or engine.finished or _done:
+		return
+	if intro != null:
+		_end_intro()
+	_replay_abort()
+	_clutch_end()
+	hud.card.visible = false
+	_hold = false
+	paused = false
+	hud.set_paused(false)
+	engine.record = false
+	engine.visual_events.clear()
+	var back := false
+	var n := engine.result().games.size()
+	while engine.step():
+		var g := engine.result().games.size()
+		if g > n:
+			n = g
+			if _user_on_floor():
+				back = true
+				break
+	engine.record = true
+	if back:
+		_done = true
+		returned.emit()
+		return
+	if _needs_sync():
+		sync_squads()
+	_push_all(true)
+	cam.snap()
+	_instant_final = true
+	hud.push_events([{"t": "match_end"}])
+	_instant_final = false
+	_hold = true
+
+
+func _user_on_floor() -> bool:
+	if stop_for == null:
+		return false
+	for squad in engine.squads:
+		for c: MatchEngine.Combatant in squad:
+			if c.soldier == stop_for:
+				return true
+	return false
+
+
 ## Lines the ten soldiers up on their spawn zones, facing the field, for the intro (nothing is stepped).
 func _line_up() -> void:
 	for ti in 2:
@@ -547,6 +611,10 @@ func continue_from_card() -> void:
 		if not _done:
 			_done = true
 			finished.emit(engine.result())
+	elif stop_for != null and _user_on_floor():
+		if not _done:
+			_done = true
+			returned.emit()  # the coach brought him back: the next game is his
 	elif _wants_subs():
 		_open_subs()
 	else:
@@ -1401,6 +1469,9 @@ func _build_controls() -> void:
 		h.add_child(b)
 	_sim_btn = _btn("Sim to End >>", sim_to_end, 128)
 	h.add_child(_sim_btn)
+	if stop_for != null:
+		_return_btn = _btn("Sim to my return >>", sim_to_return, 168)
+		h.add_child(_return_btn)
 	h.add_child(VSeparator.new())
 	for v in [["Broadcast", View.BROADCAST], ["Cuts", View.CINEMATIC], ["Tactical", View.TACTICAL], ["Follow", View.FOLLOW]]:
 		var b := _btn(v[0], set_view.bind(v[1]), 88)

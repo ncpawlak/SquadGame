@@ -38,6 +38,11 @@ var alive: bool:
 var controls_enabled: bool = true
 ## Optional Callable(player) -> bool; when it returns false the player takes no damage (the match's spawn-zone safety).
 var damage_gate: Callable = Callable()
+## Active ability tiers {id: tier} (the career match sets them): Stand Fast cuts damage below half health.
+var abil: Dictionary = {}
+## Match fatigue as it acts in real time (FpsStamina): a slower pace, and no sprinting when spent.
+var pace_mult := 1.0
+var sprint_locked := false
 ## Standing drills pin him to the spot: he can still look and shoot, but not walk, sprint or jump.
 var lock_movement: bool = false
 ## Drills that must not allow a reload switch it off (R then does nothing).
@@ -158,7 +163,7 @@ static func step_stamina(cur: float, mv: Dictionary, wants_sprint: bool, locked:
 
 func setup(p_soldier: Soldier) -> void:
 	soldier = p_soldier
-	_stats = soldier.stats if soldier else {}
+	_stats = soldier.effective_stats() if soldier else {}
 	move = derive_movement(_stats)
 	stamina = move["stamina_max"]
 	if weapon:
@@ -255,7 +260,7 @@ func simulate(delta: float, input_dir: Vector2, want_sprint: bool, want_crouch: 
 		want_jump = false
 	_set_crouch(want_crouch, delta)
 	var moving := input_dir.length() > 0.1
-	var can_sprint := want_sprint and moving and not crouching and is_on_floor() and input_dir.y <= 0.1
+	var can_sprint := want_sprint and moving and not crouching and is_on_floor() and input_dir.y <= 0.1 and not sprint_locked
 	var st := step_stamina(stamina, move, can_sprint and not recovering_stamina, recovering_stamina,
 			_stamina_delay, delta)
 	stamina = st["stamina"]
@@ -268,6 +273,7 @@ func simulate(delta: float, input_dir: Vector2, want_sprint: bool, want_crouch: 
 	elif sprinting:
 		speed = move["sprint_speed"]
 	# Agility scales only the left/right part of the input, so a nimble soldier sidesteps faster.
+	speed *= pace_mult
 	var local := Vector3(input_dir.x * float(move["strafe"]), 0.0, input_dir.y)
 	var wish := global_transform.basis * local * speed if moving else Vector3.ZERO
 	var accel: float = move["accel"] if is_on_floor() else move["air_accel"]
@@ -327,7 +333,7 @@ func take_damage(amount: float, hit: Dictionary = {}) -> float:
 	if damage_gate.is_valid() and not damage_gate.call(self):
 		return 0.0
 	# Strength absorbs damage; standing on the hill, anchor does too; teamwork helps a little.
-	amount *= FpsRatings.damage_taken_mult(_stats) * (1.0 - team_bonus * 0.5)
+	amount *= FpsRatings.damage_taken_mult(_stats) * (1.0 - team_bonus * 0.5) * FpsAbilityFx.damage_taken_mult(abil, health)
 	if FpsHill.on_hill(global_position):
 		amount *= FpsRatings.anchor_damage_mult(_stats)
 	if weapon:
