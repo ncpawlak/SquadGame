@@ -192,6 +192,20 @@ func _player_mode(app) -> void:
 		pg[1].call()
 		await _frames(6)
 		_audit("career " + pg[0], hub)
+	# The post-game page after the first week with a recorded match.
+	for w in 6:
+		var fixture: ScheduledMatch = null
+		for m in season.matches_for_week(season.week):
+			if m.involves(season.user_team()):
+				fixture = m
+		season.sim_week()
+		var entry := PostGame.entry_for(season, fixture) if fixture != null else {}
+		if not entry.is_empty():
+			hub.page_stack.clear()
+			hub.open("Post-Game", func(): return hub.post_game_ui.page(entry, fixture, hub._leave_post_game), true)
+			await _frames(6)
+			_audit("career post-game", hub)
+			break
 
 
 ## Walks the live tree under `scope` and checks every visible navigation button on this screen.

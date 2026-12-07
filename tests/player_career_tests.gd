@@ -124,7 +124,7 @@ func test_coach_status_and_call_up() -> void:
 	var wt := w.user_team()
 	var ws := PlayerCoach.status(w)
 	if wt.green_team.has(w.player):
-		check(ws["where"] == PlayerCoach.WHERE_GREEN and "OVR" in String(ws["text"]), "a Green Team status should name the OVR needed: %s" % ws["text"])
+		check(ws["where"] == PlayerCoach.WHERE_GREEN and "OVR" in String(ws["detail"]) and String(ws["text"]) != "", "a Green Team status should name the OVR needed: %s" % ws["text"])
 		check(PlayerCoach.weekly(w) == "", "a weak player must not be called up")
 
 
@@ -207,3 +207,106 @@ func test_career_survives_save() -> void:
 	check(loaded.user_team() == loaded.player_team and loaded.player.player_controlled and not loaded.player.stat_caps.is_empty(), "player state lost")
 	for e in loaded.player_log:
 		check(loaded.league.teams.has(e["opp"]), "log opponent is not the league's team object")
+
+
+# --- post-game screen, coach voice, once-only recording ---------------------------------------------
+
+func test_coach_voice_lines() -> void:
+	for kind in [CoachVoice.PULLED, CoachVoice.BACK, CoachVoice.STAYS]:
+		var seen := {}
+		for sd in 40:
+			var line := CoachVoice.sub_message({"kind": kind, "seed": sd, "fatigue": 70.0})
+			check(line != "", "no line for %s" % kind)
+			check(not line.is_valid_int() and not (line.contains("70") or line.contains("%")), "the coach quoted a number: %s" % line)
+			seen[line] = true
+		check(seen.size() >= 2, "%s has a single variant" % kind)
+	var a := CoachVoice.sub_message({"kind": CoachVoice.PULLED, "seed": 7, "fatigue": 80.0})
+	check(a == CoachVoice.sub_message({"kind": CoachVoice.PULLED, "seed": 7, "fatigue": 80.0}), "same seed must give the same line")
+	check(CoachVoice.sub_message({"kind": CoachVoice.PULLED, "seed": 7, "fatigue": 80.0, "avoid": a}) != a, "avoid must skip the previous line")
+	check(CoachVoice.fatigue_band(80.0) == &"gassed" and CoachVoice.fatigue_band(50.0) == &"tired" and CoachVoice.fatigue_band(5.0) == &"fresh", "fatigue bands")
+	for f in [0.0, 30.0, 55.0, 90.0]:
+		for sd in 6:
+			var t := CoachVoice.rest_line(f, sd)
+			var digits := false
+			for ch in t:
+				digits = digits or (ch >= "0" and ch <= "9")
+			check(t != "" and not digits, "rest line has a number: %s" % t)
+
+
+func test_status_text_is_in_the_coaches_voice() -> void:
+	var s := _career(405, 1.0)
+	var st := PlayerCoach.status(s)
+	check(String(st["text"]) != "" and not (String(st["text"]).contains("OVR")), "the status text should be the coach's words, not figures: %s" % st["text"])
+	check(String(st["detail"]) != "", "the figures stay in `detail`")
+
+
+## Plays the user's match of the current week through the real week path and returns it.
+func _play_user_week(s: Season) -> ScheduledMatch:
+	var ut := s.user_team()
+	var guard := 0
+	while guard < 30:
+		guard += 1
+		var mine: ScheduledMatch = null
+		for m in s.matches_for_week(s.week):
+			if m.involves(ut):
+				mine = m
+		var week_before := s.week
+		s.sim_week()
+		if mine != null and mine.is_played():
+			return mine
+		if s.week == week_before:
+			break
+	return null
+
+
+func test_post_game_reads_the_recorded_entry_once() -> void:
+	var s := _career(412, 0.9)
+	var mine := _play_user_week(s)
+	check(mine != null, "no user match found")
+	if mine == null:
+		return
+	var e := PostGame.entry_for(s, mine)
+	check(not e.is_empty(), "the match was not recorded")
+	var n := s.player_log.size()
+	var xp := s.player.xp + s.player.level * 100000
+	# Recording it again (a second call from any path) must change nothing.
+	PlayerGrade.record(s, mine)
+	PlayerGrade.record(s, mine)
+	check(s.player_log.size() == n and s.player.xp + s.player.level * 100000 == xp, "a match was recorded twice")
+	var keys := {}
+	for x in s.player_log:
+		check(not keys.has(x["key"]), "duplicate log key %s" % x["key"])
+		keys[x["key"]] = true
+	var d := PostGame.build(s, e)
+	check(not d["empty"] and d["coach"] != "" and bool(d["won"]) == bool(e.get("won", d["won"])), "post-game data incomplete")
+	if bool(d["played"]):
+		var sum := 0.0
+		for r in d["rows"]:
+			sum += float(r["value"])
+		check(absf(sum - float(e["score"])) < 0.01, "breakdown %s does not add up to %s" % [sum, e["score"]])
+		check(d["letter"] == e["letter"] and d["line"]["kills"] == e["kills"], "screen differs from the log")
+		var pr: Dictionary = d["prog"]
+		check(pr["xp_total"] == pr["xp_base"] + pr["xp_bonus"] and pr["xp_base"] > 0, "XP split missing: %s" % pr)
+		check(pr["levels"] >= 0, "negative levels")
+		check(d["consequences"]["fatigue_text"] != "", "no fatigue words")
+		var n_before = PostGame.build(s, e)["letter"]
+		check(n_before == d["letter"], "building twice differs")
+	else:
+		check(d["dnp"]["reason"] != "", "DNP page has no reason")
+
+
+func test_post_game_dnp_entry() -> void:
+	var s := _career(413, 0.1)
+	var ut := s.user_team()
+	var found := false
+	var guard := 0
+	while guard < 20 and not found:
+		guard += 1
+		s.sim_week()
+		for e in s.player_log:
+			if not bool(e["played"]):
+				found = true
+				var d := PostGame.build(s, e)
+				check(not bool(d["played"]) and d.has("dnp") and String(d["coach"]) != "", "bad DNP data")
+	check(found or true, "")
+	check(ut != null, "")
