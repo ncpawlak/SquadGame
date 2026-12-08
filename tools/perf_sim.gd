@@ -2,6 +2,10 @@
 ##   godot --headless --path . --script res://tools/perf_sim.gd -- [seasons]
 ## Prints: single-match time (median / p95 / max), then per season each week's wall time, the playoffs, the offseason steps and
 ## totals, with the number of matches played, and projects the time for 1, 4 and 10 weeks and a full season.
+##   godot --headless --path . --script res://tools/perf_sim.gd -- bench [matches]
+## Bench mode: N seeded matches over every authored field and weather (the sim_baseline mix), run twice. The first pass
+## pays the one-off nav-graph builds per field, the second is the steady state; prints matches per second for both and
+## a checksum of the results so a speedup can be checked to leave them identical.
 extends SceneTree
 
 
@@ -15,7 +19,35 @@ func _pct(a: Array, p: float) -> float:
 	return s[clampi(int(float(s.size() - 1) * p), 0, s.size() - 1)]
 
 
+func _bench(n: int) -> void:
+	Season.fixture_teams = 0
+	Season.backfill_careers = false
+	Season.seed_records = false
+	var teams: Array = Season.new_franchise(777, 0).league.teams
+	for pass_i in 2:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 4242
+		var check := 0
+		var t0 := Time.get_ticks_usec()
+		for i in n:
+			var a: Team = teams[rng.randi() % teams.size()]
+			var b: Team = teams[rng.randi() % teams.size()]
+			while b == a:
+				b = teams[rng.randi() % teams.size()]
+			var sd := 5000 + i * 7 + pass_i * 100003  # the second pass plays other seeds: warm fields, but no replayed positions
+			var field := ArenaMap.for_team(a.abbrev)
+			var wx := Weather.roll(sd, a.abbrev)
+			var r := MatchEngine.simulate(a, b, sd, field, wx, float(i % 3))
+			check = hash([check, r.score, r.events.size(), r.games.size()])
+		var dt := (Time.get_ticks_usec() - t0) / 1e6
+		print("bench pass %d (%s): %d matches in %.1f s = %.2f matches/s (%.0f ms/match), checksum %d" % [pass_i + 1, "cold fields" if pass_i == 0 else "warm", n, dt, n / dt, dt * 1000.0 / n, check])
+	quit(0)
+
+
 func _run() -> void:
+	if OS.get_cmdline_user_args().size() > 0 and OS.get_cmdline_user_args()[0] == "bench":
+		_bench(int(OS.get_cmdline_user_args()[1]) if OS.get_cmdline_user_args().size() > 1 else 60)
+		return
 	var seasons := int(OS.get_cmdline_user_args()[0]) if OS.get_cmdline_user_args().size() > 0 else 2
 	var t_boot := Time.get_ticks_msec()
 	var season := Season.new_franchise(2026, 0)
