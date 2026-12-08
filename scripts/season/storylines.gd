@@ -190,6 +190,25 @@ func begin_season(season: Season) -> void:
 	_publish(season, "Preseason", last_beats)
 
 
+## Stories that can start when a week opens, in the order prepare_week() tries them: [kind, needs no spotlight match running, trigger].
+const WEEKLY_TRIGGERS := [
+	[REVENGE_GAME, false, &"_try_revenge_game"],
+	[CONTRACT_STANDOFF, false, &"_try_standoff"],
+	[DERBY_WEEK, true, &"_try_derby"],
+	[STATEMENT_GAME, true, &"_try_statement"],
+	[PRESS_STORM, false, &"_try_storm"],
+	[MUST_WIN, true, &"_try_must_win"],
+	[COMEBACK_TRAIL, false, &"_try_comeback"],
+	[MILESTONE_CHASE, true, &"_try_milestone"],
+	[BROMANCE, false, &"_try_bromance"],
+	[LOCKER_RIFT, false, &"_try_rift"],
+	[BANNER_NIGHT, true, &"_try_banner"],
+	[POACHING_RUMOR, false, &"_try_poaching"],
+	[PROMISE_DUE, false, &"_try_promise"],
+	[BENCH_GRUMBLE, false, &"_try_grumble"],
+]
+
+
 ## Before a week is played: stories that start when the week opens (a spotlight match, a standoff).
 func prepare_week(season: Season) -> void:
 	if season.phase != Season.PHASE_REGULAR or season.preseason_camp or season.week > season.regular_weeks:
@@ -198,60 +217,10 @@ func prepare_week(season: Season) -> void:
 	if user == null:
 		return
 	var made: Array = []
-	if active.size() < MAX_ACTIVE and not fired.has("%s:%d" % [REVENGE_GAME, season.year]):
-		var st := _try_revenge_game(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not fired.has("%s:%d" % [CONTRACT_STANDOFF, season.year]):
-		var st := _try_standoff(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not _has_spotlight() and not fired.has("%s:%d" % [DERBY_WEEK, season.year]):
-		var st := _try_derby(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not _has_spotlight() and not fired.has("%s:%d" % [STATEMENT_GAME, season.year]):
-		var st := _try_statement(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not fired.has("%s:%d" % [PRESS_STORM, season.year]):
-		var st := _try_storm(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not _has_spotlight() and not fired.has("%s:%d" % [MUST_WIN, season.year]):
-		var st := _try_must_win(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not fired.has("%s:%d" % [COMEBACK_TRAIL, season.year]):
-		var st := _try_comeback(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not _has_spotlight() and not fired.has("%s:%d" % [MILESTONE_CHASE, season.year]):
-		var st := _try_milestone(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not fired.has("%s:%d" % [BROMANCE, season.year]):
-		var st := _try_bromance(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not fired.has("%s:%d" % [LOCKER_RIFT, season.year]):
-		var st := _try_rift(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not _has_spotlight() and not fired.has("%s:%d" % [BANNER_NIGHT, season.year]):
-		var st := _try_banner(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not fired.has("%s:%d" % [POACHING_RUMOR, season.year]):
-		var st := _try_poaching(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not fired.has("%s:%d" % [PROMISE_DUE, season.year]):
-		var st := _try_promise(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not fired.has("%s:%d" % [BENCH_GRUMBLE, season.year]):
-		var st := _try_grumble(season, user)
+	for trig in WEEKLY_TRIGGERS:
+		if active.size() >= MAX_ACTIVE or (trig[1] and _has_spotlight()) or fired.has("%s:%d" % [trig[0], season.year]):
+			continue
+		var st: Dictionary = call(trig[2], season, user)
 		if not st.is_empty():
 			made.append(_beat(st, "seed", season))
 	if not made.is_empty():
@@ -338,112 +307,7 @@ static func tally(st: Dictionary) -> String:
 
 ## One-line status for the story list.
 func status_line(st: Dictionary, season: Season) -> String:
-	var name := String(st.get("name", ""))
-	var verdict := String(st["status"])
-	match st["kind"]:
-		RIVALRY_RUN:
-			var rival := season.league.team_by_abbrev(st["rival"])
-			var rn := rival.nickname if rival != null else String(st["rival"])
-			if st["status"] != STATUS_ACTIVE:
-				match st["status"]:
-					STATUS_WON:
-						return "Won the series %s vs the %s" % [tally(st), rn]
-					STATUS_LOST:
-						return "Lost the series %s vs the %s" % [tally(st), rn]
-					_:
-						return "Split the series %s vs the %s" % [tally(st), rn]
-			if st["results"].is_empty():
-				return "%d meetings vs the %s still to come" % [st["total"], rn]
-			return "Series %s vs the %s  -  %d of %d played" % [tally(st), rn, st["results"].size(), st["total"]]
-		ROOKIE_RISE:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s: %s  -  started %d of %d" % [name, verdict.capitalize(), st["started"], st["played"]]
-			return "%s: started %d of %d  -  needs %d" % [name, st["started"], st["played"], st["need"]]
-		REVENGE_GAME:
-			var opp := season.league.team_by_abbrev(st["rival"])
-			var on := opp.nickname if opp != null else String(st["rival"])
-			if st["status"] != STATUS_ACTIVE:
-				return "%s vs the %s: %s" % [name, on, verdict.capitalize()]
-			return "%s faces an old club, the %s: %s" % [name, on, season.week_label(st["start_week"])]
-		CONTRACT_STANDOFF:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s: %s" % [name, verdict.capitalize()]
-			var s := find_soldier(season, st)
-			return "%s  -  trust %s" % [name, Soldier.trust_label(s.trust) if s != null else "?"]
-		CINDERELLA:
-			if st["status"] != STATUS_ACTIVE:
-				return "Underdog run: %s  -  %d-%d" % [verdict.capitalize(), st["wins"], st["played"] - st["wins"]]
-			return "Underdog run: %d-%d  -  needs %d wins" % [st["wins"], st["played"] - st["wins"], st["need"]]
-		DERBY_WEEK:
-			var dopp := season.league.team_by_abbrev(st["rival"])
-			var don := dopp.nickname if dopp != null else String(st["rival"])
-			if st["status"] != STATUS_ACTIVE:
-				return "Derby vs the %s: %s" % [don, verdict.capitalize()]
-			return "Derby vs the %s: %s" % [don, season.week_label(st["start_week"])]
-		LAST_RIDE:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s: %s  -  started %d of %d" % [name, verdict.capitalize(), st["started"], st["played"]]
-			return "%s: started %d of %d  -  needs %d" % [name, st["started"], st["played"], st["need"]]
-		STATEMENT_GAME:
-			var sopp := season.league.team_by_abbrev(st["rival"])
-			var son := sopp.nickname if sopp != null else String(st["rival"])
-			if st["status"] != STATUS_ACTIVE:
-				return "Statement game vs the %s: %s" % [son, verdict.capitalize()]
-			return "Statement game vs the %s: %s" % [son, season.week_label(st["start_week"])]
-		PRESS_STORM:
-			if st["status"] != STATUS_ACTIVE:
-				return "Press storm: %s" % verdict.capitalize()
-			return "Press storm after %d straight losses" % st["streak"]
-		TITLE_CHASE:
-			if st["status"] != STATUS_ACTIVE:
-				return "Title chase: %s  -  %d-%d" % [verdict.capitalize(), st["wins"], st["played"] - st["wins"]]
-			return "Title chase: %d-%d  -  needs a top-%d finish" % [st["wins"], st["played"] - st["wins"], TITLE_FINISH]
-		MUST_WIN:
-			var mopp := season.league.team_by_abbrev(st["rival"])
-			var mon := mopp.nickname if mopp != null else String(st["rival"])
-			if st["status"] != STATUS_ACTIVE:
-				return "Must-win vs the %s: %s" % [mon, verdict.capitalize()]
-			return "Must-win vs the %s: %s" % [mon, season.week_label(st["start_week"])]
-		COMEBACK_TRAIL:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s: %s" % [name, verdict.capitalize()]
-			return "%s is back from injury" % name
-		BROMANCE:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s and %s: %s" % [name, st["partner_name"], verdict.capitalize()]
-			return "%s and %s  -  together %d of %d" % [name, st["partner_name"], st["together"], st["played"]]
-		LOCKER_RIFT:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s and %s: %s" % [name, st["partner_name"], verdict.capitalize()]
-			var rs := find_soldier(season, st)
-			return "%s  -  morale %s" % [name, Soldier.morale_label(rs.morale) if rs != null else "?"]
-		MILESTONE_CHASE:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s's %dth match: %s" % [name, st["milestone"], verdict.capitalize()]
-			return "%s plays match number %d: %s" % [name, st["milestone"], season.week_label(st["start_week"])]
-		BANNER_NIGHT:
-			if st["status"] != STATUS_ACTIVE:
-				return "Banner night for %s: %s" % [name, verdict.capitalize()]
-			return "Banner night for %s: %s" % [name, season.week_label(st["start_week"])]
-		POACHING_RUMOR:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s: %s" % [name, verdict.capitalize()]
-			var ps := find_soldier(season, st)
-			return "%s  -  trust %s" % [name, Soldier.trust_label(ps.trust) if ps != null else "?"]
-		HOT_SEAT:
-			if st["status"] != STATUS_ACTIVE:
-				return "Hot seat: %s  -  %d-%d" % [verdict.capitalize(), st["wins"], st["played"] - st["wins"]]
-			return "Hot seat: %d-%d  -  needs a playoff berth" % [st["wins"], st["played"] - st["wins"]]
-		PROMISE_DUE:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s's promise: %s" % [name, verdict.capitalize()]
-			return "%s's promise: started %d of %d  -  needs %d" % [name, st["pstarted"], st["pgames"], st["pneed"]]
-		BENCH_GRUMBLE:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s: %s" % [name, verdict.capitalize()]
-			var gs := find_soldier(season, st)
-			return "%s  -  morale %s" % [name, Soldier.morale_label(gs.morale) if gs != null else "?"]
-	return ""
+	return StorylineStatus.line(st, season)
 
 
 ## All of a season's finished stories, newest first.
