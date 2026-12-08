@@ -4,6 +4,7 @@ extends SceneTree
 ##   godot --headless --path . --script res://tests/code_lint_tests.gd -- --update-baseline # accept today's state (also tools/lint.ps1 -UpdateBaseline)
 ## Existing offenders live in tests/baselines/lint_baseline.json as a ratchet: a listed function or file may shrink but not grow,
 ## an unlisted one must stay under the limit. Fix the code rather than raising the baseline; remove entries you have fixed.
+## Layer rule: scripts under core/, sim/, season/ and save/ must not use a class_name declared under ui/ or fps/ (see docs/ARCHITECTURE.md).
 ## Randomness rule: sim code draws only from a RandomNumberGenerator it was handed or seeded itself (rng.seed = ...). Global
 ## randf()/randi()/shuffle()/pick_random()/randomize() and an unseeded RandomNumberGenerator.new() make a match irreproducible.
 
@@ -18,9 +19,11 @@ var _rng_global := RegEx.new()
 
 func _init() -> void:
 	_rng_global.compile(r"(^|[^._A-Za-z0-9])(randf|randi|randomize|randf_range|randi_range|randfn|rand_from_seed)\(|\.(shuffle|pick_random|randomize)\(")
-	var found := {"funcs": {}, "files": {}, "rng": {}}
-	for path in _gd_files(ROOT):
+	var found := {"funcs": {}, "files": {}, "rng": {}, "layers": {}}
+	var paths := _gd_files(ROOT)
+	for path in paths:
 		_scan(path, found)
+	_scan_layers(paths, found)
 	if OS.get_cmdline_user_args().has("--update-baseline"):
 		var f := FileAccess.open(BASELINE, FileAccess.WRITE)
 		f.store_string(JSON.stringify(found, "  ", true) + "\n")
@@ -28,7 +31,7 @@ func _init() -> void:
 		print("baseline written: %d functions, %d files, %d rng lines" % [found.funcs.size(), found.files.size(), found.rng.size()])
 		quit(0)
 		return
-	var base: Dictionary = {"funcs": {}, "files": {}, "rng": {}}
+	var base: Dictionary = {"funcs": {}, "files": {}, "rng": {}, "layers": {}}
 	if FileAccess.file_exists(BASELINE):
 		base = JSON.parse_string(FileAccess.get_file_as_string(BASELINE))
 	var problems: Array[String] = []
@@ -41,11 +44,14 @@ func _init() -> void:
 	for k in found.rng:
 		if not base.rng.has(k):
 			problems.append("unseeded randomness in sim code: " + k)
+	for k in found.layers:
+		if not base.get("layers", {}).has(k):
+			problems.append("upward dependency (domain code using UI/FPS classes): " + k)
 	for p in problems:
 		printerr("  " + p)
 	var stale := 0
-	for section in ["funcs", "files", "rng"]:
-		for k in base[section]:
+	for section in ["funcs", "files", "rng", "layers"]:
+		for k in base.get(section, {}):
 			if not found[section].has(k):
 				stale += 1
 	if stale > 0:
@@ -97,6 +103,33 @@ func _scan(path: String, found: Dictionary) -> void:
 				found.rng["%s: %s" % [short, stripped]] = 1
 	if fn_name != "":
 		_close_fn(short, fn_name, fn_start, last_code, found)
+
+
+func _scan_layers(paths: Array[String], found: Dictionary) -> void:
+	var upper := {}  # class_name -> declaring file, for classes under ui/ and fps/
+	var decl := RegEx.new()
+	decl.compile(r"(?m)^class_name\s+(\w+)")
+	for p in paths:
+		if p.begins_with(ROOT + "/ui/") or p.begins_with(ROOT + "/fps/"):
+			var m := decl.search(FileAccess.get_file_as_string(p))
+			if m != null:
+				upper[m.get_string(1)] = p
+	var words := RegEx.new()
+	words.compile(r"\b[A-Z]\w+\b")
+	for p in paths:
+		var rel := p.trim_prefix(ROOT + "/").get_slice("/", 0)
+		if not ["core", "sim", "season", "save"].has(rel):
+			continue
+		var seen := {}
+		for line in FileAccess.get_file_as_string(p).split("\n"):
+			var code: String = line.split("#")[0]
+			if code.strip_edges() == "":
+				continue
+			for m in words.search_all(code):
+				var w := m.get_string()
+				if upper.has(w) and not seen.has(w):
+					seen[w] = true
+					found.layers["%s -> %s" % [p.trim_prefix("res://"), w]] = 1
 
 
 func _close_fn(path: String, fn_name: String, start: int, last_code: int, found: Dictionary) -> void:

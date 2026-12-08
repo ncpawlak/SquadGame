@@ -24,6 +24,10 @@
     "scripts/ui/franchise/field_painter.gd::_draw_prop": 193,
     "scripts/ui/franchise/player_create.gd::make": 252
   },
+  "layers": {
+    "scripts/season/franchise_settings.gd -> Fx": 1,
+    "scripts/season/player_grade.gd -> UiKit": 1
+  },
   "rng": {
     "scripts/sim/match_engine.gd: var _rng := RandomNumberGenerator.new()": 1,
     "scripts/sim/progression.gd: rng = RandomNumberGenerator.new()": 1,
