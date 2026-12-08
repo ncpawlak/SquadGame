@@ -55,6 +55,7 @@ var viewer: Control = null  # MatchViewer (2D map) or MatchViewer3D
 var play_runner: Node = null
 ## True while a loading screen is up (week sims, Sim To, new season); hub input is ignored.
 var simming := false
+var _personnel: HubPersonnel
 var _settings: HubSettings
 ## Sections of this script split out into helper classes; their stubs below delegate to them.
 var _text: HubText
@@ -65,6 +66,8 @@ func _ready() -> void:
 	_text.hub = self
 	_settings = HubSettings.new()
 	_settings.hub = self
+	_personnel = HubPersonnel.new()
+	_personnel.hub = self
 	pages = FranchisePages.new()
 	pages.hub = self
 	pages_match = MatchPages.new()
@@ -2888,12 +2891,6 @@ func _card_row(row_name: String, cards: Array, cols: int) -> Control:
 	return row
 
 
-## The Personnel tab is a custom layout (see _tab_view): the Contracts / Trades / Draft pane,
-## live cards, a second row of cards. No tile sections.
-func _personnel_sections() -> Array:
-	return []
-
-
 const PERS_VIEWS := ["Contracts", "Trades", "Free Agency", "Draft"]
 ## Sub-view (mode) shown inside each Personnel / League tab: view index -> mode index.
 var _pers_mode := {}
@@ -2904,197 +2901,55 @@ var _pers_box: VBoxContainer
 
 
 func _personnel_views() -> Array:
-	return PERS_VIEWS
-
-
-func _personnel_view_names() -> Array:
-	return PERS_VIEWS
+	return _personnel._personnel_views()
 
 
 func _draft_live() -> bool:
-	return season.draft.is_started() and not draft_done()
-
-
-## The draft whose recap the Draft tab shows: this year's once it is complete, else the latest past one (null: none yet).
-func _recap_draft() -> Draft:
-	if season.draft.is_complete():
-		return season.draft
-	return season.past_drafts[-1] if not season.past_drafts.is_empty() else null
+	return _personnel._draft_live()
 
 
 ## What a Personnel tab can show: [label, page title (what the page refreshes itself under), builder] per mode.
 ## One mode means no toggle row. The pages refresh with hub.replace(title, ...), which finds them again by title.
 func _personnel_modes(view: int) -> Array:
-	match view:
-		0:
-			return [["Contracts", "Contracts & Payroll", pages.contracts], ["Re-sign", "Re-sign Players", pages.resign]]
-		1:
-			return [["Offers & Block", "Trades", pages.trade_hub], ["Trade Log", "Trade Log", pages.trade_log]]
-		2:
-			return [["Free Agency", "Free Agents", pages.free_agents]]
-	var out: Array = [["Scouting", "Scouting", pages.scouting], ["Mock Draft", "Mock Draft", pages.mock_draft]]
-	if _draft_live():
-		out.append(["Draft Room", "Draft Room", pages.draft_room])
-	var rd := _recap_draft()
-	if rd != null:
-		out.append(["Recap", "Draft Recap", func(): return pages.draft_recap(rd)])
-	return out
+	return _personnel._personnel_modes(view)
 
 
 ## (view, mode) a refreshing page title belongs to inside a pane tab; (-1, -1) when it is not a pane page.
 func _pane_lookup(tab: int, title: String) -> Vector2i:
-	if tab == Tab.PERSONNEL and title in ["Trade Offers", "Trade Block"]:
-		return Vector2i(1, 0)
-	var n: int = PERS_VIEWS.size() if tab == Tab.PERSONNEL else LEAGUE_VIEWS.size()
-	for v in n:
-		var modes: Array = _personnel_modes(v) if tab == Tab.PERSONNEL else _league_modes(v)
-		for m in modes.size():
-			if modes[m][1] == title:
-				return Vector2i(v, m)
-	return Vector2i(-1, -1)
+	return _personnel._pane_lookup(tab, title)
 
 
 ## The view that matters most right now (also picks its mode): the draft on draft day, free agency in its window,
 ## re-signing after the Final, trades in season, contracts otherwise.
 func _personnel_default() -> int:
-	_pers_mode.clear()
-	if season.phase == Season.PHASE_OFFSEASON:
-		if season.offseason_stage == Season.OFF_DRAFT and _draft_live():
-			_pers_mode[3] = 2
-			return 3
-		if season.offseason_stage == Season.OFF_FREE_AGENCY:
-			return 2
-		if season.offseason_stage == Season.OFF_RESIGN or season.can_resign():
-			_pers_mode[0] = 1
-		return 0
-	if season.preseason_camp:
-		return 0
-	return 1
+	return _personnel._personnel_default()
 
 
 func _personnel_key_now() -> String:
-	return "%d|%s|%s" % [season.year, season.phase, season.offseason_stage]
+	return _personnel._personnel_key_now()
 
 
 func _personnel_top() -> Control:
-	var key := _personnel_key_now()
-	if key != _personnel_key:
-		_personnel_key = key
-		personnel_view = _personnel_default()
-	_pers_box = VBoxContainer.new()
-	_pers_box.name = "PersonnelPane"
-	_pers_box.add_theme_constant_override("separation", 4)
-	_fill_personnel_box()
-	return _pers_box
+	return _personnel._personnel_top()
 
 
 func _pick_personnel_view(i: int) -> void:
-	personnel_view = i
-	_fill_personnel_box()
-
-
-## Sub-tab badges: Contracts "!" when over the cap or roster limit, Trades the pending offer count,
-## Draft "!" while the user is on the clock.
-func _personnel_badges() -> Array:
-	var team := season.user_team()
-	var cap_issue := Contracts.cap_space(team, season.cap_year()) < 0 or team.is_over_roster_limit()
-	var offers := season.trades.offers.size()
-	var d := season.draft
-	var on_clock := _draft_live() and not d.is_complete() and d.on_the_clock() == team
-	return ["!" if cap_issue else "", str(offers) if offers > 0 else "", "", "!" if on_clock else ""]
+	_personnel._pick_personnel_view(i)
 
 
 ## One row of text toggles for a tab's sub-views. `pick` gets the mode index.
 func _mode_bar(modes: Array, current: int, pick: Callable) -> Control:
-	var bar := HBoxContainer.new()
-	bar.name = "ModeBar"
-	bar.add_theme_constant_override("separation", 4)
-	for i in modes.size():
-		var idx := i
-		var b := Button.new()
-		b.text = String(modes[i][0]).to_upper()
-		b.custom_minimum_size = Vector2(0, 32)
-		b.focus_mode = Control.FOCUS_ALL
-		UiKit.style_tab(b, i == current, 16)
-		b.pressed.connect(func(): pick.call(idx))
-		bar.add_child(b)
-	return bar
+	return _personnel._mode_bar(modes, current, pick)
 
 
 ## `keep`: an in-place refresh (sort, offer, pick) - keep the pane's scroll and focus.
 func _fill_personnel_box(keep := false) -> void:
-	var scroll_pos := 0
-	var focus_index := -1
-	if keep:
-		var old := _pers_box.find_child("PersonnelPaneScroll", true, false) as ScrollContainer
-		if old:
-			scroll_pos = old.scroll_vertical
-		focus_index = app.focusables(_pers_box).find(get_viewport().gui_get_focus_owner())
-	for c in _pers_box.get_children():
-		_pers_box.remove_child(c)
-		c.queue_free()
-	personnel_view = clampi(personnel_view, 0, PERS_VIEWS.size() - 1)
-	var modes := _personnel_modes(personnel_view)
-	var mode := clampi(int(_pers_mode.get(personnel_view, 0)), 0, modes.size() - 1)
-	_pers_mode[personnel_view] = mode
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 8)
-	head.add_child(_subtab_bar(PERS_VIEWS, personnel_view, _personnel_badges(), _pick_personnel_view))
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(spacer)
-	var info := UiKit.rich("[right]%s[/right]" % _personnel_pane_info(), 15)
-	info.autowrap_mode = TextServer.AUTOWRAP_OFF
-	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	head.add_child(info)
-	_pers_box.add_child(head)
-	var frame := _pane_frame()
-	_pers_box.add_child(frame)
-	var inner := VBoxContainer.new()
-	inner.add_theme_constant_override("separation", 6)
-	frame.add_child(inner)
-	if modes.size() > 1:
-		inner.add_child(_mode_bar(modes, mode, func(i: int):
-			_pers_mode[personnel_view] = i
-			_fill_personnel_box()))
-	var sc := ScrollContainer.new()
-	sc.name = "PersonnelPaneScroll"
-	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	inner.add_child(sc)
-	_scroll = sc
-	var body: Control = modes[mode][2].call()
-	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc.add_child(_pad_scroll_body(body))
-	if keep:
-		_restore_pane(sc, scroll_pos, focus_index, _pers_box)
-	else:
-		UiKit.fade_in(body, 0.0, 0.2)
-		sc.follow_focus = true
+	_personnel._fill_personnel_box(keep)
 
 
 ## The framed panel a pane tab's body sits in.
 func _pane_frame() -> PanelContainer:
-	var frame := PanelContainer.new()
-	var sb := UiKit.flat(Color(UiKit.PANEL, 0.85), 4, 1, Color(1, 1, 1, 0.08))
-	sb.border_width_top = 3
-	sb.border_color = UiKit.ACCENT
-	sb.set_content_margin_all(12)
-	frame.add_theme_stylebox_override("panel", sb)
-	frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	return frame
-
-
-func _personnel_pane_info() -> String:
-	var dot := "   [color=#8b97ab]·[/color]   "
-	var team := season.user_team()
-	var cy := season.cap_year()
-	var space := Contracts.cap_space(team, cy)
-	return "[color=#8b97ab]PAYROLL[/color] %s [color=#8b97ab]of %s[/color]%s[color=#8b97ab]CAP SPACE[/color] [color=%s]%s[/color]%s[color=#8b97ab]ROSTER[/color] [color=%s]%d / %d[/color]" % [
-		Contracts.money(Contracts.payroll(team, cy)), Contracts.money(Contracts.SALARY_CAP), dot,
-		UiKit.hex(UiKit.GOOD if space >= 0 else UiKit.BAD), Contracts.money(space), dot,
-		UiKit.hex(UiKit.BAD if team.is_over_roster_limit() else Color.WHITE), team.roster.size(), Team.ROSTER_SIZE]
+	return _personnel._pane_frame()
 
 
 func _club_view(v: VBoxContainer) -> void:
