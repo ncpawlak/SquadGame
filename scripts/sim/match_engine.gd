@@ -1865,28 +1865,7 @@ func _goal_raw(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 	var flank_run := c.role == Scheme.Role.FLEX and c.flank_progress < 1.0
 	var aw := c.stat(Stats.AWARENESS) / 100.0
 	if not contact:
-		if committed and not goer and not c.hunting and not flank_run and not c.falling_back:
-			# Committed to the fight: push the last known contact instead of drifting back to the role goal.
-			if c.pos.distance_squared_to(c.threat_pos) > 16.0:
-				c.posture = POSTURE_ADVANCE
-				return c.threat_pos
-			c.eng_until = -1
-		# A long lull: he reads it and goes looking (not Centers or Flexes holding the point's flanks).
-		if not c.hunting and not flank_run and not c.falling_back and (_mode != MODE_KOTH or c.role == Scheme.Role.FRONTMAN):
-			var quiet := _tick - c.last_contact_tick
-			var read := HUNT_AFTER_TICKS * (1.3 - aw * 0.6)
-			if quiet > read and (c.pos.distance_squared_to(want) < 9.0 or quiet > read * 4):
-				c.hunting = true
-		if c.hunting:
-			var nearest := _nearest_enemy(c, enemies)
-			if nearest:
-				want = nearest.pos
-		if c.cover_spot != Vector2.INF and not legacy_combat:
-			c.cover_lock_until = _tick + COVER_LOCK_TICKS
-		c.cover_spot = Vector2.INF
-		c.peeking = true
-		c.posture = POSTURE_POINT if goer else (POSTURE_FLANK if flank_run else (POSTURE_FALLBACK if c.falling_back else POSTURE_ADVANCE))
-		return want
+		return _goal_no_contact(c, enemies, want, goer, committed, flank_run, aw)
 
 	var dist := c.pos.distance_to(c.threat_pos)
 	var standoff := 0.0 if goer else _standoff(c)
@@ -1899,20 +1878,7 @@ func _goal_raw(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 	if committed and standoff > 0.0:
 		standoff = maxf(standoff, float(FIGHT_HOLD_M[c.role]))
 	if c.in_cover():
-		_rhythm(c, aw)
-		c.posture = POSTURE_PEEK if c.peeking else POSTURE_DUCK
-		# Bound on while ducked, when the role wants to be somewhere else.
-		var far := c.pos.distance_to(want) > AT_SPOT and (dist > standoff or c.falling_back)
-		# Someone sent to the point (or falling back) is in more of a hurry than a soldier fighting from range.
-		var urgency := 0.6 + aw * 0.4 if (goer or c.falling_back) else 0.15 + aw * 0.5
-		if committed and not goer and not c.falling_back:
-			urgency *= COMMIT_BOUND_MULT
-		if far and not c.peeking and _tick - c.plan_tick >= PLAN_EVERY and not (_f_health and _tick < c.hold_until) and not (_f_leap and _leap_hold(c, allies)) and _rng.randf() < urgency:
-			c.plan_tick = _tick
-			if _choose_cover(c, allies, want, 1.0):
-				c.posture = POSTURE_BOUND
-				return c.cover_spot
-		return c.cover_spot
+		return _goal_in_cover(c, allies, want, goer, committed, aw, dist, standoff)
 	if c.cover_spot != Vector2.INF:
 		if _tick - c.plan_tick <= 10:
 			c.posture = POSTURE_BOUND
@@ -1936,6 +1902,51 @@ func _goal_raw(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 		return c.cover_spot
 	c.strafe_ok = _f_strafe and committed and dist <= STRAFE_RANGE_MAX and not (_f_suppress and _tick < c.suppressed_until)
 	return c.pos
+
+
+## _goal_raw when he has no contact to fight: push the last known one while committed, read a long lull and go hunting, or head
+## for the role goal `want` (which may become the nearest enemy while hunting).
+func _goal_no_contact(c: Combatant, enemies: Array, want: Vector2, goer: bool, committed: bool, flank_run: bool, aw: float) -> Vector2:
+	if committed and not goer and not c.hunting and not flank_run and not c.falling_back:
+		# Committed to the fight: push the last known contact instead of drifting back to the role goal.
+		if c.pos.distance_squared_to(c.threat_pos) > 16.0:
+			c.posture = POSTURE_ADVANCE
+			return c.threat_pos
+		c.eng_until = -1
+	# A long lull: he reads it and goes looking (not Centers or Flexes holding the point's flanks).
+	if not c.hunting and not flank_run and not c.falling_back and (_mode != MODE_KOTH or c.role == Scheme.Role.FRONTMAN):
+		var quiet := _tick - c.last_contact_tick
+		var read := HUNT_AFTER_TICKS * (1.3 - aw * 0.6)
+		if quiet > read and (c.pos.distance_squared_to(want) < 9.0 or quiet > read * 4):
+			c.hunting = true
+	if c.hunting:
+		var nearest := _nearest_enemy(c, enemies)
+		if nearest:
+			want = nearest.pos
+	if c.cover_spot != Vector2.INF and not legacy_combat:
+		c.cover_lock_until = _tick + COVER_LOCK_TICKS
+	c.cover_spot = Vector2.INF
+	c.peeking = true
+	c.posture = POSTURE_POINT if goer else (POSTURE_FLANK if flank_run else (POSTURE_FALLBACK if c.falling_back else POSTURE_ADVANCE))
+	return want
+
+
+## _goal_raw for a soldier in cover with a contact: duck or peek, and bound on to the next cover when the role wants to be elsewhere.
+func _goal_in_cover(c: Combatant, allies: Array, want: Vector2, goer: bool, committed: bool, aw: float, dist: float, standoff: float) -> Vector2:
+	_rhythm(c, aw)
+	c.posture = POSTURE_PEEK if c.peeking else POSTURE_DUCK
+	# Bound on while ducked, when the role wants to be somewhere else.
+	var far := c.pos.distance_to(want) > AT_SPOT and (dist > standoff or c.falling_back)
+	# Someone sent to the point (or falling back) is in more of a hurry than a soldier fighting from range.
+	var urgency := 0.6 + aw * 0.4 if (goer or c.falling_back) else 0.15 + aw * 0.5
+	if committed and not goer and not c.falling_back:
+		urgency *= COMMIT_BOUND_MULT
+	if far and not c.peeking and _tick - c.plan_tick >= PLAN_EVERY and not (_f_health and _tick < c.hold_until) and not (_f_leap and _leap_hold(c, allies)) and _rng.randf() < urgency:
+		c.plan_tick = _tick
+		if _choose_cover(c, allies, want, 1.0):
+			c.posture = POSTURE_BOUND
+			return c.cover_spot
+	return c.cover_spot
 
 
 ## A soldier standing in the open to fight at range looks for cover nearby first (see COVER_SEEK_*). True when he has a spot.
