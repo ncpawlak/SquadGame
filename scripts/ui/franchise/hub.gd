@@ -17,6 +17,7 @@ const TALL := Vector2(290, 236)
 var app: Control
 var season: Season
 var pages: FranchisePages
+var pages_trade: TradePages
 ## Helpers holding page builders split out of FranchisePages (its stubs call them; they read `pages`).
 var pages_news: NewsPages
 var club: ClubPages
@@ -48,6 +49,8 @@ var simming := false
 func _ready() -> void:
 	pages = FranchisePages.new()
 	pages.hub = self
+	pages_trade = TradePages.new()
+	pages_trade.pages = pages
 	pages_news = NewsPages.new()
 	pages_news.pages = pages
 	club = ClubPages.new()
