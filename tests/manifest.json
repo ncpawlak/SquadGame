@@ -47,6 +47,7 @@
     "quality_governor_tests":     {"tags": ["fast", "ui"]},
     "ragdoll_arm_tests":          {"tags": ["fast", "ui"]},
     "replay_tests":               {"tags": ["fast", "sim"]},
+    "save_format_tests":          {"tags": ["fast"]},
     "save_tests":                 {"tags": ["slow"], "timeout_sec": 1800},
     "scrimmage_tests":            {"tags": ["fast"]},
     "sim_combat_tests":           {"tags": ["fast", "sim"]},
