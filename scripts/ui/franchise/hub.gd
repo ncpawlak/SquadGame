@@ -55,6 +55,7 @@ var viewer: Control = null  # MatchViewer (2D map) or MatchViewer3D
 var play_runner: Node = null
 ## True while a loading screen is up (week sims, Sim To, new season); hub input is ignored.
 var simming := false
+var _settings: HubSettings
 ## Sections of this script split out into helper classes; their stubs below delegate to them.
 var _text: HubText
 
@@ -62,6 +63,8 @@ var _text: HubText
 func _ready() -> void:
 	_text = HubText.new()
 	_text.hub = self
+	_settings = HubSettings.new()
+	_settings.hub = self
 	pages = FranchisePages.new()
 	pages.hub = self
 	pages_match = MatchPages.new()
@@ -3094,189 +3097,12 @@ func _personnel_pane_info() -> String:
 		UiKit.hex(UiKit.BAD if team.is_over_roster_limit() else Color.WHITE), team.roster.size(), Team.ROSTER_SIZE]
 
 
-## The Club tab is a custom layout (see _tab_view): the club's money, its market and buzz and its
-## facilities, then the spending screens that are still to come. No tile sections.
-func _club_sections() -> Array:
-	return []
-
-
 func _club_view(v: VBoxContainer) -> void:
-	var team := season.user_team()
-	var rv := season.revenue
-	var l := rv.ledger_of(season.year, team)
-	var table := rv.table(season)
-	var rank := 0
-	for i in table.size():
-		if table[i]["team"] == team:
-			rank = i + 1
-	var fin := _stat_card("Finances", Contracts.money(roundi(float(l.get("revenue", 0.0)))), "REVENUE %d" % season.year,
-		"Net [color=white]%s[/color]  ·  Fund [color=white]%s[/color]
-#%d of %d in the league" % [
-			Contracts.money(roundi(float(l.get("net", 0.0)))), Contracts.money(roundi(rv.cash_of(team))), rank, table.size()],
-		UiKit.TRIM, func(): open("Finances", club.finances))
-	var trend := Market.trend(team)
-	var mb := _stat_card("Market & Buzz", Market.band_name(team.buzz).to_upper(), "BUZZ %d" % roundi(team.buzz),
-		"[color=white]%s[/color] (%d)  ·  resting %d
-%s" % [Market.market_name(team), team.market_rating, roundi(Market.baseline(team)),
-			"Rising" if trend == &"up" else ("Cooling" if trend == &"down" else "Holding steady")],
-		UiKit.TRIM, func(): open("Market & Buzz", club.market_buzz))
-	v.add_child(UiKit.heading("CLUB", 22))
-	var total := 0
-	for id in Facilities.IDS:
-		total += Facilities.level(team, id)
-	var offseason := season.phase == Season.PHASE_OFFSEASON
-	var fac := _stat_card("Facilities", "%d / %d" % [total, Facilities.IDS.size() * Facilities.MAX_LEVEL], "LEVELS",
-		"Upkeep [color=white]%s[/color] a year
-%s" % [Contracts.money(Facilities.upkeep_due(season, team)),
-			("%d upgrade%s left this offseason" % [season.facilities.upgrades_left(season, team), "" if season.facilities.upgrades_left(season, team) == 1 else "s"]) if offseason else "Upgrades open in the offseason"],
-		UiKit.TRIM, func(): open("Facilities", club.facilities))
-	v.add_child(_card_row("ClubCards", [fin, mb, fac], 4))
-	var gap := Control.new()
-	gap.custom_minimum_size.y = 10
-	v.add_child(gap)
-	v.add_child(_club_soon_strip())
-
-
-## Not-yet-built Club screens as a thin, dimmed strip.
-func _club_soon_strip() -> Control:
-	var h := HBoxContainer.new()
-	h.name = "ClubSoonStrip"
-	h.add_theme_constant_override("separation", 10)
-	h.modulate = Color(1, 1, 1, 0.6)
-	var l := UiKit.display("COMING SOON", 15, UiKit.MUTED)
-	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	h.add_child(l)
-	for d in [["Stadium", ["Capacity and upgrades", "A bigger crowd effect"]],
-			["Ticket Pricing", ["Set your own prices", "Higher prices earn more per fan but cost attendance and buzz"]]]:
-		var title: String = d[0]
-		var bullets: Array = d[1]
-		var b := UiKit.button(title, func(): coming_soon(title, bullets), 14)
-		UiKit.style_skewed(b, Color(UiKit.PANEL, 0.6))
-		h.add_child(b)
-	return h
-
-
-## The Settings tab is a custom layout (see _tab_view): two rows of cards. No tile sections.
-func _settings_sections() -> Array:
-	return []
+	_settings._club_view(v)
 
 
 func _settings_view(v: VBoxContainer) -> void:
-	var offseason := season.phase == Season.PHASE_OFFSEASON
-	var career := season.player_mode
-	var noun := "Career" if career else "Franchise"
-	var used := 0
-	for sl in range(1, SaveSystem.SLOTS + 1):
-		if SaveSystem.has_slot(sl):
-			used += 1
-	var auto := SaveSystem.slot_info(SaveSystem.AUTO_SLOT)
-	var latest := {}
-	for sl in range(0, SaveSystem.SLOTS + 1):
-		var info := SaveSystem.slot_info(sl)
-		if not info.is_empty() and str(info.get("saved_at", "")) > str(latest.get("saved_at", "")):
-			latest = info
-	var root := HBoxContainer.new()
-	root.add_theme_constant_override("separation", 70)
-	root.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	v.add_child(root)
-	var list := VBoxContainer.new()
-	list.add_theme_constant_override("separation", 4)
-	list.custom_minimum_size.x = 620
-	root.add_child(list)
-	var right := CenterContainer.new()
-	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	root.add_child(right)
-	var card := VBoxContainer.new()
-	card.custom_minimum_size.x = 440
-	card.add_theme_constant_override("separation", 10)
-	right.add_child(card)
-	var d_title := UiKit.display("", 48, Color.WHITE, true)
-	var d_body := UiKit.label("", 19, Color("#b4bfd0"))
-	d_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	d_body.custom_minimum_size.x = 440
-	card.add_child(UiKit.display("ABOUT THIS OPTION", 17, UiKit.MUTED))
-	card.add_child(d_title)
-	card.add_child(d_body)
-	var add := func(title: String, value: String, desc: String, cb: Callable) -> MenuText:
-		var b := MenuText.new(title, 38, UiKit.ACCENT, "", 620)
-		if value != "":
-			b.set_value(value, 24)
-		b.pressed.connect(cb)
-		b.focus_entered.connect(func():
-			d_title.text = title.to_upper()
-			d_body.text = desc)
-		list.add_child(b)
-		return b
-	var first: MenuText = add.call("Sim Options", "OFF" if offseason else "W%d" % season.week,
-		"Sim a week, to the playoffs, or the whole season.", func(): open("Sim Options", pages.sim_options))
-	add.call("Save " + noun, "%d/%d" % [used, SaveSystem.SLOTS],
-		("Autosave: %s %s. The autosave updates every week." % [auto.get("year", ""), auto.get("week", "")]) if not auto.is_empty() else "Write your game to a slot. The autosave updates every week.",
-		func(): open("Save " + noun, func(): return pages.save_load(true)))
-	add.call("Load " + noun, str(used + (0 if auto.is_empty() else 1)),
-		("Latest: %s, %s %s." % [str(latest.get("label", "")) if str(latest.get("label", "")) != "" else "Slot %d" % int(latest.get("slot", 0)), latest.get("abbrev", ""), latest.get("week", "")]) if not latest.is_empty() else "No saves yet.",
-		func(): open("Load " + noun, func(): return pages.save_load(false)))
-	if not career:
-		add.call("Trade Difficulty", String(Trades.DIFFICULTY_NAMES[Trades.difficulty()]).to_upper(),
-			"How hard the AI bargains. Easy: it can be fleeced. Normal: fair swaps. Hard: it wants an edge. Press to switch.",
-			func():
-				season.settings.trade_difficulty = (Trades.difficulty() + 1) % Trades.DIFFICULTY_NAMES.size()
-				season.settings.apply()
-				refresh())
-	add.call("Animations", "REDUCED" if Fx.is_reduced() else "ON",
-		"Reduced skips menu motion and count-ups. Press to switch.",
-		func():
-			season.settings.reduce_animations = not Fx.is_reduced()
-			season.settings.apply()
-			refresh())
-	add.call("Match Intro", "ON" if season.settings.viewer_intro else "OFF",
-		"The broadcast intro before a watched 3D match: teams, starting fives, stakes and storylines. Space skips it.",
-		func():
-			season.settings.viewer_intro = not season.settings.viewer_intro
-			refresh())
-	add.call("Sim Recap", "ON" if season.settings.viewer_recap else "OFF",
-		"When you sim your match instead of watching it, show the broadcast recap first: final score, player of the match and the leaders. Space or a click skips it. Multi-week sims never show it.",
-		func():
-			season.settings.viewer_recap = not season.settings.viewer_recap
-			refresh())
-	add.call("Stamina", "ON" if season.settings.stamina_on else "OFF",
-		"Off: nobody ever tires, in a match or over the season, so there are no stamina penalties, injury-risk bumps or automatic substitutions. Turn it back on and stamina starts to wear down again from the next week you sim.",
-		func():
-			season.settings.stamina_on = not season.settings.stamina_on
-			season.apply_stamina_setting()
-			refresh())
-	add.call("Subs in Simmed Weeks", "HOLD LINEUP" if season.settings.sim_subs_hold else "AUTO",
-		"When you sim a week instead of watching, tired starters are swapped for rested bench players between games (Auto), or your starting five plays every game (Hold lineup). AI teams always use Auto.",
-		func():
-			season.settings.sim_subs_hold = not season.settings.sim_subs_hold
-			refresh())
-	add.call("Round Replay", "ON" if season.settings.viewer_replay else "OFF",
-		"After each game and sudden-death round, the best play is shown again with slow motion before the result. Space or a click skips it.",
-		func():
-			season.settings.viewer_replay = not season.settings.viewer_replay
-			refresh())
-	add.call("3D Viewer Quality", "AUTO" if season.settings.viewer_auto_quality else ("LOW" if season.settings.viewer_low_quality else "HIGH"),
-		"Auto starts on High and drops to Low by itself if the match cannot hold about 60 fps. High keeps shadows, crowd and full weather. Low turns off shadows and the crowd and thins the weather. Press to cycle. Q while watching switches High / Low by hand.",
-		func():
-			var st := season.settings
-			if st.viewer_auto_quality:
-				st.viewer_auto_quality = false
-				st.viewer_low_quality = false
-			elif not st.viewer_low_quality:
-				st.viewer_low_quality = true
-			else:
-				st.viewer_auto_quality = true
-				st.viewer_low_quality = false
-			refresh())
-	add.call("Uniform Style", "CAMO" if season.settings.viewer_camo else "SOLID",
-		"Solid team kits (the default) or a digital camouflage in the team's colours on the jacket and trousers. Also toggled with U while watching.",
-		func():
-			season.settings.viewer_camo = not season.settings.viewer_camo
-			if viewer is MatchViewer3D:
-				(viewer as MatchViewer3D).set_camo(season.settings.viewer_camo)   # applied live
-			refresh())
-	add.call("Debug Sim Tools", "", "Single matches, batch sims and a raw ratings sandbox.", app.open_debug)
-	add.call("Main Menu", "", "Back to the title screen. Your %s stays loaded." % noun.to_lower(), app.show_title)
-	first.focus_entered.emit()
+	_settings._settings_view(v)
 
 
 # --- tile text helpers -------------------------------------------------------------
