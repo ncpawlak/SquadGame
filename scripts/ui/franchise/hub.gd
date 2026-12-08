@@ -1,3 +1,4 @@
+class_name FranchiseHub
 extends Control
 ## Madden/CFB-style franchise hub: team header with Advance button, bumper-switched tabs
 ## (Home / Team / Personnel / League / Club / Settings) of scrollable tile rows, and a page stack for
