@@ -600,7 +600,7 @@ runs them in parallel and prints a PASS / FAIL / TIMEOUT / NO SUMMARY table with
 anything is not a PASS. Logs and `summary.json` (also `results/latest.json`) go to the git-ignored `results/` folder.
 
 ```powershell
-./tools/run-tests.ps1 -Fast                  # the quick suite: everything except tests tagged slow (about 10 minutes)
+./tools/run-tests.ps1 -Fast                  # the quick suite: everything except tests tagged slow (about 13 minutes with -Quick on 6 jobs)
 ./tools/run-tests.ps1 -Fast -Quick           # same, plus PSL_TEST_QUICK=1 (shrinks the stat-sensitivity test, see below)
 ./tools/run-tests.ps1 -Full                  # everything at full size (the default with no switch; run_tests alone is ~1 h)
 ./tools/run-tests.ps1 -Group slow            # only the slow group (see below)
