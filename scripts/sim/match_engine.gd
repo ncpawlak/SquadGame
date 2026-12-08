@@ -2826,62 +2826,8 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 		box["first_shot_n"] += 1
 	c.soldier.add_usage(acc_stat, shots * 0.5)
 
-	var p: float = RANGE_BASE_HIT[band] * (0.35 + c.stat(acc_stat) / 100.0 * 0.75)
-	if Scheme.ROLE_BEHAVIOUR[c.role]["preferred_range"] == band:
-		p *= 1.12
-	if c.flanked():
-		p *= FLANK_ACC_MULT
-	p *= 1.0 - c.fatigue * 0.4 * (1.0 - Abilities.FRAC[c.ab(&"marathoner")])
-	p *= 1.0 + _scheme_edge[c.team][1 if _mode == MODE_KOTH else 0]
-	# Sway: aim steadiness when firing on the move, tired or at long range (neutral at 60).
-	var unsteady := c.fatigue * 0.3
-	var moving := c.pos.distance_squared_to(c.prev_pos) > 0.01
-	if stamina_v2 and moving and _tires():
-		c.fatigue = minf(1.0, c.fatigue + ST_FIRE_MOVE * maxf(0.0, 1.0 - c.stat(Stats.ENDURANCE) / 110.0))
-	if moving:
-		unsteady += 0.25 * (1.0 - Abilities.FRAC[c.ab(&"run_and_gun")])
-	if band == &"long":
-		unsteady += 0.2 * (1.0 - Abilities.FRAC[c.ab(&"marksman")])
-	if unsteady > 0.0:
-		p *= 1.0 + unsteady * (c.stat(Stats.SWAY) - 60.0) / 100.0
-		c.soldier.add_usage(Stats.SWAY, unsteady)
-	if _f_states and not moving and (c.eng == ENG_ENGAGE or c.eng == ENG_HOLD):
-		# Planted and aiming (in cover or standing his ground): steadier than the move, more so with Sway.
-		p *= 1.0 + PLANT_ACC_BONUS * (0.6 + 0.8 * c.curve(c.stat(Stats.SWAY)))
-	var outnumbered := _alive_count(allies) < _alive_count(enemies)
-	var composure_scale := 200.0 if outnumbered else 600.0
-	p *= 1.0 + (c.stat(Stats.COMPOSURE) - 60.0) / composure_scale
-	if outnumbered:
-		c.soldier.add_usage(Stats.COMPOSURE, 0.3)
-	p *= 1.0 + (_avg_stat(allies, Stats.TEAMWORK) - 60.0) / 500.0
-	# A target slogging through a rain or snow patch dodges worse.
-	var agility := target.stat(Stats.AGILITY) * weather.slow_at(target.pos)
-	p *= 1.0 - agility / 100.0 * 0.15 * (1.0 - target.fatigue * 0.5)
-	# A target mid-strafe is harder to hit.
-	if _tick - target.strafe_tick <= 1:
-		p *= 1.0 - STRAFE_DODGE * clampf(target.stat(Stats.AGILITY) / 100.0, 0.2, 1.0)
-	# Fast movers are harder to track.
-	p *= 1.0 - (target.stat(Stats.SPEED) - 60.0) * 0.0015
-	# Caught mid-reload: target can't return fire or dodge as well.
-	if target.reload_ticks > 0:
-		p *= 1.25
 	var covered := arena.through_cover(c.pos, target.pos)
-	if covered:
-		p *= COVER_HIT_MULT
-	# Hugging cover is worth more than just having a crate in the way: ducked is hard to hit, peeking less so.
-	if target.in_cover():
-		p *= PEEKING_HIT_MULT if target.peeking else DUCKED_HIT_MULT
-	if _mode == MODE_KOTH:
-		if c.on_point():
-			# Holding the hill: set angles and cover.
-			p *= 1.0 + (c.stat(Stats.ANCHOR) - 60.0) / 120.0
-			c.soldier.add_usage(Stats.ANCHOR, 0.2)
-		elif c.goes_point and target.on_point():
-			# Clearing the hill on the push.
-			p *= 1.0 + (c.stat(Stats.BREACH) - 60.0) / 120.0
-			c.soldier.add_usage(Stats.BREACH, 0.2)
-	p *= _ability_hit_mult(c, target, allies, enemies, band, fresh)
-	p = clampf(p, 0.02, 0.95)
+	var p := _burst_hit_chance(c, target, allies, enemies, band, fresh, acc_stat, covered)
 
 	# Follow-up bullets: grouping consistency plus strength for recoil control.
 	var follow_mult := (0.55 + c.stat(Stats.GROUPING) / 200.0 + c.stat(Stats.STRENGTH) / 400.0) * (1.0 + Abilities.POWER[c.ab(&"suppressor")])
@@ -2927,16 +2873,7 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 			target.endangered_by = c
 			target.endangered_tick = _tick
 	if record:
-		var res := "MISS"
-		if killed:
-			res = "KILL"
-		elif any_headshot:
-			res = "HEADSHOT"
-		elif hits > 0:
-			res = "HIT" if hits == 1 else "HIT x%d" % hits
-		_emit({"t": "shot", "id": c.soldier.id, "team": c.team, "from": c.pos, "to": target_pos,
-			"target": target.soldier.id, "result": res, "shots": shots, "hits": hits, "cover": covered,
-			"end": arena.sight_end(c.pos, target_pos), "ammo": c.mag})
+		_emit_shot(c, target, target_pos, shots, hits, killed, any_headshot, covered)
 	if not killed:
 		if _f_suppress:
 			_suppress(c, target)
@@ -2945,6 +2882,81 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 			target.surprise_until = _tick + target.surprise_ticks
 			target.facing = (c.pos - target.pos).normalized()
 		_seek_cover(target, c)
+
+
+## A burst's first-bullet hit chance: shooter, target, ranges, movement, cover, mode and ability modifiers (draws no random numbers; it
+## does tire the shooter on the move and credit his usage). `covered` = the shot passes through cover.
+func _burst_hit_chance(c: Combatant, target: Combatant, allies: Array, enemies: Array, band: StringName, fresh: bool, acc_stat: StringName, covered: bool) -> float:
+	var p: float = RANGE_BASE_HIT[band] * (0.35 + c.stat(acc_stat) / 100.0 * 0.75)
+	if Scheme.ROLE_BEHAVIOUR[c.role]["preferred_range"] == band:
+		p *= 1.12
+	if c.flanked():
+		p *= FLANK_ACC_MULT
+	p *= 1.0 - c.fatigue * 0.4 * (1.0 - Abilities.FRAC[c.ab(&"marathoner")])
+	p *= 1.0 + _scheme_edge[c.team][1 if _mode == MODE_KOTH else 0]
+	# Sway: aim steadiness when firing on the move, tired or at long range (neutral at 60).
+	var unsteady := c.fatigue * 0.3
+	var moving := c.pos.distance_squared_to(c.prev_pos) > 0.01
+	if stamina_v2 and moving and _tires():
+		c.fatigue = minf(1.0, c.fatigue + ST_FIRE_MOVE * maxf(0.0, 1.0 - c.stat(Stats.ENDURANCE) / 110.0))
+	if moving:
+		unsteady += 0.25 * (1.0 - Abilities.FRAC[c.ab(&"run_and_gun")])
+	if band == &"long":
+		unsteady += 0.2 * (1.0 - Abilities.FRAC[c.ab(&"marksman")])
+	if unsteady > 0.0:
+		p *= 1.0 + unsteady * (c.stat(Stats.SWAY) - 60.0) / 100.0
+		c.soldier.add_usage(Stats.SWAY, unsteady)
+	if _f_states and not moving and (c.eng == ENG_ENGAGE or c.eng == ENG_HOLD):
+		# Planted and aiming (in cover or standing his ground): steadier than the move, more so with Sway.
+		p *= 1.0 + PLANT_ACC_BONUS * (0.6 + 0.8 * c.curve(c.stat(Stats.SWAY)))
+	var outnumbered := _alive_count(allies) < _alive_count(enemies)
+	var composure_scale := 200.0 if outnumbered else 600.0
+	p *= 1.0 + (c.stat(Stats.COMPOSURE) - 60.0) / composure_scale
+	if outnumbered:
+		c.soldier.add_usage(Stats.COMPOSURE, 0.3)
+	p *= 1.0 + (_avg_stat(allies, Stats.TEAMWORK) - 60.0) / 500.0
+	# A target slogging through a rain or snow patch dodges worse.
+	var agility := target.stat(Stats.AGILITY) * weather.slow_at(target.pos)
+	p *= 1.0 - agility / 100.0 * 0.15 * (1.0 - target.fatigue * 0.5)
+	# A target mid-strafe is harder to hit.
+	if _tick - target.strafe_tick <= 1:
+		p *= 1.0 - STRAFE_DODGE * clampf(target.stat(Stats.AGILITY) / 100.0, 0.2, 1.0)
+	# Fast movers are harder to track.
+	p *= 1.0 - (target.stat(Stats.SPEED) - 60.0) * 0.0015
+	# Caught mid-reload: target can't return fire or dodge as well.
+	if target.reload_ticks > 0:
+		p *= 1.25
+	if covered:
+		p *= COVER_HIT_MULT
+	# Hugging cover is worth more than just having a crate in the way: ducked is hard to hit, peeking less so.
+	if target.in_cover():
+		p *= PEEKING_HIT_MULT if target.peeking else DUCKED_HIT_MULT
+	if _mode == MODE_KOTH:
+		if c.on_point():
+			# Holding the hill: set angles and cover.
+			p *= 1.0 + (c.stat(Stats.ANCHOR) - 60.0) / 120.0
+			c.soldier.add_usage(Stats.ANCHOR, 0.2)
+		elif c.goes_point and target.on_point():
+			# Clearing the hill on the push.
+			p *= 1.0 + (c.stat(Stats.BREACH) - 60.0) / 120.0
+			c.soldier.add_usage(Stats.BREACH, 0.2)
+	p *= _ability_hit_mult(c, target, allies, enemies, band, fresh)
+	p = clampf(p, 0.02, 0.95)
+	return p
+
+
+## The "shot" replay event for one burst (record mode only).
+func _emit_shot(c: Combatant, target: Combatant, target_pos: Vector2, shots: int, hits: int, killed: bool, any_headshot: bool, covered: bool) -> void:
+	var res := "MISS"
+	if killed:
+		res = "KILL"
+	elif any_headshot:
+		res = "HEADSHOT"
+	elif hits > 0:
+		res = "HIT" if hits == 1 else "HIT x%d" % hits
+	_emit({"t": "shot", "id": c.soldier.id, "team": c.team, "from": c.pos, "to": target_pos,
+		"target": target.soldier.id, "result": res, "shots": shots, "hits": hits, "cover": covered,
+		"end": arena.sight_end(c.pos, target_pos), "ammo": c.mag})
 
 
 ## Ability effects on one burst's first-bullet hit chance (issue #124): the shooter's situational bonuses,
