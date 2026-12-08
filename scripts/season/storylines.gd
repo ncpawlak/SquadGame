@@ -190,6 +190,25 @@ func begin_season(season: Season) -> void:
 	_publish(season, "Preseason", last_beats)
 
 
+## Stories that can start when a week opens, in the order prepare_week() tries them: [kind, needs no spotlight match running, trigger].
+const WEEKLY_TRIGGERS := [
+	[REVENGE_GAME, false, &"_try_revenge_game"],
+	[CONTRACT_STANDOFF, false, &"_try_standoff"],
+	[DERBY_WEEK, true, &"_try_derby"],
+	[STATEMENT_GAME, true, &"_try_statement"],
+	[PRESS_STORM, false, &"_try_storm"],
+	[MUST_WIN, true, &"_try_must_win"],
+	[COMEBACK_TRAIL, false, &"_try_comeback"],
+	[MILESTONE_CHASE, true, &"_try_milestone"],
+	[BROMANCE, false, &"_try_bromance"],
+	[LOCKER_RIFT, false, &"_try_rift"],
+	[BANNER_NIGHT, true, &"_try_banner"],
+	[POACHING_RUMOR, false, &"_try_poaching"],
+	[PROMISE_DUE, false, &"_try_promise"],
+	[BENCH_GRUMBLE, false, &"_try_grumble"],
+]
+
+
 ## Before a week is played: stories that start when the week opens (a spotlight match, a standoff).
 func prepare_week(season: Season) -> void:
 	if season.phase != Season.PHASE_REGULAR or season.preseason_camp or season.week > season.regular_weeks:
@@ -198,60 +217,10 @@ func prepare_week(season: Season) -> void:
 	if user == null:
 		return
 	var made: Array = []
-	if active.size() < MAX_ACTIVE and not fired.has("%s:%d" % [REVENGE_GAME, season.year]):
-		var st := _try_revenge_game(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not fired.has("%s:%d" % [CONTRACT_STANDOFF, season.year]):
-		var st := _try_standoff(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not _has_spotlight() and not fired.has("%s:%d" % [DERBY_WEEK, season.year]):
-		var st := _try_derby(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not _has_spotlight() and not fired.has("%s:%d" % [STATEMENT_GAME, season.year]):
-		var st := _try_statement(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not fired.has("%s:%d" % [PRESS_STORM, season.year]):
-		var st := _try_storm(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not _has_spotlight() and not fired.has("%s:%d" % [MUST_WIN, season.year]):
-		var st := _try_must_win(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not fired.has("%s:%d" % [COMEBACK_TRAIL, season.year]):
-		var st := _try_comeback(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not _has_spotlight() and not fired.has("%s:%d" % [MILESTONE_CHASE, season.year]):
-		var st := _try_milestone(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not fired.has("%s:%d" % [BROMANCE, season.year]):
-		var st := _try_bromance(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not fired.has("%s:%d" % [LOCKER_RIFT, season.year]):
-		var st := _try_rift(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not _has_spotlight() and not fired.has("%s:%d" % [BANNER_NIGHT, season.year]):
-		var st := _try_banner(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not fired.has("%s:%d" % [POACHING_RUMOR, season.year]):
-		var st := _try_poaching(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not fired.has("%s:%d" % [PROMISE_DUE, season.year]):
-		var st := _try_promise(season, user)
-		if not st.is_empty():
-			made.append(_beat(st, "seed", season))
-	if active.size() < MAX_ACTIVE and not fired.has("%s:%d" % [BENCH_GRUMBLE, season.year]):
-		var st := _try_grumble(season, user)
+	for trig in WEEKLY_TRIGGERS:
+		if active.size() >= MAX_ACTIVE or (trig[1] and _has_spotlight()) or fired.has("%s:%d" % [trig[0], season.year]):
+			continue
+		var st: Dictionary = call(trig[2], season, user)
 		if not st.is_empty():
 			made.append(_beat(st, "seed", season))
 	if not made.is_empty():
@@ -328,7 +297,7 @@ func _arc_count() -> int:
 
 
 ## "2-1" style tally from the user's side: meetings won - meetings lost.
-func tally(st: Dictionary) -> String:
+static func tally(st: Dictionary) -> String:
 	var w := 0
 	for r in st["results"]:
 		if r["won"]:
@@ -338,112 +307,7 @@ func tally(st: Dictionary) -> String:
 
 ## One-line status for the story list.
 func status_line(st: Dictionary, season: Season) -> String:
-	var name := String(st.get("name", ""))
-	var verdict := String(st["status"])
-	match st["kind"]:
-		RIVALRY_RUN:
-			var rival := season.league.team_by_abbrev(st["rival"])
-			var rn := rival.nickname if rival != null else String(st["rival"])
-			if st["status"] != STATUS_ACTIVE:
-				match st["status"]:
-					STATUS_WON:
-						return "Won the series %s vs the %s" % [tally(st), rn]
-					STATUS_LOST:
-						return "Lost the series %s vs the %s" % [tally(st), rn]
-					_:
-						return "Split the series %s vs the %s" % [tally(st), rn]
-			if st["results"].is_empty():
-				return "%d meetings vs the %s still to come" % [st["total"], rn]
-			return "Series %s vs the %s  -  %d of %d played" % [tally(st), rn, st["results"].size(), st["total"]]
-		ROOKIE_RISE:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s: %s  -  started %d of %d" % [name, verdict.capitalize(), st["started"], st["played"]]
-			return "%s: started %d of %d  -  needs %d" % [name, st["started"], st["played"], st["need"]]
-		REVENGE_GAME:
-			var opp := season.league.team_by_abbrev(st["rival"])
-			var on := opp.nickname if opp != null else String(st["rival"])
-			if st["status"] != STATUS_ACTIVE:
-				return "%s vs the %s: %s" % [name, on, verdict.capitalize()]
-			return "%s faces an old club, the %s: %s" % [name, on, season.week_label(st["start_week"])]
-		CONTRACT_STANDOFF:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s: %s" % [name, verdict.capitalize()]
-			var s := find_soldier(season, st)
-			return "%s  -  trust %s" % [name, Soldier.trust_label(s.trust) if s != null else "?"]
-		CINDERELLA:
-			if st["status"] != STATUS_ACTIVE:
-				return "Underdog run: %s  -  %d-%d" % [verdict.capitalize(), st["wins"], st["played"] - st["wins"]]
-			return "Underdog run: %d-%d  -  needs %d wins" % [st["wins"], st["played"] - st["wins"], st["need"]]
-		DERBY_WEEK:
-			var dopp := season.league.team_by_abbrev(st["rival"])
-			var don := dopp.nickname if dopp != null else String(st["rival"])
-			if st["status"] != STATUS_ACTIVE:
-				return "Derby vs the %s: %s" % [don, verdict.capitalize()]
-			return "Derby vs the %s: %s" % [don, season.week_label(st["start_week"])]
-		LAST_RIDE:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s: %s  -  started %d of %d" % [name, verdict.capitalize(), st["started"], st["played"]]
-			return "%s: started %d of %d  -  needs %d" % [name, st["started"], st["played"], st["need"]]
-		STATEMENT_GAME:
-			var sopp := season.league.team_by_abbrev(st["rival"])
-			var son := sopp.nickname if sopp != null else String(st["rival"])
-			if st["status"] != STATUS_ACTIVE:
-				return "Statement game vs the %s: %s" % [son, verdict.capitalize()]
-			return "Statement game vs the %s: %s" % [son, season.week_label(st["start_week"])]
-		PRESS_STORM:
-			if st["status"] != STATUS_ACTIVE:
-				return "Press storm: %s" % verdict.capitalize()
-			return "Press storm after %d straight losses" % st["streak"]
-		TITLE_CHASE:
-			if st["status"] != STATUS_ACTIVE:
-				return "Title chase: %s  -  %d-%d" % [verdict.capitalize(), st["wins"], st["played"] - st["wins"]]
-			return "Title chase: %d-%d  -  needs a top-%d finish" % [st["wins"], st["played"] - st["wins"], TITLE_FINISH]
-		MUST_WIN:
-			var mopp := season.league.team_by_abbrev(st["rival"])
-			var mon := mopp.nickname if mopp != null else String(st["rival"])
-			if st["status"] != STATUS_ACTIVE:
-				return "Must-win vs the %s: %s" % [mon, verdict.capitalize()]
-			return "Must-win vs the %s: %s" % [mon, season.week_label(st["start_week"])]
-		COMEBACK_TRAIL:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s: %s" % [name, verdict.capitalize()]
-			return "%s is back from injury" % name
-		BROMANCE:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s and %s: %s" % [name, st["partner_name"], verdict.capitalize()]
-			return "%s and %s  -  together %d of %d" % [name, st["partner_name"], st["together"], st["played"]]
-		LOCKER_RIFT:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s and %s: %s" % [name, st["partner_name"], verdict.capitalize()]
-			var rs := find_soldier(season, st)
-			return "%s  -  morale %s" % [name, Soldier.morale_label(rs.morale) if rs != null else "?"]
-		MILESTONE_CHASE:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s's %dth match: %s" % [name, st["milestone"], verdict.capitalize()]
-			return "%s plays match number %d: %s" % [name, st["milestone"], season.week_label(st["start_week"])]
-		BANNER_NIGHT:
-			if st["status"] != STATUS_ACTIVE:
-				return "Banner night for %s: %s" % [name, verdict.capitalize()]
-			return "Banner night for %s: %s" % [name, season.week_label(st["start_week"])]
-		POACHING_RUMOR:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s: %s" % [name, verdict.capitalize()]
-			var ps := find_soldier(season, st)
-			return "%s  -  trust %s" % [name, Soldier.trust_label(ps.trust) if ps != null else "?"]
-		HOT_SEAT:
-			if st["status"] != STATUS_ACTIVE:
-				return "Hot seat: %s  -  %d-%d" % [verdict.capitalize(), st["wins"], st["played"] - st["wins"]]
-			return "Hot seat: %d-%d  -  needs a playoff berth" % [st["wins"], st["played"] - st["wins"]]
-		PROMISE_DUE:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s's promise: %s" % [name, verdict.capitalize()]
-			return "%s's promise: started %d of %d  -  needs %d" % [name, st["pstarted"], st["pgames"], st["pneed"]]
-		BENCH_GRUMBLE:
-			if st["status"] != STATUS_ACTIVE:
-				return "%s: %s" % [name, verdict.capitalize()]
-			var gs := find_soldier(season, st)
-			return "%s  -  morale %s" % [name, Soldier.morale_label(gs.morale) if gs != null else "?"]
-	return ""
+	return StorylineStatus.line(st, season)
 
 
 ## All of a season's finished stories, newest first.
@@ -1653,360 +1517,8 @@ func _week_promise(season: Season, st: Dictionary, played: Array, wk: int) -> vo
 # --- beats (the words) -----------------------------------------------------------------------
 
 func _beat(st: Dictionary, what: String, season: Season) -> Dictionary:
-	var user := season.league.team_by_abbrev(st["team"])
-	var un := user.nickname
-	var title: String = st["title"]
-	var name := String(st.get("name", ""))
-	var head := ""
-	var body := ""
-	match st["kind"]:
-		RIVALRY_RUN:
-			var rival := season.league.team_by_abbrev(st["rival"])
-			var rn := rival.nickname
-			var n: int = st["results"].size()
-			var last: Dictionary = st["results"][-1] if n > 0 else {}
-			match what:
-				"seed":
-					var plural := "meetings" if int(st["total"]) != 1 else "meeting"
-					head = "%s: the %s and %s have %d %s on the calendar" % [title, un, rn, st["total"], plural]
-					body = "%s is the story to watch in %s. The %s and %s meet %d time%s this regular season, and the series decides who owns the town." % [
-						title, st["year"], un, rn, st["total"], "" if int(st["total"]) == 1 else "s"]
-				"meeting":
-					if last["won"]:
-						head = "%s: the %s take round %d, %s" % [title, un, n, last["score"]]
-					else:
-						head = "%s: the %s hit back, %s" % [title, rn, last["score"]]
-					body = "The series stands %s from the %s' side, with %d meeting%s to play." % [tally(st), un, int(st["total"]) - n, "" if int(st["total"]) - n == 1 else "s"]
-				"showdown":
-					head = "%s: one meeting left, series %s" % [title, tally(st)]
-					body = "The %s and %s have played %d of %d. Next time they meet settles the series." % [un, rn, n, st["total"]]
-				"resolve":
-					match st["status"]:
-						STATUS_WON:
-							head = "%s: the %s win the series %s" % [title, un, tally(st)]
-							body = "The %s closed the %s series %s over the %s. Bragging rights are theirs until next year." % [un, title, tally(st), rn]
-						STATUS_LOST:
-							head = "%s: the %s take the series %s" % [title, rn, tally(st)]
-							body = "The %s went down %s to the %s in the %s series. The rematch next season already has a date in people's heads." % [un, tally(st), rn, title]
-						_:
-							head = "%s: the series ends level at %s" % [title, tally(st)]
-							body = "Nothing settled. The %s and %s split the series, and both sides know it." % [un, rn]
-		ROOKIE_RISE:
-			match what:
-				"seed":
-					head = "%s: the %s have a young talent to bring through" % [title, un]
-					body = "%s (%d) is the %s' best young prospect and the league wants to know how much rope the club will give. Starts or patience: that call is the story of the season." % [name, st["age"], un]
-				"meeting":
-					head = "%s: %d of %d starts so far" % [title, st["started"], st["played"]]
-					body = "%s has started %d of the %s' first %d matches. The club needs %d by the end of the season." % [name, st["started"], un, st["played"], st["need"]]
-				"showdown":
-					head = "%s: the final stretch" % title
-					body = "%s sits on %d starts from %d matches, with %d needed. The last third of the schedule decides it." % [name, st["started"], st["played"], st["need"]]
-				"resolve":
-					match st["status"]:
-						STATUS_WON:
-							head = "%s: it worked" % title
-							body = "%s finished with %d starts in %d matches. Whatever the %s were building, it is real." % [name, st["started"], st["played"], un]
-						STATUS_LOST:
-							head = "%s: the starts never came" % title
-							body = "%s was supposed to be given a real run and started only %d of %d. The promise of the season went unspent." % [name, st["started"], st["played"]]
-						_:
-							head = "%s: the story ends" % title
-							body = "%s is no longer part of the %s' plans, and the Rise ends there." % [name, un]
-		REVENGE_GAME:
-			var opp := season.league.team_by_abbrev(st["rival"])
-			var on := opp.nickname if opp != null else String(st["rival"])
-			match what:
-				"seed":
-					head = "%s: homecoming of a kind" % title
-					body = "%s walks into the %s' building this week as a visitor. Everyone in the room knows what this one means." % [name, on]
-				"resolve":
-					match st["status"]:
-						STATUS_WON:
-							head = "%s: %s gets the win" % [title, name]
-							body = "%s beat the old club and the %s took the game. Some games are about more than the standings." % [name, un]
-						STATUS_LOST:
-							head = "%s: the old club wins" % title
-							body = "The %s took it, and %s walked off with nothing to show for a week of build-up." % [on, name]
-						_:
-							head = "%s: not this time" % title
-							body = "%s did not play against the %s, and the grudge match went on without them." % [name, on]
-		CONTRACT_STANDOFF:
-			match what:
-				"seed":
-					head = "%s: a standoff is brewing" % title
-					body = "%s is on an expiring deal and trust in the front office is running thin. Without a move from the %s, this ends in free agency or a trade request." % [name, un]
-				"resolve":
-					match st["status"]:
-						STATUS_WON:
-							head = "%s: the standoff is settled" % title
-							body = "%s and the %s have found common ground. The talk of leaving has stopped, for now." % [name, un]
-						STATUS_LOST:
-							head = "%s: the standoff turns sour" % title
-							body = "%s and the %s never got on the same page, and the relationship is worse for it." % [name, un]
-						_:
-							head = "%s: the story ends" % title
-							body = "%s is no longer with the %s, and so the standoff is over." % [name, un]
-		CINDERELLA:
-			match what:
-				"seed":
-					head = "%s: nobody expects much from the %s" % [title, un]
-					body = "The %s are projected near the bottom of the league in %s. A winning record would turn that into a story." % [un, st["year"]]
-				"meeting":
-					head = "%s: %d-%d so far" % [title, st["wins"], st["played"] - st["wins"]]
-					body = "The %s have won %d of %d. They need %d wins from %d matches." % [un, st["wins"], st["played"], st["need"], st["total"]]
-				"showdown":
-					head = "%s: the final stretch" % title
-					body = "The %s sit at %d-%d with %d wins needed. The last third of the season decides whether the run is real." % [un, st["wins"], st["played"] - st["wins"], st["need"]]
-				"resolve":
-					if st["status"] == STATUS_WON:
-						head = "%s: the underdogs deliver" % title
-						body = "The %s finished %d-%d, well above where anybody had them. The league has noticed." % [un, st["wins"], st["played"] - st["wins"]]
-					else:
-						head = "%s: the run falls short" % title
-						body = "The %s finished %d-%d. Nobody expected more, and the season ends quietly." % [un, st["wins"], st["played"] - st["wins"]]
-		DERBY_WEEK:
-			var dopp := season.league.team_by_abbrev(st["rival"])
-			var don := dopp.nickname if dopp != null else String(st["rival"])
-			match what:
-				"seed":
-					head = "%s: derby week" % title
-					body = "The %s face the %s this week, and the whole region is talking about it." % [un, don]
-				"resolve":
-					if st["status"] == STATUS_WON:
-						head = "%s: the %s take the derby" % [title, un]
-						body = "The %s beat the %s, and the town will not stop talking about it." % [un, don]
-					else:
-						head = "%s: the %s win the derby" % [title, don]
-						body = "The %s took the bragging rights from the %s this week." % [don, un]
-		LAST_RIDE:
-			match what:
-				"seed":
-					head = "%s: one more year for a veteran" % title
-					body = "%s (%d) is in the final year of the deal and the %s have to decide how to send a veteran off. A farewell tour or a fight for every minute: that is the story." % [name, st["age"], un]
-				"meeting":
-					head = "%s: %d of %d starts" % [title, st["started"], st["played"]]
-					body = "%s has started %d of the %s' first %d matches." % [name, st["started"], un, st["played"]]
-				"showdown":
-					head = "%s: the final stretch" % title
-					body = "%s sits on %d starts from %d matches. The last third of the season decides how this one ends." % [name, st["started"], st["played"]]
-				"resolve":
-					if st["status"] == STATUS_WON:
-						head = "%s: a proper send-off" % title
-						body = "%s finished with %d starts in %d matches, and the %s got the season they wanted for a veteran." % [name, st["started"], st["played"], un]
-					elif st["status"] == STATUS_LOST:
-						head = "%s: the tour that wasn't" % title
-						body = "%s was promised a farewell season and started only %d of %d. The room noticed." % [name, st["started"], st["played"]]
-					else:
-						head = "%s: the story ends" % title
-						body = "%s is no longer with the %s, and the Last Ride is over." % [name, un]
-		STATEMENT_GAME:
-			var sopp := season.league.team_by_abbrev(st["rival"])
-			var son := sopp.nickname if sopp != null else String(st["rival"])
-			match what:
-				"seed":
-					head = "%s: a chance to make a statement" % title
-					body = "The %s are big underdogs against the %s this week. A win would turn heads across the league." % [un, son]
-				"resolve":
-					if st["status"] == STATUS_WON:
-						head = "%s: the %s stun the %s" % [title, un, son]
-						body = "The %s beat a stronger %s side, and the league has noticed." % [un, son]
-					else:
-						head = "%s: the %s hold the line" % [title, son]
-						body = "The %s were beaten by the %s as expected. The statement will have to wait." % [un, son]
-		BROMANCE:
-			match what:
-				"seed":
-					head = "%s: an inseparable pair" % title
-					body = "%s and %s have become close, and it shows on the court. Keep them together or mix things up: that is the story." % [name, st["partner_name"]]
-				"resolve":
-					match st["status"]:
-						STATUS_WON:
-							head = "%s: a partnership that works" % title
-							body = "%s and %s started side by side and the %s are better for it." % [name, st["partner_name"], un]
-						STATUS_LOST:
-							head = "%s: drifting apart" % title
-							body = "%s and %s did not share the lineup much, and the bond is not what it was." % [name, st["partner_name"]]
-						_:
-							head = "%s: the story ends" % title
-							body = "One of them is no longer with the %s, and the pairing is over." % un
-		LOCKER_RIFT:
-			match what:
-				"seed":
-					head = "%s: a rift in the locker room" % title
-					body = "%s and %s are not on the same page, and the mood around %s is dropping." % [name, st["partner_name"], name]
-				"resolve":
-					match st["status"]:
-						STATUS_WON:
-							head = "%s: the air is clear" % title
-							body = "%s is back in good spirits and the tension in the %s locker room has passed." % [name, un]
-						STATUS_LOST:
-							head = "%s: the rift widens" % title
-							body = "%s is still unhappy and the %s locker room knows it." % [name, un]
-						_:
-							head = "%s: the story ends" % title
-							body = "One of them is no longer with the %s, and so the rift is over." % un
-		MILESTONE_CHASE:
-			var mopp := season.league.team_by_abbrev(st["rival"])
-			var mon := mopp.nickname if mopp != null else String(st["rival"])
-			match what:
-				"seed":
-					head = "%s: match number %d" % [title, st["milestone"]]
-					body = "%s plays the %dth match of a career this week against the %s." % [name, st["milestone"], mon]
-				"resolve":
-					match st["status"]:
-						STATUS_WON:
-							head = "%s: a milestone and a win" % title
-							body = "%s reached %d matches and the %s beat the %s to mark it." % [name, st["milestone"], un, mon]
-						STATUS_LOST:
-							head = "%s: a milestone, but not the night" % title
-							body = "%s reached %d matches, but the %s lost to the %s." % [name, st["milestone"], un, mon]
-						_:
-							head = "%s: it will have to wait" % title
-							body = "%s did not play against the %s, so the milestone moves down the calendar." % [name, mon]
-		PROMISE_DUE:
-			match what:
-				"seed":
-					head = "%s: a promise comes due" % title
-					body = "%s was promised a starting role and has started %d of %d. The season is moving on, and %s is keeping count." % [name, st["pstarted"], st["pgames"], name]
-				"resolve":
-					match st["status"]:
-						STATUS_WON:
-							head = "%s: the promise is kept" % title
-							body = "%s got the starts the %s promised, and trust in the front office is stronger for it." % [name, un]
-						STATUS_LOST:
-							head = "%s: the promise is broken" % title
-							body = "%s did not get the starts, and the %s locker room knows a promise was not kept." % [name, un]
-						_:
-							head = "%s: the story ends" % title
-							body = "%s is no longer with the %s, and the promise is moot." % [name, un]
-		HOT_SEAT:
-			match what:
-				"seed":
-					head = "%s: pressure is on after a missed season" % title
-					body = "The %s went %d-%d last year and missed the playoffs. Anything less than a berth this season and the questions get louder." % [un, st["last_wins"], st["last_losses"]]
-				"meeting":
-					head = "%s: %d-%d so far" % [title, st["wins"], st["played"] - st["wins"]]
-					body = "The %s are %d-%d after %d matches, with the playoff line still the target." % [un, st["wins"], st["played"] - st["wins"], st["played"]]
-				"showdown":
-					head = "%s: the final stretch" % title
-					body = "The %s sit at %d-%d with a third of the season to play. A playoff berth would settle the debate." % [un, st["wins"], st["played"] - st["wins"]]
-				"resolve":
-					if st["status"] == STATUS_WON:
-						head = "%s: the pressure lifts" % title
-						body = "The %s finished %d-%d and made the playoffs. The talk about the future goes quiet." % [un, st["wins"], st["played"] - st["wins"]]
-					else:
-						head = "%s: another year without a berth" % title
-						body = "The %s finished %d-%d and missed the playoffs again. The questions will not stop." % [un, st["wins"], st["played"] - st["wins"]]
-		BANNER_NIGHT:
-			var bopp := season.league.team_by_abbrev(st["rival"])
-			var bon := bopp.nickname if bopp != null else String(st["rival"])
-			match what:
-				"seed":
-					head = "%s: a night to remember" % title
-					body = "The %s honour %s at home this week against the %s, a %s moment for the fans." % [un, name, bon, String(st["honour"]).to_lower()]
-				"resolve":
-					if st["status"] == STATUS_WON:
-						head = "%s: the %s give the night a win" % [title, un]
-						body = "The %s beat the %s on the night they honoured %s." % [un, bon, name]
-					else:
-						head = "%s: a night that ends flat" % title
-						body = "The %s honoured %s, but lost to the %s." % [un, name, bon]
-		POACHING_RUMOR:
-			var popp := season.league.team_by_abbrev(st["rival"])
-			var pon := popp.nickname if popp != null else String(st["rival"])
-			match what:
-				"seed":
-					head = "%s: the rumours start" % title
-					body = "The %s are said to be interested in %s, who has not been happy in %s lately. The %s have to decide how to respond." % [pon, name, un, un]
-				"resolve":
-					match st["status"]:
-						STATUS_WON:
-							head = "%s: the talk dies down" % title
-							body = "%s is staying put and the %s rumours have gone quiet." % [name, pon]
-						STATUS_LOST:
-							head = "%s: the rumours stick" % title
-							body = "%s is no longer settled with the %s, and the %s are still circling." % [name, un, pon]
-						_:
-							head = "%s: the story ends" % title
-							body = "%s is no longer with the %s, and so the rumours are over." % [name, un]
-		TITLE_CHASE:
-			match what:
-				"seed":
-					head = "%s: the %s are title contenders" % [title, un]
-					body = "The %s are among the favourites in %s. A top-%d finish would make it a real title run." % [un, st["year"], TITLE_FINISH]
-				"meeting":
-					head = "%s: %d-%d so far" % [title, st["wins"], st["played"] - st["wins"]]
-					body = "The %s are %d-%d after %d matches. The pressure of being favourites is starting to show." % [un, st["wins"], st["played"] - st["wins"], st["played"]]
-				"showdown":
-					head = "%s: the final stretch" % title
-					body = "The %s sit at %d-%d with a third of the season to play. The table decides whether this is a title run." % [un, st["wins"], st["played"] - st["wins"]]
-				"resolve":
-					if st["status"] == STATUS_WON:
-						head = "%s: the %s deliver" % [title, un]
-						body = "The %s finished %d-%d and in the top %d. The run is real." % [un, st["wins"], st["played"] - st["wins"], TITLE_FINISH]
-					else:
-						head = "%s: the %s fall short" % [title, un]
-						body = "The %s finished %d-%d and outside the top %d. The title talk ends with a whimper." % [un, st["wins"], st["played"] - st["wins"], TITLE_FINISH]
-		MUST_WIN:
-			var mopp := season.league.team_by_abbrev(st["rival"])
-			var mon := mopp.nickname if mopp != null else String(st["rival"])
-			match what:
-				"seed":
-					head = "%s: everything on the line" % title
-					body = "The %s are on the playoff bubble and the %s are next. Lose and the season is in real danger." % [un, mon]
-				"resolve":
-					if st["status"] == STATUS_WON:
-						head = "%s: the %s survive" % [title, un]
-						body = "The %s beat the %s and keep their playoff hopes alive." % [un, mon]
-					else:
-						head = "%s: the %s stumble" % [title, un]
-						body = "The %s lost to the %s, and the playoff picture just got harder." % [un, mon]
-		COMEBACK_TRAIL:
-			match what:
-				"seed":
-					head = "%s: back from injury" % title
-					body = "%s is cleared after a long layoff. How hard the %s push the comeback is the story." % [name, un]
-				"resolve":
-					match st["status"]:
-						STATUS_WON:
-							head = "%s: back to full strength" % title
-							body = "%s came through the first matches back without a setback." % name
-						STATUS_LOST:
-							head = "%s: a setback" % title
-							body = "%s is hurt again, and the comeback is on hold." % name
-						_:
-							head = "%s: the story ends" % title
-							body = "%s is no longer with the %s, and the comeback is over." % [name, un]
-		PRESS_STORM:
-			match what:
-				"seed":
-					head = "%s: questions after %d straight losses" % [title, st["streak"]]
-					body = "The %s have lost %d in a row and the press wants answers. How the club responds sets the tone for the next few weeks." % [un, st["streak"]]
-				"resolve":
-					if st["status"] == STATUS_WON:
-						head = "%s: the %s stop the slide" % [title, un]
-						body = "The %s got a win and the noise has quietened." % un
-					else:
-						head = "%s: the slide goes on" % title
-						body = "The %s lost again, and the questions are getting louder." % un
-		BENCH_GRUMBLE:
-			match what:
-				"seed":
-					head = "%s: unhappy on the bench" % title
-					body = "%s is not getting the minutes %s expected, and the mood in the room is starting to show." % [name, name]
-				"resolve":
-					match st["status"]:
-						STATUS_WON:
-							head = "%s: sorted" % title
-							body = "%s got a run in the lineup and the grumbling has stopped." % name
-						STATUS_LOST:
-							head = "%s: still unhappy" % title
-							body = "%s is no closer to the lineup, and the relationship with the %s is strained." % [name, un]
-						_:
-							head = "%s: the story ends" % title
-							body = "%s is no longer with the %s, and so the story is over." % [name, un]
-	return {"story": st["id"], "kind": st["kind"], "headline": head, "body": body}
+	var ht := StorylineBeats.text(st, what, season)
+	return {"story": st["id"], "kind": st["kind"], "headline": ht[0], "body": ht[1]}
 
 
 ## Puts beats on the league wire (the newsroom reads last_beats itself). A beat is only posted once.

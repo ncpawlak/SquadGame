@@ -1865,28 +1865,7 @@ func _goal_raw(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 	var flank_run := c.role == Scheme.Role.FLEX and c.flank_progress < 1.0
 	var aw := c.stat(Stats.AWARENESS) / 100.0
 	if not contact:
-		if committed and not goer and not c.hunting and not flank_run and not c.falling_back:
-			# Committed to the fight: push the last known contact instead of drifting back to the role goal.
-			if c.pos.distance_squared_to(c.threat_pos) > 16.0:
-				c.posture = POSTURE_ADVANCE
-				return c.threat_pos
-			c.eng_until = -1
-		# A long lull: he reads it and goes looking (not Centers or Flexes holding the point's flanks).
-		if not c.hunting and not flank_run and not c.falling_back and (_mode != MODE_KOTH or c.role == Scheme.Role.FRONTMAN):
-			var quiet := _tick - c.last_contact_tick
-			var read := HUNT_AFTER_TICKS * (1.3 - aw * 0.6)
-			if quiet > read and (c.pos.distance_squared_to(want) < 9.0 or quiet > read * 4):
-				c.hunting = true
-		if c.hunting:
-			var nearest := _nearest_enemy(c, enemies)
-			if nearest:
-				want = nearest.pos
-		if c.cover_spot != Vector2.INF and not legacy_combat:
-			c.cover_lock_until = _tick + COVER_LOCK_TICKS
-		c.cover_spot = Vector2.INF
-		c.peeking = true
-		c.posture = POSTURE_POINT if goer else (POSTURE_FLANK if flank_run else (POSTURE_FALLBACK if c.falling_back else POSTURE_ADVANCE))
-		return want
+		return _goal_no_contact(c, enemies, want, goer, committed, flank_run, aw)
 
 	var dist := c.pos.distance_to(c.threat_pos)
 	var standoff := 0.0 if goer else _standoff(c)
@@ -1899,20 +1878,7 @@ func _goal_raw(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 	if committed and standoff > 0.0:
 		standoff = maxf(standoff, float(FIGHT_HOLD_M[c.role]))
 	if c.in_cover():
-		_rhythm(c, aw)
-		c.posture = POSTURE_PEEK if c.peeking else POSTURE_DUCK
-		# Bound on while ducked, when the role wants to be somewhere else.
-		var far := c.pos.distance_to(want) > AT_SPOT and (dist > standoff or c.falling_back)
-		# Someone sent to the point (or falling back) is in more of a hurry than a soldier fighting from range.
-		var urgency := 0.6 + aw * 0.4 if (goer or c.falling_back) else 0.15 + aw * 0.5
-		if committed and not goer and not c.falling_back:
-			urgency *= COMMIT_BOUND_MULT
-		if far and not c.peeking and _tick - c.plan_tick >= PLAN_EVERY and not (_f_health and _tick < c.hold_until) and not (_f_leap and _leap_hold(c, allies)) and _rng.randf() < urgency:
-			c.plan_tick = _tick
-			if _choose_cover(c, allies, want, 1.0):
-				c.posture = POSTURE_BOUND
-				return c.cover_spot
-		return c.cover_spot
+		return _goal_in_cover(c, allies, want, goer, committed, aw, dist, standoff)
 	if c.cover_spot != Vector2.INF:
 		if _tick - c.plan_tick <= 10:
 			c.posture = POSTURE_BOUND
@@ -1936,6 +1902,51 @@ func _goal_raw(c: Combatant, allies: Array, enemies: Array) -> Vector2:
 		return c.cover_spot
 	c.strafe_ok = _f_strafe and committed and dist <= STRAFE_RANGE_MAX and not (_f_suppress and _tick < c.suppressed_until)
 	return c.pos
+
+
+## _goal_raw when he has no contact to fight: push the last known one while committed, read a long lull and go hunting, or head
+## for the role goal `want` (which may become the nearest enemy while hunting).
+func _goal_no_contact(c: Combatant, enemies: Array, want: Vector2, goer: bool, committed: bool, flank_run: bool, aw: float) -> Vector2:
+	if committed and not goer and not c.hunting and not flank_run and not c.falling_back:
+		# Committed to the fight: push the last known contact instead of drifting back to the role goal.
+		if c.pos.distance_squared_to(c.threat_pos) > 16.0:
+			c.posture = POSTURE_ADVANCE
+			return c.threat_pos
+		c.eng_until = -1
+	# A long lull: he reads it and goes looking (not Centers or Flexes holding the point's flanks).
+	if not c.hunting and not flank_run and not c.falling_back and (_mode != MODE_KOTH or c.role == Scheme.Role.FRONTMAN):
+		var quiet := _tick - c.last_contact_tick
+		var read := HUNT_AFTER_TICKS * (1.3 - aw * 0.6)
+		if quiet > read and (c.pos.distance_squared_to(want) < 9.0 or quiet > read * 4):
+			c.hunting = true
+	if c.hunting:
+		var nearest := _nearest_enemy(c, enemies)
+		if nearest:
+			want = nearest.pos
+	if c.cover_spot != Vector2.INF and not legacy_combat:
+		c.cover_lock_until = _tick + COVER_LOCK_TICKS
+	c.cover_spot = Vector2.INF
+	c.peeking = true
+	c.posture = POSTURE_POINT if goer else (POSTURE_FLANK if flank_run else (POSTURE_FALLBACK if c.falling_back else POSTURE_ADVANCE))
+	return want
+
+
+## _goal_raw for a soldier in cover with a contact: duck or peek, and bound on to the next cover when the role wants to be elsewhere.
+func _goal_in_cover(c: Combatant, allies: Array, want: Vector2, goer: bool, committed: bool, aw: float, dist: float, standoff: float) -> Vector2:
+	_rhythm(c, aw)
+	c.posture = POSTURE_PEEK if c.peeking else POSTURE_DUCK
+	# Bound on while ducked, when the role wants to be somewhere else.
+	var far := c.pos.distance_to(want) > AT_SPOT and (dist > standoff or c.falling_back)
+	# Someone sent to the point (or falling back) is in more of a hurry than a soldier fighting from range.
+	var urgency := 0.6 + aw * 0.4 if (goer or c.falling_back) else 0.15 + aw * 0.5
+	if committed and not goer and not c.falling_back:
+		urgency *= COMMIT_BOUND_MULT
+	if far and not c.peeking and _tick - c.plan_tick >= PLAN_EVERY and not (_f_health and _tick < c.hold_until) and not (_f_leap and _leap_hold(c, allies)) and _rng.randf() < urgency:
+		c.plan_tick = _tick
+		if _choose_cover(c, allies, want, 1.0):
+			c.posture = POSTURE_BOUND
+			return c.cover_spot
+	return c.cover_spot
 
 
 ## A soldier standing in the open to fight at range looks for cover nearby first (see COVER_SEEK_*). True when he has a spot.
@@ -2826,62 +2837,8 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 		box["first_shot_n"] += 1
 	c.soldier.add_usage(acc_stat, shots * 0.5)
 
-	var p: float = RANGE_BASE_HIT[band] * (0.35 + c.stat(acc_stat) / 100.0 * 0.75)
-	if Scheme.ROLE_BEHAVIOUR[c.role]["preferred_range"] == band:
-		p *= 1.12
-	if c.flanked():
-		p *= FLANK_ACC_MULT
-	p *= 1.0 - c.fatigue * 0.4 * (1.0 - Abilities.FRAC[c.ab(&"marathoner")])
-	p *= 1.0 + _scheme_edge[c.team][1 if _mode == MODE_KOTH else 0]
-	# Sway: aim steadiness when firing on the move, tired or at long range (neutral at 60).
-	var unsteady := c.fatigue * 0.3
-	var moving := c.pos.distance_squared_to(c.prev_pos) > 0.01
-	if stamina_v2 and moving and _tires():
-		c.fatigue = minf(1.0, c.fatigue + ST_FIRE_MOVE * maxf(0.0, 1.0 - c.stat(Stats.ENDURANCE) / 110.0))
-	if moving:
-		unsteady += 0.25 * (1.0 - Abilities.FRAC[c.ab(&"run_and_gun")])
-	if band == &"long":
-		unsteady += 0.2 * (1.0 - Abilities.FRAC[c.ab(&"marksman")])
-	if unsteady > 0.0:
-		p *= 1.0 + unsteady * (c.stat(Stats.SWAY) - 60.0) / 100.0
-		c.soldier.add_usage(Stats.SWAY, unsteady)
-	if _f_states and not moving and (c.eng == ENG_ENGAGE or c.eng == ENG_HOLD):
-		# Planted and aiming (in cover or standing his ground): steadier than the move, more so with Sway.
-		p *= 1.0 + PLANT_ACC_BONUS * (0.6 + 0.8 * c.curve(c.stat(Stats.SWAY)))
-	var outnumbered := _alive_count(allies) < _alive_count(enemies)
-	var composure_scale := 200.0 if outnumbered else 600.0
-	p *= 1.0 + (c.stat(Stats.COMPOSURE) - 60.0) / composure_scale
-	if outnumbered:
-		c.soldier.add_usage(Stats.COMPOSURE, 0.3)
-	p *= 1.0 + (_avg_stat(allies, Stats.TEAMWORK) - 60.0) / 500.0
-	# A target slogging through a rain or snow patch dodges worse.
-	var agility := target.stat(Stats.AGILITY) * weather.slow_at(target.pos)
-	p *= 1.0 - agility / 100.0 * 0.15 * (1.0 - target.fatigue * 0.5)
-	# A target mid-strafe is harder to hit.
-	if _tick - target.strafe_tick <= 1:
-		p *= 1.0 - STRAFE_DODGE * clampf(target.stat(Stats.AGILITY) / 100.0, 0.2, 1.0)
-	# Fast movers are harder to track.
-	p *= 1.0 - (target.stat(Stats.SPEED) - 60.0) * 0.0015
-	# Caught mid-reload: target can't return fire or dodge as well.
-	if target.reload_ticks > 0:
-		p *= 1.25
 	var covered := arena.through_cover(c.pos, target.pos)
-	if covered:
-		p *= COVER_HIT_MULT
-	# Hugging cover is worth more than just having a crate in the way: ducked is hard to hit, peeking less so.
-	if target.in_cover():
-		p *= PEEKING_HIT_MULT if target.peeking else DUCKED_HIT_MULT
-	if _mode == MODE_KOTH:
-		if c.on_point():
-			# Holding the hill: set angles and cover.
-			p *= 1.0 + (c.stat(Stats.ANCHOR) - 60.0) / 120.0
-			c.soldier.add_usage(Stats.ANCHOR, 0.2)
-		elif c.goes_point and target.on_point():
-			# Clearing the hill on the push.
-			p *= 1.0 + (c.stat(Stats.BREACH) - 60.0) / 120.0
-			c.soldier.add_usage(Stats.BREACH, 0.2)
-	p *= _ability_hit_mult(c, target, allies, enemies, band, fresh)
-	p = clampf(p, 0.02, 0.95)
+	var p := _burst_hit_chance(c, target, allies, enemies, band, fresh, acc_stat, covered)
 
 	# Follow-up bullets: grouping consistency plus strength for recoil control.
 	var follow_mult := (0.55 + c.stat(Stats.GROUPING) / 200.0 + c.stat(Stats.STRENGTH) / 400.0) * (1.0 + Abilities.POWER[c.ab(&"suppressor")])
@@ -2927,16 +2884,7 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 			target.endangered_by = c
 			target.endangered_tick = _tick
 	if record:
-		var res := "MISS"
-		if killed:
-			res = "KILL"
-		elif any_headshot:
-			res = "HEADSHOT"
-		elif hits > 0:
-			res = "HIT" if hits == 1 else "HIT x%d" % hits
-		_emit({"t": "shot", "id": c.soldier.id, "team": c.team, "from": c.pos, "to": target_pos,
-			"target": target.soldier.id, "result": res, "shots": shots, "hits": hits, "cover": covered,
-			"end": arena.sight_end(c.pos, target_pos), "ammo": c.mag})
+		_emit_shot(c, target, target_pos, shots, hits, killed, any_headshot, covered)
 	if not killed:
 		if _f_suppress:
 			_suppress(c, target)
@@ -2945,6 +2893,81 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 			target.surprise_until = _tick + target.surprise_ticks
 			target.facing = (c.pos - target.pos).normalized()
 		_seek_cover(target, c)
+
+
+## A burst's first-bullet hit chance: shooter, target, ranges, movement, cover, mode and ability modifiers (draws no random numbers; it
+## does tire the shooter on the move and credit his usage). `covered` = the shot passes through cover.
+func _burst_hit_chance(c: Combatant, target: Combatant, allies: Array, enemies: Array, band: StringName, fresh: bool, acc_stat: StringName, covered: bool) -> float:
+	var p: float = RANGE_BASE_HIT[band] * (0.35 + c.stat(acc_stat) / 100.0 * 0.75)
+	if Scheme.ROLE_BEHAVIOUR[c.role]["preferred_range"] == band:
+		p *= 1.12
+	if c.flanked():
+		p *= FLANK_ACC_MULT
+	p *= 1.0 - c.fatigue * 0.4 * (1.0 - Abilities.FRAC[c.ab(&"marathoner")])
+	p *= 1.0 + _scheme_edge[c.team][1 if _mode == MODE_KOTH else 0]
+	# Sway: aim steadiness when firing on the move, tired or at long range (neutral at 60).
+	var unsteady := c.fatigue * 0.3
+	var moving := c.pos.distance_squared_to(c.prev_pos) > 0.01
+	if stamina_v2 and moving and _tires():
+		c.fatigue = minf(1.0, c.fatigue + ST_FIRE_MOVE * maxf(0.0, 1.0 - c.stat(Stats.ENDURANCE) / 110.0))
+	if moving:
+		unsteady += 0.25 * (1.0 - Abilities.FRAC[c.ab(&"run_and_gun")])
+	if band == &"long":
+		unsteady += 0.2 * (1.0 - Abilities.FRAC[c.ab(&"marksman")])
+	if unsteady > 0.0:
+		p *= 1.0 + unsteady * (c.stat(Stats.SWAY) - 60.0) / 100.0
+		c.soldier.add_usage(Stats.SWAY, unsteady)
+	if _f_states and not moving and (c.eng == ENG_ENGAGE or c.eng == ENG_HOLD):
+		# Planted and aiming (in cover or standing his ground): steadier than the move, more so with Sway.
+		p *= 1.0 + PLANT_ACC_BONUS * (0.6 + 0.8 * c.curve(c.stat(Stats.SWAY)))
+	var outnumbered := _alive_count(allies) < _alive_count(enemies)
+	var composure_scale := 200.0 if outnumbered else 600.0
+	p *= 1.0 + (c.stat(Stats.COMPOSURE) - 60.0) / composure_scale
+	if outnumbered:
+		c.soldier.add_usage(Stats.COMPOSURE, 0.3)
+	p *= 1.0 + (_avg_stat(allies, Stats.TEAMWORK) - 60.0) / 500.0
+	# A target slogging through a rain or snow patch dodges worse.
+	var agility := target.stat(Stats.AGILITY) * weather.slow_at(target.pos)
+	p *= 1.0 - agility / 100.0 * 0.15 * (1.0 - target.fatigue * 0.5)
+	# A target mid-strafe is harder to hit.
+	if _tick - target.strafe_tick <= 1:
+		p *= 1.0 - STRAFE_DODGE * clampf(target.stat(Stats.AGILITY) / 100.0, 0.2, 1.0)
+	# Fast movers are harder to track.
+	p *= 1.0 - (target.stat(Stats.SPEED) - 60.0) * 0.0015
+	# Caught mid-reload: target can't return fire or dodge as well.
+	if target.reload_ticks > 0:
+		p *= 1.25
+	if covered:
+		p *= COVER_HIT_MULT
+	# Hugging cover is worth more than just having a crate in the way: ducked is hard to hit, peeking less so.
+	if target.in_cover():
+		p *= PEEKING_HIT_MULT if target.peeking else DUCKED_HIT_MULT
+	if _mode == MODE_KOTH:
+		if c.on_point():
+			# Holding the hill: set angles and cover.
+			p *= 1.0 + (c.stat(Stats.ANCHOR) - 60.0) / 120.0
+			c.soldier.add_usage(Stats.ANCHOR, 0.2)
+		elif c.goes_point and target.on_point():
+			# Clearing the hill on the push.
+			p *= 1.0 + (c.stat(Stats.BREACH) - 60.0) / 120.0
+			c.soldier.add_usage(Stats.BREACH, 0.2)
+	p *= _ability_hit_mult(c, target, allies, enemies, band, fresh)
+	p = clampf(p, 0.02, 0.95)
+	return p
+
+
+## The "shot" replay event for one burst (record mode only).
+func _emit_shot(c: Combatant, target: Combatant, target_pos: Vector2, shots: int, hits: int, killed: bool, any_headshot: bool, covered: bool) -> void:
+	var res := "MISS"
+	if killed:
+		res = "KILL"
+	elif any_headshot:
+		res = "HEADSHOT"
+	elif hits > 0:
+		res = "HIT" if hits == 1 else "HIT x%d" % hits
+	_emit({"t": "shot", "id": c.soldier.id, "team": c.team, "from": c.pos, "to": target_pos,
+		"target": target.soldier.id, "result": res, "shots": shots, "hits": hits, "cover": covered,
+		"end": arena.sight_end(c.pos, target_pos), "ammo": c.mag})
 
 
 ## Ability effects on one burst's first-bullet hit chance (issue #124): the shooter's situational bonuses,
