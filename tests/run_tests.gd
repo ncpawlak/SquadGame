@@ -683,9 +683,13 @@ func test_better_team_wins_more() -> void:
 ## Injury is excluded because injuries aren't simulated yet (its win rate should sit near 50%).
 ## This is the slowest test (~2,600 matches).
 func test_each_combat_stat_matters() -> void:
-	# STAT_QUICK=1: a smoke version (30 matches per stat, only has to beat 0.40) for the fast tier; the full 200-match version
-	# (about 3400 matches) stays the default.
-	var quick := OS.get_environment("STAT_QUICK") == "1"
+	# PSL_TEST_QUICK=1 (or the older STAT_QUICK=1; tools/run-tests.ps1 -Quick sets it) shrinks this test from 200 matches per
+	# stat (about 40 minutes) to 30 (a few minutes). Confidence tradeoff: with 30 matches the win rate has a standard error of
+	# about 9 points, so quick mode cannot see a stat that helps only a little (the full test's 0.52 bar is 0.5 + 2 points).
+	# It only fails when a stat is useless or harmful (a 95 vs 45 team winning under 0.40, which a stat with a true 0.53 win
+	# rate falls under about 1 time in 12). Seeds are fixed, so the result is deterministic, not flaky. Run the full size
+	# (the default) before trusting a sim or stat change.
+	var quick := OS.get_environment("PSL_TEST_QUICK") == "1" or OS.get_environment("STAT_QUICK") == "1"
 	var report: Array[String] = []
 	for stat in Stats.ALL:
 		if stat == Stats.INJURY or stat == Stats.TOUGHNESS:
