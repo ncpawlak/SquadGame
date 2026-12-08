@@ -4,10 +4,6 @@ extends RefCounted
 
 var hub: FranchiseHub
 
-func open_standings() -> void:
-	hub.open("Standings", hub.pages.standings)
-
-
 ## What the week card says when there is no match to show: {kicker, title, body, cta_text, cta, team}.
 func _status_info(team: Team) -> Dictionary:
 	var w := hub._shown_week()

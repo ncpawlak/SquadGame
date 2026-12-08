@@ -540,10 +540,6 @@ func show_data_edit() -> void:
 	_set_screen(de)
 
 
-func show_load_menu(mode := "franchise") -> void:
-	show_mode(mode)
-
-
 ## Franchise settings popup shown when a team is picked: Accept starts the franchise, Cancel returns
 ## to team select.
 func open_settings_popup(team_index: int, team: Team) -> void:

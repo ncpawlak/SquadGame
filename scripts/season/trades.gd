@@ -894,10 +894,6 @@ func _dump_deal(season: Season, seller: Team, s: Soldier) -> Dictionary:
 	return best
 
 
-func moves_in(year: int) -> Array:
-	return moves.filter(func(m): return m["year"] == year)
-
-
 func _move(season: Season, x: Dictionary, from: Team, to: Team) -> Dictionary:
 	if is_pick(x):
 		pick_owner[key_of(x)] = to

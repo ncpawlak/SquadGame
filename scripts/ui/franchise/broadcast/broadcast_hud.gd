@@ -167,11 +167,6 @@ func set_paused(p: bool) -> void:
 	_sync_box_score()
 
 
-func show_box_score(on: bool) -> void:
-	_tab_down = on
-	_sync_box_score()
-
-
 func _sync_box_score() -> void:
 	if box_score == null:
 		return

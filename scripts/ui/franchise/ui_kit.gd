@@ -962,18 +962,6 @@ static func pulse(c: CanvasItem, low := 0.55, period := 1.1) -> void:
 		tw.tween_property(c, "modulate:a", 1.0, period / 2.0).set_trans(Tween.TRANS_SINE))
 
 
-## Count a label up from 0 to `to` (fmt holds one %d). The final text is set up front for layout.
-static func count_up(l: Label, to: int, fmt := "%d", dur := 0.7) -> void:
-	l.text = fmt % to
-	if Fx.is_reduced():
-		return
-	_when_ready(l, func():
-		if not is_instance_valid(l) or to <= 0:
-			return
-		var tw := l.create_tween()
-		tw.tween_method(func(x: float): l.text = fmt % roundi(x), 0.0, float(to), dur).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT))
-
-
 ## Grow a bar's stretch ratio from 0 (bars in an HBox fill in).
 static func grow(c: Control, ratio: float, delay := 0.0, dur := 0.6) -> void:
 	if Fx.is_reduced():

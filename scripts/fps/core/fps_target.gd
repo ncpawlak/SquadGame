@@ -124,7 +124,3 @@ func pop_up() -> void:
 		else:
 			_pivot.rotation.x = 0.0
 
-
-func reset_stats() -> void:
-	hits_taken = 0
-	headshots_taken = 0

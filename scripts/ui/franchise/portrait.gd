@@ -5,7 +5,6 @@ extends Control
 ## clipped to the circle. Soldiers without a team (free agents, prospects) get a neutral disc and jersey.
 
 const NEUTRAL_PRIMARY := Color("#8a7d5c")
-const NEUTRAL_SECONDARY := Color("#5b6470")
 const SHADER := preload("res://assets/shaders/portrait_face.gdshader")
 
 ## Face placement, as fractions of the portrait diameter: face width, and where the face centre sits from the top.

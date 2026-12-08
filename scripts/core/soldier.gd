@@ -236,12 +236,6 @@ func _init() -> void:
 		usage[s] = 0.0
 
 
-func get_look() -> Look:
-	if look == null:
-		look = Look.generate(id, age, Scheme.best_role(stats))
-	return look
-
-
 ## Photo face (see FaceSpec): rolled lazily from id and name, so it always matches the final name.
 func get_face() -> FaceSpec:
 	if face == null:

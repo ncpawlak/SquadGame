@@ -80,11 +80,6 @@ func set_value(text: String, size := 0) -> void:
 	_val.text = text
 
 
-func set_caption(text: String) -> void:
-	if _sub != null:
-		_sub.text = text
-
-
 func _on_mouse() -> void:
 	if not disabled and not has_focus():
 		grab_focus()

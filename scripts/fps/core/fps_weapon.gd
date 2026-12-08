@@ -266,10 +266,6 @@ func reload_duration() -> float:
 	return reload_time(def, stats) * reload_mult
 
 
-func can_fire() -> bool:
-	return not reloading and ammo > 0 and _cooldown <= 0.0
-
-
 func current_spread(distance: float = 20.0, target: Node = null) -> float:
 	var extra := hill_spread_mult(target)
 	if spread_mult_hook.is_valid():
@@ -460,15 +456,6 @@ func try_fire() -> Dictionary:
 	else:
 		_cooldown = 60.0 / float(def.get("rpm", 600.0))
 	return result
-
-
-## Same as try_fire() but aimed from an explicit transform (forward is -Z).
-func try_fire_from(xform: Transform3D) -> Dictionary:
-	var prev := aim_source
-	aim_source = func() -> Transform3D: return xform
-	var r := try_fire()
-	aim_source = prev
-	return r
 
 
 static func _empty_result() -> Dictionary:

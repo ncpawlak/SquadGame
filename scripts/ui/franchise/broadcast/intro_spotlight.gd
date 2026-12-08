@@ -60,10 +60,6 @@ func setup(arena: Arena3D, actors: Dictionary, rings: Array, windows: Array, p_l
 	_windows = windows.filter(func(w): return actors.has(w["id"]))
 
 
-func has_windows() -> bool:
-	return not _windows.is_empty()
-
-
 ## The window index that intro second `t` falls in, or -1.
 func window_at(t: float) -> int:
 	for i in _windows.size():
