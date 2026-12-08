@@ -55,6 +55,7 @@ var viewer: Control = null  # MatchViewer (2D map) or MatchViewer3D
 var play_runner: Node = null
 ## True while a loading screen is up (week sims, Sim To, new season); hub input is ignored.
 var simming := false
+var _home: HubHome
 var _weekcard: HubWeekCard
 var _feed: HubFeed
 var _team: HubTeam
@@ -80,6 +81,8 @@ func _ready() -> void:
 	_feed.hub = self
 	_weekcard = HubWeekCard.new()
 	_weekcard.hub = self
+	_home = HubHome.new()
+	_home.hub = self
 	pages = FranchisePages.new()
 	pages.hub = self
 	pages_match = MatchPages.new()
@@ -1333,239 +1336,17 @@ func _rank_of(team: Team) -> int:
 # --- tab tile layouts ------------------------------------------------------------
 
 func _tab_view(i: int) -> Control:
-	# Team / Personnel / League: a fixed layout. The sub-tab pane fills the height and only its body scrolls
-	# (inside its frame); the live links sit under it as one compact row of chips.
-	var pane_tab := i == Tab.PERSONNEL or i == Tab.LEAGUE or (i == Tab.TEAM and not season.player_mode)
-	if pane_tab:
-		var pv := VBoxContainer.new()
-		pv.add_theme_constant_override("separation", 6)
-		pv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		pv.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		if return_home:
-			pv.add_child(_back_home_button())
-		var top: Control
-		match i:
-			Tab.TEAM:
-				top = _team_top()
-			Tab.PERSONNEL:
-				top = _personnel_top()
-			_:
-				top = _league_top()
-		top.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		pv.add_child(top)
-		return pv
-	_scroll = _make_scroll()
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10)
-	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_scroll.add_child(v)
-	if return_home and i != Tab.HOME:
-		v.add_child(_back_home_button())
-	match i:
-		Tab.HOME:
-			v.add_child(_home_top())
-		Tab.TEAM:
-			player_ui.career_tab(v)
-		Tab.CLUB:
-			_club_view(v)
-		Tab.SETTINGS:
-			_settings_view(v)
-	if i == Tab.HOME:
-		return _home_with_footer(_scroll)
-	return _scroll
-
-
-## Home: the week card's actions (Preview / Sim To / Play) are the screen's forward actions, so they live in the
-## standard bottom-right footer, pinned under the scrolling content, with Play rightmost.
-func _home_with_footer(scroll: ScrollContainer) -> Control:
-	var actions: Control = scroll.find_child("CardActions", true, false)
-	if actions == null:
-		return scroll
-	actions.get_parent().remove_child(actions)
-	var h := actions as HBoxContainer
-	h.alignment = BoxContainer.ALIGNMENT_END
-	h.add_theme_constant_override("separation", 14)
-	for b in h.get_children():
-		var bb := b as Control
-		bb.size_flags_horizontal = Control.SIZE_SHRINK_END
-		bb.size_flags_stretch_ratio = 1.0
-		bb.custom_minimum_size = Vector2(maxf(bb.custom_minimum_size.x, UiKit.NAV_SECONDARY_SIZE.x), 54)
-	var play: Control = h.find_child("PlayButton", true, false)
-	if play != null:
-		play.custom_minimum_size.x = 300
-	var wrap := VBoxContainer.new()
-	wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	wrap.add_theme_constant_override("separation", 6)
-	wrap.add_child(scroll)
-	var bar := MarginContainer.new()
-	bar.name = "NavBar"
-	bar.add_theme_constant_override("margin_top", 6)
-	bar.add_theme_constant_override("margin_bottom", 4)
-	bar.add_child(h)
-	wrap.add_child(bar)
-	return wrap
-
-
-## Done this week -> the results; otherwise the intensity screen (Confirm & Train).
-func open_weekly_training() -> void:
-	if season.user_trained():
-		open("Training Results", pages.training_results, true)
-	else:
-		open("Weekly Training", pages.training)
-
-
-## Home: to-dos left, current week right, then the news / playoff feed (all in _home_top).
-func _home_sections() -> Array:
-	return []
+	return _home._tab_view(i)
 
 
 ## A to-do tile in the team trim colour. Done: greyed out with a check. Urgent: orange with a "!" in the corner.
 func _todo(title: String, _body: String, _accent: Color, cb: Callable, done := false, urgent := false) -> Button:
-	var t := UiKit.row_tile(("\u2713  " if done else "") + title, UiKit.MUTED.darkened(0.3) if done else (Color("#f97316") if urgent else UiKit.TRIM), cb)
-	# A tile that has just turned urgent gives one shake to get noticed.
-	var was_urgent: Variant = Fx.memo("urgent:" + title, urgent)
-	if urgent and was_urgent != true:
-		Fx.wobble(t, 0.025, 0.35)
-	t.set_meta("todo_done", done)
-	t.set_meta("todo_urgent", urgent)
-	if done:
-		t.modulate = Color(1, 1, 1, 0.45)
-	if urgent:
-		var bang := UiKit.label("!", 26, Color("#f97316"))
-		bang.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		bang.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-		bang.offset_left = -28
-		bang.offset_top = 4
-		t.add_child(bang)
-	return t
+	return _home._todo(title, _body, _accent, cb, done, urgent)
 
 
 ## This week's to-dos, ordered urgent > open > done.
 func _todo_tiles(team: Team) -> Array:
-	var out: Array = []
-	var off := season.phase == Season.PHASE_OFFSEASON
-	if FantasyDraftPages.is_drafting(season):
-		# Everything else waits for the draft.
-		return [_todo("Fantasy Draft", "[color=#38bdf8]The league draft is on.[/color]
-Pick your 15-man roster.", UiKit.INFO, fantasy.open_room, false, true)]
-	var roster := _roster_status(team)
-	if not roster.is_empty():
-		out.append(_todo(roster["title"], roster["body"], UiKit.BAD, roster["cb"], false, true))
-	if FantasyDraftPages.roster_set_open(season):
-		out.append(_todo("Set Roster", "%d / %d roster  -  %d / %d Green Team
-Move players for free this week." % [team.roster.size(), Team.ROSTER_SIZE, team.green_team.size(), Team.GREEN_SIZE],
-			Color("#22c55e"), fantasy.open_set_roster))
-	var green_err := GreenTeam.user_error(team)
-	var unhappy: Array = team.green_team.filter(func(x: Soldier): return x.trade_request)
-	if green_err != "" or not unhappy.is_empty():
-		var body := green_err if green_err != "" else "[color=#f59e0b]%s[/color] want%s a shot. Call %s up, trade %s or risk %s refusing to return." % [
-			", ".join(PackedStringArray(unhappy.map(func(x: Soldier): return UiKit.esc(x.short_name())))), "s" if unhappy.size() == 1 else "",
-			"him" if unhappy.size() == 1 else "them", "him" if unhappy.size() == 1 else "them", "him" if unhappy.size() == 1 else "them"]
-		out.append(_todo("Green Team", body, Color("#22c55e"), func(): open_subtab(Tab.TEAM, "Green Team"), false, green_err != ""))
-	if not season.trades.offers.is_empty():
-		var n := season.trades.offers.size()
-		out.append(_todo("Trade Offers", "[color=#f59e0b]%d team%s[/color] want to deal.\nOffers expire at week's end." % [n, "" if n == 1 else "s"],
-			Color("#f97316"), func(): open_subtab(Tab.PERSONNEL, "Trades"), false, true))
-	if off:
-		var expiring := Contracts.expiring(team)
-		if season.can_resign() or season.offseason_stage == Season.OFF_RESIGN:
-			out.append(_todo("Re-sign Players", ("[color=#f59e0b]%d expiring[/color]: %s" % [expiring.size(),
-				", ".join(PackedStringArray(expiring.map(func(x: Soldier): return x.short_name())))]) if not expiring.is_empty() else "No expiring contracts.",
-				Color("#22c55e"), open_resign, expiring.is_empty()))
-		if season.offseason_stage == Season.OFF_RESIGN:
-			if season.review != null and not season.review.awards.is_empty():
-				var mvp: Dictionary = season.review.awards[0]
-				out.append(_todo("Season Awards", "%d MVP: [color=white]%s[/color] (%s)" % [season.review.year, UiKit.esc(mvp["soldier"].short_name()), mvp["team"].abbrev],
-					Color("#f59e0b"), func(): open("Awards & Development", pages.awards)))
-			if not season.storylines.finished_in(season.year).is_empty():
-				var tot := season.storylines.season_totals(season.year)
-				out.append(_todo("Season in Stories", "[color=white]%d[/color] storyline%s: %d won, %d lost." % [tot["count"], "" if tot["count"] == 1 else "s", tot["won"], tot["lost"]],
-					Color("#a855f7"), func(): open("%d in stories" % season.year, func(): return StoryPages.summary_page(season, self, season.year))))
-			var rets := season.retirements_in(season.year)
-			out.append(_todo("Retirements", ("[color=white]%d[/color] soldier%s hung it up this year." % [rets.size(), "" if rets.size() == 1 else "s"]) if not rets.is_empty() else "Nobody retired this year.",
-				Color("#94a3b8"), open_retirements))
-			var hall_class := HallOfFame.class_of(season, season.year)
-			out.append(_todo("Hall of Fame", ("Class of %d: [color=white]%s[/color]" % [season.year, ", ".join(PackedStringArray(hall_class.map(func(e): return UiKit.esc(e["soldier"].short_name()))))]) if not hall_class.is_empty() else "No inductees this year.",
-				Color("#eab308"), open_hall, hall_class.is_empty()))
-		var proposals := season.league.callsign_proposals.size()
-		if proposals > 0:
-			out.append(_todo("Retired Callsigns", "[color=#f59e0b]%d callsign%s[/color] up for retirement.
-Leave it and they are retired when the season starts." % [proposals, "" if proposals == 1 else "s"],
-				Color("#eab308"), open_callsign_proposals, false, true))
-		if season.offseason_stage == Season.OFF_DRAFT:
-			var d := season.draft
-			out.append(_todo("Draft Room", "Every pick is in." if d.is_complete() else "[color=#38bdf8]Your picks:[/color] %d left" % d.picks_left_for(team),
-				UiKit.INFO, _todo_draft_room, d.is_complete()))
-		if season.offseason_stage == Season.OFF_REVIEW:
-			var space := Contracts.cap_space(team, season.cap_year())
-			if space < 0:
-				out.append(_todo("Over the Cap", "[color=#ef4444]%s over[/color] the cap.\nRelease or trade players before training camp." % Contracts.money(-space),
-					UiKit.BAD, _todo_contracts, false, true))
-			else:
-				out.append(_todo("Roster Review", "%d / %d players  -  cap space %s\nMake your cuts and moves before camp." % [team.roster_count(), Team.ROSTER_SIZE, Contracts.money(space)],
-					Color("#f97316"), _todo_contracts))
-		var ups := season.facilities.upgrades_left(season, team)
-		var buyable := Facilities.IDS.filter(func(id): return season.facilities.upgrade_error(season, team, id) == "").size()
-		var fac := _todo("Upgrade Facilities", ("[color=#38bdf8]%d of %d upgrades left[/color]\n%d affordable  -  fund %s" % [ups, Facilities.MAX_UPGRADES, buyable,
-			Contracts.money(roundi(season.revenue.cash_of(team)))]) if ups > 0 else "No upgrades left this offseason.",
-			UiKit.TRIM, func(): open("Facilities", club.facilities), buyable == 0)
-		fac.set_meta(&"facilities_todo", true)
-		out.append(fac)
-		if season.free_agency_open():
-			var offers := season.fa.offers_by(team).size()
-			out.append(_todo("Free Agency", "%d available  -  [color=#38bdf8]%d pending offer%s[/color]\nCap space %s" % [season.league.free_agents.size(), offers,
-				"" if offers == 1 else "s", Contracts.money(Contracts.cap_space(team, season.cap_year()))], Color("#14b8a6"), open_free_agents))
-	if season.camp_open():
-		var planned := season.camp.is_confirmed(team)
-		var scrimmed: bool = not season.camp.scrimmage.is_empty()
-		var plan_line := "Camp plan confirmed." if planned else "[color=#38bdf8]%d players without a focus[/color]" % season.camp.unplanned(team)
-		var scr_line := "Scrimmage played." if scrimmed else ("Scrimmage not played." if season.scrimmage_block() == "" else "")
-		out.append(_todo("Training Camp", plan_line + ("
-" + scr_line if scr_line != "" else ""),
-			Color("#22c55e"), open_camp, planned and (scrimmed or season.scrimmage_block() != "")))
-	if not off and not season.preseason_camp:
-		var tired := 0
-		var total_fat := 0.0
-		for s in team.roster:
-			if s.fatigue >= 50.0 and not s.is_injured():
-				tired += 1
-			total_fat += s.fatigue
-		var trained := season.user_trained()
-		out.append(_todo("Weekly Training", "%s\nAvg fatigue %d  -  %d tired" % ["Done this week" if trained else (
-			"[color=#38bdf8]Ready to train[/color]" if season.can_train_user_team() else "Not available this week"),
-			roundi(total_fat / maxi(1, team.roster.size())), tired], Color("#22c55e"), open_weekly_training, trained or not season.can_train_user_team()))
-	var sp := 0
-	for s in team.roster:
-		if Progression.can_level_up(s):
-			sp += 1
-	if sp > 0:
-		out.append(_todo("Upgrade Players", "[color=#38bdf8]%d player%s[/color] can level up" % [sp, "" if sp == 1 else "s"],
-			UiKit.INFO, func(): open("Player Progression", pages.progression)))
-	var news_tile := _news_todo()
-	if news_tile != null:
-		out.append(news_tile)
-	var story_tile := _storyline_todo()
-	if story_tile != null:
-		out.append(story_tile)
-	if not off and not season.preseason_camp:
-		var pts := season.draft.scout_points
-		out.append(_todo("Scout", ("[color=#38bdf8]%d scout points[/color]\n%d of %d prospects scouted" % [pts, _scouted_count(), Draft.CLASS_SIZE]) if pts > 0
-			else "All points spent.\n%d of %d prospects scouted" % [_scouted_count(), Draft.CLASS_SIZE], Color("#06b6d4"), open_scouting, pts <= 0))
-	var hurt_starters := team.starters().filter(func(x: Soldier): return x.is_injured())
-	var hurt := team.injured()
-	out.append(_todo("Adjust Lineup", "%s  -  Team OVR %d%s" % [team.scheme.display_name, team.team_ovr(),
-		("\n[color=#ef4444]%d injured starter%s[/color]" % [hurt_starters.size(), "" if hurt_starters.size() == 1 else "s"]) if not hurt_starters.is_empty() else (
-			("\n%d injured on the bench" % hurt.size()) if not hurt.is_empty() else "\nLineup is set.")],
-		Color("#f97316"), func(): open_subtab(Tab.TEAM, "Lineup"), hurt_starters.is_empty(), not hurt_starters.is_empty()))
-	var rank := func(t: Button) -> int:
-		return 0 if t.get_meta("todo_urgent") else (2 if t.get_meta("todo_done") else 1)
-	var keyed: Array = []
-	for i in out.size():
-		keyed.append([rank.call(out[i]), i, out[i]])
-	keyed.sort()
-	return keyed.map(func(k): return k[2])
+	return _home._todo_tiles(team)
 
 
 ## Week shown on Home: 0 = the current week, else a week browsed with the arrows on the week label.
@@ -1577,47 +1358,6 @@ var _home_anchor := ""
 const CARD_SIZE := Vector2(0, 330)
 ## The news pane under the week card: fixed height, same width (both fill the space right of the to-dos); it scrolls inside.
 const FEED_SIZE := Vector2(380, 0)
-
-
-## Home: three columns. This week's to-dos (stack freely; the page scrolls when they run long),
-## the fixed-size week card with its Preview / Sim To / Play actions under it, then the news pane.
-func _home_top() -> Control:
-	var team := season.user_team()
-	var anchor := "%d|%d|%s|%s|%s" % [season.year, season.week, season.phase, season.offseason_stage, season.preseason_camp]
-	if anchor != _home_anchor:
-		_home_anchor = anchor
-		home_week = 0
-	if season.player_mode:
-		# Career Home is all about you: no match card or league news, just your dashboard and your own news.
-		return player_ui.home_dashboard(_card_actions(_shown_match(team)))
-	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 16)
-	top.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var left := VBoxContainer.new()
-	left.name = "TodoColumn"
-	left.custom_minimum_size.x = 330
-	left.add_theme_constant_override("separation", 5)
-	left.add_child(UiKit.heading("This Week", 20))
-	var i := 0
-	for t in _todo_tiles(team):
-		left.add_child(t)
-		UiKit.fade_in(t, 0.04 * i, 0.22)
-		i += 1
-	top.add_child(left)
-	var right := VBoxContainer.new()
-	right.name = "MatchColumn"
-	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right.add_theme_constant_override("separation", 8)
-	var card := _week_card(team)
-	right.add_child(card)
-	right.add_child(_card_actions(_shown_match(team)))
-	top.add_child(right)
-	var feed := _home_feed()
-	feed.custom_minimum_size = FEED_SIZE
-	feed.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	top.add_child(feed)
-	return top
 
 
 ## The week Home shows when not browsing: the current week in season, 0 in preseason camp
