@@ -78,6 +78,12 @@ if ($List) { $tests | ForEach-Object { "{0,-28} {1}" -f $_.Name, ($_.Tags -join 
 if (-not $SkipImport) {
     Write-Host "Importing assets..."
     & $godot --headless --path . --import 2>&1 | Out-Null
+    # The import re-saves tracked .import files with different line endings; put back the ones with no real change (as run.ps1 does).
+    if (Test-Path .git) {
+        foreach ($f in (git ls-files -m -- "*.import" 2>$null)) {
+            if (-not (git diff -w --numstat -- $f 2>$null)) { git checkout -- $f 2>$null }
+        }
+    }
 }
 
 if ($Quick) { $env:PSL_TEST_QUICK = "1" } else { Remove-Item Env:PSL_TEST_QUICK -ErrorAction SilentlyContinue }
