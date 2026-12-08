@@ -123,6 +123,8 @@ var last_injuries: Array = []
 var injury_log: Array = []
 ## schedule[w - 1] is the Array of ScheduledMatch for regular-season week w.
 var schedule: Array = []
+var _stand_sig := -1
+var _stand_cache: Array = []
 ## Semifinals (created when the regular season ends) and the final (created after the semis).
 var playoff_matches: Array = []
 ## This year's draft class: scouted during the season, drafted in the offseason.
@@ -428,7 +430,28 @@ func regular_matches() -> Array:
 	return out
 
 
+## What the standings depend on: the teams' divisions, the regular-season fixtures and which result each one holds.
+func _standings_sig() -> int:
+	var h := league.teams.size()
+	for t in league.teams:
+		h = (h * 31 + t.division.hash()) & 0x7fffffffffff
+	for wk in schedule:
+		for m in wk:
+			h = (h * 1000003 + m.get_instance_id() + (m.result.get_instance_id() * 7 if m.result != null else 0)) & 0x7fffffffffff
+	return h
+
+
+## Memoised on _standings_sig(): the UI asks for the table a dozen times per page build (a record per team row).
+## Rows are shared between callers; callers read them.
 func standings() -> Array:
+	var sig := _standings_sig()
+	if sig != _stand_sig or _stand_cache.is_empty():
+		_stand_cache = _compute_standings()
+		_stand_sig = sig
+	return _stand_cache.duplicate()
+
+
+func _compute_standings() -> Array:
 	var rows := {}
 	for t in league.teams:
 		var r := StandingRow.new()
