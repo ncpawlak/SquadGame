@@ -600,13 +600,31 @@ runs them in parallel and prints a PASS / FAIL / TIMEOUT / NO SUMMARY table with
 anything is not a PASS. Logs and `summary.json` (also `results/latest.json`) go to the git-ignored `results/` folder.
 
 ```powershell
-./tools/run-tests.ps1 -Fast                  # everything except tests tagged slow (run_tests, season_tests, viewer_soak)
+./tools/run-tests.ps1 -Fast                  # the quick suite: everything except tests tagged slow (about 13 minutes with -Quick on 6 jobs)
 ./tools/run-tests.ps1 -Fast -Quick           # same, plus PSL_TEST_QUICK=1 (shrinks the stat-sensitivity test, see below)
 ./tools/run-tests.ps1 -Full                  # everything at full size (the default with no switch; run_tests alone is ~1 h)
+./tools/run-tests.ps1 -Group slow            # only the slow group (see below)
 ./tools/run-tests.ps1 -Group sim,fps         # by tag: fast, slow, sim, ui, fps
 ./tools/run-tests.ps1 -Name save_tests,ledger_tests -Jobs 4 -TimeoutSec 900
 ./tools/run-tests.ps1 -List                  # what would run
+./tools/lint.ps1                             # code guardrails alone (also in the quick suite as code_lint_tests)
 ```
+
+**Groups** (tags in `tests/manifest.json`; a test can carry several, `-Group a,b` runs tests with any of them):
+
+| Tag | Meaning | Tests |
+|---|---|---|
+| `fast` | The quick suite: each test finishes in about a minute or less. `-Fast` runs everything *not* tagged `slow`, so a test with no tag also runs there. | Most of them |
+| `slow` | Skipped by `-Fast`; minutes to an hour each, with long timeouts. | `run_tests` (~1 h full, ~20 min with `-Quick`), `season_tests`, `parallel_sim_tests`, `save_tests`, `player_legacy_tests`, `viewer_soak` |
+| `sim` | Touches the match engine or sim maths (also fast or slow). | `engine_golden`, `sim_*_tests`, `replay_tests`, `stamina_tests`, `run_tests`, `season_tests`, ... |
+| `ui` | Builds scenes or controls headlessly (pages, 3D viewer, props, soldier models). | `franchise_smoke`, `ui_smoke`, `viewer3d_tests`, `props_*_tests`, ... |
+| `fps` | The first-person play layer (arena, bots, drills, match rules). | `fps_*_tests` |
+
+**Running the slow group:** `./tools/run-tests.ps1 -Group slow` (add `-Quick` to shrink `run_tests`; it takes the longest, so start it
+early and let the others overlap, jobs run longest first). Each slow test has its own timeout in the manifest (up to 4200 s for
+`run_tests`); one test alone: `./tools/run-tests.ps1 -Name season_tests`, or the plain `godot --headless --path . --script
+res://tests/season_tests.gd` commands below (`ONLY=` / `TEST_ONLY=` pick a subset). Run it before a release or after touching the sim,
+season loop or saves; the quick suite is enough while iterating.
 
 Groups, per-test timeouts (default 600 s) and the scripts that are tools rather than tests live in `tests/manifest.json`; a new test
 file not listed there still runs (untagged) and the runner warns, as it does for tests missing from the list below. `-Jobs` defaults to 6.
@@ -624,6 +642,8 @@ godot --headless --path . --script res://tests/season_tests.gd  # season loop te
 godot --headless --path . --script res://tests/ui_smoke.gd      # debug UI smoke test
 godot --headless --path . --script res://tests/franchise_smoke.gd  # franchise menus through a full season
 godot --headless --path . --script res://tests/save_tests.gd    # save/load round trips and determinism after load
+godot --headless --path . --script res://tests/save_format_tests.gd  # save format: committed v1 fixture loads, version gate, migrations (fast)
+godot --headless --path . --script res://tests/code_lint_tests.gd  # guardrails: long functions/files, unseeded sim randomness, upward deps (fast; -- --update-baseline)
 godot --headless --path . --script res://tests/ledger_tests.gd  # stat ledger: phase split, once-only recording, saves (fast; ONLY=test_a,test_b)
 godot --headless --path . --script res://tests/ability_tests.gd  # player abilities: tiers, slots, locking, saves (fast; ONLY=test_a,test_b)
 godot --headless --path . --script res://tools/ability_distribution.gd  # dev tool: how many players qualify for each ability at candidate cut-offs

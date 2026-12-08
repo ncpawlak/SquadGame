@@ -1,0 +1,36 @@
+{
+  "files": {
+    "scripts/fps/match/fps_match_game.gd": 1049,
+    "scripts/season/negotiation.gd": 1162,
+    "scripts/season/news/news_game.gd": 1039,
+    "scripts/season/season.gd": 2220,
+    "scripts/season/storylines.gd": 2032,
+    "scripts/season/trades.gd": 1429,
+    "scripts/sim/match_engine.gd": 3197,
+    "scripts/ui/franchise/broadcast/broadcast_intro.gd": 1023,
+    "scripts/ui/franchise/combine_tasks.gd": 1172,
+    "scripts/ui/franchise/franchise_pages.gd": 1402,
+    "scripts/ui/franchise/hub.gd": 1631,
+    "scripts/ui/franchise/league_player_pages.gd": 1222,
+    "scripts/ui/franchise/match_viewer_3d.gd": 1572,
+    "scripts/ui/franchise/player_detail_pages.gd": 1091,
+    "scripts/ui/franchise/player_pages.gd": 1113,
+    "scripts/ui/franchise/ui_kit.gd": 1096
+  },
+  "funcs": {
+    "scripts/season/negotiation.gd::_build_arguments": 225,
+    "scripts/season/story_defs.gd::objectives": 157,
+    "scripts/season/storylines.gd::_beat": 355,
+    "scripts/ui/franchise/field_painter.gd::_draw_prop": 193,
+    "scripts/ui/franchise/player_create.gd::make": 252
+  },
+  "layers": {
+    "scripts/season/franchise_settings.gd -> Fx": 1,
+    "scripts/season/player_grade.gd -> UiKit": 1
+  },
+  "rng": {
+    "scripts/sim/match_engine.gd: var _rng := RandomNumberGenerator.new()": 1,
+    "scripts/sim/progression.gd: rng = RandomNumberGenerator.new()": 1,
+    "scripts/sim/progression.gd: rng.randomize()": 1
+  }
+}

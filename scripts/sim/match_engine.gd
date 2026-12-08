@@ -96,8 +96,6 @@ const MEDIUM_RANGE_MAX := 40.0
 const COVER_HIT_MULT := 0.6
 ## Ticks without seeing an enemy (once settled) before a soldier goes hunting.
 const HUNT_AFTER_TICKS := 10
-## Frontmen on the hunt close to this range before planting.
-const FRONT_PUSH_RANGE := 11.0
 ## How far a soldier under fire will run for cover.
 const COVER_SEARCH_RADIUS := 9.0
 ## Contact memory: ticks after last seeing an enemy that a soldier still plays "in a fight".
@@ -185,7 +183,6 @@ const BREACH_ZONE := 8.0
 ## Chance (at respawn) that a soldier plays the point, before Objective IQ.
 ## Metres a second flex on the same side trails the first along the flank route.
 const FLANK_LANE_TRAIL := 4.0
-const POINT_ROLE_BASE := {Scheme.Role.FRONTMAN: 0.65, Scheme.Role.CENTER: 0.3, Scheme.Role.FLEX: 0.4}
 
 ## Opening Strike lasts this many ticks after a spawn; Retaker this many after the squad loses the hill.
 const OPENING_TICKS := 16

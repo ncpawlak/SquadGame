@@ -75,10 +75,6 @@ func is_on_floor(soldier: Soldier) -> bool:
 	return false
 
 
-func floor_soldiers(team_index: int) -> Array:
-	return floors[team_index].values()
-
-
 # --- the break -------------------------------------------------------------------
 
 ## Between two games: everyone recovers (played x ST_PLAYED_RECOVERY, bench x ST_BENCH_RECOVERY), then each team's lineup is decided:

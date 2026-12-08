@@ -10,8 +10,6 @@ const TABS := ["Home", "Team", "Personnel", "League", "Club", "Settings"]
 ## Top margin of the content area (the page slides up into it).
 const CONTENT_TOP := 8
 const TILE := Vector2(290, 170)
-const SMALL := Vector2(290, 120)
-const TODO_SIZE := Vector2(437, 76)
 ## League tiles that list a division or several leaders.
 const TALL := Vector2(290, 236)
 
@@ -1381,10 +1379,6 @@ func open_callsign_proposals() -> void:
 
 func open_hall() -> void:
 	legacy_pages.tab = "hall"
-	open_subtab(Tab.LEAGUE, "History", "Legacy")
-
-
-func open_legacy() -> void:
 	open_subtab(Tab.LEAGUE, "History", "Legacy")
 
 

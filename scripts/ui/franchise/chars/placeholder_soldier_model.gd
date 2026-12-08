@@ -239,11 +239,6 @@ func begin_death(shot_local: Vector2, headshot: bool, ragdoll := false) -> void:
 	_rf_landed = false
 
 
-## Seconds since the death started (-1 when alive).
-func death_time() -> float:
-	return _dt if _dying else -1.0
-
-
 ## True while a physics ragdoll stands in for the body.
 func has_ragdoll() -> bool:
 	return _ragdoll != null and is_instance_valid(_ragdoll)

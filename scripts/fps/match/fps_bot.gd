@@ -397,12 +397,6 @@ func _aim_and_shoot(delta: float) -> void:
 # World interface used here: arena_map() -> ArenaMap, game_mode() -> StringName, scheme_of(team_id) -> Scheme,
 # enemies_of(team_id), allies_of(team_id). Nothing else (no hill_* / zone_* / cover_points) is needed.
 
-func set_mode_context(mode: StringName) -> void:
-	mode_override = mode
-	if brain != null:
-		_role_refresh_mode()
-
-
 func cover_spot_2d() -> Vector2:
 	return brain.cover_spot if brain != null else Vector2.INF
 

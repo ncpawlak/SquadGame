@@ -74,10 +74,6 @@ static func base_range(dev: int) -> Array:
 	return BASE_POOL[clampi(dev, Soldier.DEV_MIN, Soldier.DEV_MAX) - Soldier.DEV_MIN]
 
 
-static func pool_range(dev: int) -> Array:
-	return base_range(dev)
-
-
 ## The base roll as the club can know it: his own once his potential is known, otherwise the widest range across the
 ## dev stars his scouted potential range allows (never his hidden grade).
 static func known_pool(s: Soldier) -> Array:

@@ -284,10 +284,6 @@ func stage_name(st: Dictionary) -> String:
 	return STAGE_NAMES[clampi(int(st["stage"]), 0, STAGE_NAMES.size() - 1)]
 
 
-func is_arc(kind: StringName) -> bool:
-	return ARCS.has(kind)
-
-
 func _has_spotlight() -> bool:
 	return active.any(func(st): return SPOTLIGHTS.has(st["kind"]))
 

@@ -91,19 +91,6 @@ static func growth_caps(id: StringName) -> Dictionary:
 	return out
 
 
-## Group-level ceiling (the average of its stat ceilings), for compact displays.
-static func group_ceiling(id: StringName, group: StringName) -> int:
-	var c := ceilings(id)
-	var total := 0.0
-	var members: Array = Stats.GROUPS[group]
-	var n := 0
-	for s in members:
-		if c.has(s):
-			total += float(c[s])
-			n += 1
-	return roundi(total / maxf(1.0, float(n)))
-
-
 ## OVR at the archetype's role if every drilled stat hit its ceiling (before START_OVR_CAP).
 static func max_ovr(id: StringName, age := AGE_MAX) -> int:
 	var stats := {}

@@ -95,21 +95,6 @@ static func generate(id: int, age: int, role: Scheme.Role) -> Look:
 	return l
 
 
-func is_masked() -> bool:
-	return lower in [Lower.BALACLAVA, Lower.BANDANA, Lower.HALF_MASK, Lower.SHEMAGH]
-
-
-func has_helmet() -> bool:
-	return head in [Head.HELMET, Head.HELMET_GOGGLES]
-
-
-## Hair/beard colour at `age`, graying past the soldier's onset age.
-func hair_at(age: int) -> Color:
-	var base: Color = HAIR[hair_color]
-	var g := clampf((age - gray_onset) / 7.0, 0.0, 0.85)
-	return base.lerp(Color("#bdbab4"), g)
-
-
 func describe() -> String:
 	var parts: Array[String] = [HEAD_NAMES[head]]
 	if eyes == Eyes.NORMAL:

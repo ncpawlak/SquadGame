@@ -166,9 +166,35 @@ static func to_text(season) -> String:
 	return var_to_str(_Writer.new().write(season))
 
 
+## Brings an encoded save tree (the Dictionary inside the save text) up to VERSION, or returns null when it
+## was written by a newer build. A tree with no "version" key is version 1. To change the on-disk format:
+## bump VERSION, add `MIGRATIONS[old_version] = Callable` (takes the tree, returns the tree upgraded by one
+## version) and keep a fixture of the old format in tests/fixtures (see tools/make_save_fixture.gd).
+## Field renames and removals inside objects do not need a version: use the object's `_migrate_prop`.
+const MIGRATIONS := {}
+
+
+static func migrate_tree(tree: Dictionary) -> Variant:
+	var v := int(tree.get("version", 1))
+	if v > VERSION:
+		push_warning("Save was written by a newer version (%d > %d)." % [v, VERSION])
+		return null
+	while v < VERSION:
+		if not MIGRATIONS.has(v):
+			push_warning("No save migration from version %d." % v)
+			return null
+		tree = MIGRATIONS[v].call(tree)
+		v += 1
+		tree["version"] = v
+	return tree
+
+
 static func from_text(text: String) -> Season:
 	var tree = str_to_var(text)
 	if not (tree is Dictionary) or not tree.has("objects"):
+		return null
+	tree = migrate_tree(tree)
+	if tree == null:
 		return null
 	var root = _Reader.new().read(tree)
 	var s := root as Season

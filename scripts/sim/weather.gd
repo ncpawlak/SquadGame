@@ -174,10 +174,6 @@ func cell_depth(x: int, y: int) -> float:
 	return _depth[y * COLS + x] if not _depth.is_empty() else 0.0
 
 
-func in_patch(p: Vector2) -> bool:
-	return depth_at(p) > 0.0
-
-
 ## Speed and agility multiplier at `p` (1.0 on bare floor or in clear weather).
 func slow_at(p: Vector2) -> float:
 	if is_clear() or depth_at(p) <= 0.0:

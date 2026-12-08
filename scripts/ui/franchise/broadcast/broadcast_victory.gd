@@ -113,14 +113,6 @@ func start() -> void:
 	_enter_beat(Beat.FINAL)
 
 
-func is_on_leaders() -> bool:
-	return _beat == Beat.LEADERS
-
-
-func current_beat() -> int:
-	return _beat
-
-
 ## Jump the clock (storyboard tool and skip).
 func seek(t: float) -> void:
 	_t = t

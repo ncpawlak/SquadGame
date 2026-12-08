@@ -283,6 +283,3 @@ func door(cx: float, w: float, h: float, leaf: Color, frame: Color, canopy: Colo
 		Vector3(0, 0, 1), l0, l0, l1, l1)
 	cbox(Vector3(cx, h + 0.1, canopy_depth * 0.5), Vector3(w + 0.5, 0.12, canopy_depth), 0.04, canopy, 1.0, true, SKIP_NZ)
 
-
-func triangle_total() -> int:
-	return _v.size() / 3

@@ -73,15 +73,6 @@ static func drill_tasks(group: StringName) -> Array:
 	return TASKS[group]
 
 
-## True for a stat some drill scores.
-static func is_drilled(stat: StringName) -> bool:
-	for g in DRILL_ORDER:
-		for t in TASKS[g]:
-			if t["stat"] == stat:
-				return true
-	return false
-
-
 func tries_left(group: StringName) -> int:
 	return TRIES - int(tries.get(group, 0))
 

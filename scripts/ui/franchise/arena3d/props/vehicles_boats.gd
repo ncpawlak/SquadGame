@@ -11,7 +11,6 @@ const VARIANTS := 2
 const ANTIFOUL := Color(0.16, 0.17, 0.2)
 const DECK := Color(0.66, 0.62, 0.55)
 const WOOD := Color(0.42, 0.3, 0.2)
-const HULL_W := Color(0.88, 0.88, 0.86)
 
 ## stations: [x, half beam, y keel, y chine, y gunwale, y floor]
 const MOTOR := [
