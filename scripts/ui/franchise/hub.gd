@@ -17,6 +17,7 @@ const TALL := Vector2(290, 236)
 var app: Control
 var season: Season
 var pages: FranchisePages
+var pages_player_detail: PlayerDetailPages
 var pages_lineup: LineupPages
 var pages_training: TrainingPages
 var pages_league_view: LeagueViewPages
@@ -56,6 +57,8 @@ var simming := false
 func _ready() -> void:
 	pages = FranchisePages.new()
 	pages.hub = self
+	pages_player_detail = PlayerDetailPages.new()
+	pages_player_detail.pages = pages
 	pages_lineup = LineupPages.new()
 	pages_lineup.pages = pages
 	pages_training = TrainingPages.new()
