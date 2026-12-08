@@ -595,6 +595,25 @@ A 3D first-person layer built on Godot's 3D renderer, used for the combine drill
 
 ## Tests
 
+**Run them all:** `./tools/run-tests.ps1` (or `./tools/run-tests.sh`) imports once, discovers every `tests/*.gd` that extends `SceneTree`,
+runs them in parallel and prints a PASS / FAIL / TIMEOUT / NO SUMMARY table with exit codes and durations. Exit code is non-zero if
+anything is not a PASS. Logs and `summary.json` (also `results/latest.json`) go to the git-ignored `results/` folder.
+
+```powershell
+./tools/run-tests.ps1 -Fast                  # everything except tests tagged slow (run_tests, season_tests, viewer_soak)
+./tools/run-tests.ps1 -Fast -Quick           # same, plus PSL_TEST_QUICK=1 (shrinks the stat-sensitivity test, see below)
+./tools/run-tests.ps1 -Full                  # everything at full size (the default with no switch; run_tests alone is ~1 h)
+./tools/run-tests.ps1 -Group sim,fps         # by tag: fast, slow, sim, ui, fps
+./tools/run-tests.ps1 -Name save_tests,ledger_tests -Jobs 4 -TimeoutSec 900
+./tools/run-tests.ps1 -List                  # what would run
+```
+
+Groups, per-test timeouts (default 600 s) and the scripts that are tools rather than tests live in `tests/manifest.json`; a new test
+file not listed there still runs (untagged) and the runner warns, as it does for tests missing from the list below. `-Jobs` defaults to 6.
+`PSL_TEST_QUICK=1` makes `run_tests.gd`'s `test_each_combat_stat_matters` play 30 matches per stat instead of 200 (about 6 min instead of
+about 40) and only fail when a 95 stat is clearly not helping (win rate under 0.40 instead of 0.52): it cannot see a small effect, so
+use the full size before trusting a sim or stat change.
+
 run_tests, season_tests, save_tests and ledger_tests run every `test_*` method in their file, in the order written, so a new
 test is just a new function (no list to edit).
 
@@ -640,7 +659,7 @@ godot --headless --path . --script res://tools/sim_separation_compare.gd  # bala
 godot --headless --path . --script res://tests/newsroom_sample.gd -- out.md <seed> <team_index>
 ```
 
-Exit code 0 = pass. The slow part is the stat-sensitivity test, which plays 200 matches per stat.
+Exit code 0 = pass. The slow part is the stat-sensitivity test, which plays 200 matches per stat (30 with `PSL_TEST_QUICK=1`).
 
 ## Model (Milestone 1)
 
