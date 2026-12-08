@@ -571,9 +571,17 @@ func _escape_step(from: Vector2, costs: PackedFloat32Array) -> Vector2:
 		head += 1
 		var q := from + Vector2(cell) * ESCAPE_STEP
 		if cell != Vector2i.ZERO:
-			for a in _visible_nodes(q):
-				if costs[a] < INF and walk_clear(q, nodes[a]):
-					return _farthest_clear(from, cell, parent)
+			var ckey := _cell(q)
+			if not _vis_cache.has(ckey) and blocked(Vector2(ckey) + Vector2(0.5, 0.5)):
+				# Cell centre inside an obstacle: _visible_nodes would walk-test every node from q itself, only for the
+				# loop below to test the ones with a route again. Test those directly and stop at the first one.
+				for a in nodes.size():
+					if costs[a] < INF and walk_clear(q, nodes[a]):
+						return _farthest_clear(from, cell, parent)
+			else:
+				for a in _visible_nodes(q):
+					if costs[a] < INF and walk_clear(q, nodes[a]):
+						return _farthest_clear(from, cell, parent)
 		for d in dirs:
 			var n: Vector2i = cell + d
 			if parent.has(n) or absi(n.x) > reach or absi(n.y) > reach:

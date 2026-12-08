@@ -34,7 +34,7 @@ func _bench(n: int) -> void:
 			var b: Team = teams[rng.randi() % teams.size()]
 			while b == a:
 				b = teams[rng.randi() % teams.size()]
-			var sd := 5000 + i * 7
+			var sd := 5000 + i * 7 + pass_i * 100003  # the second pass plays other seeds: warm fields, but no replayed positions
 			var field := ArenaMap.for_team(a.abbrev)
 			var wx := Weather.roll(sd, a.abbrev)
 			var r := MatchEngine.simulate(a, b, sd, field, wx, float(i % 3))
