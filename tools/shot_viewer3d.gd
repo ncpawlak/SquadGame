@@ -2,6 +2,8 @@
 ## frame time.
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- shots <out dir> [WxH]
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- perf [WxH] [seconds]
+##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- gltfshots <out dir> [WxH] gltf
+## Add `gltf` to any command to swap in the imported Meshy soldier (GltfSoldierModel) on every actor.
 ## Needs a real window (not --headless).
 extends SceneTree
 
@@ -9,6 +11,8 @@ var app
 var hub
 var viewer: MatchViewer3D
 var out := "shots/viewer3d"
+## `gltf` anywhere in the user args: every actor gets the imported GltfSoldierModel after the viewer opens.
+var gltf := false
 
 
 func _init() -> void:
@@ -16,10 +20,14 @@ func _init() -> void:
 
 
 func _main() -> void:
-	var args := OS.get_cmdline_user_args()
-	var cmd := args[0] if args.size() > 0 else "shots"
+	var args := Array(OS.get_cmdline_user_args())
+	gltf = args.has("gltf")
+	args.erase("gltf")
+	if gltf:
+		process_frame.connect(_swap_models)
+	var cmd: String = args[0] if args.size() > 0 else "shots"
 	var size_arg := ""
-	if cmd == "shots" or cmd == "cluster" or cmd == "melee" or cmd == "cues" or cmd == "combat" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes" or cmd == "replay" or cmd == "clutch":
+	if cmd == "shots" or cmd == "gltfshots" or cmd == "cluster" or cmd == "melee" or cmd == "cues" or cmd == "combat" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes" or cmd == "replay" or cmd == "clutch":
 		out = args[1] if args.size() > 1 else out
 		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" and cmd != "victory" and cmd != "vperf" and cmd != "intro" and cmd != "sizes" and cmd != "replay" and cmd != "clutch" else ""
 	else:
@@ -74,6 +82,8 @@ func _main() -> void:
 		await _facing()
 	elif cmd == "perf":
 		await _perf(float(args[2]) if args.size() > 2 else 20.0)
+	elif cmd == "gltfshots":
+		await _gltf_shots()
 	else:
 		await _shots()
 	quit(0)
@@ -98,6 +108,16 @@ func _watch(games: int, rain: bool, low := false) -> void:
 	viewer = hub.viewer
 	viewer.set_speed(5.0)
 	for i in 10: await process_frame
+
+
+## With the gltf flag, put the imported Meshy soldier on every actor (SoldierActor.set_model frees the default one).
+## Connected to process_frame, so actors the viewer adds later get it too.
+func _swap_models() -> void:
+	if not gltf or not is_instance_valid(viewer):
+		return
+	for a in viewer.actors.values():
+		if not (a.model is GltfSoldierModel):
+			a.set_model(GltfSoldierModel.new())
 
 
 func _finish() -> void:
@@ -362,6 +382,52 @@ func _shots() -> void:
 	await _until(func(): return viewer.engine.clock_s() > 30.0)
 	for i in 30: await process_frame
 	await _save("04_rain")
+	await _finish()
+
+
+## Meshy glTF soldier review (run with `gltf`): broadcast and tactical wide shots, a follow close-up and a zoomed crop.
+func _gltf_shots() -> void:
+	await _watch(3, false)
+	await _until(func(): return viewer.engine.clock_s() > 12.0)
+	for i in 20: await process_frame
+	var on_screen := 0
+	for a in viewer.actors.values():
+		var ndc: Vector3 = viewer.cam.to_ndc(a.global_position + Vector3(0, 1.0, 0))
+		if a.visible and absf(ndc.x) < 1.0 and absf(ndc.y) < 1.0:
+			on_screen += 1
+	print("broadcast: %d/%d soldiers in frame" % [on_screen, viewer.actors.size()])
+	await _save("gltf_wide_broadcast")
+	viewer.set_view(MatchViewer3D.View.TACTICAL)
+	for i in 90: await process_frame
+	await _save("gltf_wide_tactical")
+	viewer.set_view(MatchViewer3D.View.BROADCAST)
+	var id = viewer._best_soldier()
+	viewer.select_soldier(id)
+	for i in 150: await process_frame
+	await _save("gltf_closeup_follow")
+	await _save_crop("gltf_closeup_crop", viewer.actors[id], 3.0)
+	# Hero close-up: a temporary camera in the viewer's world, three-quarter front of the followed soldier.
+	viewer.paused = true
+	if not viewer.actors[id]._alive:
+		for k in viewer.actors:
+			if viewer.actors[k]._alive:
+				id = k
+				break
+	var a: SoldierActor = viewer.actors[id]
+	var cam := Camera3D.new()
+	cam.fov = 35.0
+	a.get_parent().add_child(cam)
+	for side in [["front", 0.6], ["back", PI + 0.5]]:
+		var fwd := -a.model.global_basis.z
+		var dir := fwd.rotated(Vector3.UP, side[1])
+		var focus := a.global_position + Vector3(0, 1.25, 0)
+		cam.global_position = focus + dir * 4.2 + Vector3(0, 0.9, 0)
+		cam.look_at(focus)
+		cam.make_current()
+		for i in 6: await process_frame
+		await _save("gltf_closeup_hero_%s" % side[0])
+	cam.queue_free()
+	viewer.paused = false
 	await _finish()
 
 

@@ -46,6 +46,9 @@ const LOW_BACK := 80.0
 ## placeholder model, which stays in the repo (or call set_model() with it for one actor). A constant on purpose: a static
 ## variable here crashed the engine at exit.
 const USE_V2 := true          # cover up to this high is peeked over
+## Opt-in: start every actor with the imported Meshy glTF soldier (GltfSoldierModel) instead. Takes precedence over
+## USE_V2. Off by default; tools/shot_viewer3d.gd can swap it in per run with the `gltf` argument.
+const USE_GLTF := false
 ## Soldiers are drawn this much bigger than life so teams read at broadcast distance. The model, its muzzle (tracer
 ## and flash origin), the nameplate height and the shot target height all scale together.
 const BODY_SCALE := 1.25
@@ -154,7 +157,10 @@ func _init() -> void:
 	add_child(fx)
 	_build_nameplate()
 	_build_ring()
-	set_model(SoldierV2Model.create(SoldierV2Parts.GAME) if USE_V2 else PlaceholderSoldierModel.new())
+	if USE_GLTF:
+		set_model(GltfSoldierModel.new())
+	else:
+		set_model(SoldierV2Model.create(SoldierV2Parts.GAME) if USE_V2 else PlaceholderSoldierModel.new())
 
 func set_playback_speed(speed: float) -> void:
 	tick_seconds = ENGINE_TICK / maxf(speed, 0.1)

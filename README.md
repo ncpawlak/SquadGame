@@ -160,6 +160,13 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   Continue to Results. Space / Enter / click skips; Sim to End goes straight to the plain final card.
   Headless guard: `godot --headless --path . --script res://tests/viewer3d_tests.gd` (a match played through the 3D
   viewer equals `MatchEngine.simulate`); screenshots / frame time: `tools/shot_viewer3d.gd` (see its header).
+  **Imported 3D soldier (experimental, off by default):** `assets/characters/soldier/soldier_base.glb` is a Meshy AI rigged
+  soldier (24 Mixamo bones, full 36k-tri mesh, no LODs, looping Walking / Running / Casual_Walk clips; 2048 textures).
+  `chars/gltf_soldier_model.gd` (`GltfSoldierModel`) plays it in the broadcast viewer: walk and run clips scaled to ground
+  speed, a held pose for the other states, a short flinch and a topple for hit and death, the v2 rifle IK'd into the hands,
+  team-coloured armbands (the baked uniform texture can't be tinted). Turn it on with `SoldierActor.USE_GLTF`, or pass
+  `gltf` to `tools/shot_viewer3d.gd` (`gltfshots <dir>` saves close-ups and wide shots). Rig and deformation report:
+  `godot --headless --path . --script res://tools/gltf_soldier_report.gd`.
 - **Each week**: all teams train at each soldier's intensity, every match is played, XP is awarded, then fatigue
   and injuries update. AI teams train every week on Auto (rest the exhausted, ease veterans, push fresh young players) and auto-spend skill points. Home → **Weekly Training** opens the
   intensity screen; **Confirm & Train** runs this week's training right away and shows the results (XP gained, the
@@ -661,6 +668,7 @@ godot --headless --path . --script res://tests/fps_drill_tests.gd  # 3D combine 
 godot --headless --path . --script res://tests/fps_match_tests.gd  # first-person hill match rules and bots (also fps_arena/bot_role/match_game/play_tests)
 godot --headless --path . --script res://tests/fantasy_draft_ui.gd  # fantasy draft room and Set Roster tile
 godot --headless --path . --script res://tests/fx_tests.gd  # UI animation helpers and CapBar end states
+godot --headless --path . --script res://tests/gltf_soldier_tests.gd  # imported Meshy soldier: asset, states, rifle IK, death
 godot --headless --path . --script res://tests/data_edit_tests.gd  # Data Edit model on a scratch copy of league.json
 godot --headless --path . --script res://tests/camp_tests.gd  # focus camp: formula, groups, run-all, determinism
 godot --headless --path . --script res://tests/potential_sort_tests.gd  # POT sort key: grade first, stars tiebreak
