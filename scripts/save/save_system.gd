@@ -221,7 +221,9 @@ static func _saved_props(obj: Object) -> Array[String]:
 		var usage: int = p["usage"]
 		# Plain script vars carry only SCRIPT_VARIABLE (no STORAGE) on RefCounted objects.
 		# `_par_*` is Season's run-time worker-thread state (batches, mutexes, task ids): never saved.
-		if usage & PROPERTY_USAGE_SCRIPT_VARIABLE and not String(p["name"]).begins_with("_par_"):
+		# `_stand_*` is Season's memoised standings table (derived data, rebuilt on demand): never saved.
+		var n := String(p["name"])
+		if usage & PROPERTY_USAGE_SCRIPT_VARIABLE and not n.begins_with("_par_") and not n.begins_with("_stand_"):
 			out.append(p["name"])
 	return out
 
