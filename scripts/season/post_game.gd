@@ -101,10 +101,11 @@ static func _prog(e: Dictionary) -> Dictionary:
 	var pr: Dictionary = e.get("prog", {})
 	var base := int(pr.get("xp_base", 0))
 	var bonus := int(pr.get("xp_bonus", 0))
+	var mvp := int(pr.get("xp_mvp", 0))
 	var meters := {}
 	for g in (pr.get("meters", {}) as Dictionary):
 		meters[String(g)] = float(pr["meters"][g])
-	return {"xp_base": base, "xp_bonus": bonus, "xp_total": base + bonus,
+	return {"xp_base": base, "xp_mvp": mvp, "xp_bonus": bonus, "xp_total": base + mvp + bonus,
 		"level_before": int(pr.get("level_before", 0)), "level_after": int(pr.get("level_after", 0)),
 		"levels": int(pr.get("level_after", 0)) - int(pr.get("level_before", 0)),
 		"xp_before": int(pr.get("xp_before", 0)), "xp_after": int(pr.get("xp_after", 0)),

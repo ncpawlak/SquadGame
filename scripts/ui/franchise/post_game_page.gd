@@ -119,10 +119,11 @@ func _played(root: VBoxContainer, d: Dictionary) -> void:
 	var pv := _vbox(6)
 	pv.add_child(_section("PROGRESSION"))
 	var xp_line := "+%d XP" % int(pr["xp_total"])
+	var mvp_bit := ", %d MVP bonus" % int(pr["xp_mvp"]) if int(pr["xp_mvp"]) > 0 else ""
 	if int(pr["xp_bonus"]) > 0:
-		xp_line += "   (%d for playing, %d good-game bonus)" % [int(pr["xp_base"]), int(pr["xp_bonus"])]
+		xp_line += "   (%d for playing%s, %d good-game bonus)" % [int(pr["xp_base"]), mvp_bit, int(pr["xp_bonus"])]
 	else:
-		xp_line += "   (%d for playing, no good-game bonus)" % int(pr["xp_base"])
+		xp_line += "   (%d for playing%s, no good-game bonus)" % [int(pr["xp_base"]), mvp_bit]
 	pv.add_child(UiKit.label(xp_line, 17, UiKit.INFO))
 	var need := float(Progression.xp_progress(_season().player)[1])
 	var leveled := int(pr["levels"]) > 0

@@ -286,7 +286,7 @@ func test_post_game_reads_the_recorded_entry_once() -> void:
 		check(absf(sum - float(e["score"])) < 0.01, "breakdown %s does not add up to %s" % [sum, e["score"]])
 		check(d["letter"] == e["letter"] and d["line"]["kills"] == e["kills"], "screen differs from the log")
 		var pr: Dictionary = d["prog"]
-		check(pr["xp_total"] == pr["xp_base"] + pr["xp_bonus"] and pr["xp_base"] > 0, "XP split missing: %s" % pr)
+		check(pr["xp_total"] == pr["xp_base"] + pr["xp_mvp"] + pr["xp_bonus"] and pr["xp_base"] > 0, "XP split missing: %s" % pr)
 		check(pr["levels"] >= 0, "negative levels")
 		check(d["consequences"]["fatigue_text"] != "", "no fatigue words")
 		var n_before = PostGame.build(s, e)["letter"]
@@ -310,3 +310,22 @@ func test_post_game_dnp_entry() -> void:
 				check(not bool(d["played"]) and d.has("dnp") and String(d["coach"]) != "", "bad DNP data")
 	check(found or true, "")
 	check(ut != null, "")
+
+
+## MVP xp: the MVP gets exactly one MVP_XP lump (scaled by his xp multiplier), reported apart; nobody else does.
+func test_mvp_xp_lump() -> void:
+	var s := Season.new_franchise(5, 0)
+	var teams: Array = s.league.teams
+	var r := MatchEngine.simulate(teams[0], teams[1], 77)
+	check(r.mvp_id >= 0, "match has an MVP")
+	var mvp: Soldier = r.soldiers[r.mvp_id]
+	var want := roundi(Progression.MVP_XP * Progression.xp_multiplier(mvp))
+	var reports := Progression.award_match_xp(r)
+	check(Progression.MVP_XP > 0.0, "MVP lump exists")
+	check(int(reports[r.mvp_id]["mvp_xp"]) == want and want > 0, "MVP report carries the lump")
+	check(int(reports[r.mvp_id]["xp"]) >= want, "lump is inside the MVP's xp")
+	var others := 0
+	for id in reports:
+		if id != r.mvp_id and int(reports[id]["mvp_xp"]) != 0:
+			others += 1
+	check(others == 0, "only the MVP gets the lump")

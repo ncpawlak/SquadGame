@@ -129,7 +129,9 @@ static func note_before(season: Season, m: ScheduledMatch) -> void:
 static func note_base_xp(season: Season, reports: Dictionary) -> void:
 	if season.player_pre.is_empty() or season.player == null:
 		return
-	season.player_pre["base_xp"] = int(reports.get(season.player.id, {}).get("xp", 0))
+	var rep: Dictionary = reports.get(season.player.id, {})
+	season.player_pre["mvp_xp"] = int(rep.get("mvp_xp", 0))
+	season.player_pre["base_xp"] = int(rep.get("xp", 0)) - int(rep.get("mvp_xp", 0))
 
 
 ## Adds this match to the season's player log (once) and pays the XP. Called when the match has been played.
@@ -180,7 +182,7 @@ static func record(season: Season, m: ScheduledMatch) -> void:
 			var d := CapMeters.value(p, grp) - float(before["meters"].get(grp, 0.0))
 			if d > 0.0:
 				meters[grp] = d
-		entry["prog"] = {"xp_base": int(pre.get("base_xp", 0)), "xp_bonus": int(bonus_rep["xp"]),
+		entry["prog"] = {"xp_base": int(pre.get("base_xp", 0)), "xp_mvp": int(pre.get("mvp_xp", 0)), "xp_bonus": int(bonus_rep["xp"]),
 			"level_before": int(before["level"]), "level_after": p.level, "xp_before": int(before["xp"]), "xp_after": p.xp,
 			"points": p.skill_points - int(before["skill_points"]), "meters": meters, "brand_gain": brand_gain,
 			"brand_after": p.brand, "study_before": float(before["study"]), "study_after": p.study_progress,
