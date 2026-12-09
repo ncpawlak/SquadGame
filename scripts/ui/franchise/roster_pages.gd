@@ -423,7 +423,7 @@ func _set_sort(mode: StringName, key: StringName) -> void:
 		pages._sort[mode] = [key, not cur[1]]
 	else:
 		# Names and lineup slots read best ascending; everything else best-first.
-		pages._sort[mode] = [key, not (key in [&"name", &"slot", &"age", &"team", &"role", &"div"])]
+		pages._sort[mode] = [key, not (key in [&"name", &"slot", &"age", &"team", &"role", &"div", &"rank", &"best"])]
 
 
 func _sort_value(s: Soldier, key: StringName, team: Team) -> Variant:

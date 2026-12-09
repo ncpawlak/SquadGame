@@ -400,7 +400,7 @@ func progression() -> Control:
 var _sort := {}
 ## Player tables open sorted by OVR, best first.
 const DEFAULT_SORT := {&"roster": [&"ovr", true], &"green": [&"ovr", true], &"fa": [&"ovr", true], &"contracts": [&"ovr", true], &"drill": [&"ovr", true],
-	&"team_stats": [&"kills", true], &"league_stats": [&"kills", true], &"prospects": [&"proj", true], &"league_teams": [&"w", true]}
+	&"team_stats": [&"kills", true], &"league_stats": [&"kills", true], &"prospects": [&"proj", true], &"league_teams": [&"w", true], &"teams_all": [&"rank", false]}
 
 
 func _sort_state(mode: StringName) -> Array:
@@ -790,10 +790,6 @@ func league_team_stats() -> Control:
 	return hub.pages_league_view.league_team_stats()
 
 
-func team_rankings() -> Control:
-	return hub.pages_league_view.team_rankings()
-
-
 func news() -> Control:
 	return hub.pages_league_view.news()
 
@@ -1151,7 +1147,7 @@ func _soldier_table(headers: Array, rows: Array, widths: Array, targets: Array, 
 # --- league players: teams, free agency, contracts, retirements -----------------------
 
 func teams() -> Control:
-	return hub.pages_league_players.teams()
+	return hub.pages_league_view.teams()
 
 
 func team_roster(t: Team) -> Control:

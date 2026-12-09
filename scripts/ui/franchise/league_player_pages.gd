@@ -4,44 +4,17 @@ extends RefCounted
 
 var pages: FranchisePages
 
-func teams() -> Control:
-	var s := pages._season()
-	var v := pages._vbox(12)
-	v.add_child(pages._section("ALL TEAMS"))
-	var rows: Array = []
-	var hl := {}
-	var colors := {}
-	var list: Array = s.league.teams.duplicate()
-	list.sort_custom(func(a: Team, b: Team): return a.team_ovr() > b.team_ovr())
-	for i in list.size():
-		var t: Team = list[i]
-		var space := Contracts.cap_space(t, s.cap_year())
-		var ages: Array = t.roster.map(func(x: Soldier): return x.age)
-		var avg_age := 0.0
-		for a in ages:
-			avg_age += a
-		var pay := Contracts.payroll(t, s.cap_year())
-		var status := "OVER APRON" if pay > Contracts.APRON else ("TAX" if pay > Contracts.TAX_LINE else ("OVER CAP" if space < 0 else ""))
-		rows.append([t.name, s.division_of(t), s.record_text(t), t.team_ovr(), t.roster.size(), "%.1f" % (avg_age / maxi(1, ages.size())),
-			Contracts.money(pay), Contracts.money(space), status])
-		colors[i] = {3: UiKit.ovr_color(t.team_ovr()), 7: UiKit.GOOD if space >= 0 else UiKit.MUTED,
-			8: UiKit.BAD if pay > Contracts.TAX_LINE else UiKit.MUTED}
-		if t.user_controlled:
-			hl[i] = UiKit.MINE
-	v.add_child(UiKit.table(["TEAM", "DIV", "RECORD", "OVR", "PLAYERS", "AVG AGE", "PAYROLL", "CAP SPACE", ""], rows, [260, 80, 80, 60, 80, 90, 110, 110, 110], hl, colors,
-		func(i: int):
-			var t: Team = list[i]
-			pages.hub.open(t.name, func(): return team_roster(t))))
-	return v
-
-
 func team_roster(t: Team) -> Control:
 	var s := pages._season()
 	var v := pages._vbox(12)
 	var top := pages._row(14)
 	top.add_child(UiKit.team_logo(t, 72))
-	var info := UiKit.rich("%s   -   OVR [color=white]%d[/color]   -   %d players   -   payroll [color=white]%s[/color]   -   cap space %s%s" % [
-		s.record_text(t), t.team_ovr(), t.roster.size(), Contracts.money(Contracts.payroll(t, s.cap_year())),
+	var power := 1
+	for o in s.league.teams:
+		if o.team_ovr() > t.team_ovr():
+			power += 1
+	var info := UiKit.rich("%s   -   power rank [color=white]#%d[/color] of %d   -   OVR [color=white]%d[/color]   -   %d players   -   payroll [color=white]%s[/color]   -   cap space %s%s" % [
+		s.record_text(t), power, s.league.teams.size(), t.team_ovr(), t.roster.size(), Contracts.money(Contracts.payroll(t, s.cap_year())),
 		Contracts.money(Contracts.cap_space(t, s.cap_year())),
 		("   -   dead money %s" % Contracts.money(int(t.dead_money.get(s.cap_year(), 0)))) if t.dead_money.get(s.cap_year(), 0) > 0 else ""], 16)
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL

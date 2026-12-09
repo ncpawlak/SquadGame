@@ -88,7 +88,7 @@ func _hub(hub) -> void:
 	var builders := {
 		"standings": p.standings, "schedule": p.schedule, "roster": p.roster, "progression": p.progression,
 		"lineup": p.lineup, "training": p.training, "team_stats": p.team_stats, "playoffs": p.playoffs,
-		"rankings": p.team_rankings, "news": p.news, "sim_options": p.sim_options, "injuries": p.injuries,
+		"news": p.news, "sim_options": p.sim_options, "injuries": p.injuries,
 		"scouting": p.scouting, "draft_room": p.draft_room, "mock_draft": p.mock_draft, "awards": p.awards,
 		"teams": p.teams, "free_agents": p.free_agents, "contracts": p.contracts, "resign": p.resign,
 		"extensions": p.extensions, "retirements": p.retirements, "training_camp": p.training_camp,
