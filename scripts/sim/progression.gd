@@ -17,6 +17,8 @@ const MAX_STAT_GAIN_PER_UPGRADE := 2
 const MATCH_BASE_XP := 150.0
 const MATCH_WIN_XP := 100.0
 const MATCH_IMPACT_XP_SCALE := 0.25
+## One-off lump for the match MVP (before the age/dev multiplier), itemised on the post-game screen. A typical winner is paid ~450
+## (150 base + 100 win + ~200 impact), so this is ~17%. NOTE: tests/engine_golden.txt simulates whole seasons, so any change here moves it.
 const MVP_XP := 75.0
 
 
@@ -306,10 +308,13 @@ static func award_match_xp(result: MatchResult, year := 0, ctx := {}) -> Diction
 			var xp := MATCH_BASE_XP * share + impact_xp
 			if team_index == result.winner_index:
 				xp += MATCH_WIN_XP * share
-			if soldier.id == result.mvp_id:
+			var is_mvp := soldier.id == result.mvp_id
+			if is_mvp:
 				xp += MVP_XP
 			xp += float(bonus.get(soldier.id, 0.0))
 			reports[soldier.id] = gain_xp(soldier, xp)
+			# The MVP lump on its own (already inside "xp"), so post-game screens can itemise it.
+			reports[soldier.id]["mvp_xp"] = roundi(MVP_XP * xp_multiplier(soldier)) if is_mvp else 0
 			# One "Performance" line per player per match: the XP his play earned (the impact part).
 			soldier.log_xp("Scrimmage" if scrimmage else "Performance", {"xp": roundi(impact_xp * xp_multiplier(soldier)), "points": reports[soldier.id]["points"]})
 			if scrimmage:

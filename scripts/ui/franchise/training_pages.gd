@@ -2,6 +2,9 @@ class_name TrainingPages
 extends RefCounted
 ## TrainingPages: functions split out of franchise_pages.gd unchanged (see that file). `pages` is the original object.
 
+## How many times faster the training-results XP bars play than the original timings (end values are unchanged).
+const XP_ANIM_SPEED := 2.5
+
 var pages: FranchisePages
 
 ## What `s` would get at `intensity` this week: XP, end-of-week fatigue, injury chance and the level-ups that XP brings.
@@ -82,7 +85,7 @@ func _train_set_dual(c: Control, max_value: float, cur: float, proj: float, colo
 	for pair in [[back, hi], [front, lo]]:
 		var bar: ProgressBar = pair[0]
 		if animate and not Fx.is_reduced() and bar.is_inside_tree():
-			bar.create_tween().tween_property(bar, "value", float(pair[1]), 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			bar.create_tween().tween_property(bar, "value", float(pair[1]), 0.28 / XP_ANIM_SPEED).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		else:
 			bar.value = float(pair[1])
 
@@ -435,7 +438,7 @@ func training_results() -> Control:
 			row.add_child(UiKit.label("  can level up", 15, UiKit.GOOD))
 		v.add_child(pages._click_wrap(row, func(): pages.open_player(so), 32))
 		if animate:
-			_animate_xp_row(row, meter, xp_l, badge, so, r, minf(0.8, 0.05 * n))
+			_animate_xp_row(row, meter, xp_l, badge, so, r, minf(0.8, 0.05 * n) / XP_ANIM_SPEED)
 		n += 1
 	return v
 
@@ -458,7 +461,7 @@ func _animate_xp_row(row: Control, meter: Control, xp_l: Label, badge: Label, so
 	detail.text = "%d / %d" % [int(r["xp_before"]), cur_max]
 	if badge != null:
 		badge.modulate.a = 0.0
-	Fx.count_between(xp_l, 0, gained, "+%d XP", 0.6, delay)
+	Fx.count_between(xp_l, 0, gained, "+%d XP", 0.6 / XP_ANIM_SPEED, delay)
 	var tw := Fx.tween(row, true)
 	tw.tween_interval(delay)
 	tw.tween_callback(func():
@@ -469,7 +472,7 @@ func _animate_xp_row(row: Control, meter: Control, xp_l: Label, badge: Label, so
 		var last := i == levels
 		var seg_max := cur_max
 		var to_xp: int = int(final_prog[0]) if last else seg_max
-		var seg_t := 0.15 + 0.6 * float(to_xp - from_xp) / maxf(1.0, float(seg_max))
+		var seg_t := (0.15 + 0.6 * float(to_xp - from_xp) / maxf(1.0, float(seg_max))) / XP_ANIM_SPEED
 		tw.tween_method(func(x: float):
 			bar.value = x
 			detail.text = "%d / %d" % [roundi(x), seg_max], float(from_xp), float(to_xp), seg_t).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
@@ -486,7 +489,7 @@ func _animate_xp_row(row: Control, meter: Control, xp_l: Label, badge: Label, so
 			bar.max_value = next_max
 			bar.value = 0
 			detail.text = "0 / %d" % next_max)
-		tw.tween_interval(0.3)
+		tw.tween_interval(0.3 / XP_ANIM_SPEED)
 		cur_max = next_max
 		from_xp = 0
 	tw.tween_callback(func():
