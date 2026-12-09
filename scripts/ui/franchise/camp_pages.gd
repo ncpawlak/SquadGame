@@ -111,7 +111,7 @@ func _camp_plan_row(s: Season, so: Soldier, can_pick: bool) -> Control:
 	else:
 		hb.add_child(pages._big_cell("Capped", UiKit.BAD, 130, 15))
 	var r := Camp.known_range(user, so) if auto != &"" else [0, 0]
-	hb.add_child(pages._big_cell(("+%d-%d pts" % [r[0], r[1]]) if r[1] > r[0] else ("+%d pts" % r[0]), UiKit.GOOD if auto != &"" else UiKit.MUTED, 100, 16))
+	hb.add_child(pages._big_cell(("up to +%d" % r[1]) if auto != &"" else "-", UiKit.GOOD if auto != &"" else UiKit.MUTED, 100, 16))
 	card.add_child(hb)
 	return card
 
@@ -225,7 +225,7 @@ func _camp_header(s: Season, open: bool, done: bool, tab: StringName) -> Control
 		var chips := pages._row(8)
 		chips.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		var dl := Facilities.level(user, Facilities.DRILL)
-		chips.add_child(_camp_chip("Drill Rooms  L%d  +%d pt each" % [dl, Facilities.camp_points(user)]))
+		chips.add_child(_camp_chip("Drill Rooms  L%d  ×%.2f points" % [dl, Facilities.camp_mult(user)]))
 		chips.add_child(_camp_chip("Green Team  ×%.2f" % Camp.GREEN_MULT))
 		h.add_child(chips)
 	var fill := Control.new()
@@ -335,7 +335,6 @@ func _camp_confirm_card(s: Season) -> Control:
 	var v := pages._vbox(14)
 	v.add_child(UiKit.display("CONFIRM TRAINING CAMP?", 26, Color.WHITE, true))
 	var counts := {}
-	var lo := 0
 	var hi := 0
 	var sample: Array = []
 	for so in user.org():
@@ -344,7 +343,6 @@ func _camp_confirm_card(s: Season) -> Control:
 			continue
 		counts[g] = int(counts.get(g, 0)) + 1
 		var r := Camp.known_range(user, so)
-		lo += r[0]
 		hi += r[1]
 		sample.append([so, g, r])
 	var tiles := pages._row(8)
@@ -363,8 +361,8 @@ func _camp_confirm_card(s: Season) -> Control:
 		tiles.add_child(t)
 	var tot := UiKit.panel(UiKit.PANEL_HI, 4)
 	var tv2 := pages._vbox(0)
-	tv2.add_child(UiKit.label("TOTAL EXPECTED", 12, UiKit.MUTED))
-	tv2.add_child(UiKit.label("+%d to +%d pts" % [lo, hi], 28, UiKit.GOOD))
+	tv2.add_child(UiKit.label("TOTAL, UP TO", 12, UiKit.MUTED))
+	tv2.add_child(UiKit.label("+%d pts" % hi, 28, UiKit.GOOD))
 	tot.add_child(tv2)
 	tiles.add_child(tot)
 	v.add_child(tiles)
@@ -378,7 +376,7 @@ func _camp_confirm_card(s: Season) -> Control:
 		h.add_child(pages._big_cell(so.display_name(), Color.WHITE, 280, 16))
 		h.add_child(pages._big_cell(("★ " if camp.focus.has(so.id) else "") + Stats.GROUP_LABELS[e[1]], UiKit.ACCENT.lightened(0.35), 150, 16))
 		var r: Array = e[2]
-		h.add_child(pages._big_cell(("+%d-%d pts" % [r[0], r[1]]) if r[1] > r[0] else "+%d pts" % r[0], UiKit.GOOD, 110, 16))
+		h.add_child(pages._big_cell("up to +%d" % r[1], UiKit.GOOD, 110, 16))
 		v.add_child(h)
 	v.add_child(UiKit.label("Focus is locked in once you confirm.", 14, UiKit.GOLD))
 	return v
@@ -569,19 +567,24 @@ func camp_result(so: Soldier) -> Control:
 		line.add_child(bar)
 		v.add_child(line)
 	var m: Dictionary = res["mult"]
-	var base_r: Array = res["base"]
 	v.add_child(UiKit.label("HOW THE POINTS WERE WORKED OUT", 13, UiKit.MUTED))
 	var chips := pages._row(8)
 	var left := maxi(0, int(res["ceiling"]) - so.group_rating(g))
-	chips.add_child(_camp_chip("Dev %s  base %d-%d" % [so.dev_text(), base_r[0], base_r[1]]))
+	# Results saved before Set C have no grade/star multipliers: fall back to today's tables so they still render.
+	var star_m: float = float(m.get("star", Camp.star_mult(so.dev)))
+	var grade_m: float = float(m.get("grade", Camp.grade_mult(so.potential_grade())))
+	chips.add_child(_camp_chip("Dev %s  ×%.2f" % [so.dev_text(), star_m]))
 	chips.add_child(_camp_chip("Age %d  ×%.2f" % [so.age, m["age"]]))
-	chips.add_child(_camp_chip("Gap to potential  ×%.2f" % m["gap"]))
+	if so.potential_known():
+		chips.add_child(_camp_chip("Potential %s  ×%.2f" % [so.potential_letter(), grade_m]))
+	else:
+		chips.add_child(_camp_chip("Potential  ?"))
 	if float(m["green"]) > 1.0:
 		chips.add_child(_camp_chip("Green Team  ×%.2f" % m["green"]))
 	if float(m["rehab"]) < 1.0:
 		chips.add_child(_camp_chip("Rehab  ×%.2f" % m["rehab"]))
-	if int(m["facility"]) > 0:
-		chips.add_child(_camp_chip("Drill Rooms  +%d" % int(m["facility"])))
+	if m.has("grade") and float(m["facility"]) > 1.0:
+		chips.add_child(_camp_chip("Drill Rooms  ×%.2f" % float(m["facility"])))
 	chips.add_child(_camp_chip("Rolled  +%d" % res["rolled"]))
 	chips.add_child(_camp_chip("%s ceiling  %d  ·  %d left" % [Stats.GROUP_LABELS[g], res["ceiling"], left]))
 	v.add_child(chips)

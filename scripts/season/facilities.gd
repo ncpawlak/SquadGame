@@ -53,8 +53,8 @@ const UPKEEP_GRANT_CAP := 0.25
 ## Effects per step (level - 1).
 const TRAINING_XP := 0.05
 const DRILL_XP := 0.05
-## Extra camp drill points by level (1..5).
-const DRILL_CAMP_POINTS := [0, 0, 1, 1, 2]
+## Camp point multiplier by level (1..5).
+const DRILL_CAMP_MULT := [1.00, 1.00, 1.08, 1.08, 1.16]
 const SCOUT_POINTS := 2
 ## Flat Injury and Toughness points per step (level - 1): +8 at level 5.
 const MEDICAL_RATING := 2
@@ -148,8 +148,8 @@ static func drill_mult(team: Team) -> float:
 	return 1.0 + DRILL_XP * steps(team, DRILL)
 
 
-static func camp_points(team: Team) -> int:
-	return int(DRILL_CAMP_POINTS[level(team, DRILL) - 1])
+static func camp_mult(team: Team) -> float:
+	return float(DRILL_CAMP_MULT[level(team, DRILL) - 1])
 
 
 ## The user's scout points per week.
@@ -209,8 +209,8 @@ static func effect_text(id: StringName, lvl: int) -> String:
 		TRAINING:
 			return "+%d%% weekly training XP" % roundi(100 * TRAINING_XP * n)
 		DRILL:
-			var pts := int(DRILL_CAMP_POINTS[lvl - 1])
-			return "+%d%% offseason and camp XP%s" % [roundi(100 * DRILL_XP * n), (", +%d camp drill point%s" % [pts, "" if pts == 1 else "s"]) if pts > 0 else ""]
+			var cm := roundi(100.0 * (float(DRILL_CAMP_MULT[lvl - 1]) - 1.0))
+			return "+%d%% offseason and camp XP%s" % [roundi(100 * DRILL_XP * n), (", +%d%% camp points" % cm) if cm > 0 else ""]
 		SCOUTING:
 			return "%d scout points a week" % (Draft.POINTS_PER_WEEK + SCOUT_POINTS * n)
 		MEDICAL:
