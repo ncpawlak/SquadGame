@@ -679,7 +679,7 @@ func _visit_pages(hub, phase: String) -> void:
 			hub.stats_pages.phase = StatRegistry.PHASE_COMBINED
 			c.add_child(d)
 			return c,
-		"playoffs": p.playoffs, "rankings": p.team_rankings, "news": p.news, "sim_options": p.sim_options,
+		"playoffs": p.playoffs, "news": p.news, "sim_options": p.sim_options,
 		"injuries": p.injuries, "scouting": p.scouting, "draft_room": p.draft_room, "mock_draft": p.mock_draft,
 		"awards": p.awards, "teams": p.teams, "free_agents": p.free_agents, "contracts": p.contracts,
 		"resign": p.resign, "extensions": p.extensions, "retirements": p.retirements, "offer": p.offer,
@@ -799,6 +799,28 @@ func _visit_pages(hub, phase: String) -> void:
 		await process_frame
 		_check(hub._content.get_child_count() > 0, "%s page builds (%s)" % [key, phase])
 		hub.go_back()
+	# Combined League > Teams tab: one table of every team, each sort key rebuilds it, and a row opens that team.
+	hub.open("Teams", p.teams)
+	await process_frame
+	var tbl := _find_table_rows(hub._content)
+	_check(tbl >= hub.season.league.teams.size(), "Teams tab lists every team (%s)" % phase)
+	for k in [&"name", &"ovr", &"w", &"best", &"pay", &"rank"]:
+		p._set_sort(&"teams_all", k)
+		hub.open("Teams", p.teams)
+		await process_frame
+		_check(hub._content.get_child_count() > 0, "Teams tab sorts by %s (%s)" % [k, phase])
+	p._sort.erase(&"teams_all")
+	var other: Team = hub.season.league.teams[1]
+	hub.open(other.name, func(): return p.team_roster(other))
+	await process_frame
+	_check(hub._content.get_child_count() > 0 and hub.page_stack.size() > 0, "opening a team from Teams shows its roster with a way back (%s)" % phase)
+	hub.go_back()
+	_check(hub.page_stack.is_empty() or hub.page_stack[-1]["title"] != other.name, "going back leaves the team page (%s)" % phase)
+	hub.select_tab(hub.Tab.LEAGUE)
+	hub._pick_league_view(hub.LEAGUE_VIEWS.find("Teams"))
+	await process_frame
+	_check(hub._league_box.find_child("LeaguePaneScroll", true, false) != null, "League > Teams view builds (%s)" % phase)
+	hub.select_tab(0)
 	for w in [1, hub.season.week, hub.season.total_weeks()]:
 		hub.open("Scores", func(): return p.scores(w))
 		await process_frame
@@ -865,3 +887,12 @@ func _check(cond: bool, msg: String) -> void:
 	if not cond:
 		ok = false
 		printerr("  FAIL: ", msg)
+
+
+## Rows in the first table-like VBox under `n`: the largest direct child count of any container.
+func _find_table_rows(n: Node) -> int:
+	var best := 0
+	for c in n.get_children():
+		best = maxi(best, c.get_child_count())
+		best = maxi(best, _find_table_rows(c))
+	return best

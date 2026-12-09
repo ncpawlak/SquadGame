@@ -35,7 +35,7 @@ func _league_modes(view: int) -> Array:
 		3:
 			return [["Playoffs", "Playoff Picture", _league_playoffs]]
 		4:
-			return [["Rankings", "Team Rankings", hub.pages.team_rankings], ["All Teams", "Teams", hub.pages.teams]]
+			return [["Teams", "Teams", hub.pages.teams]]
 		5:
 			return [["League News", "League News", hub.pages.news], ["Weekly Paper", "News Archive", hub.pages.news_archive]]
 	return [["Legacy", "Legacy", hub.legacy_pages.legacy], ["Season Awards", "Awards & Development", hub.pages.awards], ["Retirements", "Retirements", hub.pages.retirements]]

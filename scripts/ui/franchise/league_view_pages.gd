@@ -242,23 +242,86 @@ func league_team_stats() -> Control:
 	return v
 
 
-func team_rankings() -> Control:
+## The Teams tab: every team in one sortable table (power rank, record, rating, best player and
+## the cap numbers). Clicking a row opens that team's page (team_roster), which has a Back button.
+func teams() -> Control:
 	var s := pages._season()
-	var teams: Array = s.league.teams.duplicate()
-	teams.sort_custom(func(a: Team, b: Team): return a.team_ovr() > b.team_ovr())
+	var v := pages._vbox(12)
+	v.add_child(pages._section("TEAMS  -  click a team for its roster"))
+	var ranked: Array = s.league.teams.duplicate()
+	ranked.sort_custom(func(a: Team, b: Team): return a.team_ovr() > b.team_ovr() if a.team_ovr() != b.team_ovr() else a.id < b.id)
+	var pct := {}
+	for r: StandingRow in s.standings():
+		pct[r.team] = r.win_pct()
+	var info := {}
+	for i in ranked.size():
+		var t: Team = ranked[i]
+		var space := Contracts.cap_space(t, s.cap_year())
+		var age := 0.0
+		var best: Soldier = null
+		for so in t.roster:
+			age += so.age
+			if best == null or so.best_ovr() > best.best_ovr():
+				best = so
+		var pay := Contracts.payroll(t, s.cap_year())
+		info[t] = {"rank": i + 1, "space": space, "pay": pay, "age": age / maxi(1, t.roster.size()), "best": best,
+			"status": "OVER APRON" if pay > Contracts.APRON else ("TAX" if pay > Contracts.TAX_LINE else ("OVER CAP" if space < 0 else ""))}
+	var cols: Array = [["#", 36, &"rank"], ["TEAM", 240, &"name"], ["DIV", 70, &"div"], ["RECORD", 80, &"w"], ["OVR", 56, &"ovr"],
+		["BEST PLAYER", 200, &"best"], ["OVR", 50, &"best_ovr"], ["PLAYERS", 76, &"players"], ["AVG AGE", 84, &"age"],
+		["PAYROLL", 100, &"pay"], ["CAP SPACE", 100, &"space"], ["", 100]]
+	var st := pages._sort_state(&"teams_all")
+	var key: StringName = st[0]
+	var desc: bool = st[1]
+	var val := func(t: Team, k: StringName) -> Variant:
+		var d: Dictionary = info[t]
+		match k:
+			&"rank": return d["rank"]
+			&"name": return t.name
+			&"div": return s.division_of(t)
+			&"w": return pct.get(t, 0.0)
+			&"ovr": return t.team_ovr()
+			&"best": return "" if d["best"] == null else (d["best"] as Soldier).full_name()
+			&"best_ovr": return 0 if d["best"] == null else (d["best"] as Soldier).best_ovr()
+			&"players": return t.roster.size()
+			&"age": return d["age"]
+			&"pay": return d["pay"]
+			&"space": return d["space"]
+		return 0
+	var list: Array = ranked.duplicate()
+	list.sort_custom(func(a: Team, b: Team):
+		var va: Variant = val.call(a, key)
+		var vb: Variant = val.call(b, key)
+		if va == vb:
+			return int(info[a]["rank"]) < int(info[b]["rank"])
+		return va > vb if desc else va < vb)
 	var rows: Array = []
 	var hl := {}
-	for i in teams.size():
-		var t: Team = teams[i]
+	var colors := {}
+	for i in list.size():
+		var t: Team = list[i]
+		var d: Dictionary = info[t]
+		var best: Soldier = d["best"]
+		rows.append([d["rank"], t.name, s.division_of(t), s.record_text(t), t.team_ovr(), "-" if best == null else best.full_name(),
+			0 if best == null else best.best_ovr(), t.roster.size(), "%.1f" % d["age"], Contracts.money(d["pay"]), Contracts.money(d["space"]), d["status"]])
+		colors[i] = {4: UiKit.ovr_color(t.team_ovr()), 10: UiKit.GOOD if d["space"] >= 0 else UiKit.MUTED,
+			11: UiKit.BAD if d["pay"] > Contracts.TAX_LINE else UiKit.MUTED}
 		if t.user_controlled:
 			hl[i] = UiKit.MINE
-		var best: Soldier = t.roster[0]
-		for so in t.roster:
-			if so.best_ovr() > best.best_ovr():
-				best = so
-		rows.append([i + 1, t.name, t.team_ovr(), s.record_text(t), best.full_name(), best.best_ovr()])
-	var v := pages._vbox()
-	v.add_child(UiKit.table(["#", "TEAM", "OVR", "RECORD", "BEST PLAYER", "OVR"], rows, [30, 260, 50, 80, 220, 50], hl))
+	var headers: Array = []
+	var widths: Array = []
+	for c in cols:
+		headers.append(c[0])
+		widths.append(c[1])
+	var table := UiKit.table(headers, rows, widths, hl, colors, func(i: int):
+		var t: Team = list[i]
+		pages.hub.open(t.name, func(): return pages.team_roster(t)))
+	var old_header := table.get_child(0)
+	table.remove_child(old_header)
+	old_header.queue_free()
+	var sort_header := pages._sort_header(&"teams_all", cols, func(): pages.hub.refresh_current())
+	table.add_child(sort_header)
+	table.move_child(sort_header, 0)
+	v.add_child(table)
 	return v
 
 
