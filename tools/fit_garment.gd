@@ -35,7 +35,7 @@ const ARM_EASE := 0.012
 const CLEAR := 0.012
 ## Collar top above the neck joint, and the cuff short of the wrist joint (metres).
 const COLLAR_ABOVE_NECK := 0.05
-const CUFF_SHORT := 0.015
+const CUFF_SHORT := SeamRings.CUFF_SHORT
 ## Body vertices with cloth straight over them (within HIDE_DIST, off the normal by under HIDE_LATERAL) and this far from
 ## an opening are hidden.
 const HIDE_DIST := 0.06

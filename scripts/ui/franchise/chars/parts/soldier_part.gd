@@ -24,6 +24,9 @@ enum Layer { SKIN, BASE, OUTER, ARMOUR, ACCESSORY }
 @export var display_name := ""
 ## The slots it fills. A whole shirt fills torso + both sleeves; equipping a sleeve on its own takes the shirt off.
 @export var slots := PackedStringArray()
+## Parts that together make this one (a whole shirt: its torso and long sleeves, from tools/split_top.gd). Equipping
+## into one of its slots swaps it for these first, so changing one sleeve keeps the rest of the shirt.
+@export var split_into := PackedStringArray()
 @export var mesh: ArrayMesh
 @export var albedo: Texture2D
 @export var normal: Texture2D

@@ -10,6 +10,7 @@ script = ExtResource("4_taurm")
 id = &"shirt_combat"
 display_name = "Combat shirt"
 slots = PackedStringArray("torso", "sleeve_L", "sleeve_R")
+split_into = PackedStringArray("shirt_combat_torso", "shirt_combat_sleeve_long_L", "shirt_combat_sleeve_long_R")
 mesh = ExtResource("2_j8ky5")
 albedo = ExtResource("1_2xl07")
 normal = ExtResource("3_3u1x2")

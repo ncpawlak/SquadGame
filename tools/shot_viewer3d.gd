@@ -436,6 +436,8 @@ func _gltf_shots() -> void:
 	var shots := [["closeup_hero_front", SoldierModel.IDLE, false, 0.0, 0.0, 1.25, 4.2],
 			["closeup_hero_34", SoldierModel.AIM, true, 0.0, 0.6, 1.25, 4.2],
 			["closeup_hero_back", SoldierModel.IDLE, false, 0.0, PI + 0.5, 1.25, 4.2],
+			["closeup_arm_L", SoldierModel.IDLE, false, 0.0, -1.1, 1.6, 1.5],
+			["closeup_arm_R", SoldierModel.IDLE, false, 0.0, 1.1, 1.6, 1.5],
 			["pose_run", SoldierModel.RUN, false, 2.4, 1.2, 1.0, 4.6],
 			["pose_crouch_aim", SoldierModel.CROUCH, true, 0.0, 0.7, 0.8, 4.2],
 			["pose_reload", SoldierModel.RELOAD, false, 0.0, 0.7, 1.1, 4.2],

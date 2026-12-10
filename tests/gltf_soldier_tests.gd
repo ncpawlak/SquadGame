@@ -423,8 +423,73 @@ func _run() -> void:
 	sleeve.mesh = PartCatalog.get_part(&"shirt_combat").mesh
 	var lo := SoldierLoadout.of(["shirt_combat", "pants_multicam"])
 	lo.equip(sleeve)
-	_check(lo.part_in(&"torso") == &"" and lo.part_in(&"sleeve_R") == &"" and lo.part_in(&"sleeve_L") == &"t_sleeve"
-			and lo.part_in(&"legs") == &"pants_multicam", "a sleeve on its own takes the whole shirt off")
+	_check(lo.part_in(&"torso") == &"shirt_combat_torso" and lo.part_in(&"sleeve_R") == &"shirt_combat_sleeve_long_R"
+			and lo.part_in(&"sleeve_L") == &"t_sleeve" and lo.part_in(&"legs") == &"pants_multicam",
+			"a sleeve on its own swaps the whole shirt for its torso and other sleeve")
+	# --- the shirt split into torso + sleeves (tools/split_top.gd)
+	var whole := PartCatalog.get_part(&"shirt_combat")
+	var piece := func(id: String) -> SoldierPart: return PartCatalog.get_part(StringName("shirt_combat_" + id))
+	var hide_of := func(p: SoldierPart) -> PackedInt32Array: return p.mesh.get_meta("hide_body", PackedInt32Array())
+	var whole_hide: PackedInt32Array = hide_of.call(whole).duplicate()
+	whole_hide.sort()
+	var parts_hide := PackedInt32Array()
+	var parts_tris := 0
+	for id in ["torso", "sleeve_long_L", "sleeve_long_R"]:
+		parts_hide.append_array(hide_of.call(piece.call(id)))
+		parts_tris += (piece.call(id) as SoldierPart).tri_count
+	parts_hide.sort()
+	_check(parts_tris == whole.tri_count and parts_hide == whole_hide,
+			"torso + both long sleeves are the whole shirt (%d / %d tris, %d / %d hidden)" % [parts_tris, whole.tri_count,
+			parts_hide.size(), whole_hide.size()])
+	var split_root := (load("res://assets/characters/soldier/soldier_base_body.scn") as PackedScene).instantiate()
+	var split_skel: Skeleton3D = split_root.find_children("*", "Skeleton3D", true, false)[0]
+	for sfx in ["L", "R"]:
+		var side := 1 if sfx == "L" else -1
+		var lng: SoldierPart = piece.call("sleeve_long_" + sfx)
+		var rol: SoldierPart = piece.call("sleeve_rolled_" + sfx)
+		var sho: SoldierPart = piece.call("sleeve_short_" + sfx)
+		var lset := {}
+		for t in hide_of.call(lng):
+			lset[t] = true
+		var subset := true
+		for p in [rol, sho]:
+			for t in hide_of.call(p):
+				subset = subset and lset.has(t)
+		_check(subset and (hide_of.call(sho) as PackedInt32Array).size() < (hide_of.call(rol) as PackedInt32Array).size()
+				and (hide_of.call(rol) as PackedInt32Array).size() < (hide_of.call(lng) as PackedInt32Array).size(),
+				"%s: short < rolled < long sleeve in hidden skin, each within the long's" % sfx)
+		_check(("forearm_" + sfx) in lng.covers and not ("forearm_" + sfx) in rol.covers,
+				"%s: the long sleeve covers the forearm, the rolled one leaves it bare" % sfx)
+		for cut in [["rolled", rol, "above_elbow"], ["short", sho, "mid_bicep"]]:
+			var su: PackedFloat32Array = (cut[1] as SoldierPart).mesh.get_meta("sleeve_u")
+			var u_end := -1.0
+			for u in su:
+				u_end = maxf(u_end, u)
+			var want := SeamRings.arm_u(split_skel, side, cut[2])
+			_check(absf(u_end - want) < 0.002, "%s: the %s sleeve ends on its seam ring (u %.3f, ring %.3f)" % [sfx, cut[0], u_end, want])
+		_check(lng.hides_slots.has("wrist_" + sfx) and rol.hides_slots.is_empty() and sho.hides_slots.is_empty(),
+				"%s: only the long sleeve hides the wrist slot" % sfx)
+	split_root.free()
+	var mixed := SoldierLoadout.of(["shirt_combat", "pants_multicam"])
+	mixed.equip("shirt_combat_sleeve_rolled_L")
+	_check(mixed.part_ids() == [&"pants_multicam", &"shirt_combat_sleeve_long_R", &"shirt_combat_sleeve_rolled_L",
+			&"shirt_combat_torso"], "rolling one sleeve keeps the rest of the shirt (%s)" % [mixed.part_ids()])
+	mixed.equip("shirt_combat")
+	_check(mixed.part_ids() == [&"pants_multicam", &"shirt_combat"], "the whole shirt replaces its pieces")
+	GltfSoldierModel.default_loadout = SoldierLoadout.of(["shirt_combat_torso", "shirt_combat_sleeve_rolled_L",
+			"shirt_combat_sleeve_short_R"])
+	var split_m := GltfSoldierModel.new()
+	root.add_child(split_m)
+	var split_body: MeshInstance3D = split_m._skel.find_children("*", "MeshInstance3D", false, false)[0]
+	var split_hidden := {}
+	for id in ["torso", "sleeve_rolled_L", "sleeve_short_R"]:
+		_check(split_m._skel.get_node_or_null("shirt_combat_" + id) != null, "the mixed-sleeve soldier wears %s" % id)
+		for t in hide_of.call(piece.call(id)):
+			split_hidden[t] = true
+	_check(split_body.mesh.surface_get_array_index_len(0) / 3 == ntris - split_hidden.size(),
+			"the mixed-sleeve soldier hides exactly its pieces' skin")
+	split_m.queue_free()
+	GltfSoldierModel.default_loadout = null
 	var rt := SoldierLoadout.from_dict(SoldierLoadout.of(["shirt_combat", "boots_coyote"]).to_dict())
 	_check(rt.part_ids() == [&"boots_coyote", &"shirt_combat"] and rt.part_in(&"sleeve_R") == &"shirt_combat",
 			"a loadout survives to_dict / from_dict")

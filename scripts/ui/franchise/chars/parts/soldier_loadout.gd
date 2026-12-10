@@ -14,7 +14,9 @@ static func of(ids: Array) -> SoldierLoadout:
 	return l
 
 
-## Puts the part on (by id or SoldierPart), taking off whatever filled any of its slots. False if it isn't catalogued.
+## Puts the part on (by id or SoldierPart), taking off whatever filled any of its slots. A part split into pieces
+## (SoldierPart.split_into) is swapped for them first, so only the piece in the way comes off. False if it isn't
+## catalogued.
 func equip(part) -> bool:
 	var p: SoldierPart = part if part is SoldierPart else PartCatalog.get_part(StringName(part))
 	if p == null:
@@ -22,7 +24,14 @@ func equip(part) -> bool:
 		return false
 	for s in p.slots:
 		if parts.has(StringName(s)):
+			var old := PartCatalog.get_part(parts[StringName(s)])
 			take_off(parts[StringName(s)])
+			if old != null and old.id != p.id:
+				for piece_id in old.split_into:
+					var piece := PartCatalog.get_part(StringName(piece_id))
+					if piece != null and not Array(piece.slots).any(func(ps): return p.slots.has(ps)):
+						for ps in piece.slots:
+							parts[StringName(ps)] = piece.id
 	for s in p.slots:
 		parts[StringName(s)] = p.id
 	emit_changed()
