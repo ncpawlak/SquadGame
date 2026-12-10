@@ -87,7 +87,7 @@ const THUMB_CURL := [0.35, 0.45, 0.4]
 const FINGERS := ["Index", "Middle", "Ring", "Pinky"]
 ## Full hands on the pistol grip: palm against its right face, fingers forward round its front (square to the grip's
 ## rake), palm facing left.
-const RIGHT_PALM := RIFLE_GRIP + Vector3(0.06, 0.0, -0.065)
+const RIGHT_PALM := RIFLE_GRIP + Vector3(0.01, 0.045, -0.065)
 const RIGHT_FINGERS := Vector3(-1.0, -0.35, 0.15)
 ## Full hands on the foregrip: the knuckles at its front-left corner, so the fingers close round its front.
 const LEFT_PALM_FULL := Vector3(-0.155, -0.13, 0.08)
@@ -105,6 +105,10 @@ const ONE_HAND_CLIPS := [&"reload", &"victory"]
 const AIM_CLIPS := [&"idle_aiming", &"crouch_aiming"]
 ## How fast the rig's two-hand and shoulder weights follow a clip change (per second).
 const RIG_RATE := 8.0
+## Arm IK: how far the elbow swings from the clip's toward lining the forearm up with the gripping hand (0..1), and the
+## share of the hand's twist about the forearm that the forearm takes (the Mixamo rig has no twist bones).
+const ELBOW_FOLLOW := {"Left": 0.8, "Right": 0.4}
+const WRIST_TWIST_SHARE := 0.5
 
 ## Solved once from the idle_aiming pose (shared by all): the rifle relative to the right hand bone, and both hand
 ## bones relative to the rifle.
@@ -500,6 +504,43 @@ func current_clip() -> StringName:
 	return _clip
 
 
+## Plays `clip` from its start at 1x, bypassing set_state (the rifle rig follows it). For tools/outfit_lab.gd.
+func play_clip(clip: StringName) -> void:
+	_play(clip, 0.0, true)
+	_anim.speed_scale = 1.0
+	_rig_mod.snap()
+
+
+# Read access for tools (tools/outfit_lab.gd).
+func skeleton() -> Skeleton3D:
+	return _skel
+
+
+func animation_player() -> AnimationPlayer:
+	return _anim
+
+
+func body_instance() -> MeshInstance3D:
+	return _body
+
+
+## The base body without any part's covered skin removed.
+func bare_body_mesh() -> ArrayMesh:
+	return _bare_mesh
+
+
+func worn_instances() -> Array[MeshInstance3D]:
+	return _worn
+
+
+func rifle_node() -> Node3D:
+	return _rifle
+
+
+func rifle_rig() -> SkeletonModifier3D:
+	return _rig_mod
+
+
 func kick() -> void:
 	_kick = 1.0
 
@@ -531,6 +572,9 @@ class RifleRig extends SkeletonModifier3D:
 	var weights := Vector2(-1, -1)    # (two-hand, shoulder); negative until the first frame snaps them
 	var _bones := {}
 	var _full_hands := false
+	var _rest_rel := {}
+	var _upper_rel := {}
+	var _fore_dir := {}
 
 	func setup(m: GltfSoldierModel) -> void:
 		model = m
@@ -538,6 +582,15 @@ class RifleRig extends SkeletonModifier3D:
 		for b in ["RightArm", "RightForeArm", "RightHand", "LeftArm", "LeftForeArm", "LeftHand", "Spine2", "Neck",
 				"LeftHandIndex1", "LeftHandIndex2", "LeftHandIndex3"]:
 			_bones[b] = sk.find_bone("mixamorig_" + b)
+		for side in ["Left", "Right"]:
+			var ur := sk.get_bone_global_rest(_bones[side + "Arm"]).basis.orthonormalized()
+			var frt := sk.get_bone_global_rest(_bones[side + "ForeArm"])
+			var fr := frt.basis.orthonormalized()
+			var hrt := sk.get_bone_global_rest(_bones[side + "Hand"])
+			var hr := hrt.basis.orthonormalized()
+			_rest_rel[side] = fr.inverse() * hr
+			_upper_rel[side] = ur.inverse() * fr
+			_fore_dir[side] = (fr.inverse() * (hrt.origin - frt.origin)).normalized()
 		_full_hands = sk.find_bone("mixamorig_LeftHandPinky1") >= 0 and sk.find_bone("mixamorig_RightHandPinky1") >= 0
 		if _full_hands:
 			for side in ["Left", "Right"]:
@@ -642,10 +695,31 @@ class RifleRig extends SkeletonModifier3D:
 			return
 		pole = pole.normalized()
 		var cos_a := clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -1.0, 1.0)
-		var elbow := a + dir * (l1 * cos_a) + pole * (l1 * sqrt(1.0 - cos_a * cos_a))
 		var wrist := a + dir * d
+		# Swing the elbow round its circle toward where the forearm would point straight along the hand (no wrist
+		# bend), from the clip's elbow by ELBOW_FOLLOW, never lifting it above the shoulder's level.
+		var rest: Basis = _rest_rel[side]
+		var hand_rot := target.basis.orthonormalized()
+		var along := hand_rot * (rest.inverse() * Vector3.UP)
+		var ideal := -(along - dir * along.dot(dir))
+		if ideal.length_squared() > 1e-6:
+			var swung := pole.slerp(ideal.normalized(), ELBOW_FOLLOW[side])
+			if swung.y > pole.y and swung.y > 0.0:
+				swung = (swung - Vector3.UP * (swung.y - maxf(pole.y, 0.0)))
+				swung = (swung - dir * swung.dot(dir)).normalized()
+			pole = swung
+		var elbow := a + dir * (l1 * cos_a) + pole * (l1 * sqrt(1.0 - cos_a * cos_a))
 		var r1 := Basis(Quaternion((b - a).normalized(), (elbow - a).normalized()))
-		sk.set_bone_global_pose(upper, Transform3D(r1 * gu.basis, a))
-		var r2 := Basis(Quaternion((r1 * (c - b)).normalized(), (wrist - elbow).normalized()))
-		sk.set_bone_global_pose(lower, Transform3D(r2 * r1 * gl.basis, elbow))
+		var up_b := r1 * gu.basis
+		sk.set_bone_global_pose(upper, Transform3D(up_b, a))
+		# The elbow is a hinge: the forearm keeps its rest roll relative to the upper arm, just bent onto the new
+		# forearm line. The hand's twist about that line (pronation) is then split between the forearm and the wrist,
+		# as the rig has no forearm twist bones and either joint alone would collapse (candy-wrapper).
+		var axis := (wrist - elbow).normalized()
+		var hinge: Basis = up_b.orthonormalized() * _upper_rel[side]
+		hinge = Basis(Quaternion((hinge * _fore_dir[side]).normalized(), axis)) * hinge
+		var w := Quaternion(hand_rot * (hinge * rest).inverse())
+		var twist := wrapf(2.0 * atan2(Vector3(w.x, w.y, w.z).dot(axis), w.w), -PI, PI)
+		var fore := Basis(axis, twist * WRIST_TWIST_SHARE) * hinge
+		sk.set_bone_global_pose(lower, Transform3D(fore * Basis.from_scale(gl.basis.get_scale()), elbow))
 		sk.set_bone_global_pose(end, Transform3D(target.basis, wrist))

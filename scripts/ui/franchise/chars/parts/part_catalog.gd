@@ -30,10 +30,15 @@ static func for_slot(slot: StringName) -> Array[SoldierPart]:
 	return out
 
 
-## Forget the scan (after the fitter adds or changes a part).
-static func reload() -> void:
+static var _fresh := false
+
+
+## Forget the scan (after the fitter adds or changes a part). `fresh` also rereads every part (and its mesh and
+## textures) from disk on the next scan instead of reusing what is already loaded; for tools/outfit_lab.gd.
+static func reload(fresh := false) -> void:
 	_parts.clear()
 	_scanned = false
+	_fresh = fresh
 
 
 static func _scan() -> void:
@@ -41,6 +46,7 @@ static func _scan() -> void:
 		return
 	_scanned = true
 	_scan_dir(ROOT)
+	_fresh = false
 
 
 static func _scan_dir(dir: String) -> void:
@@ -48,7 +54,8 @@ static func _scan_dir(dir: String) -> void:
 		if f.ends_with("/"):
 			_scan_dir(dir + f)
 		elif f.ends_with(".tres"):
-			var p := load(dir + f) as SoldierPart
+			var mode := ResourceLoader.CACHE_MODE_REPLACE_DEEP if _fresh else ResourceLoader.CACHE_MODE_REUSE
+			var p := ResourceLoader.load(dir + f, "", mode) as SoldierPart
 			if p == null:
 				continue
 			if _parts.has(p.id):

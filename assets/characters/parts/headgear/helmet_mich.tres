@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="SoldierPart" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/characters/parts/headgear/helmet_mich_albedo.jpg" id="1_l72v6"]
+[ext_resource type="ArrayMesh" path="res://assets/characters/parts/headgear/helmet_mich.res" id="1_lu35a"]
+[ext_resource type="Script" path="res://scripts/ui/franchise/chars/parts/soldier_part.gd" id="2_02h4s"]
+[ext_resource type="Texture2D" path="res://assets/characters/parts/headgear/helmet_mich_normal.jpg" id="3_pajtk"]
+
+[resource]
+script = ExtResource("2_02h4s")
+id = &"helmet_mich"
+display_name = "Helmet Mich"
+slots = PackedStringArray("headgear")
+split_into = PackedStringArray()
+mesh = ExtResource("1_lu35a")
+albedo = ExtResource("1_l72v6")
+normal = ExtResource("3_pajtk")
+layer = 2
+hides_slots = PackedStringArray()
+tags = PackedStringArray()
+covers = PackedStringArray("head")
+tri_count = 26706

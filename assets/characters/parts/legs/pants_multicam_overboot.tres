@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="SoldierPart" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/characters/parts/legs/pants_multicam_straight_albedo.jpg" id="1_ke2p7"]
+[ext_resource type="ArrayMesh" path="res://assets/characters/parts/legs/pants_multicam_straight.res" id="1_submj"]
+[ext_resource type="Script" path="res://scripts/ui/franchise/chars/parts/soldier_part.gd" id="2_4eu60"]
+[ext_resource type="Texture2D" path="res://assets/characters/parts/legs/pants_multicam_straight_normal.jpg" id="3_o25j5"]
+
+[resource]
+script = ExtResource("2_4eu60")
+id = &"pants_multicam_overboot"
+display_name = "Multicam Pants (Over Boot)"
+slots = PackedStringArray("legs")
+split_into = PackedStringArray()
+mesh = ExtResource("1_submj")
+albedo = ExtResource("1_ke2p7")
+normal = ExtResource("3_o25j5")
+hides_slots = PackedStringArray()
+tags = PackedStringArray("over_boot")
+covers = PackedStringArray("hips", "thigh_L", "knee_L", "shin_L", "thigh_R", "knee_R", "shin_R")
+tri_count = 29347

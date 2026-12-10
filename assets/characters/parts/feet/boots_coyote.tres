@@ -10,6 +10,7 @@ script = ExtResource("4_u1xd8")
 id = &"boots_coyote"
 display_name = "Coyote boots"
 slots = PackedStringArray("feet")
+split_into = PackedStringArray()
 mesh = ExtResource("2_fvns1")
 albedo = ExtResource("1_oecgt")
 normal = ExtResource("3_yac84")

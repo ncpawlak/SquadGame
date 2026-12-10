@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="SoldierPart" format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/characters/parts/ears/headset_comtac.res" id="1_h5uhj"]
+[ext_resource type="Texture2D" path="res://assets/characters/parts/ears/headset_comtac_albedo.jpg" id="1_nyyut"]
+[ext_resource type="Script" path="res://scripts/ui/franchise/chars/parts/soldier_part.gd" id="2_sadoe"]
+[ext_resource type="Texture2D" path="res://assets/characters/parts/ears/headset_comtac_normal.jpg" id="3_0adap"]
+
+[resource]
+script = ExtResource("2_sadoe")
+id = &"headset_comtac"
+display_name = "Headset Comtac"
+slots = PackedStringArray("ears")
+split_into = PackedStringArray()
+mesh = ExtResource("1_h5uhj")
+albedo = ExtResource("1_nyyut")
+normal = ExtResource("3_0adap")
+layer = 4
+hides_slots = PackedStringArray()
+requires = {
+"headgear": ""
+}
+tags = PackedStringArray()
+covers = PackedStringArray()
+tri_count = 39772

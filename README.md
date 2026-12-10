@@ -175,6 +175,10 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   as baked. Turn it on with `SoldierActor.USE_GLTF`, or pass `gltf` to
   `tools/shot_viewer3d.gd` (`gltfshots <dir>` saves close-ups, posed frames, skin tones and wide shots). Rig and deformation report:
   `godot --headless --path . --script res://tools/gltf_soldier_report.gd`.
+  **Outfit Lab** (`tools/outfit_lab.tscn`): dress, pose and inspect the modular soldier (a part per slot, clip scrub, rifle,
+  bone-following camera presets, bare-body / covered-skin / x-ray / bone debug views, a part-rule inspector that saves the
+  `.tres`, auto-reload when a fitter rewrites a part). `godot --path . res://tools/outfit_lab.tscn -- --shots <dir> --parts a,b
+  --pose idle_aiming@0.5 --views full_34,hand_R` saves screenshots without the UI (see its header).
 - **Each week**: all teams train at each soldier's intensity, every match is played, XP is awarded, then fatigue
   and injuries update. AI teams train every week on Auto (rest the exhausted, ease veterans, push fresh young players) and auto-spend skill points. Home → **Weekly Training** opens the
   intensity screen; **Confirm & Train** runs this week's training right away and shows the results (XP gained, the
@@ -677,6 +681,7 @@ godot --headless --path . --script res://tests/fps_match_tests.gd  # first-perso
 godot --headless --path . --script res://tests/fantasy_draft_ui.gd  # fantasy draft room and Set Roster tile
 godot --headless --path . --script res://tests/fx_tests.gd  # UI animation helpers and CapBar end states
 godot --headless --path . --script res://tests/gltf_soldier_tests.gd  # Mixamo-rigged Meshy soldier: asset, clip choice, rifle, team colours
+godot --headless --path . --script res://tests/outfit_lab_tests.gd  # Outfit Lab: loads, dresses, poses
 godot --headless --path . --script res://tests/data_edit_tests.gd  # Data Edit model on a scratch copy of league.json
 godot --headless --path . --script res://tests/camp_tests.gd  # focus camp: formula, groups, run-all, determinism
 godot --headless --path . --script res://tests/potential_sort_tests.gd  # POT sort key: grade first, stars tiebreak

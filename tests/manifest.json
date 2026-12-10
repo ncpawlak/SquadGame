@@ -35,6 +35,7 @@
     "ledger_tests":               {"tags": ["fast"]},
     "nav_audit":                  {"tags": ["fast", "ui"]},
     "parallel_sim_tests":         {"tags": ["slow", "sim"], "timeout_sec": 1800},
+    "outfit_lab_tests":           {"tags": ["fast", "ui"]},
     "player_career_tests":        {"tags": ["fast"]},
     "player_draft_tests":         {"tags": ["fast"]},
     "player_hub_smoke":           {"tags": ["fast", "ui"]},

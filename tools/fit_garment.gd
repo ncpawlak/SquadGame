@@ -67,6 +67,13 @@ var bottom_wear := false   # trousers (two legs, waist on top) rather than a top
 var boots := false         # a pair of boots (name contains "boot"): two separate pieces, open at the shaft tops
 var helmet := false        # a helmet (name contains "helmet"): one rigid piece on the Head bone, open underneath
 var head_bind := -1
+## Top options (after the part id): `cuff=<SeamRings.ARM ring>` ends the sleeves there instead of at the wrist (a short-
+## sleeved T-shirt: `cuff=mid_bicep`); `sleeveless` fits a vest or tank top, torso only, with open armholes.
+var cuff := ""
+var sleeveless := false
+## `hollow`: the garment is a closed double wall (outer and inner cloth joined round its openings) rather than capped;
+## the inner wall is stripped by casting rays (_strip_inner) instead of cutting caps.
+var hollow := false
 var sk: Skeleton3D
 var body_mi: MeshInstance3D
 var weld := PackedInt32Array()   # garment vertex -> the first vertex at the same place (UV seams split vertices)
@@ -89,6 +96,10 @@ func _ekey(i: int, j: int) -> Vector2i:
 
 
 func _init() -> void:
+	_main.call_deferred()
+
+
+func _main() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() >= 2 and args[0] == "--part":
 		# Refresh a fitted part's .tres only (after --import brings in new textures).
@@ -116,7 +127,19 @@ func _init() -> void:
 	bottom_wear = not boots and not helmet and _is_bottom()
 	var kind := "helmet" if helmet else "boots" if boots else "bottom" if bottom_wear else "top"
 	print("garment kind: ", kind)
-	slots = PackedStringArray(args.slice(2)) if args.size() > 2 else SoldierPart.default_slots(kind)
+	var rest := PackedStringArray()
+	for a in args.slice(2):
+		if a.begins_with("cuff="):
+			cuff = a.trim_prefix("cuff=")
+		elif a == "sleeveless":
+			sleeveless = true
+		elif a == "hollow":
+			hollow = true
+		else:
+			rest.append(a)
+	if rest.is_empty() and sleeveless:
+		rest = PackedStringArray(["torso"])
+	slots = rest if not rest.is_empty() else SoldierPart.default_slots(kind)
 	out = SoldierPart.folder_for(slots[0])
 	_load_body()
 	if helmet:
@@ -132,6 +155,8 @@ func _init() -> void:
 		_write_part(args[1])
 		quit()
 		return
+	if hollow:
+		await _strip_inner()
 	_cut_caps()
 	var fit := _fit_boots() if boots else _fit_bottom() if bottom_wear else _fit()
 	if bottom_wear:
@@ -280,6 +305,11 @@ func _cut_caps() -> void:
 			fn[t] = -fn[t]
 	# [direction, side of x the seed must be on (0 = either)]
 	var seeds := {"top": [Vector3.UP, 0], "bottom": [Vector3.DOWN, 0], "left": [Vector3.RIGHT, 0], "right": [Vector3.LEFT, 0]}
+	if hollow:
+		seeds = {}
+	elif sleeveless:
+		# The outermost faces at the sides are the torso's own flanks; armhole caps, if any, go with the inner shell.
+		seeds = {"top": [Vector3.UP, 0], "bottom": [Vector3.DOWN, 0]}
 	if bottom_wear:
 		var cx := _aabb(sv).get_center().x
 		seeds = {"waist": [Vector3.UP, 0], "cuff L": [Vector3.DOWN, 1], "cuff R": [Vector3.DOWN, -1]}
@@ -347,6 +377,90 @@ func _cut_caps() -> void:
 			b = b.expand(sv[i])
 		print("  rim %3d verts  centre %s  size %s" % [l.size(), b.get_center(), b.size])
 
+
+## A hollow garment: each face casts rays out along its normal (and four tilted HOLLOW_TILT off it); one whose rays
+## mostly hit the garment again faces its inside (the inner wall), and goes.
+const HOLLOW_TILT := 0.6
+
+
+func _strip_inner() -> void:
+	var faces := PackedVector3Array()
+	for k in sidx:
+		faces.append(sv[k])
+	var shape := ConcavePolygonShape3D.new()
+	shape.backface_collision = true
+	shape.set_faces(faces)
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	cs.shape = shape
+	body.add_child(cs)
+	root.add_child(body)
+	await physics_frame
+	await physics_frame
+	var space := root.get_world_3d().direct_space_state
+	var size := _aabb(sv).get_longest_axis_size()
+	var q := PhysicsRayQueryParameters3D.new()
+	var nt := sidx.size() / 3
+	var outer := PackedByteArray()
+	outer.resize(nt)
+	# Sleeveless: rays from a strap's inner side escape through the open neck, so instead a face is outer when its normal
+	# points away from the torso's vertical axis (the middle of its slice).
+	var mid := {}
+	if sleeveless:
+		var cnt := {}
+		for p in sv:
+			var k := int(floor(p.y / 0.02))
+			mid[k] = mid.get(k, Vector2.ZERO) + Vector2(p.x, p.z)
+			cnt[k] = cnt.get(k, 0) + 1
+		for k in mid:
+			mid[k] /= cnt[k]
+	for t in nt:
+		var a := sv[sidx[t * 3]]
+		if sleeveless:
+			var cc := (a + sv[sidx[t * 3 + 1]] + sv[sidx[t * 3 + 2]]) / 3.0
+			var nn := sn[sidx[t * 3]] + sn[sidx[t * 3 + 1]] + sn[sidx[t * 3 + 2]]
+			var r := Vector2(cc.x, cc.z) - (mid[int(floor(cc.y / 0.02))] as Vector2)
+			var h := Vector2(nn.x, nn.z)
+			if h.length() > absf(nn.y) * 0.6:
+				outer[t] = 1 if h.dot(r) > 0.0 else 0
+				continue
+		var c := (a + sv[sidx[t * 3 + 1]] + sv[sidx[t * 3 + 2]]) / 3.0
+		var n := (sn[sidx[t * 3]] + sn[sidx[t * 3 + 1]] + sn[sidx[t * 3 + 2]]).normalized()
+		var u := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
+		var v := n.cross(u)
+		var out := 0
+		for d in [n, n + u * HOLLOW_TILT, n - u * HOLLOW_TILT, n + v * HOLLOW_TILT, n - v * HOLLOW_TILT]:
+			q.from = c + n * 0.002 * size
+			q.to = c + (d as Vector3).normalized() * 2.0 * size
+			if space.intersect_ray(q).is_empty():
+				out += 1
+		outer[t] = 1 if out >= 2 else 0
+	body.queue_free()
+	# Thin parts (a tank top's straps) get stray faces wrong both ways: each face goes with the majority of itself and
+	# its edge neighbours, twice over.
+	_weld()
+	var by_edge := {}
+	for t in nt:
+		for k in 3:
+			by_edge.get_or_add(_ekey(sidx[t * 3 + k], sidx[t * 3 + (k + 1) % 3]), []).append(t)
+	for it in 2:
+		var nxt := outer.duplicate()
+		for t in nt:
+			var votes := int(outer[t])
+			var n := 1
+			for k in 3:
+				for u in by_edge[_ekey(sidx[t * 3 + k], sidx[t * 3 + (k + 1) % 3])]:
+					if u != t:
+						votes += outer[u]
+						n += 1
+			nxt[t] = 1 if votes * 2 > n else 0
+		outer = nxt
+	var keep := PackedInt32Array()
+	for t in nt:
+		if outer[t]:			keep.append_array([sidx[t * 3], sidx[t * 3 + 1], sidx[t * 3 + 2]])
+	var before := sidx.size() / 3
+	_compact(keep)
+	print("hollow: kept the outer wall, %d -> %d tris" % [before, sidx.size() / 3])
 
 ## Meshy builds cloth as a thick shell; once the rims joining them are cut, the outer and inner surfaces come apart.
 ## Keep the biggest piece (the outer surface): the inner one would only sit inside the body.
@@ -445,6 +559,7 @@ class Sleeve:
 	var len_b := 0.0
 	var root_r := 0.0
 	var ratio := PackedFloat32Array() # radial scale per u bin
+	var u_end := 1.0                  # the cuff's place on the whole arm chain (SeamRings), for sleeve_u
 
 
 const UBINS := 20
@@ -465,9 +580,19 @@ func _fit() -> Dictionary:
 		if v.y < bottom + 0.4 * (top - bottom):
 			half = maxf(half, absf(v.x))
 	var armpit := INF
-	for v in sv:
-		if absf(v.x) > half + 0.03 and absf(v.x) < half + 0.06:
-			armpit = minf(armpit, v.y)
+	if sleeveless:
+		# The armholes: open rims off the middle (the collar and hem are centred); the armpit is their lowest point.
+		for loop in _rims():
+			var c := Vector3.ZERO
+			for i in loop:
+				c += sv[i] / loop.size()
+			if absf(c.x) > 0.3 * half:
+				for i in loop:
+					armpit = minf(armpit, sv[i].y)
+	else:
+		for v in sv:
+			if absf(v.x) > half + 0.03 and absf(v.x) < half + 0.06:
+				armpit = minf(armpit, v.y)
 	var b_armpit := INF
 	var j := _bone("LeftArm")
 	for i in bv.size():
@@ -481,7 +606,8 @@ func _fit() -> Dictionary:
 
 	var sleeves := {}
 	for side in [1, -1]:
-		sleeves[side] = _sleeve(side, half, armpit, reach)
+		if not sleeveless:
+			sleeves[side] = _sleeve(side, half, armpit, reach)
 	var w_arm := PackedFloat32Array()
 	var u_of := PackedFloat32Array()
 	w_arm.resize(sv.size())
@@ -490,6 +616,9 @@ func _fit() -> Dictionary:
 	proj.resize(sv.size())
 	for i in sv.size():
 		var p := sv[i]
+		if sleeveless:
+			u_of[i] = -1.0
+			continue
 		var sl: Sleeve = sleeves[1 if p.x >= 0.0 else -1]
 		var c := _closest(sl.pts, p)
 		proj[i] = c
@@ -499,7 +628,7 @@ func _fit() -> Dictionary:
 		if s < 0.0 and p.y < armpit:
 			w = 0.0
 		w_arm[i] = w
-		u_of[i] = clampf(s / sl.len_s, 0.0, 1.0) if w > 0.5 else -1.0
+		u_of[i] = clampf(s / sl.len_s, 0.0, 1.0) * sl.u_end if w > 0.5 else -1.0
 
 	# Torso slices: garment (torso part) by its own y, body (torso vertices) by body y.
 	var g := _slices(sv, func(i): return w_arm[i] < 0.5, bottom, top, YBIN)
@@ -508,7 +637,7 @@ func _fit() -> Dictionary:
 	var nrm := PackedVector3Array()
 	out.resize(sv.size())
 	nrm.resize(sv.size())
-	for side in [1, -1]:
+	for side in sleeves:
 		_arm_ratio(sleeves[side], w_arm, side, barm, ARM_EASE)
 	for i in sv.size():
 		var p := sv[i]
@@ -663,6 +792,7 @@ func _shafts(bp: PackedVector3Array) -> Array:
 		var e1 := (Vector3.RIGHT - d * d.x).normalized()
 		var sh := {"side": side, "cx": cx, "ank": ank, "d": d, "e1": e1, "e2": d.cross(e1)}
 		var inner := {}
+		var outer := {}
 		var top := PackedFloat32Array()
 		top.resize(TUCK_ANG)
 		top.fill(-INF)
@@ -674,21 +804,27 @@ func _shafts(bp: PackedVector3Array) -> Array:
 				continue
 			var k := Vector2i(floori(c.x / TUCK_H), int(c.z))
 			inner[k] = minf(inner.get(k, INF), c.y)
+			outer[k] = maxf(outer.get(k, 0.0), c.y)
 			top[int(c.z)] = maxf(top[int(c.z)], c.x)
 		# Smooth the profile (the shell is noisy: laces, folds) and fill holes from neighbours.
 		var prof := {}
+		var oprof := {}
 		for k in inner:
 			var s := 0.0
+			var so := 0.0
 			var n := 0
 			for dh in range(-2, 3):
 				for da in range(-1, 2):
 					var kk := Vector2i(k.x + dh, posmod(k.y + da, TUCK_ANG))
 					if inner.has(kk):
 						s += inner[kk]
+						so = maxf(so, outer[kk])
 						n += 1
 			prof[k] = s / n
+			oprof[k] = so
 		sh["top"] = top
 		sh["prof"] = prof
+		sh["oprof"] = oprof
 		res.append(sh)
 	return res
 
@@ -700,8 +836,8 @@ func _polar(sh: Dictionary, p: Vector3) -> Vector3:
 	return Vector3(q.dot(sh["d"]), r.length(), posmod(int(floor((r.angle() + PI) / TAU * TUCK_ANG)), TUCK_ANG))
 
 
-func _shaft_radius(sh: Dictionary, h: float, a: int) -> float:
-	var prof: Dictionary = sh["prof"]
+func _shaft_radius(sh: Dictionary, h: float, a: int, key := "prof") -> float:
+	var prof: Dictionary = sh[key]
 	var hb := floori(h / TUCK_H)
 	for reach in 4:
 		for dh in [0, -reach, reach]:
@@ -752,6 +888,8 @@ func _tuck(fit: Dictionary) -> Dictionary:
 
 
 func _tuck_one(fit: Dictionary, part: SoldierPart) -> PackedVector3Array:
+	if part.tags.has("over_boot"):
+		return _over_one(fit, part)
 	var pv: PackedVector3Array = part.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 	var out := pv.duplicate()
 	var moved := 0
@@ -778,6 +916,38 @@ func _tuck_one(fit: Dictionary, part: SoldierPart) -> PackedVector3Array:
 				out[i] = axial + (pv[i] - axial) * (allow / c.y)
 				moved += 1
 	print("tucked %d of %d %s vertices into the boots" % [moved, pv.size(), part.id])
+	return out
+
+
+## Trousers tagged "over_boot" go over the shaft instead: every vertex beside the boot (below its top) is pushed out to
+## OVER_EASE past the shaft's outer surface, fading out over OVER_BLEND above the top so the leg falls straight.
+const OVER_EASE := 0.008
+const OVER_BLEND := 0.08
+
+
+func _over_one(fit: Dictionary, part: SoldierPart) -> PackedVector3Array:
+	var pv: PackedVector3Array = part.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var out := pv.duplicate()
+	var moved := 0
+	for sh in fit["shafts"]:
+		var top: PackedFloat32Array = sh["top"]
+		var ank: Vector3 = sh["ank"]
+		var d: Vector3 = sh["d"]
+		for i in pv.size():
+			if (pv[i].x - sh["cx"]) * sh["side"] <= 0.0:
+				continue
+			var c := _polar(sh, pv[i])
+			var a := int(c.z)
+			if c.y > 0.2 or c.x > top[a] + OVER_BLEND:
+				continue
+			var need := _shaft_radius(sh, minf(c.x, top[a] - TUCK_H), a, "oprof") + OVER_EASE
+			if c.x > top[a]:
+				need = lerpf(need, c.y, (c.x - top[a]) / OVER_BLEND)
+			if c.y < need and need < INF and c.y > 0.0:
+				var axial := ank + d * (pv[i] - ank).dot(d)
+				out[i] = axial + (pv[i] - axial) * (need / c.y)
+				moved += 1
+	print("pushed %d of %d %s vertices out over the boots" % [moved, pv.size(), part.id])
 	return out
 
 
@@ -960,10 +1130,17 @@ func _sleeve(side: int, half: float, armpit: float, reach: float) -> Sleeve:
 	sl.pts.append(end)
 	sl.len_s = _length(sl.pts)
 	var pre := "Left" if side > 0 else "Right"
-	var wrist := _bone(pre + "Hand")
-	var elbow := _bone(pre + "ForeArm")
-	wrist -= (wrist - elbow).normalized() * CUFF_SHORT
-	sl.body = PackedVector3Array([_bone(pre + "Arm"), elbow, wrist])
+	var chain := SeamRings.arm_chain(sk, side)
+	sl.body = chain
+	if cuff != "":
+		# A short sleeve: the body chain stops at the cuff's ring; sleeve_u stays in whole-arm units (u_end).
+		var arc := SeamRings.arm_arc(sk, side, cuff)
+		var at := _along(chain, arc)
+		sl.body = PackedVector3Array([chain[0]])
+		if arc > chain[0].distance_to(chain[1]) + 0.001:
+			sl.body.append(chain[1])
+		sl.body.append(at[0])
+		sl.u_end = arc / _length(chain)
 	sl.len_b = _length(sl.body)
 	for v in sv:
 		if absf(v.x * side - half - 0.04) < 0.01 and v.y > armpit - 0.02:
@@ -1576,6 +1753,84 @@ func _compact(keep: PackedInt32Array) -> void:
 	sidx = ni
 
 
+## Some helmets (a MICH) model the retention harness inside the shell: a nape pad and straps well in from the wall,
+## where the head goes. Each separate piece (welded by position) other than the shell whose median distance to the
+## shell is over HARNESS_DEPTH (fraction of the helmet's width) is dropped; the pads, which line the wall, stay.
+const HARNESS_DEPTH := 0.06
+
+
+func _strip_harness(box: AABB) -> void:
+	var tol := 0.001 * box.size.y
+	var weldk := {}
+	var parent := PackedInt32Array()
+	parent.resize(sv.size())
+	for i in sv.size():
+		var key := Vector3i((sv[i] / tol).round())
+		if not weldk.has(key):
+			weldk[key] = i
+		parent[i] = weldk[key]
+	var find := func(x: int) -> int:
+		while parent[x] != x:
+			parent[x] = parent[parent[x]]
+			x = parent[x]
+		return x
+	for t in sidx.size() / 3:
+		var a: int = find.call(sidx[t * 3])
+		for j in [1, 2]:
+			var b: int = find.call(sidx[t * 3 + j])
+			if a != b:
+				parent[b] = a
+	var tris := {}
+	for t in sidx.size() / 3:
+		var c: int = find.call(sidx[t * 3])
+		if not tris.has(c):
+			tris[c] = PackedInt32Array()
+		tris[c].append(t)
+	var shell: int = tris.keys()[0]
+	for c in tris:
+		if tris[c].size() > tris[shell].size():
+			shell = c
+	# Each other piece's triangles further than HARNESS_DEPTH from the shell's vertices (a grid of that cell size) go.
+	var depth := HARNESS_DEPTH * box.size.x
+	var grid := {}
+	for t in tris[shell]:
+		for j in 3:
+			var p := sv[sidx[t * 3 + j]]
+			var k := Vector3i((p / depth).floor())
+			if not grid.has(k):
+				grid[k] = PackedVector3Array()
+			grid[k].append(p)
+	var report := []
+	var keep := PackedInt32Array()
+	for c in tris:
+		var list: PackedInt32Array = tris[c]
+		var n := 0
+		for t in list:
+			if c != shell:
+				var p := (sv[sidx[t * 3]] + sv[sidx[t * 3 + 1]] + sv[sidx[t * 3 + 2]]) / 3.0
+				var k0 := Vector3i((p / depth).floor())
+				var near := false
+				for dx in range(-1, 2):
+					for dy in range(-1, 2):
+						for dz in range(-1, 2):
+							if near or not grid.has(k0 + Vector3i(dx, dy, dz)):
+								continue
+							for q in grid[k0 + Vector3i(dx, dy, dz)]:
+								if p.distance_squared_to(q) < depth * depth:
+									near = true
+									break
+				if not near:
+					continue
+			keep.append_array([sidx[t * 3], sidx[t * 3 + 1], sidx[t * 3 + 2]])
+			n += 1
+		if c != shell:
+			report.append("%d -> %d tris" % [list.size(), n])
+	var before := sidx.size() / 3
+	_compact(keep)
+	print("helmet: pieces besides the shell (%d tris): %s; stripped the harness %d -> %d tris" % [
+		tris[shell].size(), report, before, sidx.size() / 3])
+
+
 func _helmet_bin(p: Vector3) -> int:
 	return posmod(int(floor(atan2(p.x, p.z) / TAU * HELMET_BINS + 0.5)), HELMET_BINS)
 
@@ -1670,6 +1925,7 @@ func _fit_helmet() -> Dictionary:
 	_compact(keep)
 	print("helmet: cut the chin strap, %d -> %d tris" % [before, sidx.size() / 3])
 	_trim_below_shell(box)
+	_strip_harness(box)
 	# Liner profile.
 	var bh := box.size.y / 80.0
 	var y0 := box.position.y

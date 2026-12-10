@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="SoldierPart" format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/characters/parts/torso/tanktop_od.res" id="1_fhvsv"]
+[ext_resource type="Texture2D" path="res://assets/characters/parts/torso/tanktop_od_albedo.jpg" id="1_wc56q"]
+[ext_resource type="Script" path="res://scripts/ui/franchise/chars/parts/soldier_part.gd" id="2_xrhni"]
+[ext_resource type="Texture2D" path="res://assets/characters/parts/torso/tanktop_od_normal.jpg" id="3_jnyl7"]
+
+[resource]
+script = ExtResource("2_xrhni")
+id = &"tanktop_od"
+display_name = "Tanktop Od"
+slots = PackedStringArray("torso")
+split_into = PackedStringArray()
+mesh = ExtResource("1_fhvsv")
+albedo = ExtResource("1_wc56q")
+normal = ExtResource("3_jnyl7")
+hides_slots = PackedStringArray()
+tags = PackedStringArray()
+covers = PackedStringArray("torso_upper", "torso_lower")
+tri_count = 21369

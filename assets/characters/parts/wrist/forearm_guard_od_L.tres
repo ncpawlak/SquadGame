@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="SoldierPart" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/characters/parts/wrist/forearm_guard_od_L_albedo.jpg" id="1_o47b0"]
+[ext_resource type="ArrayMesh" path="res://assets/characters/parts/wrist/forearm_guard_od_L.res" id="1_xv4da"]
+[ext_resource type="Script" path="res://scripts/ui/franchise/chars/parts/soldier_part.gd" id="2_y8ou6"]
+[ext_resource type="Texture2D" path="res://assets/characters/parts/wrist/forearm_guard_od_L_normal.jpg" id="3_7p2yt"]
+
+[resource]
+script = ExtResource("2_y8ou6")
+id = &"forearm_guard_od_L"
+display_name = "Forearm Guard Od L"
+slots = PackedStringArray("wrist_L")
+split_into = PackedStringArray()
+mesh = ExtResource("1_xv4da")
+albedo = ExtResource("1_o47b0")
+normal = ExtResource("3_7p2yt")
+layer = 3
+hides_slots = PackedStringArray()
+tags = PackedStringArray()
+covers = PackedStringArray("forearm_L")
+tri_count = 40440

@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="SoldierPart" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/characters/parts/torso/tshirt_od_albedo.jpg" id="1_bkhvd"]
+[ext_resource type="ArrayMesh" path="res://assets/characters/parts/torso/tshirt_od.res" id="1_fegjp"]
+[ext_resource type="Script" path="res://scripts/ui/franchise/chars/parts/soldier_part.gd" id="2_wkotg"]
+[ext_resource type="Texture2D" path="res://assets/characters/parts/torso/tshirt_od_normal.jpg" id="3_64n5d"]
+
+[resource]
+script = ExtResource("2_wkotg")
+id = &"tshirt_od"
+display_name = "Tshirt Od"
+slots = PackedStringArray("torso", "sleeve_L", "sleeve_R")
+split_into = PackedStringArray()
+mesh = ExtResource("1_fegjp")
+albedo = ExtResource("1_bkhvd")
+normal = ExtResource("3_64n5d")
+hides_slots = PackedStringArray()
+tags = PackedStringArray()
+covers = PackedStringArray("torso_upper", "torso_lower")
+tri_count = 18474
