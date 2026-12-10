@@ -467,7 +467,7 @@ func sign_player(season: Season, team: Team, s: Soldier, salary: int, years: int
 	s.morale = maxf(s.morale, 80.0)
 	team.roster.append(s)
 	season.league.give_callsign(s)
-	if team.lineup.size() < team.scheme.slot_ids().size():
+	if team.lineup.size() < team.scheme.slot_ids().size() and team.roster.size() >= team.scheme.slot_ids().size():
 		team.auto_lineup()
 	var entry := {"soldier": s, "team": team, "salary": salary, "years": years, "year": season.year, "when": when, "user": team.user_controlled, "promise": promise, "bonus": bonus}
 	history.append(entry)
