@@ -14,7 +14,10 @@ extends SoldierModel
 ##   DEATH  by the killing shot: death_front / death_back / death_right / *_headshot / death_crouch_headshot; held on
 ##          its last frame (deterministic: no randomness, the sim is deterministic)
 ## The clips are in place (loop root drift removed by the build tool), so the actor's interpolated positions move him.
-## The M4 rides the right hand bone; the clips' own hand and finger poses grip it.
+## The M4 is placed every frame by RifleRig (a SkeletonModifier3D, after the clip): the clips were retargeted onto this
+## body, so their hands no longer sit where a rifle would. The rig takes the rifle's direction and cant from the clip
+## (right palm to left palm), puts the stock in the right shoulder pocket while aiming, and two-bone-IKs both arms onto
+## the pistol grip and the handguard. Reload, victory and deaths carry the rifle in the right hand only.
 ## Team colours: a mask texture (R shirt, G trousers) and gltf_soldier_kit.gdshader tint the baked kit, keeping its
 ## camo and fold detail. Shirt = the main kit colour, trousers = the base layer (TeamKit's off-black / off-white).
 
@@ -43,18 +46,31 @@ const DIRS := {
 	"backward": Vector2(0, 1), "backward_left": Vector2(-0.7071, 0.7071), "backward_right": Vector2(0.7071, 0.7071),
 }
 
-## The M4 mesh (1.9 m long as modelled, muzzle toward -X, scope up +Y) scaled to a real 0.85 m rifle.
+## The M4 mesh (1.9 m long as modelled, muzzle toward -X, scope up +Y; foregrip stripped by the build tool) scaled to a
+## real 0.85 m rifle.
 const RIFLE_SCALE := 0.85 / 1.9
-## Rifle-mesh points (unscaled): pistol grip middle, vertical foregrip middle, muzzle.
+## Rifle-mesh points (unscaled): pistol grip middle (right palm), under the handguard (left palm), butt plate, muzzle.
 const RIFLE_GRIP := Vector3(0.34, -0.144, 0.0)
-const RIFLE_FOREGRIP := Vector3(-0.25, -0.1, 0.0)
+const RIFLE_HANDGUARD := Vector3(-0.445, -0.12, 0.0)
+const RIFLE_BUTT := Vector3(0.93, -0.01, 0.0)
 const RIFLE_MUZZLE := Vector3(-0.95, 0.072, 0.027)
 ## Where the grip sits between the wrist (0) and the index knuckle (1), and how far toward the palm side, in metres.
 const PALM_T := 0.55
 const PALM_DROP := 0.025
+## The shoulder pocket the butt sits in while aiming, from the right shoulder joint along the chest's
+## (right, up, forward) axes, in metres.
+const POCKET := Vector3(-0.05, -0.02, 0.09)
+## Clips that hold the rifle with both hands (the rest carry it in the right hand), and those that shoulder it.
+const ONE_HAND_CLIPS := [&"reload", &"victory"]
+const AIM_CLIPS := [&"idle_aiming", &"crouch_aiming"]
+## How fast the rig's two-hand and shoulder weights follow a clip change (per second).
+const RIG_RATE := 8.0
 
-## The rifle's transform relative to the right hand bone, solved once from the idle_aiming pose (shared by all).
+## Solved once from the idle_aiming pose (shared by all): the rifle relative to the right hand bone, and both hand
+## bones relative to the rifle.
 static var _rifle_in_hand := Transform3D()
+static var _right_in_rifle := Transform3D()
+static var _left_in_rifle := Transform3D()
 static var _rifle_solved := false
 
 var _rig: Node3D
@@ -62,7 +78,7 @@ var _skel: Skeleton3D
 var _anim: AnimationPlayer
 var _kit := ShaderMaterial.new()
 var _rifle_mat := StandardMaterial3D.new()
-var _hand := BoneAttachment3D.new()
+var _rig_mod := RifleRig.new()
 var _rifle := Node3D.new()
 var _muzzle := Marker3D.new()
 
@@ -100,11 +116,8 @@ func _init() -> void:
 
 
 func _build_rifle() -> void:
-	_hand.name = "RightHand"
-	_hand.bone_name = "mixamorig_RightHand"
-	_skel.add_child(_hand)
 	_rifle.name = "Rifle"
-	_hand.add_child(_rifle)
+	_skel.add_child(_rifle)
 	var mi := MeshInstance3D.new()
 	mi.name = "M4"
 	mi.mesh = RIFLE_MESH
@@ -128,32 +141,39 @@ func _build_rifle() -> void:
 
 func _ready() -> void:
 	if not _rifle_solved:
-		_rifle_in_hand = _solve_rifle()
+		_solve_rifle()
 		_rifle_solved = true
 		_anim.play(_clip)
 		_anim.seek(0.0, true)
-	_rifle.transform = _rifle_in_hand
+	_rig_mod.name = "RifleRig"
+	_rig_mod.setup(self)
+	_skel.add_child(_rig_mod)
 
 
-## Puts the pistol grip in the right palm and the foregrip toward the left palm of the idle_aiming pose, scope up, and
-## returns that relative to the right hand bone. Every other clip then carries the rifle with the right hand.
-func _solve_rifle() -> Transform3D:
+## From the idle_aiming pose: the rifle with its pistol grip in the right palm, its handguard toward the left palm and
+## its scope up; then that rifle relative to the right hand, and both hands relative to it.
+func _solve_rifle() -> void:
 	_anim.play(&"idle_aiming")
 	_anim.seek(0.0, true)
 	var rh := _skel.get_bone_global_pose(_skel.find_bone("mixamorig_RightHand"))
-	var right_palm := _palm("Right")
-	var left_palm := _palm("Left")
-	var mesh_frame := _frame(RIFLE_FOREGRIP - RIFLE_GRIP)
-	var skel_frame := _frame(left_palm - right_palm)
-	var rot := skel_frame * mesh_frame.inverse()
-	var rifle := Transform3D(rot, right_palm - rot * (RIFLE_GRIP * RIFLE_SCALE))
-	return rh.affine_inverse() * rifle
+	var lh := _skel.get_bone_global_pose(_skel.find_bone("mixamorig_LeftHand"))
+	var rifle := two_hand_rifle(_palm("Right"), _palm("Left"), Vector3.UP)
+	_rifle_in_hand = rh.affine_inverse() * rifle
+	_right_in_rifle = rifle.affine_inverse() * rh
+	_left_in_rifle = rifle.affine_inverse() * lh
 
 
-## Orthonormal basis with x along `along` and y as close to up as possible.
-static func _frame(along: Vector3) -> Basis:
+## The rifle (skeleton space) with its pistol grip at `right_palm`, its grip-to-handguard line through `left_palm` and
+## its scope as close to `up` as possible.
+static func two_hand_rifle(right_palm: Vector3, left_palm: Vector3, up: Vector3) -> Transform3D:
+	var rot := _frame(left_palm - right_palm, up) * _frame(RIFLE_HANDGUARD - RIFLE_GRIP, Vector3.UP).inverse()
+	return Transform3D(rot, right_palm - rot * (RIFLE_GRIP * RIFLE_SCALE))
+
+
+## Orthonormal basis with x along `along` and y as close to `up` as possible.
+static func _frame(along: Vector3, up: Vector3) -> Basis:
 	var x := along.normalized()
-	var y := (Vector3.UP - x * Vector3.UP.dot(x)).normalized()
+	var y := (up - x * up.dot(x)).normalized()
 	return Basis(x, y, x.cross(y))
 
 
@@ -302,6 +322,7 @@ func get_muzzle() -> Node3D:
 func pose_at(time: float) -> void:
 	_anim.seek(minf(time, _anim.current_animation_length), true)
 	_anim.speed_scale = 0.0
+	_rig_mod.snap()
 
 
 ## The clip playing now.
@@ -321,4 +342,93 @@ func begin_death(shot_local: Vector2, headshot: bool, _ragdoll := false) -> void
 func advance(delta: float) -> void:
 	if _kick > 0.0:
 		_kick = maxf(0.0, _kick - delta * 9.0)
-		_rifle.transform = _rifle_in_hand.translated_local(Vector3(0.05, 0, 0) * _kick)
+
+
+## The two-hand (0 = right hand only) and shoulder (1 = butt in the pocket) weights the current clip asks of the rig.
+func rig_targets() -> Vector2:
+	var two := 0.0 if _clip in ONE_HAND_CLIPS or String(_clip).begins_with("death_") else 1.0
+	return Vector2(two, 1.0 if _clip in AIM_CLIPS else 0.0)
+
+
+## The rifle's rest place behind the muzzle while recoiling, in metres along the stock.
+func kick_offset() -> float:
+	return 0.05 * _kick
+
+
+## Places the rifle each frame after the clip and IKs the arms onto it (see the header).
+class RifleRig extends SkeletonModifier3D:
+	var model: GltfSoldierModel
+	var weights := Vector2(-1, -1)    # (two-hand, shoulder); negative until the first frame snaps them
+	var _bones := {}
+
+	func setup(m: GltfSoldierModel) -> void:
+		model = m
+		var sk := m._skel
+		for b in ["RightArm", "RightForeArm", "RightHand", "LeftArm", "LeftForeArm", "LeftHand", "Spine2", "Neck"]:
+			_bones[b] = sk.find_bone("mixamorig_" + b)
+
+	func snap() -> void:
+		weights = Vector2(-1, -1)
+
+	func _process_modification_with_delta(delta: float) -> void:
+		var sk := get_skeleton()
+		var target := model.rig_targets()
+		if weights.x < 0.0:
+			weights = target
+		else:
+			weights = weights.move_toward(target, delta * RIG_RATE)
+		var g := func(b: String) -> Transform3D: return sk.get_bone_global_pose(_bones[b])
+		var rh: Transform3D = g.call("RightHand")
+		var lh: Transform3D = g.call("LeftHand")
+		var in_hand := rh * GltfSoldierModel._rifle_in_hand
+		var rifle := in_hand
+		if weights.x > 0.0:
+			var rp := model._palm("Right")
+			var two := GltfSoldierModel.two_hand_rifle(rp, model._palm("Left"), in_hand.basis.y)
+			if weights.y > 0.0:
+				two.origin += (_pocket(g) - two * (RIFLE_BUTT * RIFLE_SCALE)) * weights.y
+			rifle = in_hand.interpolate_with(two, weights.x)
+		rifle = rifle.translated_local(Vector3(model.kick_offset(), 0, 0))
+		model._rifle.transform = rifle
+		_reach("Right", rifle * GltfSoldierModel._right_in_rifle)
+		if weights.x > 0.0:
+			_reach("Left", lh.interpolate_with(rifle * GltfSoldierModel._left_in_rifle, weights.x))
+
+	## The right shoulder pocket from the chest's current axes.
+	func _pocket(g: Callable) -> Vector3:
+		var ra: Vector3 = g.call("RightArm").origin
+		var la: Vector3 = g.call("LeftArm").origin
+		var up: Vector3 = (g.call("Neck").origin - g.call("Spine2").origin).normalized()
+		var right := ra - la
+		right = (right - up * right.dot(up)).normalized()
+		var fwd := up.cross(right)
+		return ra + right * POCKET.x + up * POCKET.y + fwd * POCKET.z
+
+	## Two-bone IK: bends the arm (keeping its elbow's side) so the hand bone lands on `target`.
+	func _reach(side: String, target: Transform3D) -> void:
+		var sk := get_skeleton()
+		var upper: int = _bones[side + "Arm"]
+		var lower: int = _bones[side + "ForeArm"]
+		var end: int = _bones[side + "Hand"]
+		var gu := sk.get_bone_global_pose(upper)
+		var gl := sk.get_bone_global_pose(lower)
+		var a := gu.origin
+		var b := gl.origin
+		var c := sk.get_bone_global_pose(end).origin
+		var l1 := a.distance_to(b)
+		var l2 := b.distance_to(c)
+		var to := target.origin - a
+		var d := clampf(to.length(), absf(l1 - l2) + 0.001, l1 + l2 - 0.001)
+		var dir := to.normalized()
+		var pole := (b - a) - dir * (b - a).dot(dir)
+		if pole.length_squared() < 1e-8:
+			return
+		pole = pole.normalized()
+		var cos_a := clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -1.0, 1.0)
+		var elbow := a + dir * (l1 * cos_a) + pole * (l1 * sqrt(1.0 - cos_a * cos_a))
+		var wrist := a + dir * d
+		var r1 := Basis(Quaternion((b - a).normalized(), (elbow - a).normalized()))
+		sk.set_bone_global_pose(upper, Transform3D(r1 * gu.basis, a))
+		var r2 := Basis(Quaternion((r1 * (c - b)).normalized(), (wrist - elbow).normalized()))
+		sk.set_bone_global_pose(lower, Transform3D(r2 * r1 * gl.basis, elbow))
+		sk.set_bone_global_pose(end, Transform3D(target.basis, wrist))

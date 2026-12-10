@@ -166,8 +166,10 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   in place; also writes the team mask and `assets/weapons/m4/`). `chars/gltf_soldier_model.gd` (`GltfSoldierModel`) plays
   it in the broadcast viewer: 8-direction walk / run / sprint / crouch-walk clips picked from the move hint and scaled to
   ground speed, idle / aim / crouch-aim / reload / victory, hit reactions by the state he was hit in, and a deterministic
-  death clip by the killing shot's direction. An M4 rides the right hand (grip and foregrip solved from the aiming pose)
-  with its muzzle at `get_muzzle()`. `chars/gltf_soldier_kit.gdshader` tints the shirt (main colour) and trousers (base
+  death clip by the killing shot's direction. The M4 (foregrip stripped at build time, since the clips hold the handguard)
+  is placed each frame by a `RifleRig` skeleton modifier: along the line between the palms, with the stock pinned in the
+  right shoulder for the aim clips and both arms IK'd onto the grip and handguard (one-handed for reload, victory and
+  deaths). Its muzzle is at `get_muzzle()`. `chars/gltf_soldier_kit.gdshader` tints the shirt (main colour) and trousers (base
   colour) through a mask, keeping the camo detail. Turn it on with `SoldierActor.USE_GLTF`, or pass `gltf` to
   `tools/shot_viewer3d.gd` (`gltfshots <dir>` saves close-ups, posed frames and wide shots). Rig and deformation report:
   `godot --headless --path . --script res://tools/gltf_soldier_report.gd`.

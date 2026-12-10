@@ -115,11 +115,34 @@ func _run() -> void:
 	var length: float = rifle_mi.get_aabb().size.x * rifle_mi.global_basis.get_scale().x
 	_check(absf(length - 0.85) < 0.05, "rifle about 0.85 m long (%.2f)" % length)
 	var rhand := _bone(mskel, "mixamorig_RightHand")
-	var lhand := _bone(mskel, "mixamorig_LeftHand")
 	_check(rhand.distance_to(muzzle.global_position) > 0.5, "muzzle well ahead of the grip hand")
 	_check((-muzzle.global_basis.z).dot(Vector3(0, 0, -1)) > 0.7, "muzzle points forward (-Z) when aiming")
-	var fore: Vector3 = rifle_mi.global_transform * GltfSoldierModel.RIFLE_FOREGRIP
-	_check(lhand.distance_to(fore) < 0.15, "left hand at the foregrip (%.3f m)" % lhand.distance_to(fore))
+	var rifle: Transform3D = m._rifle.transform    # skeleton space, like the palms
+	var s := GltfSoldierModel.RIFLE_SCALE
+	# Skeleton3D restores the animated pose after its modifiers, so read the IK'd hands while the update is live.
+	var seen := {}
+	var grab := func() -> void:
+		seen.r = m._palm("Right")
+		seen.l = m._palm("Left")
+	mskel.skeleton_updated.connect(grab)
+	await process_frame
+	await process_frame
+	mskel.skeleton_updated.disconnect(grab)
+	rifle = m._rifle.transform
+	var grip: float = seen.r.distance_to(rifle * (GltfSoldierModel.RIFLE_GRIP * s))
+	var guard: float = seen.l.distance_to(rifle * (GltfSoldierModel.RIFLE_HANDGUARD * s))
+	_check(grip < 0.03, "right palm on the pistol grip (%.3f m)" % grip)
+	_check(guard < 0.04, "left palm on the handguard (%.3f m)" % guard)
+	var shoulder := _bone(mskel, "mixamorig_RightArm")
+	var butt := mskel.global_transform * (rifle * (GltfSoldierModel.RIFLE_BUTT * s))
+	_check(butt.distance_to(shoulder) < 0.15, "stock in the shoulder while aiming (%.3f m)" % butt.distance_to(shoulder))
+	m.set_state(SoldierModel.RELOAD, false, 0.0, 0.0)
+	m.pose_at(0.8)
+	await process_frame
+	await process_frame
+	var in_hand := mskel.get_bone_global_pose(mskel.find_bone("mixamorig_RightHand")) * GltfSoldierModel._rifle_in_hand
+	_check(m._rifle.transform.origin.distance_to(in_hand.origin) < 0.01, "reload carries the rifle in the right hand")
+	m.set_state(SoldierModel.AIM, true, 0.0, 0.0)
 
 	# team colour
 	m.set_outfit(Color.RED, Color.YELLOW, Color(0.15, 0.15, 0.15))
