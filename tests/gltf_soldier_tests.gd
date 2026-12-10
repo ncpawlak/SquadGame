@@ -285,6 +285,71 @@ func _run() -> void:
 	_check(stris == ntris - both.size(), "shirt + pants drop the union of their covered triangles (%d -> %d)" % [
 			ntris, stris])
 	suited.queue_free()
+
+	# --- fitted boots: one per foot, each rides its own leg/foot/toe, and the bare feet under them are dropped
+	var boots: ArrayMesh = load(GltfSoldierModel.GARMENT_DIR + "boots.res")
+	var bhide: PackedInt32Array = boots.get_meta("hide_body", PackedInt32Array())
+	_check(bhide.size() > 0, "boots hide the feet under them (%d tris)" % bhide.size())
+	var ba := boots.surface_get_arrays(0)
+	var bv: PackedVector3Array = ba[Mesh.ARRAY_VERTEX]
+	var bb: PackedInt32Array = ba[Mesh.ARRAY_BONES]
+	var bw: PackedFloat32Array = ba[Mesh.ARRAY_WEIGHTS]
+	var sides := Vector2i.ZERO
+	var off_leg := 0
+	var crossed := 0
+	for i in bv.size():
+		if bv[i].x > 0.0:
+			sides.x += 1
+		else:
+			sides.y += 1
+		for k in 4:
+			if bw[i * 4 + k] <= 0.01:
+				continue
+			var bn := nbody.skin.get_bind_name(bb[i * 4 + k])
+			if bn == "":
+				bn = naked._skel.get_bone_name(nbody.skin.get_bind_bone(bb[i * 4 + k]))
+			if not (bn.ends_with("Leg") or bn.contains("Foot") or bn.contains("Toe")):
+				off_leg += 1
+			elif bn.contains("Left") != (bv[i].x > 0.0):
+				crossed += 1
+	_check(sides.x > bv.size() / 3 and sides.y > bv.size() / 3, "a boot on each foot (%d left, %d right)" % [sides.x, sides.y])
+	_check(off_leg == 0, "boots ride only the leg, foot and toe bones (%d other weights)" % off_leg)
+	_check(crossed == 0, "each boot follows its own foot (%d crossed weights)" % crossed)
+	var bbox := boots.get_aabb()
+	_check(bbox.size.y > 0.2 and bbox.size.y < 0.4 and bbox.position.y < nbody.mesh.get_aabb().position.y + 0.02,
+			"boots sit on the ground, shin-high (%s)" % bbox)
+	for t in bhide:
+		both[t] = true
+	GltfSoldierModel.garments = ["shirt", "pants", "boots"]
+	var shod := GltfSoldierModel.new()
+	root.add_child(shod)
+	var boots_mi := shod._skel.get_node_or_null("Boots") as MeshInstance3D
+	_check(boots_mi != null and boots_mi.skin != null, "the boots are skinned to the body's skeleton")
+	var fbody: MeshInstance3D = shod._skel.find_children("*", "MeshInstance3D", false, false)[0]
+	_check(fbody.mesh.surface_get_array_index_len(0) / 3 == ntris - both.size(), "shirt + pants + boots drop the union of their covered triangles")
+	# The trousers tuck into the (rigid) boots: only the lower legs move, inward toward the shins, and only when both are worn.
+	var pants_res: ArrayMesh = load(GltfSoldierModel.GARMENT_DIR + "pants.res")
+	var tucked_mi := shod._skel.get_node_or_null("Pants") as MeshInstance3D
+	_check(tucked_mi != null and tucked_mi.mesh != pants_res, "with boots on, the trousers use their tucked shape")
+	if tucked_mi != null:
+		var pv0: PackedVector3Array = pants_res.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var pv1: PackedVector3Array = tucked_mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var moved := 0
+		var bad := 0
+		for i in mini(pv0.size(), pv1.size()):
+			if pv0[i].distance_to(pv1[i]) > 1e-5:
+				moved += 1
+				if pv0[i].y > bbox.end.y + 0.15 or pv0[i].distance_to(pv1[i]) > 0.1:
+					bad += 1
+		_check(pv0.size() == pv1.size() and moved > 0 and bad == 0,
+				"the tuck moves only the lower legs, a little (%d moved, %d off)" % [moved, bad])
+	GltfSoldierModel.garments = ["pants"]
+	var bare_pants := GltfSoldierModel.new()
+	root.add_child(bare_pants)
+	var p_only := bare_pants._skel.get_node_or_null("Pants") as MeshInstance3D
+	_check(p_only != null and p_only.mesh == pants_res, "without boots the trousers keep their fitted shape")
+	bare_pants.queue_free()
+	shod.queue_free()
 	GltfSoldierModel.garments = []
 	GltfSoldierModel.base_body = false
 	naked.queue_free()

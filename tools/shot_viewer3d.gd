@@ -4,7 +4,7 @@
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- perf [WxH] [seconds]
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- gltfshots <out dir> [WxH] gltf
 ## Add `gltf` to any command to swap in the imported Meshy soldier (GltfSoldierModel) on every actor; add `basebody` as
-## well for the undressed base body (GltfSoldierModel.base_body), and `shirt` and/or `pants` with it to dress it in the
+## well for the undressed base body (GltfSoldierModel.base_body), and any of `shirt`, `pants`, `boots` with it to dress it in the
 ## fitted garments.
 ## Needs a real window (not --headless).
 extends SceneTree
@@ -28,7 +28,7 @@ func _main() -> void:
 	GltfSoldierModel.base_body = args.has("basebody")
 	args.erase("basebody")
 	var worn := PackedStringArray()
-	for g in ["shirt", "pants"]:
+	for g in ["shirt", "pants", "boots"]:
 		if args.has(g):
 			worn.append(g)
 			args.erase(g)

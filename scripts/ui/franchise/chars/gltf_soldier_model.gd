@@ -35,6 +35,7 @@ const GARMENT_DIR := "res://assets/characters/soldier/garments/"
 static var garments: PackedStringArray = []
 static var _covered_body: ArrayMesh
 static var _covered_key := ""
+static var _tucked := {}
 const KIT_SHADER := preload("res://scripts/ui/franchise/chars/gltf_soldier_kit.gdshader")
 const ALBEDO := preload("res://assets/characters/soldier/soldier_base_texture_0.jpg")
 const NORMAL := preload("res://assets/characters/soldier/soldier_base_normal.jpg")
@@ -169,10 +170,19 @@ func _init() -> void:
 
 func _dress(body: MeshInstance3D) -> void:
 	var hide := {}
+	var tuck := {}    # garment -> replacement vertex positions (e.g. trousers tucked into boots)
 	for g in garments:
 		var mesh: ArrayMesh = load(GARMENT_DIR + g + ".res")
 		for t in mesh.get_meta("hide_body", PackedInt32Array()):
 			hide[t] = true
+		var tk: Dictionary = mesh.get_meta("tuck", {})
+		for other in tk:
+			if other in garments:
+				tuck[other] = tk[other]
+	for g in garments:
+		var mesh: ArrayMesh = load(GARMENT_DIR + g + ".res")
+		if tuck.has(g):
+			mesh = _tucked_mesh(g, mesh, tuck[g])
 		var mi := MeshInstance3D.new()
 		mi.name = g.capitalize()
 		mi.mesh = mesh
@@ -201,6 +211,24 @@ func _dress(body: MeshInstance3D) -> void:
 		_covered_body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {},
 				body.mesh.surface_get_format(0) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
 	body.mesh = _covered_body
+
+
+## A garment with its vertices moved by another garment worn over it (shared by every soldier).
+static func _tucked_mesh(g: String, mesh: ArrayMesh, pos: PackedVector3Array) -> ArrayMesh:
+	if _tucked.has(g):
+		return _tucked[g]
+	var a := mesh.surface_get_arrays(0)
+	if (a[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() != pos.size():
+		push_warning("tuck for %s does not match its mesh; refit the outer garment" % g)
+		return mesh
+	a[Mesh.ARRAY_VERTEX] = pos
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {},
+			mesh.surface_get_format(0) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
+	for k in mesh.get_meta_list():
+		m.set_meta(k, mesh.get_meta(k))
+	_tucked[g] = m
+	return m
 
 
 func _build_rifle() -> void:

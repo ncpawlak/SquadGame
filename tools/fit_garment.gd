@@ -7,6 +7,10 @@ extends SceneTree
 ##   "hide_body"  PackedInt32Array, the body triangles it covers (the model drops them so skin never pokes through)
 ##   "sleeve_u"   PackedFloat32Array per vertex: 0 at the shoulder joint, 1 at the cuff, -1 on the torso (for cut variants)
 ##   "leg_u"      (trousers instead of sleeve_u) 0 just below the crotch, 1 at the cuff, -1 on the seat (for shorts)
+##   "tuck"       (boots) {"pants": PackedVector3Array}: the fitted trousers' vertices with the legs tucked into the
+##                shafts, swapped in by the model when both are worn (fit the trousers first; refit the boots after)
+## Boots (<name> "boots") are placed rigidly per foot (scale, heading, sole on the ground) and never pushed out, so the
+## leather keeps its modelled shape.
 ## and <name>_albedo.jpg, <name>_normal.jpg (2048).
 ## Steps: cut the caps Meshy closes the neck, hem and cuffs with; scale the torso (one vertical scale, then width and
 ## depth slice by slice to the body's); map each sleeve along the arm (shoulder joint -> elbow -> wrist, thickness to the
@@ -47,6 +51,7 @@ var bleg := PackedFloat32Array()  # body leg weight, signed by side like barm
 var leg_bind := PackedInt32Array()   # body skin binds of the legs; a top hangs from the hips, never the thighs
 var hips_bind := -1
 var bottom_wear := false   # trousers (two legs, waist on top) rather than a top
+var boots := false         # a pair of boots (name contains "boot"): two separate pieces, open at the shaft tops
 var sk: Skeleton3D
 var weld := PackedInt32Array()   # garment vertex -> the first vertex at the same place (UV seams split vertices)
 
@@ -74,14 +79,15 @@ func _init() -> void:
 		quit(1)
 		return
 	var mat := _load_garment(args[0].replace("\\", "/"))
-	bottom_wear = _is_bottom()
-	print("garment kind: ", "bottom (trousers)" if bottom_wear else "top")
+	boots = (args[1] as String).to_lower().contains("boot")
+	bottom_wear = not boots and _is_bottom()
+	print("garment kind: ", "boots" if boots else "bottom (trousers)" if bottom_wear else "top")
 	_load_body()
 	_cut_caps()
-	var fit := _fit_bottom() if bottom_wear else _fit()
+	var fit := _fit_boots() if boots else _fit_bottom() if bottom_wear else _fit()
 	if bottom_wear:
 		_tame_hem(fit, true, WAIST_BAND)
-	else:
+	elif not boots:
 		_tame_hem(fit)
 	_push_out(fit)
 	if bottom_wear:
@@ -226,6 +232,11 @@ func _cut_caps() -> void:
 		seeds = {"waist": [Vector3.UP, 0], "cuff L": [Vector3.DOWN, 1], "cuff R": [Vector3.DOWN, -1]}
 		for t in nt:
 			fc[t].x -= cx
+	if boots:
+		var cx := _aabb(sv).get_center().x
+		seeds = {"top L": [Vector3.UP, 1], "top R": [Vector3.UP, -1]}
+		for t in nt:
+			fc[t].x -= cx
 	var drop := {}
 	for s in seeds:
 		var dir: Vector3 = seeds[s][0]
@@ -316,14 +327,23 @@ func _outer_shell(idx: PackedInt32Array) -> PackedInt32Array:
 						comp[u] = c
 						stack.append(u)
 		areas.append(area)
-	var best := 0
+	# Boots keep the biggest piece on each side of x (one per boot).
+	var side := []
+	side.resize(areas.size())
+	side.fill(0)
+	if boots:
+		var cx := _aabb(sv).get_center().x
+		for t in nt:
+			side[comp[t]] = 1 if sv[idx[t * 3]].x > cx else -1
+	var best := {}
 	for c in areas.size():
-		if areas[c] > areas[best]:
-			best = c
-	print("pieces after cutting caps (area): ", areas.map(func(a): return snappedf(a, 0.001)), " keeping ", best)
+		if not best.has(side[c]) or areas[c] > areas[best[side[c]]]:
+			best[side[c]] = c
+	var keep: Array = best.values()
+	print("pieces after cutting caps (area): ", areas.map(func(a): return snappedf(a, 0.001)), " keeping ", keep)
 	var out := PackedInt32Array()
 	for t in nt:
-		if comp[t] == best:
+		if comp[t] in keep:
 			out.append_array([idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]])
 	return out
 
@@ -472,6 +492,191 @@ func _fit() -> Dictionary:
 		out[i] = tp.lerp(ap, w_arm[i])
 		nrm[i] = tn.lerp(an, w_arm[i]).normalized()
 	return {"pos": out, "nrm": nrm, "w_arm": w_arm, "u": u_of}
+
+
+# --- boots --------------------------------------------------------------------------------------------------------
+
+## Room past the bare foot's heel-to-toe length and how far the sole sinks below the body's lowest point (metres).
+const TOE_ROOM := 0.03
+const SOLE_SINK := 0.005
+## Trousers tucked into the boots (see _tuck), when fitted already.
+const TUCKED := "pants"
+
+
+## Boots: each piece (one per side of x) kept rigid, turned so its sole's long axis follows the body's foot (Foot ->
+## ToeBase), scaled uniformly so it is the bare foot's length plus TOE_ROOM, and set heel-to-toe and side-to-side over
+## the foot with the sole at the body's lowest point.
+func _fit_boots() -> Dictionary:
+	var cx := _aabb(sv).get_center().x
+	var out := sv.duplicate()
+	var nrm := sn.duplicate()
+	var w_leg := PackedFloat32Array()
+	w_leg.resize(sv.size())
+	w_leg.fill(1.0)
+	var u_of := PackedFloat32Array()
+	u_of.resize(sv.size())
+	var body_low := _aabb(bv).position.y
+	for side in [1, -1]:
+		var lr := "Left" if side > 0 else "Right"
+		var ankle := _bone(lr + "Foot")
+		var f := _bone(lr + "ToeBase") - ankle
+		f.y = 0.0
+		f = f.normalized()
+		var fp := Vector3.UP.cross(f)
+		var fa := Vector2(INF, -INF)
+		var fb := Vector2(INF, -INF)
+		for i in bv.size():
+			if bleg[i] * side > 0.5 and bv[i].y < ankle.y + 0.02:
+				var al := bv[i].dot(f)
+				var pe := bv[i].dot(fp)
+				fa = Vector2(minf(fa.x, al), maxf(fa.y, al))
+				fb = Vector2(minf(fb.x, pe), maxf(fb.y, pe))
+		var mine := PackedInt32Array()
+		for i in sv.size():
+			if (sv[i].x - cx) * side > 0.0:
+				mine.append(i)
+		var box := AABB(sv[mine[0]], Vector3.ZERO)
+		for i in mine:
+			box = box.expand(sv[i])
+		# The sole's long axis (principal axis in xz of the lowest tenth), pointing away from the shaft.
+		var sole := []
+		var sole_c := Vector3.ZERO
+		var top_c := Vector3.ZERO
+		var n_top := 0
+		for i in mine:
+			if sv[i].y < box.position.y + 0.1 * box.size.y:
+				sole.append(sv[i])
+				sole_c += sv[i]
+			elif sv[i].y > box.end.y - 0.15 * box.size.y:
+				top_c += sv[i]
+				n_top += 1
+		sole_c /= sole.size()
+		top_c /= maxi(n_top, 1)
+		var sxx := 0.0
+		var szz := 0.0
+		var sxz := 0.0
+		for p in sole:
+			var d: Vector3 = p - sole_c
+			sxx += d.x * d.x
+			szz += d.z * d.z
+			sxz += d.x * d.z
+		var phi := 0.5 * atan2(2.0 * sxz, sxx - szz)
+		var a := Vector3(cos(phi), 0.0, sin(phi))
+		var toe := sole_c - top_c
+		toe.y = 0.0
+		if a.dot(toe) < 0.0:
+			a = -a
+		var ap := Vector3.UP.cross(a)
+		var ba := Vector2(INF, -INF)
+		var bp := Vector2(INF, -INF)
+		for i in mine:
+			ba = Vector2(minf(ba.x, sv[i].dot(a)), maxf(ba.y, sv[i].dot(a)))
+			bp = Vector2(minf(bp.x, sv[i].dot(ap)), maxf(bp.y, sv[i].dot(ap)))
+		var s := (fa.y - fa.x + TOE_ROOM) / (ba.y - ba.x)
+		var rot := Basis(Vector3.UP, a.signed_angle_to(f, Vector3.UP))
+		var b0 := a * (ba.x + ba.y) * 0.5 + ap * (bp.x + bp.y) * 0.5
+		b0.y = box.position.y
+		var f0 := f * (fa.x + fa.y) * 0.5 + fp * (fb.x + fb.y) * 0.5
+		f0.y = body_low - SOLE_SINK
+		for i in mine:
+			out[i] = rot * ((sv[i] - b0) * s) + f0
+			nrm[i] = (rot * sn[i]).normalized()
+		print("boot %s: %d verts, scale %.4f, turned %.1f deg; foot %.3f long %.3f wide, boot %.3f long %.3f wide %.3f tall" % [
+			lr, mine.size(), s, rad_to_deg(a.signed_angle_to(f, Vector3.UP)), fa.y - fa.x, fb.y - fb.x,
+			(ba.y - ba.x) * s, (bp.y - bp.x) * s, box.size.y * s])
+	return {"pos": out, "nrm": nrm, "w_arm": w_leg, "u": u_of}
+
+
+## Bins of the shaft profile around the shin (knee -> ankle) axis: height step (m) and angle count.
+const TUCK_H := 0.01
+const TUCK_ANG := 24
+## How far the tucked trousers sit inside the shaft, and how steeply they blouse out above its top (radius per height).
+const TUCK_INSET := 0.008
+const TUCK_FLARE := 0.7
+const TUCK_BLOUSE := 0.12
+
+
+## The fitted trousers with their legs tucked into the (rigid) boots: every trouser vertex below a shaft top is pulled
+## toward the shin axis to just inside the shaft, and above the top the allowed radius widens at TUCK_FLARE so the cloth
+## blouses over the rim. Returned as replacement vertex positions for the trousers (empty when none are fitted); the
+## model swaps them in only when both are worn, so the boots themselves keep their modelled shape.
+func _tuck(fit: Dictionary) -> PackedVector3Array:
+	var path := OUT + TUCKED + ".res"
+	if not ResourceLoader.exists(path):
+		print("no %s fitted: nothing to tuck" % TUCKED)
+		return PackedVector3Array()
+	var pv: PackedVector3Array = (load(path) as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var bp: PackedVector3Array = fit["pos"]
+	var cx := _aabb(bp).get_center().x
+	var out := pv.duplicate()
+	var moved := 0
+	for side in [1, -1]:
+		var lr := "Left" if side > 0 else "Right"
+		var ank := _bone(lr + "Foot")
+		var d := (_bone(lr + "Leg") - ank).normalized()
+		var e1 := (Vector3.RIGHT - d * d.x).normalized()
+		var e2 := d.cross(e1)
+		var polar := func(p: Vector3) -> Vector3:    # (height along the shin, radius, angle bin)
+			var q := p - ank
+			var h := q.dot(d)
+			var r := Vector2(q.dot(e1), q.dot(e2))
+			return Vector3(h, r.length(), posmod(int(floor((r.angle() + PI) / TAU * TUCK_ANG)), TUCK_ANG))
+		# Shaft inner radius per (height, angle) bin, and the top per angle.
+		var inner := {}
+		var top := PackedFloat32Array()
+		top.resize(TUCK_ANG)
+		top.fill(-INF)
+		for p in bp:
+			if (p.x - cx) * side <= 0.0:
+				continue
+			var c: Vector3 = polar.call(p)
+			if c.y > 0.2:
+				continue
+			var k := Vector2i(floori(c.x / TUCK_H), int(c.z))
+			inner[k] = minf(inner.get(k, INF), c.y)
+			top[int(c.z)] = maxf(top[int(c.z)], c.x)
+		# Smooth the profile (the shell is noisy: laces, folds) and fill holes from neighbours.
+		var prof := {}
+		for k in inner:
+			var s := 0.0
+			var n := 0
+			for dh in range(-2, 3):
+				for da in range(-1, 2):
+					var kk := Vector2i(k.x + dh, posmod(k.y + da, TUCK_ANG))
+					if inner.has(kk):
+						s += inner[kk]
+						n += 1
+			prof[k] = s / n
+		var radius := func(h: float, a: int) -> float:
+			var hb := floori(h / TUCK_H)
+			for reach in 4:
+				for dh in [0, -reach, reach]:
+					for da in [0, -reach, reach]:
+						var kk := Vector2i(hb + dh, posmod(a + da, TUCK_ANG))
+						if prof.has(kk):
+							return prof[kk]
+			return INF
+		var rim := PackedFloat32Array()    # shaft radius at its top, per angle
+		rim.resize(TUCK_ANG)
+		for a in TUCK_ANG:
+			rim[a] = radius.call(top[a] - TUCK_H, a)
+		for i in pv.size():
+			if (pv[i].x - cx) * side <= 0.0:
+				continue
+			var c: Vector3 = polar.call(pv[i])
+			var a := int(c.z)
+			var allow := INF
+			if c.x < top[a]:
+				allow = radius.call(c.x, a) - TUCK_INSET
+			elif c.x < top[a] + TUCK_BLOUSE:
+				allow = rim[a] - TUCK_INSET * 0.5 + (c.x - top[a]) * TUCK_FLARE
+			if c.y > allow and allow > 0.0:
+				var q := pv[i] - ank
+				var axial := ank + d * q.dot(d)
+				out[i] = axial + (pv[i] - axial) * (allow / c.y)
+				moved += 1
+	print("tucked %d of %d %s vertices into the boots" % [moved, pv.size(), TUCKED])
+	return out
 
 
 # --- trousers -----------------------------------------------------------------------------------------------------
@@ -941,21 +1146,30 @@ func _snug_waist(fit: Dictionary) -> void:
 ## the neighbours so the cloth bulges smoothly instead of kinking.
 func _push_out(fit: Dictionary) -> void:
 	var pos: PackedVector3Array = fit["pos"]
-	var grid := _build_grid(bv, func(_i): return true)
+	var clear := BOTTOM_CLEAR if bottom_wear else CLEAR
+	var ov := bv.duplicate()
+	var on := bn.duplicate()
+	var oc := PackedFloat32Array()
+	oc.resize(bv.size())
+	oc.fill(clear)
+	var grid := _build_grid(ov, func(_i): return true)
 	var adj := _adjacency()
 	fit["adj"] = adj
+	if boots:
+		# Rigid leather: the boots keep their modelled shape (the foot under them is hidden) and the trousers tuck in.
+		fit["tuck"] = _tuck(fit)
+		return
 	for it in 6:
 		var push := PackedVector3Array()
 		push.resize(pos.size())
 		var moved := 0
-		var clear := BOTTOM_CLEAR if bottom_wear else CLEAR
 		for i in pos.size():
-			var nb := _nearest(grid, bv, pos[i], 6, 1)
+			var nb := _nearest(grid, ov, pos[i], 6, 1)
 			var best := Vector3.ZERO
 			for e in nb:
-				var d := (pos[i] - bv[e[0]]).dot(bn[e[0]])
-				if d < clear and (clear - d) > best.length():
-					best = bn[e[0]] * (clear - d)
+				var d := (pos[i] - ov[e[0]]).dot(on[e[0]])
+				if d < oc[e[0]] and (oc[e[0]] - d) > best.length():
+					best = on[e[0]] * (oc[e[0]] - d)
 			push[i] = best
 			if best != Vector3.ZERO:
 				moved += 1
@@ -982,7 +1196,7 @@ func _weights(fit: Dictionary) -> Array:
 	var pos: PackedVector3Array = fit["pos"]
 	var w_arm: PackedFloat32Array = fit["w_arm"]
 	var adj: Array = fit["adj"]
-	var lim := bleg if bottom_wear else barm
+	var lim := bleg if bottom_wear or boots else barm
 	var grids := {
 		1: _build_grid(bv, func(i): return lim[i] > 0.3 and bfinger[i] < 0.05),
 		-1: _build_grid(bv, func(i): return lim[i] < -0.3 and bfinger[i] < 0.05),
@@ -1006,7 +1220,7 @@ func _weights(fit: Dictionary) -> Array:
 				var w := bw[e[0] * bper + k]
 				if w > 0.0:
 					var bone := bb[e[0] * bper + k]
-					if hips_bind >= 0 and bone in leg_bind and not bottom_wear:
+					if hips_bind >= 0 and bone in leg_bind and not bottom_wear and not boots:
 						bone = hips_bind    # otherwise a raised knee lifts the front hem out over the thigh
 					d[bone] = d.get(bone, 0.0) + w * f
 		for bone in d:
@@ -1057,7 +1271,7 @@ func _hide(fit: Dictionary) -> PackedInt32Array:
 		hem_y = minf(hem_y, pos[loop[0]].y)
 		top_y = maxf(top_y, pos[loop[0]].y)
 	for loop in loops:
-		var hem := absf(pos[loop[0]].y - hem_y) < 0.1
+		var hem := absf(pos[loop[0]].y - hem_y) < 0.1 and not boots
 		if bottom_wear and absf(pos[loop[0]].y - top_y) < 0.1:
 			for i in loop:
 				waist_y = minf(waist_y, pos[i].y)
@@ -1110,7 +1324,10 @@ func _save(name: String, fit: Dictionary, weights: Array, hide: PackedInt32Array
 	var mesh := st.commit()
 	mesh.resource_name = name
 	mesh.set_meta("hide_body", hide)
-	mesh.set_meta("leg_u" if bottom_wear else "sleeve_u", fit["u"])
+	if not boots:
+		mesh.set_meta("leg_u" if bottom_wear else "sleeve_u", fit["u"])
+	elif not (fit["tuck"] as PackedVector3Array).is_empty():
+		mesh.set_meta("tuck", {TUCKED: fit["tuck"]})
 	ResourceSaver.save(mesh, OUT + name + ".res", ResourceSaver.FLAG_COMPRESS)
 	print("saved %s.res: %d verts, %d tris, %s" % [name, sv.size(), sidx.size() / 3, mesh.get_aabb()])
 
