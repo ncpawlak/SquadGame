@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://fcyg7a8gr7se"
-path="res://.godot/imported/boots_normal.jpg-5b65efb1da4321716349b50f35d6639b.ctex"
+uid="uid://4rckf0oahgdm"
+path="res://.godot/imported/helmet_fast_albedo.jpg-53c0d0d9f3fc8cc85fc7559ea6fa807b.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/characters/soldier/garments/boots_normal.jpg"
-dest_files=["res://.godot/imported/boots_normal.jpg-5b65efb1da4321716349b50f35d6639b.ctex"]
+source_file="res://assets/characters/parts/headgear/helmet_fast_albedo.jpg"
+dest_files=["res://.godot/imported/helmet_fast_albedo.jpg-53c0d0d9f3fc8cc85fc7559ea6fa807b.ctex"]
 
 [params]
 

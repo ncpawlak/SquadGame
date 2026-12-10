@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://ch7bewf8ljjh5"
-path="res://.godot/imported/helmet_normal.jpg-c27cf10cd729ca2ec2c744ffa80ea633.ctex"
+uid="uid://ccs5n75efyrg5"
+path="res://.godot/imported/pants_multicam_normal.jpg-0f32550cbf65d4cebc380792323343be.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/characters/soldier/garments/helmet_normal.jpg"
-dest_files=["res://.godot/imported/helmet_normal.jpg-c27cf10cd729ca2ec2c744ffa80ea633.ctex"]
+source_file="res://assets/characters/parts/legs/pants_multicam_normal.jpg"
+dest_files=["res://.godot/imported/pants_multicam_normal.jpg-0f32550cbf65d4cebc380792323343be.ctex"]
 
 [params]
 

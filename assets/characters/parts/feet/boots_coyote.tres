@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="SoldierPart" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/characters/parts/feet/boots_coyote_albedo.jpg" id="1_oecgt"]
+[ext_resource type="ArrayMesh" path="res://assets/characters/parts/feet/boots_coyote.res" id="2_fvns1"]
+[ext_resource type="Texture2D" path="res://assets/characters/parts/feet/boots_coyote_normal.jpg" id="3_yac84"]
+[ext_resource type="Script" path="res://scripts/ui/franchise/chars/parts/soldier_part.gd" id="4_u1xd8"]
+
+[resource]
+script = ExtResource("4_u1xd8")
+id = &"boots_coyote"
+display_name = "Coyote boots"
+slots = PackedStringArray("feet")
+mesh = ExtResource("2_fvns1")
+albedo = ExtResource("1_oecgt")
+normal = ExtResource("3_yac84")
+layer = 2
+hides_slots = PackedStringArray()
+tags = PackedStringArray()
+covers = PackedStringArray("ankle_L", "foot_L", "ankle_R", "foot_R")
+tri_count = 36773

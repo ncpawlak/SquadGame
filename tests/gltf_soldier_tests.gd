@@ -206,7 +206,7 @@ func _run() -> void:
 	await process_frame
 
 	# --- a fitted garment on the base body
-	var shirt: ArrayMesh = load(GltfSoldierModel.GARMENT_DIR + "shirt.res")
+	var shirt: ArrayMesh = PartCatalog.get_part(&"shirt_combat").mesh
 	var hide: PackedInt32Array = shirt.get_meta("hide_body", PackedInt32Array())
 	_check(hide.size() > 0, "shirt hides the body under it (%d tris)" % hide.size())
 	GltfSoldierModel.base_body = true
@@ -215,11 +215,11 @@ func _run() -> void:
 	var nbody: MeshInstance3D = naked._skel.find_children("*", "MeshInstance3D", false, false)[0]
 	var nbind: int = nbody.skin.get_bind_count()
 	var ntris: int = nbody.mesh.surface_get_array_index_len(0) / 3
-	GltfSoldierModel.garments = ["shirt"]
+	GltfSoldierModel.default_loadout = SoldierLoadout.of(["shirt_combat"])
 	var dressed := GltfSoldierModel.new()
 	root.add_child(dressed)
 	var dskel: Skeleton3D = dressed._skel
-	var shirt_mi := dskel.get_node_or_null("Shirt") as MeshInstance3D
+	var shirt_mi := dskel.get_node_or_null("shirt_combat") as MeshInstance3D
 	_check(shirt_mi != null and shirt_mi.skin != null, "the shirt is skinned to the body's skeleton")
 	var sbones: PackedInt32Array = shirt.surface_get_arrays(0)[Mesh.ARRAY_BONES]
 	var maxb := 0
@@ -240,7 +240,7 @@ func _run() -> void:
 	_check(dtris == ntris - hide.size(), "the covered body triangles are dropped (%d -> %d)" % [ntris, dtris])
 
 	# --- fitted trousers: each leg follows its own leg; shirt + pants drop the union of what they cover
-	var pants: ArrayMesh = load(GltfSoldierModel.GARMENT_DIR + "pants.res")
+	var pants: ArrayMesh = PartCatalog.get_part(&"pants_multicam").mesh
 	var phide: PackedInt32Array = pants.get_meta("hide_body", PackedInt32Array())
 	var leg_u: PackedFloat32Array = pants.get_meta("leg_u", PackedFloat32Array())
 	var pa := pants.surface_get_arrays(0)
@@ -275,10 +275,10 @@ func _run() -> void:
 		both[t] = true
 	for t in phide:
 		both[t] = true
-	GltfSoldierModel.garments = ["shirt", "pants"]
+	GltfSoldierModel.default_loadout = SoldierLoadout.of(["shirt_combat", "pants_multicam"])
 	var suited := GltfSoldierModel.new()
 	root.add_child(suited)
-	var pants_mi := suited._skel.get_node_or_null("Pants") as MeshInstance3D
+	var pants_mi := suited._skel.get_node_or_null("pants_multicam") as MeshInstance3D
 	_check(pants_mi != null and pants_mi.skin != null, "the pants are skinned to the body's skeleton")
 	var sbody: MeshInstance3D = suited._skel.find_children("*", "MeshInstance3D", false, false)[0]
 	var stris: int = sbody.mesh.surface_get_array_index_len(0) / 3
@@ -287,7 +287,7 @@ func _run() -> void:
 	suited.queue_free()
 
 	# --- fitted boots: one per foot, each rides its own leg/foot/toe, and the bare feet under them are dropped
-	var boots: ArrayMesh = load(GltfSoldierModel.GARMENT_DIR + "boots.res")
+	var boots: ArrayMesh = PartCatalog.get_part(&"boots_coyote").mesh
 	var bhide: PackedInt32Array = boots.get_meta("hide_body", PackedInt32Array())
 	_check(bhide.size() > 0, "boots hide the feet under them (%d tris)" % bhide.size())
 	var ba := boots.surface_get_arrays(0)
@@ -322,14 +322,14 @@ func _run() -> void:
 		both[t] = true
 	# Tucked in, the trousers sit inside the shins' skin, so the boots also hide the skin up to just above the blousing.
 	var bth: Dictionary = boots.get_meta("tuck_hide", {})
-	_check((bth.get("pants", PackedInt32Array()) as PackedInt32Array).size() > bhide.size(),
+	_check((bth.get("pants_multicam", PackedInt32Array()) as PackedInt32Array).size() > bhide.size(),
 			"boots hide more of the legs when the trousers are tucked in")
-	for t in bth.get("pants", PackedInt32Array()):
+	for t in bth.get("pants_multicam", PackedInt32Array()):
 		both[t] = true
-	GltfSoldierModel.garments = ["shirt", "pants", "boots"]
+	GltfSoldierModel.default_loadout = SoldierLoadout.of(["shirt_combat", "pants_multicam", "boots_coyote"])
 	var shod := GltfSoldierModel.new()
 	root.add_child(shod)
-	var boots_mi := shod._skel.get_node_or_null("Boots") as MeshInstance3D
+	var boots_mi := shod._skel.get_node_or_null("boots_coyote") as MeshInstance3D
 	_check(boots_mi != null and boots_mi.skin != null, "the boots are skinned to the body's skeleton")
 	var fbody: MeshInstance3D = shod._skel.find_children("*", "MeshInstance3D", false, false)[0]
 	_check(fbody.mesh.surface_get_array_index_len(0) / 3 == ntris - both.size(), "shirt + pants + boots drop the union of their covered triangles")
@@ -342,8 +342,8 @@ func _run() -> void:
 			low += 1
 	_check(low == 0, "no body left inside the boots (%d indices below the shaft tops)" % low)
 	# The trousers tuck into the (rigid) boots: only the lower legs move, inward toward the shins, and only when both are worn.
-	var pants_res: ArrayMesh = load(GltfSoldierModel.GARMENT_DIR + "pants.res")
-	var tucked_mi := shod._skel.get_node_or_null("Pants") as MeshInstance3D
+	var pants_res: ArrayMesh = PartCatalog.get_part(&"pants_multicam").mesh
+	var tucked_mi := shod._skel.get_node_or_null("pants_multicam") as MeshInstance3D
 	_check(tucked_mi != null and tucked_mi.mesh != pants_res, "with boots on, the trousers use their tucked shape")
 	if tucked_mi != null:
 		var pv0: PackedVector3Array = pants_res.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
@@ -357,16 +357,16 @@ func _run() -> void:
 					bad += 1
 		_check(pv0.size() == pv1.size() and moved > 0 and bad == 0,
 				"the tuck moves only the lower legs, a little (%d moved, %d off)" % [moved, bad])
-	GltfSoldierModel.garments = ["pants"]
+	GltfSoldierModel.default_loadout = SoldierLoadout.of(["pants_multicam"])
 	var bare_pants := GltfSoldierModel.new()
 	root.add_child(bare_pants)
-	var p_only := bare_pants._skel.get_node_or_null("Pants") as MeshInstance3D
+	var p_only := bare_pants._skel.get_node_or_null("pants_multicam") as MeshInstance3D
 	_check(p_only != null and p_only.mesh == pants_res, "without boots the trousers keep their fitted shape")
 	bare_pants.queue_free()
 	shod.queue_free()
 
 	# --- fitted helmet: rigid on the Head bone, seated on the skull over the brow, strap cut, scalp (not face) dropped
-	var helmet: ArrayMesh = load(GltfSoldierModel.GARMENT_DIR + "helmet.res")
+	var helmet: ArrayMesh = PartCatalog.get_part(&"helmet_fast").mesh
 	var ha := helmet.surface_get_arrays(0)
 	var hv: PackedVector3Array = ha[Mesh.ARRAY_VERTEX]
 	var hb: PackedInt32Array = ha[Mesh.ARRAY_BONES]
@@ -403,13 +403,98 @@ func _run() -> void:
 			if nv[ni[t * 3 + k]].y < 0.79 and nv[ni[t * 3 + k]].z > 0.06:
 				face += 1
 	_check(hhide.size() > 100 and face == 0, "the helmet drops the scalp under it, not the face (%d tris, %d low)" % [hhide.size(), face])
-	GltfSoldierModel.garments = ["shirt", "pants", "boots", "helmet"]
+	GltfSoldierModel.default_loadout = SoldierLoadout.of(["shirt_combat", "pants_multicam", "boots_coyote", "helmet_fast"])
 	var helmeted := GltfSoldierModel.new()
 	root.add_child(helmeted)
-	var helmet_mi := helmeted._skel.get_node_or_null("Helmet") as MeshInstance3D
+	var helmet_mi := helmeted._skel.get_node_or_null("helmet_fast") as MeshInstance3D
 	_check(helmet_mi != null and helmet_mi.skin != null, "the helmet is skinned to the body's skeleton")
 	helmeted.queue_free()
-	GltfSoldierModel.garments = []
+
+	# --- the parts framework
+	var cat := PartCatalog.all()
+	_check(cat.size() >= 4 and PartCatalog.get_part(&"shirt_combat") != null and PartCatalog.get_part(&"helmet_fast") != null,
+			"the catalog finds the fitted parts (%d)" % cat.size())
+	_check(PartCatalog.for_slot(&"sleeve_L").has(PartCatalog.get_part(&"shirt_combat")), "the shirt fills the sleeves too")
+	var hcov := PartCatalog.get_part(&"helmet_fast").covers
+	_check("head" in hcov and not "face" in hcov, "the helmet covers the head, not the face (%s)" % hcov)
+	var sleeve := SoldierPart.new()
+	sleeve.id = &"t_sleeve"
+	sleeve.slots = PackedStringArray(["sleeve_L"])
+	sleeve.mesh = PartCatalog.get_part(&"shirt_combat").mesh
+	var lo := SoldierLoadout.of(["shirt_combat", "pants_multicam"])
+	lo.equip(sleeve)
+	_check(lo.part_in(&"torso") == &"" and lo.part_in(&"sleeve_R") == &"" and lo.part_in(&"sleeve_L") == &"t_sleeve"
+			and lo.part_in(&"legs") == &"pants_multicam", "a sleeve on its own takes the whole shirt off")
+	var rt := SoldierLoadout.from_dict(SoldierLoadout.of(["shirt_combat", "boots_coyote"]).to_dict())
+	_check(rt.part_ids() == [&"boots_coyote", &"shirt_combat"] and rt.part_in(&"sleeve_R") == &"shirt_combat",
+			"a loadout survives to_dict / from_dict")
+	var band := SoldierPart.new()
+	band.id = &"t_band"
+	band.slots = PackedStringArray(["wrist_L"])
+	band.mesh = sleeve.mesh
+	var long := SoldierPart.new()
+	long.id = &"t_long"
+	long.slots = PackedStringArray(["sleeve_L"])
+	long.hides_slots = PackedStringArray(["wrist_L"])
+	long.mesh = sleeve.mesh
+	var plate := SoldierPart.new()
+	plate.id = &"t_plate"
+	plate.slots = PackedStringArray(["wrist_R"])
+	plate.layer = SoldierPart.Layer.ARMOUR
+	plate.mesh = sleeve.mesh
+	var long_r := SoldierPart.new()
+	long_r.id = &"t_long_r"
+	long_r.slots = PackedStringArray(["sleeve_R"])
+	long_r.hides_slots = PackedStringArray(["wrist_R"])
+	long_r.mesh = sleeve.mesh
+	var mount := SoldierPart.new()
+	mount.id = &"t_mount"
+	mount.slots = PackedStringArray(["ears"])
+	mount.requires = {"headgear": "mount"}
+	mount.mesh = sleeve.mesh
+	var bare := SoldierPart.new()
+	bare.id = &"t_bare"
+	bare.slots = PackedStringArray(["hair"])
+	bare.requires = {"headgear": ""}
+	bare.mesh = sleeve.mesh
+	for tp in [band, long, plate, long_r, mount, bare]:
+		PartCatalog._parts[tp.id] = tp
+	var ids_of := func(l: SoldierLoadout) -> Array:
+		return OutfitAssembler.resolve(l).map(func(p): return String(p.id))
+	var drawn: Array = ids_of.call(SoldierLoadout.of(["t_band", "t_long", "t_plate", "t_long_r"]))
+	_check(drawn == ["t_long", "t_long_r", "t_plate"], "a long sleeve hides the wristband, not the armour plate (%s)" % [drawn])
+	drawn = ids_of.call(SoldierLoadout.of(["t_mount", "t_bare"]))
+	_check(drawn == ["t_bare"], "requires: a mount needs headgear tagged mount; bare hair needs no headgear (%s)" % [drawn])
+	PartCatalog.get_part(&"helmet_fast").tags.append("mount")
+	drawn = ids_of.call(SoldierLoadout.of(["t_mount", "t_bare", "helmet_fast"]))
+	_check(drawn == ["helmet_fast", "t_mount"], "with a mount helmet on, the mount shows and bare hair doesn't (%s)" % [drawn])
+	var mtags := PartCatalog.get_part(&"helmet_fast").tags
+	mtags.remove_at(mtags.find("mount"))
+	PartCatalog.get_part(&"helmet_fast").tags = mtags
+	for tp in [band, long, plate, long_r, mount, bare]:
+		PartCatalog._parts.erase(tp.id)
+	# Two soldiers in the same loadout share one covered body; swapping a loadout at runtime redresses.
+	GltfSoldierModel.default_loadout = SoldierLoadout.of(["shirt_combat", "pants_multicam"])
+	var twin_a := GltfSoldierModel.new()
+	var twin_b := GltfSoldierModel.new()
+	root.add_child(twin_a)
+	root.add_child(twin_b)
+	var body_a: MeshInstance3D = twin_a._skel.find_children("*", "MeshInstance3D", false, false)[0]
+	var body_b: MeshInstance3D = twin_b._skel.find_children("*", "MeshInstance3D", false, false)[0]
+	_check(body_a.mesh == body_b.mesh, "soldiers in the same loadout share one covered body")
+	twin_b.loadout.equip("boots_coyote")
+	twin_b.set_loadout(twin_b.loadout)
+	await process_frame
+	_check(twin_a.loadout.part_in(&"feet") == &"", "each soldier gets its own copy of the default loadout")
+	_check(twin_b._skel.get_node_or_null("boots_coyote") != null and body_b.mesh != body_a.mesh,
+			"set_loadout redresses at runtime")
+	twin_b.set_loadout(SoldierLoadout.new())
+	await process_frame
+	_check(twin_b._skel.get_node_or_null("shirt_combat") == null and body_b.mesh.surface_get_array_index_len(0) / 3 == ntris,
+			"an empty loadout leaves the bare body")
+	twin_a.queue_free()
+	twin_b.queue_free()
+	GltfSoldierModel.default_loadout = null
 	GltfSoldierModel.base_body = false
 	naked.queue_free()
 	dressed.queue_free()

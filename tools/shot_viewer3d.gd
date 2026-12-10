@@ -4,8 +4,8 @@
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- perf [WxH] [seconds]
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- gltfshots <out dir> [WxH] gltf
 ## Add `gltf` to any command to swap in the imported Meshy soldier (GltfSoldierModel) on every actor; add `basebody` as
-## well for the undressed base body (GltfSoldierModel.base_body), and any of `shirt`, `pants`, `boots`, `helmet` with it to dress it in the
-## fitted garments.
+## well for the undressed base body (GltfSoldierModel.base_body), and any catalogued part ids with it (PartCatalog, e.g.
+## shirt_combat; the old `shirt`, `pants`, `boots`, `helmet` still work) to dress it in that SoldierLoadout.
 ## Needs a real window (not --headless).
 extends SceneTree
 
@@ -28,12 +28,14 @@ func _main() -> void:
 	GltfSoldierModel.base_body = args.has("basebody")
 	args.erase("basebody")
 	var worn := PackedStringArray()
-	for g in ["shirt", "pants", "boots", "helmet"]:
-		if args.has(g):
-			worn.append(g)
-			args.erase(g)
+	const LEGACY := {"shirt": "shirt_combat", "pants": "pants_multicam", "boots": "boots_coyote", "helmet": "helmet_fast"}
+	for a in args.duplicate():
+		var id: String = LEGACY.get(a, a)
+		if PartCatalog.get_part(StringName(id)) != null:
+			worn.append(id)
+			args.erase(a)
 	if not worn.is_empty():
-		GltfSoldierModel.garments = worn
+		GltfSoldierModel.default_loadout = SoldierLoadout.of(worn)
 	if gltf:
 		process_frame.connect(_swap_models)
 	var cmd: String = args[0] if args.size() > 0 else "shots"

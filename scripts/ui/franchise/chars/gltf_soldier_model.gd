@@ -29,13 +29,9 @@ const SCENE := preload("res://assets/characters/soldier/soldier_mixamo.scn")
 const BASE_SCENE_PATH := "res://assets/characters/soldier/soldier_base_body.scn"
 const BASE_ALBEDO_PATH := "res://assets/characters/soldier/soldier_base_body_albedo.jpg"
 static var base_body := false
-## Opt-in, on the base body only: garments fitted by tools/fit_garment.gd (names under GARMENT_DIR), drawn over it.
-## The body triangles each covers are dropped so skin can't poke through the cloth.
-const GARMENT_DIR := "res://assets/characters/soldier/garments/"
-static var garments: PackedStringArray = []
-static var _covered_body: ArrayMesh
-static var _covered_key := ""
-static var _tucked := {}
+## Opt-in, on the base body only: the outfit new soldiers wear (SoldierLoadout of SoldierPart ids, fitted by
+## tools/fit_garment.gd), drawn over it by OutfitAssembler; set_loadout changes one soldier's.
+static var default_loadout: SoldierLoadout
 const KIT_SHADER := preload("res://scripts/ui/franchise/chars/gltf_soldier_kit.gdshader")
 const ALBEDO := preload("res://assets/characters/soldier/soldier_base_texture_0.jpg")
 const NORMAL := preload("res://assets/characters/soldier/soldier_base_normal.jpg")
@@ -122,6 +118,11 @@ static var _gait_natural := []
 var _rig: Node3D
 var _skel: Skeleton3D
 var _anim: AnimationPlayer
+var _body: MeshInstance3D
+var _bare_mesh: ArrayMesh
+var _is_base := false
+var _worn: Array[MeshInstance3D] = []
+var loadout: SoldierLoadout
 var _kit := ShaderMaterial.new()
 var _rifle_mat := StandardMaterial3D.new()
 var _rig_mod := RifleRig.new()
@@ -148,7 +149,10 @@ func _init() -> void:
 	add_child(_rig)
 	_skel = _rig.find_children("*", "Skeleton3D", true, false)[0]
 	_anim = _rig.find_children("*", "AnimationPlayer", true, false)[0]
-	var body: MeshInstance3D = _skel.find_children("*", "MeshInstance3D", false, false)[0]
+	_is_base = base_body
+	_body = _skel.find_children("*", "MeshInstance3D", false, false)[0]
+	_bare_mesh = _body.mesh
+	var body := _body
 	_kit.shader = KIT_SHADER
 	if base_body:
 		_kit.set_shader_parameter("albedo_tex", load(BASE_ALBEDO_PATH))
@@ -161,80 +165,26 @@ func _init() -> void:
 	_kit.set_shader_parameter("mean_lum", _rig.get_meta("mask_luminance", Vector2(0.11, 0.2)))
 	body.material_override = _kit
 	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if base_body and not garments.is_empty():
-		_dress(body)
+	if base_body and default_loadout != null:
+		set_loadout(default_loadout.duplicate(true))
 	_build_rifle()
 	_anim.play(&"idle")
 	_clip = &"idle"
 
 
-func _dress(body: MeshInstance3D) -> void:
-	var hide := {}
-	var tuck := {}    # garment -> replacement vertex positions (e.g. trousers tucked into boots)
-	for g in garments:
-		var mesh: ArrayMesh = load(GARMENT_DIR + g + ".res")
-		for t in mesh.get_meta("hide_body", PackedInt32Array()):
-			hide[t] = true
-		var tk: Dictionary = mesh.get_meta("tuck", {})
-		for other in tk:
-			if other in garments:
-				tuck[other] = tk[other]
-		# Tucking pulls the other garment inside the skin, so the skin it then covers is hidden too.
-		var th: Dictionary = mesh.get_meta("tuck_hide", {})
-		for other in th:
-			if other in garments:
-				for t in th[other]:
-					hide[t] = true
-	for g in garments:
-		var mesh: ArrayMesh = load(GARMENT_DIR + g + ".res")
-		if tuck.has(g):
-			mesh = _tucked_mesh(g, mesh, tuck[g])
-		var mi := MeshInstance3D.new()
-		mi.name = g.capitalize()
-		mi.mesh = mesh
-		mi.skin = body.skin
-		_skel.add_child(mi)
-		mi.skeleton = mi.get_path_to(_skel)
-		var mat := StandardMaterial3D.new()
-		mat.albedo_texture = load(GARMENT_DIR + g + "_albedo.jpg")
-		mat.normal_enabled = true
-		mat.normal_texture = load(GARMENT_DIR + g + "_normal.jpg")
-		mat.roughness = 0.85
-		mat.cull_mode = BaseMaterial3D.CULL_DISABLED    # the inside shows through the openings
-		mi.material_override = mat
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var key := ",".join(garments)
-	if _covered_key != key:
-		_covered_key = key
-		var a := body.mesh.surface_get_arrays(0)
-		var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX]
-		var keep := PackedInt32Array()
-		for t in idx.size() / 3:
-			if not hide.has(t):
-				keep.append_array([idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]])
-		a[Mesh.ARRAY_INDEX] = keep
-		_covered_body = ArrayMesh.new()
-		_covered_body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {},
-				body.mesh.surface_get_format(0) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
-	body.mesh = _covered_body
-
-
-## A garment with its vertices moved by another garment worn over it (shared by every soldier).
-static func _tucked_mesh(g: String, mesh: ArrayMesh, pos: PackedVector3Array) -> ArrayMesh:
-	if _tucked.has(g):
-		return _tucked[g]
-	var a := mesh.surface_get_arrays(0)
-	if (a[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() != pos.size():
-		push_warning("tuck for %s does not match its mesh; refit the outer garment" % g)
-		return mesh
-	a[Mesh.ARRAY_VERTEX] = pos
-	var m := ArrayMesh.new()
-	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {},
-			mesh.surface_get_format(0) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
-	for k in mesh.get_meta_list():
-		m.set_meta(k, mesh.get_meta(k))
-	_tucked[g] = m
-	return m
+## Dresses this soldier in `l` (null: undressed), replacing what he wore. Base body only (the original kit is one mesh).
+func set_loadout(l: SoldierLoadout) -> void:
+	if not _is_base:
+		push_warning("set_loadout needs the base body (GltfSoldierModel.base_body)")
+		return
+	for mi in _worn:
+		mi.get_parent().remove_child(mi)
+		mi.queue_free()
+	_worn.clear()
+	_body.mesh = _bare_mesh
+	loadout = l
+	if l != null:
+		_worn = OutfitAssembler.dress(_skel, _body, _bare_mesh, l)
 
 
 func _build_rifle() -> void:

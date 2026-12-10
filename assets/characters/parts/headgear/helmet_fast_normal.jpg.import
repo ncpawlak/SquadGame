@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b3eets583b4bp"
-path="res://.godot/imported/shirt_albedo.jpg-87f7481cd3aaff86b700c90dd10b1be2.ctex"
+uid="uid://ch7bewf8ljjh5"
+path="res://.godot/imported/helmet_fast_normal.jpg-71e2dc201064da65a1d123c65f21bba2.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/characters/soldier/garments/shirt_albedo.jpg"
-dest_files=["res://.godot/imported/shirt_albedo.jpg-87f7481cd3aaff86b700c90dd10b1be2.ctex"]
+source_file="res://assets/characters/parts/headgear/helmet_fast_normal.jpg"
+dest_files=["res://.godot/imported/helmet_fast_normal.jpg-71e2dc201064da65a1d123c65f21bba2.ctex"]
 
 [params]
 

@@ -3,15 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://iw033y3qlm83"
-path="res://.godot/imported/shirt_normal.jpg-a6a794c3cb12a62649ed3e499247b896.ctex"
+path="res://.godot/imported/shirt_combat_normal.jpg-d5c3b7b693118e9d62318d1cf94b976a.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/characters/soldier/garments/shirt_normal.jpg"
-dest_files=["res://.godot/imported/shirt_normal.jpg-a6a794c3cb12a62649ed3e499247b896.ctex"]
+source_file="res://assets/characters/parts/torso/shirt_combat_normal.jpg"
+dest_files=["res://.godot/imported/shirt_combat_normal.jpg-d5c3b7b693118e9d62318d1cf94b976a.ctex"]
 
 [params]
 

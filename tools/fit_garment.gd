@@ -1,20 +1,24 @@
 extends SceneTree
 ## Fits a Meshy upper-body garment (a static, closed, roughly T-posed shirt in its own units, facing +Z like the body) onto
 ## the undressed base body and skins it to the body's skeleton, so it plays every clip with the body.
-##   godot --headless --path . --script res://tools/fit_garment.gd -- <garment.fbx> <name>
-## Writes assets/characters/soldier/garments/<name>.res: an ArrayMesh in the body's skin space (bones = the body Skin's
-## bind indices, 4 weights) with the metas
+##   godot --headless --path . --script res://tools/fit_garment.gd -- <garment.fbx> <part id> [slot ...]
+## Writes assets/characters/parts/<folder>/<part id>.res (folder by the first slot: SoldierPart.folder_for), plus
+## <part id>_albedo.jpg and <part id>_normal.jpg (2048). The .res is an
+## ArrayMesh in the body's skin space (bones = the body Skin's bind indices, 4 weights) with the metas
 ##   "hide_body"  PackedInt32Array, the body triangles it covers (the model drops them so skin never pokes through)
 ##   "sleeve_u"   PackedFloat32Array per vertex: 0 at the shoulder joint, 1 at the cuff, -1 on the torso (for cut variants)
 ##   "leg_u"      (trousers instead of sleeve_u) 0 just below the crotch, 1 at the cuff, -1 on the seat (for shorts)
-##   "tuck"       (boots) {"pants": PackedVector3Array}: the fitted trousers' vertices with the legs tucked into the
-##                shafts, swapped in by the model when both are worn (fit the trousers first; refit the boots after)
-##   "tuck_hide"  (boots) {"pants": PackedInt32Array}: more body triangles to drop when the trousers are tucked in
-## Boots (<name> "boots") are placed rigidly per foot (scale, heading, sole on the ground) and never pushed out, so the
-## leather keeps its modelled shape.
-## A helmet (<name> "helmet") is rigid on the Head bone: the chin strap is cut off, and it is scaled, pitched and seated
-## (lowered until the liner meets the skull) so the front rim stays above the brow; the scalp under it is hidden.
-## and <name>_albedo.jpg, <name>_normal.jpg (2048).
+##   "tuck"       (boots) {legs part id: PackedVector3Array}: each fitted trousers' vertices with the legs tucked into
+##                the shafts, swapped in by OutfitAssembler when both are worn (fit trousers first; refit boots after)
+##   "tuck_hide"  (boots) {legs part id: PackedInt32Array}: more body triangles to drop when those are tucked in
+## and <part id>.tres, its SoldierPart (slots: the args after the id, else by kind: top = torso + both sleeves, trousers
+## = legs, boots = feet, helmet = headgear; covers from BodyRegions). Refitting keeps the .tres's hand-set fields.
+## Boots (a part id containing "boot") are placed rigidly per foot (scale, heading, sole on the ground) and never pushed
+## out, so the leather keeps its modelled shape.
+## A helmet (id containing "helmet") is rigid on the Head bone: the chin strap is cut off, and it is scaled, pitched and
+## seated (lowered until the liner meets the skull) so the front rim stays above the brow; the scalp under it is hidden.
+## New textures need an import before the .tres can point at
+## them: godot --headless --path . --import, then -- --part <part id> to refresh the .tres.
 ## Steps: cut the caps Meshy closes the neck, hem and cuffs with; scale the torso (one vertical scale, then width and
 ## depth slice by slice to the body's); map each sleeve along the arm (shoulder joint -> elbow -> wrist, thickness to the
 ## arm's, folds kept); blend the two over the shoulder; push anything inside the body out; copy the nearest body
@@ -22,7 +26,9 @@ extends SceneTree
 
 const BODY := "res://assets/characters/soldier/soldier_base_body.scn"
 const BODY_ALBEDO := "res://assets/characters/soldier/soldier_base_body_albedo.jpg"
-const OUT := "res://assets/characters/soldier/garments/"
+## Output folder: SoldierPart.folder_for the part's first slot.
+var out := ""
+var slots := PackedStringArray()
 ## Room between the body and the cloth (metres): the slice fit's ease and the push-out's minimum clearance.
 const EASE := 0.018
 const ARM_EASE := 0.012
@@ -62,6 +68,7 @@ var boots := false         # a pair of boots (name contains "boot"): two separat
 var helmet := false        # a helmet (name contains "helmet"): one rigid piece on the Head bone, open underneath
 var head_bind := -1
 var sk: Skeleton3D
+var body_mi: MeshInstance3D
 var weld := PackedInt32Array()   # garment vertex -> the first vertex at the same place (UV seams split vertices)
 
 
@@ -83,15 +90,34 @@ func _ekey(i: int, j: int) -> Vector2i:
 
 func _init() -> void:
 	var args := OS.get_cmdline_user_args()
+	if args.size() >= 2 and args[0] == "--part":
+		# Refresh a fitted part's .tres only (after --import brings in new textures).
+		var id: String = args[1]
+		var found := PartCatalog.get_part(StringName(id))
+		slots = PackedStringArray(args.slice(2)) if args.size() > 2 else found.slots if found != null else PackedStringArray()
+		if slots.is_empty():
+			printerr("no part %s: give its slots" % id)
+			quit(1)
+			return
+		out = SoldierPart.folder_for(slots[0])
+		helmet = id.to_lower().contains("helmet")
+		boots = not helmet and id.to_lower().contains("boot")
+		_load_body()
+		_write_part(id)
+		quit()
+		return
 	if args.size() < 2:
-		printerr("usage: -- <garment.fbx> <name>")
+		printerr("usage: -- <garment.fbx> <part id> [slot ...]   or   -- --part <part id> [slot ...]")
 		quit(1)
 		return
 	var mat := _load_garment(args[0].replace("\\", "/"))
 	helmet = (args[1] as String).to_lower().contains("helmet")
 	boots = not helmet and (args[1] as String).to_lower().contains("boot")
 	bottom_wear = not boots and not helmet and _is_bottom()
-	print("garment kind: ", "helmet" if helmet else "boots" if boots else "bottom (trousers)" if bottom_wear else "top")
+	var kind := "helmet" if helmet else "boots" if boots else "bottom" if bottom_wear else "top"
+	print("garment kind: ", kind)
+	slots = PackedStringArray(args.slice(2)) if args.size() > 2 else SoldierPart.default_slots(kind)
+	out = SoldierPart.folder_for(slots[0])
 	_load_body()
 	if helmet:
 		var hf := _fit_helmet()
@@ -100,9 +126,10 @@ func _init() -> void:
 		for i in sv.size():
 			hb.append_array([head_bind, 0, 0, 0])
 			hw.append_array([1.0, 0.0, 0.0, 0.0])
-		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT))
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out))
 		_save(args[1], hf, [hb, hw], hf["hide"])
 		_textures(args[1], mat)
+		_write_part(args[1])
 		quit()
 		return
 	_cut_caps()
@@ -116,10 +143,11 @@ func _init() -> void:
 		_snug_waist(fit)
 	var weights := _weights(fit)
 	var hide := _hide(fit)
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT))
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out))
 	var name: String = args[1]
 	_save(name, fit, weights, hide)
 	_textures(name, mat)
+	_write_part(name)
 	quit()
 
 
@@ -173,6 +201,7 @@ func _load_body() -> void:
 	var body := (load(BODY) as PackedScene).instantiate()
 	sk = body.find_children("*", "Skeleton3D", true, false)[0]
 	var mi: MeshInstance3D = sk.find_children("*", "MeshInstance3D", false, false)[0]
+	body_mi = mi
 	var a := mi.mesh.surface_get_arrays(0)
 	bv = a[Mesh.ARRAY_VERTEX]
 	bn = a[Mesh.ARRAY_NORMAL]
@@ -523,8 +552,6 @@ func _fit() -> Dictionary:
 ## Room past the bare foot's heel-to-toe length and how far the sole sinks below the body's lowest point (metres).
 const TOE_ROOM := 0.04
 const SOLE_SINK := 0.005
-## Trousers tucked into the boots (see _tuck), when fitted already.
-const TUCKED := "pants"
 
 
 ## Boots: each piece (one per side of x) kept rigid, turned so its sole's long axis follows the body's foot (Foot ->
@@ -711,14 +738,21 @@ func _under_boots(shafts: Array, above: float) -> PackedInt32Array:
 
 ## The fitted trousers with their legs tucked into the (rigid) boots: every trouser vertex below a shaft top is pulled
 ## toward the shin axis to just inside the shaft, and above the top the allowed radius widens at TUCK_FLARE so the cloth
-## blouses over the rim. Returned as replacement vertex positions for the trousers (empty when none are fitted); the
-## model swaps them in only when both are worn, so the boots themselves keep their modelled shape.
-func _tuck(fit: Dictionary) -> PackedVector3Array:
-	var path := OUT + TUCKED + ".res"
-	if not ResourceLoader.exists(path):
-		print("no %s fitted: nothing to tuck" % TUCKED)
-		return PackedVector3Array()
-	var pv: PackedVector3Array = (load(path) as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+## blouses over the rim. Returned per catalogued legs part as replacement vertex positions ({part id:
+## PackedVector3Array}, empty when none are fitted); OutfitAssembler swaps them in only when both are worn, so the boots
+## themselves keep their modelled shape.
+func _tuck(fit: Dictionary) -> Dictionary:
+	var all := {}
+	PartCatalog.reload()
+	for p in PartCatalog.for_slot(&"legs"):
+		all[String(p.id)] = _tuck_one(fit, p)
+	if all.is_empty():
+		print("no legs parts fitted: nothing to tuck")
+	return all
+
+
+func _tuck_one(fit: Dictionary, part: SoldierPart) -> PackedVector3Array:
+	var pv: PackedVector3Array = part.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 	var out := pv.duplicate()
 	var moved := 0
 	for sh in fit["shafts"]:
@@ -743,7 +777,7 @@ func _tuck(fit: Dictionary) -> PackedVector3Array:
 				var axial := ank + d * (pv[i] - ank).dot(d)
 				out[i] = axial + (pv[i] - axial) * (allow / c.y)
 				moved += 1
-	print("tucked %d of %d %s vertices into the boots" % [moved, pv.size(), TUCKED])
+	print("tucked %d of %d %s vertices into the boots" % [moved, pv.size(), part.id])
 	return out
 
 
@@ -1455,13 +1489,39 @@ func _save(name: String, fit: Dictionary, weights: Array, hide: PackedInt32Array
 		pass
 	elif not boots:
 		mesh.set_meta("leg_u" if bottom_wear else "sleeve_u", fit["u"])
-	elif not (fit["tuck"] as PackedVector3Array).is_empty():
-		mesh.set_meta("tuck", {TUCKED: fit["tuck"]})
+	elif not (fit["tuck"] as Dictionary).is_empty():
+		mesh.set_meta("tuck", fit["tuck"])
 		var th := _under_boots(fit["shafts"], TUCK_BLOUSE + TUCK_HIDE_EXTRA)
-		mesh.set_meta("tuck_hide", {TUCKED: th})
-		print("tucked %s hide %d body triangles" % [TUCKED, th.size()])
-	ResourceSaver.save(mesh, OUT + name + ".res", ResourceSaver.FLAG_COMPRESS)
+		var ths := {}
+		for id in fit["tuck"]:
+			ths[id] = th
+		mesh.set_meta("tuck_hide", ths)
+		print("tucked legs hide %d body triangles" % th.size())
+	ResourceSaver.save(mesh, out + name + ".res", ResourceSaver.FLAG_COMPRESS)
 	print("saved %s.res: %d verts, %d tris, %s" % [name, sv.size(), sidx.size() / 3, mesh.get_aabb()])
+
+
+## Writes (or refreshes) <id>.tres: the mesh, textures, slots, triangle count and covered regions are the fitter's;
+## everything else (display name, layer, hides_slots, requires, tags) is kept from an existing one for hand editing.
+func _write_part(id: String) -> void:
+	var path := out + id + ".tres"
+	var p: SoldierPart = load(path) if ResourceLoader.exists(path) else SoldierPart.new()
+	p.id = StringName(id)
+	if p.display_name == "":
+		p.display_name = id.capitalize()
+	if not ResourceLoader.exists(path):
+		p.layer = SoldierPart.Layer.OUTER if boots or helmet else SoldierPart.Layer.BASE
+	p.slots = slots
+	p.mesh = ResourceLoader.load(out + id + ".res", "", ResourceLoader.CACHE_MODE_REPLACE)
+	for pair in [["albedo", "_albedo.jpg"], ["normal", "_normal.jpg"]]:
+		if ResourceLoader.exists(out + id + pair[1]):
+			p.set(pair[0], load(out + id + pair[1]))
+		else:
+			print("%s%s is not imported yet: run --import, then -- --part %s" % [id, pair[1], id])
+	p.tri_count = p.mesh.surface_get_array_index_len(0) / 3
+	p.covers = BodyRegions.covered(body_mi.mesh, body_mi.skin, sk, p.mesh.get_meta("hide_body", PackedInt32Array()))
+	ResourceSaver.save(p, path)
+	print("saved %s.tres: slots %s, covers %s" % [id, slots, p.covers])
 
 
 func _textures(name: String, mat: StandardMaterial3D) -> void:
@@ -1477,7 +1537,7 @@ func _textures(name: String, mat: StandardMaterial3D) -> void:
 			img.decompress()
 		img.convert(Image.FORMAT_RGB8)
 		img.resize(2048, 2048, Image.INTERPOLATE_LANCZOS)
-		img.save_jpg(OUT + name + pair[1], 0.9)
+		img.save_jpg(out + name + pair[1], 0.9)
 		print("saved ", name + pair[1])
 
 

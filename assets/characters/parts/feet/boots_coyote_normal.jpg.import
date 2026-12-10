@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://ccs5n75efyrg5"
-path="res://.godot/imported/pants_normal.jpg-82bc606772328ccebf29ac973589f347.ctex"
+uid="uid://fcyg7a8gr7se"
+path="res://.godot/imported/boots_coyote_normal.jpg-ba6835d89c4f9bb5c7303a830296420b.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/characters/soldier/garments/pants_normal.jpg"
-dest_files=["res://.godot/imported/pants_normal.jpg-82bc606772328ccebf29ac973589f347.ctex"]
+source_file="res://assets/characters/parts/feet/boots_coyote_normal.jpg"
+dest_files=["res://.godot/imported/boots_coyote_normal.jpg-ba6835d89c4f9bb5c7303a830296420b.ctex"]
 
 [params]
 
