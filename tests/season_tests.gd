@@ -3637,7 +3637,7 @@ func test_facility_effects() -> void:
 	var us := s.user_team()
 	us.facility_levels.clear()
 	# Level 1 changes nothing.
-	check(Facilities.training_mult(us) == 1.0 and Facilities.drill_mult(us) == 1.0 and Facilities.camp_points(us) == 0 and Facilities.gear_mult(us) == 1.0, "level 1: no XP effects")
+	check(Facilities.training_mult(us) == 1.0 and Facilities.drill_mult(us) == 1.0 and is_equal_approx(Facilities.camp_mult(us), 1.0) and Facilities.gear_mult(us) == 1.0, "level 1: no XP effects")
 	check(Facilities.medical_bonus(us) == 0 and Facilities.medical_rating(us, 60) == 60 and Facilities.potw_xp(us) == 0.0 and Facilities.honor_xp(us) == 0.0, "level 1: no medical or marketing effects")
 	check(Facilities.lab_gain_mult(us) == 1.0 and Facilities.lab_loss_mult(us) == 1.0 and Facilities.institute_chance(us) == 0.0, "level 1: no lab or institute effects")
 	check(s.scout_points_per_week() == Draft.POINTS_PER_WEEK, "level 1: base scout points")
@@ -3648,8 +3648,8 @@ func test_facility_effects() -> void:
 	var pts: Array = []
 	for lvl in range(1, 6):
 		us.facility_levels[Facilities.DRILL] = lvl
-		pts.append(Facilities.camp_points(us))
-	check(pts == [0, 0, 1, 1, 2], "Drill Rooms camp points %s" % [pts])
+		pts.append(Facilities.camp_mult(us))
+	check(pts == [1.00, 1.00, 1.08, 1.08, 1.16], "Drill Rooms camp multiplier %s" % [pts])
 	check(s.scout_points_per_week() == 28, "level 5: 28 scout points a week")
 	check(Facilities.medical_bonus(us) == 8 and Facilities.medical_rating(us, 60) == 68 and Facilities.medical_rating(us, 95) == 99, "level 5: +8 Injury and Toughness, capped at 99")
 	check(Facilities.potw_xp(us) == 200.0 and Facilities.honor_xp(us) == 1000.0, "level 5: marketing XP")

@@ -3,10 +3,10 @@ extends RefCounted
 ## Offseason training camp (after the draft and roster review, before Week 1): a focus camp.
 ## Every player in the org (roster and Green Team) trains ONE rating group, picked once and confirmed once.
 ## Players without a pick get Auto-Set (the group that moves their OVR most, weighted by room to max). The rating points a player earns depend on his
-## dev stars, age, how far he is from his potential, the Drill Rooms and whether he is on the Green Team; they are
+## dev stars, age, potential grade, the Drill Rooms and whether he is on the Green Team; they are
 ## spread at random over the group's stats (max MAX_STAT_GAIN per stat, 99 max, group caps respected).
 ## Camp hands out rating points only. Dev stars come from the scrimmage (see Scrimmage), never from the focus plan.
-## Injury/Toughness have no focus (the Medical Center lifts them). Every constant below is tuned in tools/camp_probe.gd.
+## Injury/Toughness have no focus (the Medical Center lifts them). Every constant below is tuned in tools/camp_probe.gd (Set C).
 
 ## The five focus groups, with the names and blurbs the UI and the combine use as labels.
 const DRILLS := {
@@ -16,16 +16,23 @@ const DRILLS := {
 	Stats.MENTALITY: {"name": "War Room", "blurb": "Film, comms and high-pressure decision drills."},
 	Stats.OBJECTIVE: {"name": "Hill Assault", "blurb": "Capture, hold and retake reps on a live point."},
 }
-## Base point roll [min, max] per dev star (1..4).
-const BASE_POOL := [[1, 2], [2, 4], [3, 5], [4, 7]]
+## Camp points = round(M x f), where M = POOL_BASE x age x grade x star x green x rehab x facility and f (0..1) is the roll.
+const POOL_BASE := 13.0
 ## [max age, multiplier] bands, youngest first.
-const AGE_MULT := [[22, 1.30], [26, 1.00], [30, 0.70], [99, 0.45]]
-## [min gap (potential OVR - best OVR), multiplier], largest gap first.
-const GAP_MULT := [[10, 1.15], [4, 1.00], [1, 0.70], [-99, 0.40]]
+const AGE_MAX := [[22, 1.00], [25, 0.85], [28, 0.65], [30, 0.45], [32, 0.25], [999, 0.10]]
+## Potential grade (F, D, C, B, A) multiplier.
+const GRADE_MULT := [0.80, 0.85, 0.92, 1.00, 1.10]
+## Dev star (1..4) multiplier.
+const STAR_MULT := [0.65, 0.85, 1.10, 1.50]
+## Roll fraction f: bin edges and, per dev star, the chance of each bin (f is uniform inside the chosen bin).
+const FRAC_EDGES := [0.0, 0.25, 0.5, 0.75, 0.95, 1.0]
+const FRAC_BINS := [[0.35, 0.35, 0.18, 0.07, 0.05], [0.20, 0.28, 0.27, 0.17, 0.08], [0.11, 0.20, 0.31, 0.27, 0.11], [0.05, 0.15, 0.30, 0.35, 0.15]]
 const GREEN_MULT := 1.25
 ## Injured players still train, at this share of the points.
 const REHAB_MULT := 0.5
-const MAX_STAT_GAIN := 3
+const MAX_STAT_GAIN := 6
+## A player's points are capped at this share over the group's room (room x stats in the group).
+const ROOM_OVERFLOW := 1.25
 ## Auto-Set: a group with this much room (or more) counts as fully open; less room scales its score down.
 const ROOM_FULL := 12.0
 
@@ -69,37 +76,19 @@ static func focus_groups() -> Array:
 	return DRILLS.keys()
 
 
-## The base roll range for a dev star count.
-static func base_range(dev: int) -> Array:
-	return BASE_POOL[clampi(dev, Soldier.DEV_MIN, Soldier.DEV_MAX) - Soldier.DEV_MIN]
+static func star_mult(dev: int) -> float:
+	return STAR_MULT[clampi(dev, Soldier.DEV_MIN, Soldier.DEV_MAX) - Soldier.DEV_MIN]
 
 
-## The base roll as the club can know it: his own once his potential is known, otherwise the widest range across the
-## dev stars his scouted potential range allows (never his hidden grade).
-static func known_pool(s: Soldier) -> Array:
-	if s.potential_known():
-		return base_range(s.dev)
-	var r := s.potential_range()
-	var lo: int = Soldier.LEGACY_GRADE_TO_DEV[r[0]]
-	var hi: int = Soldier.LEGACY_GRADE_TO_DEV[r[1]]
-	var a := base_range(mini(lo, s.dev))
-	var b := base_range(maxi(hi, s.dev))
-	return [a[0], b[1]]
+static func grade_mult(grade: int) -> float:
+	return GRADE_MULT[clampi(grade, 0, GRADE_MULT.size() - 1)]
 
 
 static func age_mult(s: Soldier) -> float:
-	for band in AGE_MULT:
+	for band in AGE_MAX:
 		if s.age <= band[0]:
 			return band[1]
-	return AGE_MULT[-1][1]
-
-
-static func gap_mult(s: Soldier) -> float:
-	var gap := s.potential_ovr() - s.best_ovr()
-	for band in GAP_MULT:
-		if gap >= band[0]:
-			return band[1]
-	return GAP_MULT[-1][1]
+	return AGE_MAX[-1][1]
 
 
 static func is_green(team: Team, s: Soldier) -> bool:
@@ -108,35 +97,58 @@ static func is_green(team: Team, s: Soldier) -> bool:
 
 ## Everything that scales a player's roll, for the UI's "how the points were worked out" and for the probe.
 static func multipliers(team: Team, s: Soldier) -> Dictionary:
-	return {"age": age_mult(s), "gap": gap_mult(s), "green": GREEN_MULT if is_green(team, s) else 1.0,
-		"rehab": REHAB_MULT if s.is_injured() else 1.0, "facility": Facilities.camp_points(team)}
+	return {"age": age_mult(s), "grade": grade_mult(s.potential_grade()), "star": star_mult(s.dev),
+		"green": GREEN_MULT if is_green(team, s) else 1.0, "rehab": REHAB_MULT if s.is_injured() else 1.0,
+		"facility": Facilities.camp_mult(team)}
 
 
-static func _points_for(base: int, team: Team, s: Soldier) -> int:
+## M: the most points `s` could roll (the roll is a fraction f of it).
+static func max_pool(team: Team, s: Soldier) -> float:
 	var m := multipliers(team, s)
-	return maxi(0, roundi(base * m["age"] * m["gap"] * m["green"] * m["rehab"])) + int(m["facility"])
+	return POOL_BASE * m["age"] * m["grade"] * m["star"] * m["green"] * m["rehab"] * m["facility"]
 
 
-## The fewest and most points `s` can earn (before the group's ceiling limits them).
+## The fewest and most points `s` can earn (before the group's room limits them).
 static func expected_range(team: Team, s: Soldier) -> Array:
-	var b := base_range(s.dev)
-	return [_points_for(b[0], team, s), _points_for(b[1], team, s)]
+	return [0, roundi(max_pool(team, s))]
 
 
 ## Like expected_range, but only from what the club can know: a player whose potential is still hidden gets the widest
-## range his scouted potential allows (never his true gap).
+## max across his scouted grade range and the stars it allows (never his true grade).
 static func known_range(team: Team, s: Soldier) -> Array:
+	return [0, roundi(known_pool(team, s))]
+
+
+## The widest M across the grades and dev stars the club's scouting leaves open.
+static func known_pool(team: Team, s: Soldier) -> float:
 	if s.potential_known():
-		return expected_range(team, s)
-	var pool: Array = known_pool(s)
+		return max_pool(team, s)
+	var r := s.potential_range()
+	var hi_star := maxi(int(Soldier.LEGACY_GRADE_TO_DEV[r[1]]), s.dev)
 	var m := multipliers(team, s)
-	var rest: float = m["age"] * m["green"] * m["rehab"]
-	return [maxi(0, roundi(pool[0] * rest * GAP_MULT[-1][1])) + int(m["facility"]), maxi(0, roundi(pool[1] * rest * GAP_MULT[0][1])) + int(m["facility"])]
+	return POOL_BASE * m["age"] * grade_mult(r[1]) * star_mult(hi_star) * m["green"] * m["rehab"] * m["facility"]
 
 
-static func roll_points(team: Team, s: Soldier, rng: RandomNumberGenerator) -> int:
-	var b := base_range(s.dev)
-	return _points_for(rng.randi_range(b[0], b[1]), team, s)
+## The roll fraction f (0..1) for `star` from one uniform draw `u` (0..1): u picks the bin, its remainder gives the position.
+static func sample_fraction(star: int, u: float) -> float:
+	var shares: Array = FRAC_BINS[clampi(star, Soldier.DEV_MIN, Soldier.DEV_MAX) - Soldier.DEV_MIN]
+	var lo := 0.0
+	for i in shares.size():
+		var hi: float = lo + shares[i]
+		if u < hi or i == shares.size() - 1:
+			var pos := clampf((u - lo) / float(shares[i]), 0.0, 1.0)
+			return lerpf(FRAC_EDGES[i], FRAC_EDGES[i + 1], pos)
+		lo = hi
+	return 1.0
+
+
+## One player's roll: round(M x f) with a single rng.randf() draw. With a `group`, capped at ROOM_OVERFLOW x room x stats.
+static func roll_points(team: Team, s: Soldier, rng: RandomNumberGenerator, group := &"") -> int:
+	var f := sample_fraction(s.dev, rng.randf())
+	var points := maxi(0, roundi(max_pool(team, s) * f))
+	if group != &"":
+		points = mini(points, int(ROOM_OVERFLOW * room(s, group) * Stats.group_stats(group).size()))
+	return points
 
 
 ## The highest rating `group` can reach for `s` (his cap if he has one, else the maximum).
@@ -253,8 +265,8 @@ static func is_maxed_all(s: Soldier) -> bool:
 ## Trains one player on `group`. Returns the result dictionary.
 func _train(team: Team, s: Soldier, group: StringName, auto: bool, rng: RandomNumberGenerator) -> Dictionary:
 	var mult := multipliers(team, s)
-	var base: Array = base_range(s.dev)
-	var rolled := roll_points(team, s, rng)
+	var pool := max_pool(team, s)
+	var rolled := roll_points(team, s, rng, group)
 	var points := 0
 	var capped := s.group_caps.has(group)
 	var cap := s.group_cap(group)
@@ -284,7 +296,7 @@ func _train(team: Team, s: Soldier, group: StringName, auto: bool, rng: RandomNu
 	s.log_progress("Training camp: %s" % Stats.GROUP_LABELS[group], gains, ovr_before)
 	return {"soldier": s, "group": group, "auto": auto, "gains": gains, "before": before, "points": points, "rolled": rolled,
 		"ovr_before": ovr_before, "ovr_after": s.best_ovr(), "dev_up": false, "dev_from": s.dev, "dev_to": s.dev,
-		"mult": mult, "base": base, "ceiling": ceiling(s, group)}
+		"mult": mult, "max_pool": pool, "ceiling": ceiling(s, group)}
 
 
 ## Confirms the camp for `team`: everyone trains (their pick, or Auto-Set). Returns soldier id -> result.
