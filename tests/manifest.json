@@ -6,6 +6,7 @@
     "season_tests":               {"tags": ["slow", "sim"], "timeout_sec": 7200},
     "viewer_soak":                {"tags": ["slow", "ui"], "timeout_sec": 1800},
     "ability_tests":              {"tags": ["fast"]},
+    "auto_lineup_short_roster_tests": {"tags": ["fast"]},
     "broadcast_layout_tests":     {"tags": ["fast", "ui"]},
     "camp_tests":                 {"tags": ["fast"]},
     "career_growth_tests":        {"tags": ["fast"]},

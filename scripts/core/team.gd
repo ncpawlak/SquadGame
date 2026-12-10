@@ -116,8 +116,11 @@ func assign(slot_id: StringName, soldier: Soldier) -> void:
 ## are skipped unless there aren't enough healthy ones. With `consider_fatigue`, OVR is scaled
 ## by match fatigue penalty so tired starters can be rested.
 func auto_lineup(consider_fatigue := false) -> void:
-	var best := _best_pick(scheme, consider_fatigue)
 	var slot_ids := scheme.slot_ids()
+	if roster.size() < slot_ids.size():
+		lineup.clear()  # too few soldiers to fill every slot: no lineup until the roster is back up
+		return
+	var best := _best_pick(scheme, consider_fatigue)
 	var pool: Array = best["pool"]
 	lineup.clear()
 	for i in slot_ids.size():
