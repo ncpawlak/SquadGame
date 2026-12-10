@@ -12,6 +12,8 @@ extends SceneTree
 ##   "tuck_hide"  (boots) {"pants": PackedInt32Array}: more body triangles to drop when the trousers are tucked in
 ## Boots (<name> "boots") are placed rigidly per foot (scale, heading, sole on the ground) and never pushed out, so the
 ## leather keeps its modelled shape.
+## A helmet (<name> "helmet") is rigid on the Head bone: the chin strap is cut off, and it is scaled, pitched and seated
+## (lowered until the liner meets the skull) so the front rim stays above the brow; the scalp under it is hidden.
 ## and <name>_albedo.jpg, <name>_normal.jpg (2048).
 ## Steps: cut the caps Meshy closes the neck, hem and cuffs with; scale the torso (one vertical scale, then width and
 ## depth slice by slice to the body's); map each sleeve along the arm (shoulder joint -> elbow -> wrist, thickness to the
@@ -19,6 +21,7 @@ extends SceneTree
 ## points' skin weights; mark the body triangles under it.
 
 const BODY := "res://assets/characters/soldier/soldier_base_body.scn"
+const BODY_ALBEDO := "res://assets/characters/soldier/soldier_base_body_albedo.jpg"
 const OUT := "res://assets/characters/soldier/garments/"
 ## Room between the body and the cloth (metres): the slice fit's ease and the push-out's minimum clearance.
 const EASE := 0.018
@@ -36,6 +39,9 @@ const HIDE_RIM := 0.015
 const HIDE_HEM := 0.09
 ## Trousers: body kept this far below the lowest point of the waistband's (uneven) top edge.
 const HIDE_WAIST := 0.03
+## Tops: the neck is split into this many directions round the collar; body this far below the collar lip is hidden.
+const COLLAR_BINS := 32
+const COLLAR_BAND := 0.08
 
 var sv := PackedVector3Array()    # garment
 var sn := PackedVector3Array()
@@ -53,6 +59,8 @@ var leg_bind := PackedInt32Array()   # body skin binds of the legs; a top hangs 
 var hips_bind := -1
 var bottom_wear := false   # trousers (two legs, waist on top) rather than a top
 var boots := false         # a pair of boots (name contains "boot"): two separate pieces, open at the shaft tops
+var helmet := false        # a helmet (name contains "helmet"): one rigid piece on the Head bone, open underneath
+var head_bind := -1
 var sk: Skeleton3D
 var weld := PackedInt32Array()   # garment vertex -> the first vertex at the same place (UV seams split vertices)
 
@@ -80,10 +88,23 @@ func _init() -> void:
 		quit(1)
 		return
 	var mat := _load_garment(args[0].replace("\\", "/"))
-	boots = (args[1] as String).to_lower().contains("boot")
-	bottom_wear = not boots and _is_bottom()
-	print("garment kind: ", "boots" if boots else "bottom (trousers)" if bottom_wear else "top")
+	helmet = (args[1] as String).to_lower().contains("helmet")
+	boots = not helmet and (args[1] as String).to_lower().contains("boot")
+	bottom_wear = not boots and not helmet and _is_bottom()
+	print("garment kind: ", "helmet" if helmet else "boots" if boots else "bottom (trousers)" if bottom_wear else "top")
 	_load_body()
+	if helmet:
+		var hf := _fit_helmet()
+		var hb := PackedInt32Array()
+		var hw := PackedFloat32Array()
+		for i in sv.size():
+			hb.append_array([head_bind, 0, 0, 0])
+			hw.append_array([1.0, 0.0, 0.0, 0.0])
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT))
+		_save(args[1], hf, [hb, hw], hf["hide"])
+		_textures(args[1], mat)
+		quit()
+		return
 	_cut_caps()
 	var fit := _fit_boots() if boots else _fit_bottom() if bottom_wear else _fit()
 	if bottom_wear:
@@ -175,6 +196,8 @@ func _load_body() -> void:
 			leg_side[i] = 1.0 if n.contains("Left") else -1.0
 		if n.ends_with("Hips"):
 			hips_bind = i
+		if n.ends_with("Head"):
+			head_bind = i
 	barm.resize(bv.size())
 	bleg.resize(bv.size())
 	bfinger.resize(bv.size())
@@ -1325,12 +1348,58 @@ func _hide(fit: Dictionary) -> PackedInt32Array:
 			(hem_pts if hem else rim_pts).append(pos[i])
 	var rim_grid := _build_grid(rim_pts, func(_i): return true)
 	var hem_grid := _build_grid(hem_pts, func(_i): return true)
+	# Tops: the collar's lip height per direction round the neck.
+	var collar_bins := PackedFloat32Array()
+	collar_bins.resize(COLLAR_BINS)
+	collar_bins.fill(INF)
+	var collar_y := INF
+	var collar_c := Vector2.ZERO
+	var collar_r := 0.0
+	if not bottom_wear and not boots:
+		var best: Array = []
+		var best_y := -INF
+		for loop in loops:
+			var my := 0.0
+			for i in loop:
+				my += pos[i].y
+			my /= loop.size()
+			if my > best_y:
+				best_y = my
+				best = loop
+		for i in best:
+			collar_y = minf(collar_y, pos[i].y)
+			collar_c += Vector2(pos[i].x, pos[i].z) / best.size()
+		for i in best:
+			collar_r = maxf(collar_r, Vector2(pos[i].x, pos[i].z).distance_to(collar_c))
+		for i in best:
+			var b := _collar_bin(Vector2(pos[i].x, pos[i].z) - collar_c)
+			for d in [-1, 0, 1]:    # neighbours too, so a jagged tooth can't open a hole
+				var k: int = (b + d + COLLAR_BINS) % COLLAR_BINS
+				collar_bins[k] = minf(collar_bins[k], pos[i].y)
 	var covered := PackedByteArray()
 	covered.resize(bv.size())
+	var body := (load(BODY) as PackedScene).instantiate()
+	var mi: MeshInstance3D = body.find_children("*", "MeshInstance3D", true, false)[0]
+	var buv: PackedVector2Array = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV]
+	var albedo := Image.load_from_file(ProjectSettings.globalize_path(BODY_ALBEDO))
 	for i in bv.size():
 		if bv[i].y > waist_y - HIDE_WAIST:
 			continue
 		var nb := _nearest(grid, pos, bv[i], 1)
+		var flat := Vector2(bv[i].x, bv[i].z) - collar_c
+		if collar_y < INF and flat.length() < collar_r:
+			# Neck under the collar: keep the skin (the lip is jagged, so hiding it opens holes), but hide the
+			# body's white undershirt, which would show in the gap; the shirt's inside shows there instead.
+			var lip: float = collar_bins[_collar_bin(flat)]
+			if bv[i].y > lip - HIDE_RIM:
+				continue
+			if bv[i].y > lip - COLLAR_BAND:
+				var uv := buv[i]
+				var c := albedo.get_pixel(clampi(int(uv.x * albedo.get_width()), 0, albedo.get_width() - 1),
+						clampi(int(uv.y * albedo.get_height()), 0, albedo.get_height() - 1))
+				if c.v > 0.62 and c.s < 0.2 and not nb.is_empty() and nb[0][1] < HIDE_DIST:
+					covered[i] = 1
+				continue
 		if nb.is_empty() or nb[0][1] > HIDE_DIST:
 			continue
 		var off := pos[nb[0][0]] - bv[i]
@@ -1344,15 +1413,18 @@ func _hide(fit: Dictionary) -> PackedInt32Array:
 		if not r.is_empty() and r[0][1] < HIDE_HEM:
 			continue
 		covered[i] = 1
-	var body := (load(BODY) as PackedScene).instantiate()
-	var mi: MeshInstance3D = body.find_children("*", "MeshInstance3D", true, false)[0]
 	var idx: PackedInt32Array = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX]
+	body.free()
 	var hide := PackedInt32Array()
 	for t in idx.size() / 3:
 		if covered[idx[t * 3]] and covered[idx[t * 3 + 1]] and covered[idx[t * 3 + 2]]:
 			hide.append(t)
 	print("hides %d of %d body triangles" % [hide.size(), idx.size() / 3])
 	return hide
+
+
+func _collar_bin(d: Vector2) -> int:
+	return int(floor((atan2(d.y, d.x) + PI) / TAU * COLLAR_BINS)) % COLLAR_BINS
 
 
 func _save(name: String, fit: Dictionary, weights: Array, hide: PackedInt32Array) -> void:
@@ -1379,7 +1451,9 @@ func _save(name: String, fit: Dictionary, weights: Array, hide: PackedInt32Array
 		hide.sort()
 		print("boots hide %d body triangles in all" % hide.size())
 	mesh.set_meta("hide_body", hide)
-	if not boots:
+	if helmet:
+		pass
+	elif not boots:
 		mesh.set_meta("leg_u" if bottom_wear else "sleeve_u", fit["u"])
 	elif not (fit["tuck"] as PackedVector3Array).is_empty():
 		mesh.set_meta("tuck", {TUCKED: fit["tuck"]})
@@ -1405,3 +1479,278 @@ func _textures(name: String, mat: StandardMaterial3D) -> void:
 		img.resize(2048, 2048, Image.INTERPOLATE_LANCZOS)
 		img.save_jpg(OUT + name + pair[1], 0.9)
 		print("saved ", name + pair[1])
+
+
+# --- helmet -------------------------------------------------------------------------------------------------------
+
+## Below this fraction of the helmet's height, in front of the ears, is the hanging chin strap (it would cut the face);
+## below the second, anywhere, the nape harness behind the ears (the back of the shell ends just above it).
+const STRAP_CUT := 0.54
+const NAPE_CUT := 0.36
+## Skull to liner (negative: the pads, ~2 cm thick at the fitted scale, give this much), the lowest the front rim may sit
+## (over the brow, eyes at ~0.79), and the scalp kept visible under the rim.
+const HELMET_CLEAR := -0.012
+const HELMET_FRONT_RIM := 0.825
+## Seated: the liner ceiling within this of the top of the head (the smallest helmet that gets there wins).
+const HELMET_SEATED := 0.006
+const HELMET_HIDE_RIM := 0.015
+const HELMET_BINS := 16
+
+
+func _compact(keep: PackedInt32Array) -> void:
+	var remap := {}
+	var nv := PackedVector3Array()
+	var nn := PackedVector3Array()
+	var nu := PackedVector2Array()
+	var ni := PackedInt32Array()
+	for i in keep:
+		if not remap.has(i):
+			remap[i] = nv.size()
+			nv.append(sv[i])
+			nn.append(sn[i])
+			nu.append(suv[i])
+		ni.append(remap[i])
+	sv = nv
+	sn = nn
+	suv = nu
+	sidx = ni
+
+
+func _helmet_bin(p: Vector3) -> int:
+	return posmod(int(floor(atan2(p.x, p.z) / TAU * HELMET_BINS + 0.5)), HELMET_BINS)
+
+
+## The straps and pads the cuts leave dangle under the shell: per angle, drop what hangs below the outer shell's own
+## rim, then any small loose fragments.
+func _trim_below_shell(box: AABB) -> void:
+	const BINS := 48
+	var rmax := PackedFloat32Array()
+	rmax.resize(BINS)
+	var bin_of := func(p: Vector3) -> int:
+		return posmod(int(floor(atan2(p.x, p.z) / TAU * BINS + 0.5)), BINS)
+	for p in sv:
+		var k: int = bin_of.call(p)
+		rmax[k] = maxf(rmax[k], Vector2(p.x, p.z).length())
+	var rim := PackedFloat32Array()
+	rim.resize(BINS)
+	rim.fill(INF)
+	for p in sv:
+		var k: int = bin_of.call(p)
+		if rmax[k] > 0.0 and Vector2(p.x, p.z).length() > rmax[k] - 0.05 * box.size.x:
+			rim[k] = minf(rim[k], p.y)
+	var margin := 0.012 * box.size.y
+	var keep := PackedInt32Array()
+	for t in sidx.size() / 3:
+		var m := Vector3.ZERO
+		for j in 3:
+			m += sv[sidx[t * 3 + j]]
+		m /= 3.0
+		var k: int = bin_of.call(m)
+		var inner := Vector2(m.x, m.z).length() < rmax[k] - 0.05 * box.size.x
+		if m.y < rim[k] - margin or inner and m.y < rim[k] + 2.0 * margin:
+			continue
+		keep.append_array([sidx[t * 3], sidx[t * 3 + 1], sidx[t * 3 + 2]])
+	var before := sidx.size() / 3
+	_compact(keep)
+	# Loose fragments: weld by position, flood the triangle graph, keep only sizeable pieces.
+	var weld := {}
+	var root := PackedInt32Array()
+	root.resize(sv.size())
+	for i in sv.size():
+		var key := Vector3i((sv[i] / (0.001 * box.size.y)).round())
+		if not weld.has(key):
+			weld[key] = i
+		root[i] = weld[key]
+	var parent := []
+	parent.resize(sv.size())
+	for i in sv.size():
+		parent[i] = i
+	var find := func(x: int) -> int:
+		while parent[x] != x:
+			parent[x] = parent[parent[x]]
+			x = parent[x]
+		return x
+	for t in sidx.size() / 3:
+		var a: int = find.call(root[sidx[t * 3]])
+		for j in [1, 2]:
+			var b: int = find.call(root[sidx[t * 3 + j]])
+			if a != b:
+				parent[b] = a
+	var size := {}
+	for t in sidx.size() / 3:
+		var c: int = find.call(root[sidx[t * 3]])
+		size[c] = size.get(c, 0) + 1
+	keep = PackedInt32Array()
+	for t in sidx.size() / 3:
+		if size[find.call(root[sidx[t * 3]])] >= 200:
+			keep.append_array([sidx[t * 3], sidx[t * 3 + 1], sidx[t * 3 + 2]])
+	var mid := sidx.size() / 3
+	_compact(keep)
+	print("helmet: trimmed below the shell %d -> %d, loose fragments -> %d tris" % [before, mid, sidx.size() / 3])
+
+
+## Rigid on the Head bone. The liner's inside is profiled (per height band and angle, the nearest inward-facing surface
+## to the vertical axis; above the lowest downward-facing point over the axis, nothing). For each scale, pitch and
+## fore-aft offset the helmet is lowered onto the skull until a head vertex would press past HELMET_CLEAR into the liner;
+## the smallest scale that seats (head top at the liner ceiling) with the front rim at or above HELMET_FRONT_RIM wins.
+func _fit_helmet() -> Dictionary:
+	var box := _aabb(sv)
+	var axis := Vector3(box.get_center().x, 0.0, box.get_center().z)
+	for i in sv.size():
+		sv[i] -= axis
+	var cut_y := box.position.y + STRAP_CUT * box.size.y
+	var low_y := box.position.y + NAPE_CUT * box.size.y
+	var keep := PackedInt32Array()
+	for t in sidx.size() / 3:
+		var m := (sv[sidx[t * 3]] + sv[sidx[t * 3 + 1]] + sv[sidx[t * 3 + 2]]) / 3.0
+		if m.y < cut_y and m.z > -0.065 * box.size.z or m.y < low_y:
+			continue
+		keep.append_array([sidx[t * 3], sidx[t * 3 + 1], sidx[t * 3 + 2]])
+	var before := sidx.size() / 3
+	_compact(keep)
+	print("helmet: cut the chin strap, %d -> %d tris" % [before, sidx.size() / 3])
+	_trim_below_shell(box)
+	# Liner profile.
+	var bh := box.size.y / 80.0
+	var y0 := box.position.y
+	var nb := 82
+	var ceil_y := INF
+	for i in sv.size():
+		if sn[i].y < -0.5 and sv[i].y > box.get_center().y and Vector2(sv[i].x, sv[i].z).length() < 0.06 * box.size.x:
+			ceil_y = minf(ceil_y, sv[i].y)
+	var cb := int((ceil_y - y0) / bh)
+	var r_in := []
+	for b in nb:
+		var row := PackedFloat32Array()
+		row.resize(HELMET_BINS)
+		row.fill(INF)
+		r_in.append(row)
+	for i in sv.size():
+		var d := Vector2(sv[i].x, sv[i].z)
+		if d.length() < 1e-4 or Vector2(sn[i].x, sn[i].z).dot(d.normalized()) > -0.3:
+			continue
+		var b := int((sv[i].y - y0) / bh)
+		var k := _helmet_bin(sv[i])
+		r_in[b][k] = minf(r_in[b][k], d.length())
+	var rim_b := PackedInt32Array()
+	rim_b.resize(HELMET_BINS)
+	for k in HELMET_BINS:
+		rim_b[k] = cb
+		for b in cb:
+			if r_in[b][k] < INF:
+				rim_b[k] = b
+				break
+		for b in range(rim_b[k] + 1, cb):
+			if r_in[b][k] == INF:
+				r_in[b][k] = r_in[b - 1][k]
+	print("helmet liner: ceiling %.3f, rim band per bin %s (band %.4f)" % [ceil_y, rim_b, bh])
+	# The head: vertices mostly on the Head bone.
+	var head := PackedVector3Array()
+	var head_i := PackedInt32Array()
+	var head_top := -INF
+	for i in bv.size():
+		var w := 0.0
+		for k in bper:
+			if bb[i * bper + k] == head_bind:
+				w += bw[i * bper + k]
+		if w > 0.5:
+			head.append(bv[i])
+			head_i.append(i)
+			head_top = maxf(head_top, bv[i].y)
+	var sample := PackedVector3Array()
+	var stride := maxi(1, head.size() / 900)
+	for i in range(0, head.size(), stride):
+		sample.append(head[i])
+	var front := PackedVector3Array()
+	for p in sv:
+		if absf(p.x) < 0.08 * box.size.x and p.z > 0.0:
+			front.append(p)
+	var tx := _bone("Head").x
+	var fits := func(pts: PackedVector3Array, s: float, rot: Basis, t: Vector3) -> bool:
+		var inv := rot.inverse()
+		for h in pts:
+			var l: Vector3 = inv * (h - t) / s
+			var b := int(floor((l.y - y0) / bh))
+			if b < 0:
+				continue
+			if b >= cb:
+				return false
+			var k := _helmet_bin(l)
+			if b < rim_b[k]:
+				continue
+			if Vector2(l.x, l.z).length() + HELMET_CLEAR / s > r_in[b][k]:
+				return false
+		return true
+	var seat := func(pts: PackedVector3Array, s: float, rot: Basis, tz: float) -> float:
+		var lo := head_top - box.end.y * s
+		var hi := head_top - y0 * s + 0.02
+		for it in 16:
+			var mid := (lo + hi) * 0.5
+			if fits.call(pts, s, rot, Vector3(tx, mid, tz)):
+				hi = mid
+			else:
+				lo = mid
+		return hi
+	print("head: %d vertices (%d sampled), top %.3f" % [head.size(), sample.size(), head_top])
+	var best := {}
+	var s := 0.12
+	while s <= 0.2001 and best.is_empty():
+		var row := "s %.4f:" % s
+		for pitch in [-8.0, -4.0, 0.0, 4.0, 8.0]:
+			var rot := Basis(Vector3.RIGHT, deg_to_rad(pitch))
+			var row_gap := INF
+			var row_rim := 0.0
+			for j in 9:
+				var tz := -0.05 + j * 0.01
+				var ty: float = seat.call(sample, s, rot, tz)
+				var rim := INF
+				for p in front:
+					rim = minf(rim, (rot * (p * s)).y + ty)
+				var gap: float = (rot * Vector3(0.0, ceil_y * s, 0.0)).y + ty - head_top
+				if gap < row_gap:
+					row_gap = gap
+					row_rim = rim
+				var score := gap + absf(pitch) * 0.0005
+				if gap <= HELMET_SEATED and rim >= HELMET_FRONT_RIM and (best.is_empty() or score < best["score"]):
+					best = {"s": s, "pitch": pitch, "tz": tz, "ty": ty, "score": score}
+			row += "  p%+.0f gap %.3f rim %.3f" % [pitch, row_gap, row_rim]
+		print(row)
+		s += 0.0025
+	if best.is_empty():
+		printerr("helmet: no seat keeps the front rim above ", HELMET_FRONT_RIM)
+		quit(1)
+		return {}
+	var rot: Basis = Basis(Vector3.RIGHT, deg_to_rad(best["pitch"]))
+	var ty: float = seat.call(head, best["s"], rot, best["tz"])    # every head vertex clear, not just the sample
+	var t := Vector3(tx, ty, best["tz"])
+	var out := PackedVector3Array()
+	var nrm := PackedVector3Array()
+	var low := INF
+	var rim := INF
+	for i in sv.size():
+		out.append(rot * (sv[i] * best["s"]) + t)
+		nrm.append((rot * sn[i]).normalized())
+		low = minf(low, out[i].y)
+	for p in front:
+		rim = minf(rim, (rot * (p * best["s"]) + t).y)
+	print("helmet: scale %.4f, pitch %+.0f deg, at %s; front rim %.3f, lowest %.3f, liner top %.3f (head top %.3f)" % [
+		best["s"], best["pitch"], t, rim, low, (rot * (Vector3(0, ceil_y, 0) * best["s"]) + t).y, head_top])
+	# Hide the scalp well inside the shell.
+	var inv := rot.inverse()
+	var covered := PackedByteArray()
+	covered.resize(bv.size())
+	var margin := int(ceil(HELMET_HIDE_RIM / (best["s"] * bh)))
+	for i in head_i:
+		var l: Vector3 = inv * (bv[i] - t) / best["s"]
+		var b := int(floor((l.y - y0) / bh))
+		if b >= rim_b[_helmet_bin(l)] + margin:
+			covered[i] = 1
+	var body := (load(BODY) as PackedScene).instantiate()
+	var mi: MeshInstance3D = body.find_children("*", "MeshInstance3D", true, false)[0]
+	var idx: PackedInt32Array = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX]
+	var hide := PackedInt32Array()
+	for tr in idx.size() / 3:
+		if covered[idx[tr * 3]] and covered[idx[tr * 3 + 1]] and covered[idx[tr * 3 + 2]]:
+			hide.append(tr)
+	print("hides %d of %d body triangles" % [hide.size(), idx.size() / 3])
+	return {"pos": out, "nrm": nrm, "hide": hide}

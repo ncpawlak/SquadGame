@@ -364,6 +364,51 @@ func _run() -> void:
 	_check(p_only != null and p_only.mesh == pants_res, "without boots the trousers keep their fitted shape")
 	bare_pants.queue_free()
 	shod.queue_free()
+
+	# --- fitted helmet: rigid on the Head bone, seated on the skull over the brow, strap cut, scalp (not face) dropped
+	var helmet: ArrayMesh = load(GltfSoldierModel.GARMENT_DIR + "helmet.res")
+	var ha := helmet.surface_get_arrays(0)
+	var hv: PackedVector3Array = ha[Mesh.ARRAY_VERTEX]
+	var hb: PackedInt32Array = ha[Mesh.ARRAY_BONES]
+	var hw: PackedFloat32Array = ha[Mesh.ARRAY_WEIGHTS]
+	var off_head := 0
+	for i in hv.size():
+		for k in 4:
+			if hw[i * 4 + k] > 0.01:
+				var bn := nbody.skin.get_bind_name(hb[i * 4 + k])
+				if bn == "":
+					bn = naked._skel.get_bone_name(nbody.skin.get_bind_bone(hb[i * 4 + k]))
+				if not bn.ends_with("Head"):
+					off_head += 1
+	_check(off_head == 0, "the helmet rides only the Head bone (%d other weights)" % off_head)
+	var na := nbody.mesh.surface_get_arrays(0)
+	var nv: PackedVector3Array = na[Mesh.ARRAY_VERTEX]
+	var ni: PackedInt32Array = na[Mesh.ARRAY_INDEX]
+	var head_top := -INF
+	for p in nv:
+		head_top = maxf(head_top, p.y)
+	var hbox := helmet.get_aabb()
+	_check(hbox.end.y > head_top and hbox.end.y < head_top + 0.06, "the helmet covers the top of the head, seated (%s, head top %.3f)" % [hbox, head_top])
+	_check(hbox.position.y > 0.68, "no chin strap hangs below the jaw (lowest %.3f)" % hbox.position.y)
+	_check(hbox.size.x > 0.22 and hbox.size.x < 0.32, "helmet-sized: %.2f m wide" % hbox.size.x)
+	var front_rim := INF
+	for p in hv:
+		if p.z > 0.06 and absf(p.x) < 0.04:
+			front_rim = minf(front_rim, p.y)
+	_check(front_rim > 0.80 and front_rim < 0.86, "the front rim sits over the brow, above the eyes (%.3f)" % front_rim)
+	var hhide: PackedInt32Array = helmet.get_meta("hide_body", PackedInt32Array())
+	var face := 0
+	for t in hhide:
+		for k in 3:
+			if nv[ni[t * 3 + k]].y < 0.79 and nv[ni[t * 3 + k]].z > 0.06:
+				face += 1
+	_check(hhide.size() > 100 and face == 0, "the helmet drops the scalp under it, not the face (%d tris, %d low)" % [hhide.size(), face])
+	GltfSoldierModel.garments = ["shirt", "pants", "boots", "helmet"]
+	var helmeted := GltfSoldierModel.new()
+	root.add_child(helmeted)
+	var helmet_mi := helmeted._skel.get_node_or_null("Helmet") as MeshInstance3D
+	_check(helmet_mi != null and helmet_mi.skin != null, "the helmet is skinned to the body's skeleton")
+	helmeted.queue_free()
 	GltfSoldierModel.garments = []
 	GltfSoldierModel.base_body = false
 	naked.queue_free()
