@@ -302,6 +302,8 @@ func _add_actor(c: MatchEngine.Combatant, i: int) -> void:
 	a.set_camo(camo)
 	a.callsign = c.soldier.tag()
 	a.set_outfit(_kits[i]["main"], _kits[i]["trim"], _kits[i].get("base", Color(0, 0, 0, 0)))
+	if c.soldier.look:
+		a.set_skin(Look.SKIN[c.soldier.look.skin])
 	a.set_ring_color(_rings[i])
 	a.show_stamina = MatchEngine.stamina_v2
 	_actor_root.add_child(a)

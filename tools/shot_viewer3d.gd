@@ -442,10 +442,35 @@ func _gltf_shots() -> void:
 		cam.make_current()
 		for i in 6: await process_frame
 		await _save("gltf_" + s[0])
+	# Skin tones (Look.SKIN, light to dark) on a face close-up, then the camo uniform.
+	m_idle(a)
+	for k in [0, 3, 5, 7]:
+		a.set_skin(Look.SKIN[k])
+		var focus := a.global_position + Vector3(0, 2.05, 0)
+		cam.global_position = focus + (-a.model.global_basis.z).rotated(Vector3.UP, 0.4) * 1.5
+		cam.look_at(focus)
+		for i in 4: await process_frame
+		await _save("gltf_skin_%d" % k)
+	viewer.set_camo(true)
+	var cf := a.global_position + Vector3(0, 1.25, 0)
+	cam.global_position = cf + (-a.model.global_basis.z).rotated(Vector3.UP, 0.4) * 4.2 + Vector3(0, 0.7, 0)
+	cam.look_at(cf)
+	for i in 4: await process_frame
+	await _save("gltf_closeup_camo")
 	a.set_process(true)
 	cam.queue_free()
 	viewer.paused = false
+	viewer.cam.camera.make_current()
+	for i in 30: await process_frame
+	await _save("gltf_wide_broadcast_camo")
 	await _finish()
+
+
+func m_idle(a: SoldierActor) -> void:
+	a.model.set_hint({"move": Vector2.ZERO, "engaged": false})
+	a.model.set_state(SoldierModel.IDLE, false, 0.0, 0.0)
+	if a.model is GltfSoldierModel:
+		(a.model as GltfSoldierModel).pose_at(0.4)
 
 
 func _perf(secs: float) -> void:

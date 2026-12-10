@@ -100,6 +100,7 @@ var show_nameplate := true:
 var model: SoldierModel
 var _trim_color := Color.WHITE
 var _base_color := Color(0, 0, 0, 0)   # base layer; alpha 0 = none given (the model derives one from the main colour)
+var _skin := Color(0, 0, 0, 0)         # skin tone; alpha 0 = none given (the model keeps its own)
 var fx := ShotFx.new()
 var state: StringName = SoldierModel.IDLE   # current animation state (read-only for callers)
 
@@ -196,6 +197,8 @@ func set_model(m: SoldierModel) -> void:
 	add_child(model)
 	model.set_outfit(team_color, _trim_color, _base_color)
 	model.set_camo(camo)
+	if _skin.a > 0.0:
+		model.set_skin(_skin)
 	model.set_base_detail(_lod)
 	if _plate:
 		_plate.position.y = model.head_height() * BODY_SCALE + 0.45
@@ -204,6 +207,12 @@ func set_camo(on: bool) -> void:
 	camo = on
 	if model:
 		model.set_camo(on)
+
+## The player's skin tone (Look.SKIN), for models that show skin.
+func set_skin(c: Color) -> void:
+	_skin = c
+	if model:
+		model.set_skin(c)
 
 
 ## Picks the model's detail level from the camera: HERO within HERO_NEAR (out to HERO_FAR once there, and for the followed

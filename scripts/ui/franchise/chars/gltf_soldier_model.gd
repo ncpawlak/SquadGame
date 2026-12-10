@@ -2,8 +2,7 @@ class_name GltfSoldierModel
 extends SoldierModel
 ## SoldierModel backed by the Meshy soldier re-rigged on Mixamo (full 36k-triangle mesh, 41 bones with fingers) and the
 ## Mixamo Pro Rifle Pack clips, built into one scene by tools/build_mixamo_soldier.gd. Opt in with SoldierActor.USE_GLTF.
-## The full-resolution mesh is used at every distance (no LODs by design), so set_quality / set_base_detail / set_camo
-## are no-ops.
+## The full-resolution mesh is used at every distance (no LODs by design), so set_quality / set_base_detail are no-ops.
 ##
 ## States -> clips (cross-faded by the actor's blend time):
 ##   IDLE idle (idle_aiming while firing)    AIM, PEEK idle_aiming    RELOAD reload    CELEBRATE victory
@@ -19,8 +18,10 @@ extends SoldierModel
 ## body, so their hands no longer sit where a rifle would. The rig takes the rifle's direction and cant from the clip
 ## (right palm to left palm), puts the stock in the right shoulder pocket while aiming, and two-bone-IKs both arms onto
 ## the pistol grip and the vertical foregrip (left palm facing right, index curled round it). Reload, victory and deaths carry the rifle in the right hand only.
-## Team colours: a mask texture (R shirt, G trousers) and gltf_soldier_kit.gdshader tint the baked kit, keeping its
-## camo and fold detail. Shirt = the main kit colour, trousers = the base layer (TeamKit's off-black / off-white).
+## Team colours: a mask texture (R shirt, G trousers, B skin, A armband) and gltf_soldier_kit.gdshader tint the baked
+## kit, keeping its fold and camo detail. Shirt = the main kit colour, trousers = the base layer (TeamKit's off-black /
+## off-white) or, with set_camo, the baked multicam re-coloured to team tones; armband = trim. The colours are muted
+## (MUTE_*) so the kit reads as dyed cloth. set_skin tints the face, neck and wrists (hair and gloves stay as baked).
 
 const SCENE := preload("res://assets/characters/soldier/soldier_mixamo.scn")
 const KIT_SHADER := preload("res://scripts/ui/franchise/chars/gltf_soldier_kit.gdshader")
@@ -227,13 +228,44 @@ func head_height() -> float:
 
 
 func set_team_color(color: Color) -> void:
-	_kit.set_shader_parameter("main_col", color)
+	_kit.set_shader_parameter("main_col", mute(color, MUTE_MAIN))
 
 
-## Shirt = main, trousers = base (the kit's lower half), or the trim when no base is given.
+## Shirt = main, trousers = base (the kit's lower half), or the trim when no base is given; armband = trim.
 func set_outfit(main: Color, trim: Color, base := Color(0, 0, 0, 0)) -> void:
 	set_team_color(main)
-	_kit.set_shader_parameter("second_col", base if base.a > 0.0 else trim)
+	_kit.set_shader_parameter("second_col", mute(base if base.a > 0.0 else trim, MUTE_BASE))
+	_kit.set_shader_parameter("trim_col", mute(trim, MUTE_TRIM))
+
+
+func set_camo(on: bool) -> void:
+	_kit.set_shader_parameter("camo", 1.0 if on else 0.0)
+
+
+## The skin tone (Look.SKIN): the baked skin scaled channel by channel by `tone / SKIN_BAKED` (linear), so SKIN_BAKED
+## keeps the bake and the face keeps its shading and features. The ratio is softened (^SKIN_GAMMA) so the darkest tones
+## keep readable features under the broadcast lighting.
+func set_skin(color: Color) -> void:
+	var t := color.srgb_to_linear()
+	var b := SKIN_BAKED.srgb_to_linear()
+	_kit.set_shader_parameter("skin_ratio", Vector3(pow(t.r / b.r, SKIN_GAMMA), pow(t.g / b.g, SKIN_GAMMA),
+			pow(t.b / b.b, SKIN_GAMMA)))
+
+
+const SKIN_GAMMA := 0.6
+
+
+## The Look.SKIN tone closest to the baked face.
+const SKIN_BAKED := Color("#ecbf98")
+## Kit colour limits (max saturation, min value, max value): team colours are bright UI colours; cloth is duller and dark,
+## since the broadcast lighting brightens albedo ~3.5x (the baked olive shirt is only ~0.37 sRGB).
+const MUTE_MAIN := Vector3(0.6, 0.08, 0.24)
+const MUTE_BASE := Vector3(0.35, 0.06, 0.26)
+const MUTE_TRIM := Vector3(0.6, 0.15, 0.5)
+
+
+static func mute(c: Color, lim: Vector3) -> Color:
+	return Color.from_hsv(c.h, minf(c.s, lim.x), clampf(c.v, lim.y, lim.z))
 
 
 func set_hint(hint: Dictionary) -> void:

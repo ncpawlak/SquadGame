@@ -151,14 +151,35 @@ func _run() -> void:
 	_check(m._rifle.transform.origin.distance_to(in_hand.origin) < 0.01, "reload carries the rifle in the right hand")
 	m.set_state(SoldierModel.AIM, true, 0.0, 0.0)
 
-	# team colour
+	# team colour (muted to cloth), camo, skin
 	m.set_outfit(Color.RED, Color.YELLOW, Color(0.15, 0.15, 0.15))
 	var body: MeshInstance3D = mskel.find_children("*", "MeshInstance3D", false, false)[0]
 	var kit := body.material_override as ShaderMaterial
-	_check(kit != null and kit.get_shader_parameter("main_col") == Color.RED, "shirt takes the main colour")
-	_check(kit.get_shader_parameter("second_col") == Color(0.15, 0.15, 0.15), "trousers take the base colour")
+	var main_c: Color = kit.get_shader_parameter("main_col")
+	_check(kit != null and is_equal_approx(main_c.h, 0.0) and main_c.s <= GltfSoldierModel.MUTE_MAIN.x + 0.001
+			and main_c.v <= GltfSoldierModel.MUTE_MAIN.z + 0.001, "shirt takes the main colour, muted to cloth")
+	_check((kit.get_shader_parameter("second_col") as Color).is_equal_approx(Color(0.15, 0.15, 0.15)), "trousers take the base colour")
 	m.set_outfit(Color.BLUE, Color.YELLOW)
-	_check(kit.get_shader_parameter("second_col") == Color.YELLOW, "trousers fall back to the trim")
+	var sec: Color = kit.get_shader_parameter("second_col")
+	_check(is_equal_approx(sec.h, Color.YELLOW.h), "trousers fall back to the trim")
+	m.set_camo(true)
+	_check(kit.get_shader_parameter("camo") == 1.0, "camo switches the trousers' pattern on")
+	m.set_camo(false)
+	m.set_skin(GltfSoldierModel.SKIN_BAKED)
+	_check((kit.get_shader_parameter("skin_ratio") as Vector3).is_equal_approx(Vector3.ONE), "the baked tone keeps the bake")
+	m.set_skin(Look.SKIN[Look.SKIN.size() - 1])
+	var sr: Vector3 = kit.get_shader_parameter("skin_ratio")
+	_check(sr.x < 0.5 and sr.x > 0.05 and sr.z < sr.x, "a dark tone darkens and warms the skin")
+	var mask := (kit.get_shader_parameter("mask_tex") as Texture2D).get_image()
+	if mask.is_compressed():
+		mask.decompress()
+	var has := [false, false, false, false]
+	for y in range(0, mask.get_height(), 4):
+		for x in range(0, mask.get_width(), 4):
+			var px := mask.get_pixel(x, y)
+			for ch in 4:
+				has[ch] = has[ch] or px[ch] > 0.9
+	_check(has.all(func(h): return h), "mask has shirt, trousers, skin and armband texels %s" % [has])
 
 	# death and respawn
 	m.begin_death(Vector2(0, -1), false)

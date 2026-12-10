@@ -11,7 +11,10 @@ extends SceneTree
 ##                                                  AnimationPlayer with every clip, scale baked to metres, loop clips
 ##                                                  in place (linear root drift removed; its speed and direction kept as
 ##                                                  the clip metas "speed" (m/s) and "move" (x right, y back, facing -Z))
-##   assets/characters/soldier/soldier_team_mask.png  R = shirt (primary kit colour), G = trousers (secondary)
+##   assets/characters/soldier/soldier_team_mask.png  RGBA: R = shirt (primary kit colour), G = trousers (secondary),
+##                                                  B = skin (face, neck, wrists: tinted to the player's skin tone),
+##                                                  A = armband on both upper arms (trim colour). Its import must keep
+##                                                  process/fix_alpha_border off, or the A = 0 texels lose their RGB.
 ##   assets/weapons/m4/m4.res + m4_albedo.jpg, m4_normal.jpg (2048), m4_metal_rough.png (1024)
 ## The soldier's own textures are the 2048 ones already in assets/characters/soldier (same UVs as the original GLB).
 
@@ -183,19 +186,32 @@ func _mask(mi: MeshInstance3D) -> Vector2:
 			r = 2
 		elif nm.ends_with("Hips"):
 			r = 3
+		elif nm.contains("Neck") or nm.contains("Head") or nm.ends_with("headfront"):
+			r = 4
+		elif nm.contains("Hand"):
+			r = 5
 		region[i] = r
 	var bind_bone := PackedInt32Array()
 	for i in mi.skin.get_bind_count():
 		var b := mi.skin.get_bind_bone(i)
 		bind_bone.append(b if b >= 0 else skel.find_bone(mi.skin.get_bind_name(i)))
+	# Upper-arm vertices (T-pose: the arms lie along x) give the armband its span from shoulder to elbow.
+	var upper := {skel.find_bone("mixamorig_LeftArm"): 0, skel.find_bone("mixamorig_RightArm"): 1}
+	var vupper := PackedInt32Array()
+	vupper.resize(pos.size())
+	var span := [Vector2(INF, -INF), Vector2(INF, -INF)]
 	var vreg := PackedInt32Array()
 	vreg.resize(pos.size())
 	for v in pos.size():
-		var acc := [0.0, 0.0, 0.0, 0.0]
+		var acc := [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+		var arm_w := [0.0, 0.0]
 		for j in per:
-			acc[region[bind_bone[bones[v * per + j]]]] += weights[v * per + j]
+			var bb: int = bind_bone[bones[v * per + j]]
+			acc[region[bb]] += weights[v * per + j]
+			if upper.has(bb):
+				arm_w[upper[bb]] += weights[v * per + j]
 		var best := 0
-		for r in 4:
+		for r in 6:
 			if acc[r] > acc[best]:
 				best = r
 		if best == 3:
@@ -203,7 +219,20 @@ func _mask(mi: MeshInstance3D) -> Vector2:
 		if pos[v].y - ground < BOOT_Y:
 			best = 0
 		vreg[v] = best
-	var img := Image.create(MASK_SIZE, MASK_SIZE, false, Image.FORMAT_RGB8)
+		vupper[v] = -1
+		for s in 2:
+			if arm_w[s] > 0.5:
+				vupper[v] = s
+				span[s] = Vector2(minf(span[s].x, absf(pos[v].x)), maxf(span[s].y, absf(pos[v].x)))
+	# Each upper-arm shirt vertex's place along the arm (0 = shoulder, 1 = elbow), interpolated per texel for a clean edge.
+	var vt := PackedFloat32Array()
+	vt.resize(pos.size())
+	for v in pos.size():
+		vt[v] = -1.0
+		if vupper[v] >= 0 and vreg[v] == 1:
+			var sp: Vector2 = span[vupper[v]]
+			vt[v] = (absf(pos[v].x) - sp.x) / maxf(sp.y - sp.x, 1e-4)
+	var img := Image.create(MASK_SIZE, MASK_SIZE, false, Image.FORMAT_RGBA8)
 	var albedo := Image.load_from_file(ProjectSettings.globalize_path(ALBEDO))
 	albedo.resize(MASK_SIZE, MASK_SIZE, Image.INTERPOLATE_BILINEAR)
 	var covered := PackedByteArray()
@@ -213,7 +242,8 @@ func _mask(mi: MeshInstance3D) -> Vector2:
 		var b := idx[t + 1]
 		var c := idx[t + 2]
 		var r := vreg[a] if vreg[a] == vreg[b] or vreg[a] == vreg[c] else vreg[b]
-		_raster(img, covered, uv[a] * MASK_SIZE, uv[b] * MASK_SIZE, uv[c] * MASK_SIZE, r, albedo)
+		var bt := Vector3(vt[a], vt[b], vt[c])
+		_raster(img, covered, uv[a] * MASK_SIZE, uv[b] * MASK_SIZE, uv[c] * MASK_SIZE, r, bt, albedo)
 	# Grow the islands a few texels so bilinear filtering and mips do not pull untinted colour in at the seams.
 	for pass_i in 4:
 		var src_img := img.duplicate() as Image
@@ -246,9 +276,19 @@ func _mask(mi: MeshInstance3D) -> Vector2:
 
 const BELT_Y := 1.12
 const BOOT_Y := 0.17
+## The armband: this stretch of the upper arm, from the shoulder (0) to the elbow (1).
+const BAND_T := Vector2(0.38, 0.62)
 
 
-func _raster(img: Image, covered: PackedByteArray, p0: Vector2, p1: Vector2, p2: Vector2, r: int, albedo: Image) -> void:
+## Skin weight of a baked texel: warm hue, saturated and bright enough (not hair, brows, eye whites, black gloves).
+static func _skin(a: Color) -> float:
+	var hue := 1.0 if a.h < 0.1 or a.h > 0.95 else clampf((0.13 - a.h) / 0.03, 0.0, 1.0)
+	return hue * smoothstep(0.14, 0.24, a.s) * smoothstep(0.34, 0.48, a.v)
+
+
+## `bt` = the three vertices' places along the upper arm (-1 off it); the armband covers the texels whose interpolated
+## place falls in BAND_T.
+func _raster(img: Image, covered: PackedByteArray, p0: Vector2, p1: Vector2, p2: Vector2, r: int, bt: Vector3, albedo: Image) -> void:
 	var lo := Vector2i(floori(minf(p0.x, minf(p1.x, p2.x))), floori(minf(p0.y, minf(p1.y, p2.y))))
 	var hi := Vector2i(ceili(maxf(p0.x, maxf(p1.x, p2.x))), ceili(maxf(p0.y, maxf(p1.y, p2.y))))
 	lo = lo.clamp(Vector2i.ZERO, Vector2i(MASK_SIZE - 1, MASK_SIZE - 1))
@@ -264,13 +304,16 @@ func _raster(img: Image, covered: PackedByteArray, p0: Vector2, p1: Vector2, p2:
 			if w0 < -0.02 or w1 < -0.02 or w0 + w1 > 1.02:
 				continue
 			covered[y * MASK_SIZE + x] = 1
-			var col := Color.BLACK
+			var col := Color(0, 0, 0, 0)
+			var a := albedo.get_pixel(x, y)
+			var sk := _skin(a) if r == 1 or r == 4 or r == 5 else 0.0
 			if r == 2:
-				col = Color(0, 1, 0)
-			elif r == 1:
-				var a := albedo.get_pixel(x, y)
-				if not (a.h < 0.11 and a.s > 0.22 and a.v > 0.45):  # skin at the collar and cuffs
-					col = Color(1, 0, 0)
+				col = Color(0, 1, 0, 0)
+			elif r == 1 and sk < 0.5:   # skin at the collar and cuffs stays skin
+				var t := bt.x * w0 + bt.y * w1 + bt.z * (1.0 - w0 - w1)
+				var band := minf(bt.x, minf(bt.y, bt.z)) >= 0.0 and t > BAND_T.x and t < BAND_T.y
+				col = Color(1, 0, 0, 1.0 if band else 0.0)
+			col.b = sk
 			img.set_pixel(x, y, col)
 
 

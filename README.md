@@ -168,9 +168,12 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   (walk / run / sprint) chosen by ground speed so the clip plays near 1x and the feet don't slide, idle / aim / crouch-aim / reload / victory, hit reactions by the state he was hit in, and a deterministic
   death clip by the killing shot's direction.   The M4 is placed each frame by a `RifleRig` skeleton modifier: along the line between the palms, with the stock pinned in the
   right shoulder for the aim clips and both arms IK'd onto the pistol grip and vertical foregrip (left palm facing in, fingers curled round it; one-handed for reload, victory and
-  deaths). Its muzzle is at `get_muzzle()`. `chars/gltf_soldier_kit.gdshader` tints the shirt (main colour) and trousers (base
-  colour) through a mask, keeping the camo detail. Turn it on with `SoldierActor.USE_GLTF`, or pass `gltf` to
-  `tools/shot_viewer3d.gd` (`gltfshots <dir>` saves close-ups, posed frames and wide shots). Rig and deformation report:
+  deaths). Its muzzle is at `get_muzzle()`. `chars/gltf_soldier_kit.gdshader` paints the kit through an RGBA mask
+  (R shirt, G trousers, B skin, A armband): the shirt takes the team's main colour, the trousers the base colour (solid, or the
+  multicam recoloured to three team tones with the Uniform: Camo toggle), an upper-arm band the trim, all muted to dark cloth
+  tones and keeping the fabric's folds; the face and neck take the player's `Look` skin tone. Hair, face shape and gloves stay
+  as baked. Turn it on with `SoldierActor.USE_GLTF`, or pass `gltf` to
+  `tools/shot_viewer3d.gd` (`gltfshots <dir>` saves close-ups, posed frames, skin tones and wide shots). Rig and deformation report:
   `godot --headless --path . --script res://tools/gltf_soldier_report.gd`.
 - **Each week**: all teams train at each soldier's intensity, every match is played, XP is awarded, then fatigue
   and injuries update. AI teams train every week on Auto (rest the exhausted, ease veterans, push fresh young players) and auto-spend skill points. Home → **Weekly Training** opens the
