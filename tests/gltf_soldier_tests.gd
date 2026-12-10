@@ -88,12 +88,19 @@ func _run() -> void:
 	await process_frame
 	var ap: AnimationPlayer = m.find_children("*", "AnimationPlayer", true, false)[0]
 	m.set_hint({"move": Vector2(1, 0)})
-	m.set_state(SoldierModel.RUN, false, 2.0, 0.1)
-	_check(m.current_clip() == &"run_right", "run with a sideways move plays run_right (%s)" % m.current_clip())
+	m.set_state(SoldierModel.RUN, false, 2.2, 0.1)
+	_check(m.current_clip() == &"walk_right", "a sim-speed run sideways strides with walk_right (%s)" % m.current_clip())
+	var foot: float = ap.speed_scale * ap.get_animation(m.current_clip()).get_meta("speed") * GltfSoldierModel.ACTOR_SCALE
+	_check(absf(foot - 2.2) < 0.05, "stride speed matches the ground speed, no foot slide (%.2f m/s)" % foot)
+	m.set_state(SoldierModel.RUN, false, 6.0, 0.1)
+	_check(m.current_clip() == &"run_right", "a fast run plays run_right (%s)" % m.current_clip())
 	var slow := ap.speed_scale
 	m.set_hint({"move": Vector2(0, -1)})
-	m.set_state(SoldierModel.SPRINT, false, 8.0, 0.1)
+	m.set_state(SoldierModel.SPRINT, false, 10.0, 0.1)
 	_check(m.current_clip() == &"sprint_forward" and ap.speed_scale > slow, "sprint forward, faster playback (%.2f -> %.2f)" % [slow, ap.speed_scale])
+	var nat := [2.55, 6.38, 9.56]
+	_check(GltfSoldierModel.gait_for(4.2, nat, "walk") == "walk" and GltfSoldierModel.gait_for(4.2, nat, "run") == "run", "gait switch has hysteresis")
+	_check(GltfSoldierModel.gait_for(3.0, nat, "sprint") == "walk", "gait drops straight to walk when slow")
 	m.set_hint({"move": Vector2.ZERO, "engaged": true})
 	m.set_state(SoldierModel.CROUCH, false, 0.0, 0.1)
 	_check(m.current_clip() == &"crouch_aiming", "engaged crouch aims")
@@ -130,9 +137,9 @@ func _run() -> void:
 	mskel.skeleton_updated.disconnect(grab)
 	rifle = m._rifle.transform
 	var grip: float = seen.r.distance_to(rifle * (GltfSoldierModel.RIFLE_GRIP * s))
-	var guard: float = seen.l.distance_to(rifle * (GltfSoldierModel.RIFLE_HANDGUARD * s))
+	var guard: float = seen.l.distance_to(rifle * (GltfSoldierModel.LEFT_PALM * s))
 	_check(grip < 0.03, "right palm on the pistol grip (%.3f m)" % grip)
-	_check(guard < 0.04, "left palm on the handguard (%.3f m)" % guard)
+	_check(guard < 0.03, "left palm on the foregrip (%.3f m)" % guard)
 	var shoulder := _bone(mskel, "mixamorig_RightArm")
 	var butt := mskel.global_transform * (rifle * (GltfSoldierModel.RIFLE_BUTT * s))
 	_check(butt.distance_to(shoulder) < 0.15, "stock in the shoulder while aiming (%.3f m)" % butt.distance_to(shoulder))

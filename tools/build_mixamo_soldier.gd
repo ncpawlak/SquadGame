@@ -20,8 +20,6 @@ const RIFLE_OUT := "res://assets/weapons/m4/"
 const ALBEDO := "res://assets/characters/soldier/soldier_base_texture_0.jpg"
 const UNIT := 100.0    # the FBX loads in centimetre-sized units (a 0.018 tall man)
 const MASK_SIZE := 1024
-## The M4's vertical foregrip, in its modelled units (x toward the stock, y up): x range and the y below which it lies.
-const FOREGRIP_BOX := AABB(Vector3(-0.34, -1.0, -1.0), Vector3(0.22, 0.9, 2.0))
 
 ## clip file -> [library name, loops]
 const CLIPS := {
@@ -300,7 +298,6 @@ func _rifle() -> void:
 	save.call(mat.normal_texture, 2048, "m4_normal.jpg")
 	save.call(mat.metallic_texture, 1024, "m4_metal_rough.png")
 	var arr := mi.mesh.surface_get_arrays(0)
-	arr[Mesh.ARRAY_INDEX] = _strip_foregrip(arr[Mesh.ARRAY_VERTEX], arr[Mesh.ARRAY_INDEX])
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	if arr[Mesh.ARRAY_TANGENT] == null:
@@ -312,17 +309,3 @@ func _rifle() -> void:
 	ResourceSaver.save(mesh, RIFLE_OUT + "m4.res", ResourceSaver.FLAG_COMPRESS)
 	print("saved m4.res (%d tris, aabb %s)" % [mesh.surface_get_array_index_len(0) / 3, mesh.get_aabb()])
 	scene.free()
-
-
-## The Pro Rifle Pack clips hold the handguard with the left hand, so the Meshy M4's vertical foregrip (below the rail,
-## between the handguard and the magazine) is dropped: every triangle with all three corners in that box.
-func _strip_foregrip(verts: PackedVector3Array, index: PackedInt32Array) -> PackedInt32Array:
-	var inside := func(p: Vector3) -> bool:
-		return p.x > FOREGRIP_BOX.position.x and p.x < FOREGRIP_BOX.end.x and p.y < FOREGRIP_BOX.end.y
-	var kept := PackedInt32Array()
-	for i in range(0, index.size(), 3):
-		if inside.call(verts[index[i]]) and inside.call(verts[index[i + 1]]) and inside.call(verts[index[i + 2]]):
-			continue
-		kept.append_array([index[i], index[i + 1], index[i + 2]])
-	print("foregrip: dropped %d of %d tris" % [(index.size() - kept.size()) / 3, index.size() / 3])
-	return kept

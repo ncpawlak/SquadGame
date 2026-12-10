@@ -164,11 +164,10 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   soldier re-rigged on Mixamo (41 bones with thumbs and index fingers, full 36k-tri mesh, no LODs, 2048 textures) with 49
   Mixamo Pro Rifle Pack clips plus reload, hit reactions and victory, built by `tools/build_mixamo_soldier.gd` (loops made
   in place; also writes the team mask and `assets/weapons/m4/`). `chars/gltf_soldier_model.gd` (`GltfSoldierModel`) plays
-  it in the broadcast viewer: 8-direction walk / run / sprint / crouch-walk clips picked from the move hint and scaled to
-  ground speed, idle / aim / crouch-aim / reload / victory, hit reactions by the state he was hit in, and a deterministic
-  death clip by the killing shot's direction. The M4 (foregrip stripped at build time, since the clips hold the handguard)
-  is placed each frame by a `RifleRig` skeleton modifier: along the line between the palms, with the stock pinned in the
-  right shoulder for the aim clips and both arms IK'd onto the grip and handguard (one-handed for reload, victory and
+  it in the broadcast viewer: 8-direction walk / run / sprint / crouch-walk clips picked from the move hint, the gait
+  (walk / run / sprint) chosen by ground speed so the clip plays near 1x and the feet don't slide, idle / aim / crouch-aim / reload / victory, hit reactions by the state he was hit in, and a deterministic
+  death clip by the killing shot's direction.   The M4 is placed each frame by a `RifleRig` skeleton modifier: along the line between the palms, with the stock pinned in the
+  right shoulder for the aim clips and both arms IK'd onto the pistol grip and vertical foregrip (left palm facing in, fingers curled round it; one-handed for reload, victory and
   deaths). Its muzzle is at `get_muzzle()`. `chars/gltf_soldier_kit.gdshader` tints the shirt (main colour) and trousers (base
   colour) through a mask, keeping the camo detail. Turn it on with `SoldierActor.USE_GLTF`, or pass `gltf` to
   `tools/shot_viewer3d.gd` (`gltfshots <dir>` saves close-ups, posed frames and wide shots). Rig and deformation report:

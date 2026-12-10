@@ -8,8 +8,9 @@ extends SoldierModel
 ## States -> clips (cross-faded by the actor's blend time):
 ##   IDLE idle (idle_aiming while firing)    AIM, PEEK idle_aiming    RELOAD reload    CELEBRATE victory
 ##   CROUCH crouch / crouch_aiming (engaged or firing), crouch_walk_<dir> while moving
-##   WALK, RUN, SPRINT  walk_ / run_ / sprint_<dir>: the nearest of 8 directions to the move hint (strafe, backpedal),
-##                      phase kept across direction changes, playback rate following the ground speed
+##   WALK, RUN, SPRINT  walk_ / run_ / sprint_<dir>: the gait by ground speed (GAITS: the clip that plays nearest 1x,
+##                      so the planted foot keeps pace with the ground), the nearest of 8 directions to the move hint
+##                      (strafe, backpedal), phase kept across changes, playback rate = ground speed / clip speed
 ##   HIT    by the state he was hit in: hit_crouched / hit_sprinting / hit_walking (walk, run) / hit_standing
 ##   DEATH  by the killing shot: death_front / death_back / death_right / *_headshot / death_crouch_headshot; held on
 ##          its last frame (deterministic: no randomness, the sim is deterministic)
@@ -17,7 +18,7 @@ extends SoldierModel
 ## The M4 is placed every frame by RifleRig (a SkeletonModifier3D, after the clip): the clips were retargeted onto this
 ## body, so their hands no longer sit where a rifle would. The rig takes the rifle's direction and cant from the clip
 ## (right palm to left palm), puts the stock in the right shoulder pocket while aiming, and two-bone-IKs both arms onto
-## the pistol grip and the handguard. Reload, victory and deaths carry the rifle in the right hand only.
+## the pistol grip and the vertical foregrip (left palm facing right, index curled round it). Reload, victory and deaths carry the rifle in the right hand only.
 ## Team colours: a mask texture (R shirt, G trousers) and gltf_soldier_kit.gdshader tint the baked kit, keeping its
 ## camo and fold detail. Shirt = the main kit colour, trousers = the base layer (TeamKit's off-black / off-white).
 
@@ -35,8 +36,14 @@ const RIFLE_METAL_ROUGH := preload("res://assets/weapons/m4/m4_metal_rough.png")
 ## The actor scales the model by this, so a world speed maps to speed / ACTOR_SCALE model metres.
 const ACTOR_SCALE := 1.25
 ## Locomotion playback-rate limits: outside them the stride looks wrong, so the feet slide a little instead.
-const RATE_MIN := 0.45
-const RATE_MAX := 1.5
+const RATE_MIN := 0.3
+const RATE_MAX := 1.6
+## The gait clips, slowest first. Mixamo authored them fast (world 2.6 / 6.4 / 9.6 m/s after ACTOR_SCALE) and the
+## sim moves soldiers about 1.8-3 m/s, so the gait is picked by ground speed, not by the actor's WALK / RUN / SPRINT:
+## the clip whose natural speed is nearest plays at about 1x and the planted foot keeps pace with the ground.
+const GAITS := ["walk", "run", "sprint"]
+## Hysteresis around the switch speed between two gaits (their geometric mean), so a speed near it never flickers.
+const GAIT_BAND := 0.1
 ## Hit reactions are long (0.4-1.8 s) but the actor's HIT state lasts 0.35 s: play them faster, so the flinch reads.
 const HIT_SHOWN := 0.6
 ## The 8 clip directions (suffix -> move in the model frame: x right, y back). The clips' "move" metas agree.
@@ -46,14 +53,24 @@ const DIRS := {
 	"backward": Vector2(0, 1), "backward_left": Vector2(-0.7071, 0.7071), "backward_right": Vector2(0.7071, 0.7071),
 }
 
-## The M4 mesh (1.9 m long as modelled, muzzle toward -X, scope up +Y; foregrip stripped by the build tool) scaled to a
-## real 0.85 m rifle.
+## The M4 mesh (1.9 m long as modelled, muzzle toward -X, scope up +Y, vertical foregrip under the rail) scaled
+## to a real 0.85 m rifle.
 const RIFLE_SCALE := 0.85 / 1.9
-## Rifle-mesh points (unscaled): pistol grip middle (right palm), under the handguard (left palm), butt plate, muzzle.
+## Rifle-mesh points (unscaled): pistol grip middle (right palm), under the handguard (where the clips' left palm
+## points the rifle), butt plate, muzzle.
 const RIFLE_GRIP := Vector3(0.34, -0.144, 0.0)
 const RIFLE_HANDGUARD := Vector3(-0.445, -0.12, 0.0)
 const RIFLE_BUTT := Vector3(0.93, -0.01, 0.0)
 const RIFLE_MUZZLE := Vector3(-0.95, 0.072, 0.027)
+## The support (left) hand on the vertical foregrip (x -0.29..-0.20, z -0.025..0.066, y -0.10..-0.26), in rifle-mesh
+## units (x toward the stock, y up, z the shooter's left): the palm against its left face, the fingers forward round
+## its front and the thumb side up, so the palm faces the shooter's right.
+const LEFT_PALM := Vector3(-0.22, -0.15, 0.10)
+const LEFT_FINGERS := Vector3(-1.0, -0.15, -0.2)
+## Where the thumb root lies from the wrist (beside the fingers): up, under the rail.
+const LEFT_THUMB_SIDE := Vector3(0.0, 1.0, 0.0)
+## Extra curl (radians) at the three left index joints on top of the clip's, so the fingers wrap the 4 cm foregrip.
+const LEFT_CURL := [1.1, 1.2, 0.8]
 ## Where the grip sits between the wrist (0) and the index knuckle (1), and how far toward the palm side, in metres.
 const PALM_T := 0.55
 const PALM_DROP := 0.025
@@ -72,6 +89,7 @@ static var _rifle_in_hand := Transform3D()
 static var _right_in_rifle := Transform3D()
 static var _left_in_rifle := Transform3D()
 static var _rifle_solved := false
+static var _gait_natural := []
 
 var _rig: Node3D
 var _skel: Skeleton3D
@@ -90,6 +108,7 @@ var _move := Vector2.ZERO
 var _speed := 0.0
 var _clip := &""
 var _dir := "forward"
+var _gait := "walk"
 var _death_clip := &"death_front"
 var _kick := 0.0
 
@@ -160,7 +179,23 @@ func _solve_rifle() -> void:
 	var rifle := two_hand_rifle(_palm("Right"), _palm("Left"), Vector3.UP)
 	_rifle_in_hand = rh.affine_inverse() * rifle
 	_right_in_rifle = rifle.affine_inverse() * rh
-	_left_in_rifle = rifle.affine_inverse() * lh
+	_left_in_rifle = support_grip(lh, _palm("Left"), _bone_pos("LeftHandIndex1"), _bone_pos("LeftHandThumb1"))
+
+
+## The left hand bone in the rifle frame for a support grip on the foregrip, from its posed bone `hand`, palm centre
+## and its index and thumb roots (skeleton space; the rig has no other finger chains): the palm at LEFT_PALM, the
+## fingers along LEFT_FINGERS and the thumb side along LEFT_THUMB_SIDE.
+static func support_grip(hand: Transform3D, palm: Vector3, index: Vector3, thumb: Vector3) -> Transform3D:
+	var inv := hand.basis.inverse()
+	var have := _frame(inv * (index - hand.origin), inv * (thumb - hand.origin))
+	var want := _frame(LEFT_FINGERS, LEFT_THUMB_SIDE)
+	var rot := want * have.inverse()
+	var palm_local := hand.affine_inverse() * palm
+	return Transform3D(rot, LEFT_PALM * RIFLE_SCALE - rot * palm_local)
+
+
+func _bone_pos(bone: String) -> Vector3:
+	return _skel.get_bone_global_pose(_skel.find_bone("mixamorig_" + bone)).origin
 
 
 ## The rifle (skeleton space) with its pistol grip at `right_palm`, its grip-to-handguard line through `left_palm` and
@@ -224,7 +259,8 @@ func _choose() -> StringName:
 	match _state:
 		WALK, RUN, SPRINT:
 			_dir = nearest_dir(_move, _dir)
-			return StringName("%s_%s" % [String(_state), _dir])
+			_gait = gait_for(_speed, _gait_speeds(), _gait)
+			return StringName("%s_%s" % [_gait, _dir])
 		CROUCH:
 			if _speed > 0.3 and _move.length() > 0.1:
 				_dir = nearest_dir(_move, _dir)
@@ -256,6 +292,25 @@ static func nearest_dir(move: Vector2, current := "forward") -> String:
 			best = d
 			best_dot = dot
 	return best
+
+
+## The gait (GAITS entry) for a world ground speed, given each gait's natural world speed; keeps `current` within
+## GAIT_BAND of a switch speed.
+static func gait_for(speed: float, natural: Array, current := "walk") -> String:
+	var i := maxi(GAITS.find(current), 0)
+	while i + 1 < GAITS.size() and speed > sqrt(natural[i] * natural[i + 1]) * (1.0 + GAIT_BAND):
+		i += 1
+	while i > 0 and speed < sqrt(natural[i - 1] * natural[i]) * (1.0 - GAIT_BAND):
+		i -= 1
+	return GAITS[i]
+
+
+## Each gait's natural forward speed in world metres per second (the clips' "speed" metas times ACTOR_SCALE).
+func _gait_speeds() -> Array:
+	if _gait_natural.is_empty():
+		for g in GAITS:
+			_gait_natural.append(_anim.get_animation(g + "_forward").get_meta("speed", 1.0) * ACTOR_SCALE)
+	return _gait_natural
 
 
 static func hit_clip(was: StringName) -> StringName:
@@ -364,7 +419,8 @@ class RifleRig extends SkeletonModifier3D:
 	func setup(m: GltfSoldierModel) -> void:
 		model = m
 		var sk := m._skel
-		for b in ["RightArm", "RightForeArm", "RightHand", "LeftArm", "LeftForeArm", "LeftHand", "Spine2", "Neck"]:
+		for b in ["RightArm", "RightForeArm", "RightHand", "LeftArm", "LeftForeArm", "LeftHand", "Spine2", "Neck",
+				"LeftHandIndex1", "LeftHandIndex2", "LeftHandIndex3"]:
 			_bones[b] = sk.find_bone("mixamorig_" + b)
 
 	func snap() -> void:
@@ -393,6 +449,16 @@ class RifleRig extends SkeletonModifier3D:
 		_reach("Right", rifle * GltfSoldierModel._right_in_rifle)
 		if weights.x > 0.0:
 			_reach("Left", lh.interpolate_with(rifle * GltfSoldierModel._left_in_rifle, weights.x))
+			_curl(rifle.basis * Vector3.DOWN, weights.x)
+
+	## Wraps the left fingers round the foregrip: each index joint (the other fingers are skinned to it) turns about
+	## `axis` (fingers forward, palm right: the rifle's down) by its LEFT_CURL angle, compounding like a real fist.
+	func _curl(axis: Vector3, w: float) -> void:
+		var sk := get_skeleton()
+		for i in 3:
+			var b: int = _bones["LeftHandIndex%d" % (i + 1)]
+			var g := sk.get_bone_global_pose(b)
+			sk.set_bone_global_pose(b, Transform3D(Basis(axis, LEFT_CURL[i] * w) * g.basis, g.origin))
 
 	## The right shoulder pocket from the chest's current axes.
 	func _pocket(g: Callable) -> Vector3:
