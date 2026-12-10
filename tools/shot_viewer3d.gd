@@ -4,7 +4,8 @@
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- perf [WxH] [seconds]
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- gltfshots <out dir> [WxH] gltf
 ## Add `gltf` to any command to swap in the imported Meshy soldier (GltfSoldierModel) on every actor; add `basebody` as
-## well for the undressed base body (GltfSoldierModel.base_body), and `shirt` with it to dress it in the fitted shirt.
+## well for the undressed base body (GltfSoldierModel.base_body), and `shirt` and/or `pants` with it to dress it in the
+## fitted garments.
 ## Needs a real window (not --headless).
 extends SceneTree
 
@@ -26,9 +27,13 @@ func _main() -> void:
 	args.erase("gltf")
 	GltfSoldierModel.base_body = args.has("basebody")
 	args.erase("basebody")
-	if args.has("shirt"):
-		GltfSoldierModel.garments = PackedStringArray(["shirt"])
-		args.erase("shirt")
+	var worn := PackedStringArray()
+	for g in ["shirt", "pants"]:
+		if args.has(g):
+			worn.append(g)
+			args.erase(g)
+	if not worn.is_empty():
+		GltfSoldierModel.garments = worn
 	if gltf:
 		process_frame.connect(_swap_models)
 	var cmd: String = args[0] if args.size() > 0 else "shots"

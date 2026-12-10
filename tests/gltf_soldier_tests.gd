@@ -238,6 +238,53 @@ func _run() -> void:
 	var dbody: MeshInstance3D = dskel.find_children("*", "MeshInstance3D", false, false)[0]
 	var dtris: int = dbody.mesh.surface_get_array_index_len(0) / 3
 	_check(dtris == ntris - hide.size(), "the covered body triangles are dropped (%d -> %d)" % [ntris, dtris])
+
+	# --- fitted trousers: each leg follows its own leg; shirt + pants drop the union of what they cover
+	var pants: ArrayMesh = load(GltfSoldierModel.GARMENT_DIR + "pants.res")
+	var phide: PackedInt32Array = pants.get_meta("hide_body", PackedInt32Array())
+	var leg_u: PackedFloat32Array = pants.get_meta("leg_u", PackedFloat32Array())
+	var pa := pants.surface_get_arrays(0)
+	var pv: PackedVector3Array = pa[Mesh.ARRAY_VERTEX]
+	var pb: PackedInt32Array = pa[Mesh.ARRAY_BONES]
+	var pw: PackedFloat32Array = pa[Mesh.ARRAY_WEIGHTS]
+	_check(leg_u.size() == pv.size(), "pants carry a leg_u per vertex")
+	var wrong_leg := 0
+	var on_arm := 0
+	var leg_verts := 0
+	for i in pv.size():
+		if leg_u[i] >= 0.0:
+			leg_verts += 1
+		for k in 4:
+			if pw[i * 4 + k] <= 0.0:
+				continue
+			var bn := nbody.skin.get_bind_name(pb[i * 4 + k])
+			if bn == "":
+				bn = naked._skel.get_bone_name(nbody.skin.get_bind_bone(pb[i * 4 + k]))
+			if bn.contains("Arm") or bn.contains("Hand") or bn.contains("Shoulder"):
+				on_arm += 1
+			# (the body itself bleeds a little of the far thigh into the inner crotch)
+			if leg_u[i] > 0.1 and pw[i * 4 + k] > 0.1 and (bn.contains("Leg") or bn.contains("Foot") or bn.contains("Toe")):
+				# the body's left side is +x
+				if bn.contains("Left") != (pv[i].x > 0.0):
+					wrong_leg += 1
+	_check(leg_verts > pv.size() / 2, "most of the pants are leg tubes (%d of %d)" % [leg_verts, pv.size()])
+	_check(on_arm == 0, "pants take no arm weights (%d)" % on_arm)
+	_check(wrong_leg == 0, "each trouser leg follows its own leg (%d crossed weights)" % wrong_leg)
+	var both := {}
+	for t in hide:
+		both[t] = true
+	for t in phide:
+		both[t] = true
+	GltfSoldierModel.garments = ["shirt", "pants"]
+	var suited := GltfSoldierModel.new()
+	root.add_child(suited)
+	var pants_mi := suited._skel.get_node_or_null("Pants") as MeshInstance3D
+	_check(pants_mi != null and pants_mi.skin != null, "the pants are skinned to the body's skeleton")
+	var sbody: MeshInstance3D = suited._skel.find_children("*", "MeshInstance3D", false, false)[0]
+	var stris: int = sbody.mesh.surface_get_array_index_len(0) / 3
+	_check(stris == ntris - both.size(), "shirt + pants drop the union of their covered triangles (%d -> %d)" % [
+			ntris, stris])
+	suited.queue_free()
 	GltfSoldierModel.garments = []
 	GltfSoldierModel.base_body = false
 	naked.queue_free()

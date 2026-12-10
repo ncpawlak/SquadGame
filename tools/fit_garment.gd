@@ -6,6 +6,7 @@ extends SceneTree
 ## bind indices, 4 weights) with the metas
 ##   "hide_body"  PackedInt32Array, the body triangles it covers (the model drops them so skin never pokes through)
 ##   "sleeve_u"   PackedFloat32Array per vertex: 0 at the shoulder joint, 1 at the cuff, -1 on the torso (for cut variants)
+##   "leg_u"      (trousers instead of sleeve_u) 0 just below the crotch, 1 at the cuff, -1 on the seat (for shorts)
 ## and <name>_albedo.jpg, <name>_normal.jpg (2048).
 ## Steps: cut the caps Meshy closes the neck, hem and cuffs with; scale the torso (one vertical scale, then width and
 ## depth slice by slice to the body's); map each sleeve along the arm (shoulder joint -> elbow -> wrist, thickness to the
@@ -28,6 +29,8 @@ const HIDE_LATERAL := 0.015
 const HIDE_RIM := 0.015
 ## The hem hangs loose, so more body is kept under it (you see up under it from low cameras).
 const HIDE_HEM := 0.09
+## Trousers: body kept this far below the lowest point of the waistband's (uneven) top edge.
+const HIDE_WAIST := 0.03
 
 var sv := PackedVector3Array()    # garment
 var sn := PackedVector3Array()
@@ -40,8 +43,10 @@ var bw := PackedFloat32Array()
 var bper := 8
 var barm := PackedFloat32Array()  # body arm weight, signed by side (+ left / +x, - right)
 var bfinger := PackedFloat32Array()
+var bleg := PackedFloat32Array()  # body leg weight, signed by side like barm
 var leg_bind := PackedInt32Array()   # body skin binds of the legs; a top hangs from the hips, never the thighs
 var hips_bind := -1
+var bottom_wear := false   # trousers (two legs, waist on top) rather than a top
 var sk: Skeleton3D
 var weld := PackedInt32Array()   # garment vertex -> the first vertex at the same place (UV seams split vertices)
 
@@ -69,11 +74,18 @@ func _init() -> void:
 		quit(1)
 		return
 	var mat := _load_garment(args[0].replace("\\", "/"))
+	bottom_wear = _is_bottom()
+	print("garment kind: ", "bottom (trousers)" if bottom_wear else "top")
 	_load_body()
 	_cut_caps()
-	var fit := _fit()
-	_tame_hem(fit)
+	var fit := _fit_bottom() if bottom_wear else _fit()
+	if bottom_wear:
+		_tame_hem(fit, true, WAIST_BAND)
+	else:
+		_tame_hem(fit)
 	_push_out(fit)
+	if bottom_wear:
+		_snug_waist(fit)
 	var weights := _weights(fit)
 	var hide := _hide(fit)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT))
@@ -113,6 +125,15 @@ func _load_garment(path: String) -> StandardMaterial3D:
 	return mi.mesh.surface_get_material(0) as StandardMaterial3D
 
 
+## Trousers: nothing near the middle (x = 0) at the bottom, where a top's hem runs straight across.
+func _is_bottom() -> bool:
+	var b := _aabb(sv)
+	for v in sv:
+		if v.y < b.position.y + 0.1 * b.size.y and absf(v.x - b.get_center().x) < 0.03 * b.size.x:
+			return false
+	return true
+
+
 func _aabb(p: PackedVector3Array) -> AABB:
 	var b := AABB(p[0], Vector3.ZERO)
 	for v in p:
@@ -132,6 +153,7 @@ func _load_body() -> void:
 	bper = bb.size() / bv.size()
 	var skin: Skin = mi.skin
 	var side := {}
+	var leg_side := {}
 	var finger := {}
 	for i in skin.get_bind_count():
 		var n := skin.get_bind_name(i)
@@ -143,18 +165,23 @@ func _load_body() -> void:
 			finger[i] = true
 		if n.contains("Leg") or n.contains("Foot") or n.contains("Toe"):
 			leg_bind.append(i)
+			leg_side[i] = 1.0 if n.contains("Left") else -1.0
 		if n.ends_with("Hips"):
 			hips_bind = i
 	barm.resize(bv.size())
+	bleg.resize(bv.size())
 	bfinger.resize(bv.size())
 	for i in bv.size():
 		var s := 0.0
+		var l := 0.0
 		var f := 0.0
 		for k in bper:
 			s += bw[i * bper + k] * side.get(bb[i * bper + k], 0.0)
+			l += bw[i * bper + k] * leg_side.get(bb[i * bper + k], 0.0)
 			if finger.has(bb[i * bper + k]):
 				f += bw[i * bper + k]
 		barm[i] = s
+		bleg[i] = l
 		bfinger[i] = f
 
 
@@ -192,12 +219,21 @@ func _cut_caps() -> void:
 	if agree < 0.0:
 		for t in nt:
 			fn[t] = -fn[t]
-	var seeds := {"top": Vector3.UP, "bottom": Vector3.DOWN, "left": Vector3.RIGHT, "right": Vector3.LEFT}
+	# [direction, side of x the seed must be on (0 = either)]
+	var seeds := {"top": [Vector3.UP, 0], "bottom": [Vector3.DOWN, 0], "left": [Vector3.RIGHT, 0], "right": [Vector3.LEFT, 0]}
+	if bottom_wear:
+		var cx := _aabb(sv).get_center().x
+		seeds = {"waist": [Vector3.UP, 0], "cuff L": [Vector3.DOWN, 1], "cuff R": [Vector3.DOWN, -1]}
+		for t in nt:
+			fc[t].x -= cx
 	var drop := {}
 	for s in seeds:
-		var dir: Vector3 = seeds[s]
+		var dir: Vector3 = seeds[s][0]
+		var on: int = seeds[s][1]
 		var best := -1
 		for t in nt:
+			if on != 0 and fc[t].x * on <= 0.0:
+				continue
 			if best < 0 or fc[t].dot(dir) > fc[best].dot(dir):
 				best = t
 		var axis := fn[best]
@@ -400,7 +436,7 @@ func _fit() -> Dictionary:
 	out.resize(sv.size())
 	nrm.resize(sv.size())
 	for side in [1, -1]:
-		_arm_ratio(sleeves[side], w_arm, side)
+		_arm_ratio(sleeves[side], w_arm, side, barm, ARM_EASE)
 	for i in sv.size():
 		var p := sv[i]
 		var n := sn[i]
@@ -436,6 +472,152 @@ func _fit() -> Dictionary:
 		out[i] = tp.lerp(ap, w_arm[i])
 		nrm[i] = tn.lerp(an, w_arm[i]).normalized()
 	return {"pos": out, "nrm": nrm, "w_arm": w_arm, "u": u_of}
+
+
+# --- trousers -----------------------------------------------------------------------------------------------------
+
+## Waistband top above the hips joint; cuff below the ankle joint (over the top of the foot; boots cover it).
+const WAIST_ABOVE_HIPS := 0.10
+const CUFF_PAST_ANKLE := 0.03
+## Snug at the waist (a top's hem hangs over it), loose round the legs.
+const WAIST_EASE := 0.006
+const LEG_EASE := 0.018
+const BOTTOM_CLEAR := 0.005
+## Top of the waistband kept within the radius of the cloth just below it (see _tame_hem).
+const WAIST_BAND := 0.035
+const WAIST_SNUG := 0.009
+
+
+## Trousers: the waist and seat by slices (one vertical scale from the crotch up to the waistband, width and depth to
+## the body's), each leg as a tube mapped along hip -> knee -> ankle like a sleeve, blended just below the crotch.
+func _fit_bottom() -> Dictionary:
+	var box := _aabb(sv)
+	var top := box.end.y
+	var bottom := box.position.y
+	var h := box.size.y
+	var nb := 200
+	var minx := PackedFloat32Array()
+	minx.resize(nb)
+	minx.fill(INF)
+	for v in sv:
+		var k := clampi(int((v.y - bottom) / h * nb), 0, nb - 1)
+		minx[k] = minf(minx[k], absf(v.x - box.get_center().x))
+	var crotch := top
+	for k in nb:
+		if minx[k] < 0.01 * box.size.x:
+			crotch = bottom + (k + 0.5) * h / nb
+			break
+	var hips := _bone("Hips")
+	var knee_y := _bone("LeftLeg").y
+	var b_crotch := INF
+	for i in bv.size():
+		if absf(bv[i].x - hips.x) < 0.012 and bv[i].y > knee_y:
+			b_crotch = minf(b_crotch, bv[i].y)
+	var b_waist := hips.y + WAIST_ABOVE_HIPS
+	var kv := (b_waist - b_crotch) / (top - crotch)
+	print("trousers top %.3f crotch %.3f bottom %.3f -> body crotch %.3f waist %.3f, seat vertical scale %.3f" % [
+			top, crotch, bottom, b_crotch, b_waist, kv])
+
+	var legs := {}
+	for side in [1, -1]:
+		legs[side] = _trouser_leg(side, crotch, bottom, h, b_crotch - 0.01 * h * kv, box.get_center().x)
+	var w_leg := PackedFloat32Array()
+	var u_of := PackedFloat32Array()
+	w_leg.resize(sv.size())
+	u_of.resize(sv.size())
+	var proj := []
+	proj.resize(sv.size())
+	for i in sv.size():
+		var p := sv[i]
+		var sl: Sleeve = legs[1 if p.x >= box.get_center().x else -1]
+		var c := _closest(sl.pts, p)
+		proj[i] = c
+		var w := 0.0 if p.y > crotch else smoothstep(0.0, 0.06 * sl.len_s, c[0])
+		w_leg[i] = w
+		u_of[i] = clampf(c[0] / sl.len_s, 0.0, 1.0) if w > 0.5 else -1.0
+
+	var g := _slices(sv, func(i): return w_leg[i] < 0.5, bottom, top, YBIN)
+	var b := _slices(bv, func(i): return absf(barm[i]) < 0.5, b_crotch - 0.2, b_waist + 0.05, YBIN)
+	for side in [1, -1]:
+		_arm_ratio(legs[side], w_leg, side, bleg, LEG_EASE)
+	var out := PackedVector3Array()
+	var nrm := PackedVector3Array()
+	out.resize(sv.size())
+	nrm.resize(sv.size())
+	for i in sv.size():
+		var p := sv[i]
+		var n := sn[i]
+		var tp := p
+		var tn := n
+		if w_leg[i] < 1.0:
+			var y := b_crotch + (p.y - crotch) * kv
+			var gs: Vector4 = _slice_at(g, p.y)
+			var bs: Vector4 = _slice_at(b, y)
+			var kx := (bs.x + WAIST_EASE) / maxf(gs.x, 0.01)
+			var kz := ((bs.w - bs.z) * 0.5 + WAIST_EASE) / maxf((gs.w - gs.z) * 0.5, 0.01)
+			var gz := (gs.z + gs.w) * 0.5
+			var bz := (bs.z + bs.w) * 0.5
+			tp = Vector3(hips.x + (p.x - box.get_center().x) * kx, y, bz + (p.z - gz) * kz)
+			tn = Vector3(n.x / kx, n.y / kv, n.z / kz).normalized()
+		var ap := tp
+		var an := tn
+		if w_leg[i] > 0.0:
+			var sl: Sleeve = legs[1 if p.x >= box.get_center().x else -1]
+			var c: Array = proj[i]
+			var u: float = c[0] / sl.len_s
+			var ts: Vector3 = c[2]
+			var off: Vector3 = p - (c[1] as Vector3)
+			off -= ts * off.dot(ts)
+			var at := _along(sl.body, u * sl.len_b)
+			var tb: Vector3 = at[1]
+			var r := Quaternion(ts, tb)
+			var kr := sl.ratio[clampi(int(u * UBINS), 0, UBINS - 1)]
+			ap = (at[0] as Vector3) + r * (off * kr)
+			var npar := ts * n.dot(ts)
+			var kl := sl.len_b / sl.len_s
+			an = (r * (npar / kl + (n - npar) / kr)).normalized()
+		out[i] = tp.lerp(ap, w_leg[i])
+		nrm[i] = tn.lerp(an, w_leg[i]).normalized()
+	return {"pos": out, "nrm": nrm, "w_arm": w_leg, "u": u_of}
+
+
+## A trouser leg's centre line (bounding-box middles of thin horizontal slices from the crotch down, extended to the
+## cuff) and the body leg it maps to: from the thigh at the crotch, through the knee, past the ankle.
+func _trouser_leg(side: int, crotch: float, bottom: float, h: float, b_start_y: float, cx: float) -> Sleeve:
+	var sl := Sleeve.new()
+	var mids := PackedVector3Array()
+	var y := crotch - 0.01 * h
+	while y > bottom + 0.006 * h:
+		var lo := Vector3(INF, INF, INF)
+		var hi := -lo
+		var n := 0
+		for v in sv:
+			if (v.x - cx) * side > 0.0 and absf(v.y - y) < 0.004 * h:
+				lo = lo.min(v)
+				hi = hi.max(v)
+				n += 1
+		if n > 6:
+			mids.append(Vector3((lo.x + hi.x) * 0.5, y, (lo.z + hi.z) * 0.5))
+		y -= 0.02 * h
+	var smooth := mids.duplicate()
+	for k in range(1, mids.size() - 1):
+		smooth[k] = (mids[k - 1] + mids[k] * 2.0 + mids[k + 1]) * 0.25
+	var end := smooth[smooth.size() - 1]
+	var tail := (end - smooth[smooth.size() - 2]).normalized()
+	end += tail * ((end.y - bottom) / maxf(absf(tail.y), 0.3))
+	sl.pts.append_array(smooth)
+	sl.pts.append(end)
+	sl.len_s = _length(sl.pts)
+	var pre := "Left" if side > 0 else "Right"
+	var hip := _bone(pre + "UpLeg")
+	var knee := _bone(pre + "Leg")
+	var ankle := _bone(pre + "Foot")
+	var start := hip.lerp(knee, (hip.y - b_start_y) / (hip.y - knee.y))
+	sl.body = PackedVector3Array([start, knee, ankle + (ankle - knee).normalized() * CUFF_PAST_ANKLE])
+	sl.len_b = _length(sl.body)
+	print("leg %s: garment %.3f long (splay %.1f deg) -> leg %.3f m, length scale %.2f" % [
+			pre, sl.len_s, rad_to_deg(atan2(absf(end.x - smooth[0].x), smooth[0].y - end.y)), sl.len_b, sl.len_b / sl.len_s])
+	return sl
 
 
 ## The sleeve's centre line from bounding-box middles of thin slices across it, extended in to the shoulder joint's
@@ -485,8 +667,9 @@ func _sleeve(side: int, half: float, armpit: float, reach: float) -> Sleeve:
 	return sl
 
 
-## Per u bin: (the body arm's mean radius + ease) / the sleeve's mean radius, smoothed.
-func _arm_ratio(sl: Sleeve, w_arm: PackedFloat32Array, side: int) -> void:
+## Per u bin: (the body limb's mean radius + ease) / the sleeve's (or trouser leg's) mean radius, smoothed. `lim` is the
+## body's signed arm or leg weight.
+func _arm_ratio(sl: Sleeve, w_arm: PackedFloat32Array, side: int, lim: PackedFloat32Array, ease: float) -> void:
 	var gs := PackedFloat32Array()
 	var gn := PackedFloat32Array()
 	var bs := PackedFloat32Array()
@@ -501,7 +684,7 @@ func _arm_ratio(sl: Sleeve, w_arm: PackedFloat32Array, side: int) -> void:
 		gs[k] += (sv[i] - (c[1] as Vector3)).length()
 		gn[k] += 1
 	for i in bv.size():
-		if barm[i] * side < 0.5:
+		if lim[i] * side < 0.5:
 			continue
 		var c := _closest(sl.body, bv[i])
 		if c[0] < 0.0 or c[0] > sl.len_b:
@@ -514,7 +697,7 @@ func _arm_ratio(sl: Sleeve, w_arm: PackedFloat32Array, side: int) -> void:
 	var last := 0.55
 	for k in UBINS:
 		if gn[k] > 0 and bnn[k] > 0:
-			last = (bs[k] / bnn[k] + ARM_EASE) / (gs[k] / gn[k])
+			last = (bs[k] / bnn[k] + ease) / (gs[k] / gn[k])
 		raw[k] = last
 	sl.ratio.resize(UBINS)
 	for k in UBINS:
@@ -660,25 +843,29 @@ const HEM_BINS := 48
 ## The bottom HEM_BAND of the torso hangs straight down: no point may stand further from the torso axis (per angle) than
 ## the cloth just above the band. Meshy's loose hems flare out, and over the crotch, where the body narrows into the legs,
 ## that flare otherwise juts forward as a flat lip.
-func _tame_hem(fit: Dictionary) -> void:
+## With `waist` set, the same for the top `band` of a pair of trousers, against the cloth just below it: the waistband's
+## pocket openings and belt-loop lips otherwise stand out from the hips as thin flaps.
+func _tame_hem(fit: Dictionary, waist := false, band := HEM_BAND) -> void:
 	var pos: PackedVector3Array = fit["pos"]
 	var w_arm: PackedFloat32Array = fit["w_arm"]
-	var bottom := INF
+	var edge := -INF if waist else INF
 	for i in pos.size():
 		if w_arm[i] < 0.5:
-			bottom = minf(bottom, pos[i].y)
-	var top := bottom + HEM_BAND
+			edge = maxf(edge, pos[i].y) if waist else minf(edge, pos[i].y)
+	var top := edge - band if waist else edge + band    # the band's inner boundary
+	var r0 := top - 0.05 if waist else top
+	var r1 := top if waist else top + 0.05
 	var c := Vector2.ZERO
 	var n := 0
 	for i in pos.size():
-		if w_arm[i] < 0.5 and pos[i].y > top and pos[i].y < top + 0.05:
+		if w_arm[i] < 0.5 and pos[i].y > r0 and pos[i].y < r1:
 			c += Vector2(pos[i].x, pos[i].z)
 			n += 1
 	c /= maxf(n, 1)
 	var ref := PackedFloat32Array()
 	ref.resize(HEM_BINS)
 	for i in pos.size():
-		if w_arm[i] < 0.5 and pos[i].y > top and pos[i].y < top + 0.05:
+		if w_arm[i] < 0.5 and pos[i].y > r0 and pos[i].y < r1:
 			var d := Vector2(pos[i].x, pos[i].z) - c
 			var b := _hem_bin(d)
 			ref[b] = maxf(ref[b], d.length())
@@ -687,7 +874,7 @@ func _tame_hem(fit: Dictionary) -> void:
 			ref[b] = maxf(ref[(b + 1) % HEM_BINS], ref[(b - 1 + HEM_BINS) % HEM_BINS])
 	var tamed := 0
 	for i in pos.size():
-		if w_arm[i] >= 0.5 or pos[i].y > top:
+		if w_arm[i] >= 0.5 or (pos[i].y < top if waist else pos[i].y > top):
 			continue
 		var d := Vector2(pos[i].x, pos[i].z) - c
 		var lim := ref[_hem_bin(d)] * 1.02
@@ -696,7 +883,7 @@ func _tame_hem(fit: Dictionary) -> void:
 			pos[i] = Vector3(c.x + d.x, pos[i].y, c.y + d.y)
 			tamed += 1
 	fit["pos"] = pos
-	print("hem: %d vertices pulled in under the band above" % tamed)
+	print("%s: %d vertices pulled in to the band %s" % ["waist" if waist else "hem", tamed, "below" if waist else "above"])
 
 
 func _hem_bin(d: Vector2) -> int:
@@ -721,6 +908,35 @@ func _adjacency() -> Array:
 	return adj.map(func(d): return PackedInt32Array(d.keys()))
 
 
+## Trousers: the top of the waistband hugs the body (no further out than WAIST_SNUG), fading out below the band, so a
+## top's hem (at CLEAR and more) always lies over it rather than being poked through by the band's uneven edge.
+func _snug_waist(fit: Dictionary) -> void:
+	var pos: PackedVector3Array = fit["pos"]
+	var w_arm: PackedFloat32Array = fit["w_arm"]
+	var top := -INF
+	for i in pos.size():
+		if w_arm[i] < 0.5:
+			top = maxf(top, pos[i].y)
+	var lo := top - WAIST_BAND - 0.02
+	var grid := _build_grid(bv, func(_i): return true)
+	var n := 0
+	for i in pos.size():
+		if pos[i].y < lo or w_arm[i] >= 0.5:
+			continue
+		var nb := _nearest(grid, bv, pos[i], 1, 2)
+		if nb.is_empty():
+			continue
+		var b: int = nb[0][0]
+		var d := (pos[i] - bv[b]).dot(bn[b])
+		if d > WAIST_SNUG:
+			pos[i] -= bn[b] * (d - WAIST_SNUG) * smoothstep(lo, top - WAIST_BAND, pos[i].y)
+			n += 1
+	for i in pos.size():
+		pos[i] = pos[weld[i]]
+	fit["pos"] = pos
+	print("waist: %d vertices snugged to the body" % n)
+
+
 ## Anything closer to the body than CLEAR (along the nearest body vertex's normal) is pushed out; the push is spread over
 ## the neighbours so the cloth bulges smoothly instead of kinking.
 func _push_out(fit: Dictionary) -> void:
@@ -732,13 +948,14 @@ func _push_out(fit: Dictionary) -> void:
 		var push := PackedVector3Array()
 		push.resize(pos.size())
 		var moved := 0
+		var clear := BOTTOM_CLEAR if bottom_wear else CLEAR
 		for i in pos.size():
 			var nb := _nearest(grid, bv, pos[i], 6, 1)
 			var best := Vector3.ZERO
 			for e in nb:
 				var d := (pos[i] - bv[e[0]]).dot(bn[e[0]])
-				if d < CLEAR and (CLEAR - d) > best.length():
-					best = bn[e[0]] * (CLEAR - d)
+				if d < clear and (clear - d) > best.length():
+					best = bn[e[0]] * (clear - d)
 			push[i] = best
 			if best != Vector3.ZERO:
 				moved += 1
@@ -765,10 +982,11 @@ func _weights(fit: Dictionary) -> Array:
 	var pos: PackedVector3Array = fit["pos"]
 	var w_arm: PackedFloat32Array = fit["w_arm"]
 	var adj: Array = fit["adj"]
+	var lim := bleg if bottom_wear else barm
 	var grids := {
-		1: _build_grid(bv, func(i): return barm[i] > 0.3 and bfinger[i] < 0.05),
-		-1: _build_grid(bv, func(i): return barm[i] < -0.3 and bfinger[i] < 0.05),
-		0: _build_grid(bv, func(i): return absf(barm[i]) < 0.7),
+		1: _build_grid(bv, func(i): return lim[i] > 0.3 and bfinger[i] < 0.05),
+		-1: _build_grid(bv, func(i): return lim[i] < -0.3 and bfinger[i] < 0.05),
+		0: _build_grid(bv, func(i): return absf(lim[i]) < 0.7 and absf(barm[i]) < 0.7),
 	}
 	var ws := []
 	ws.resize(pos.size())
@@ -788,7 +1006,7 @@ func _weights(fit: Dictionary) -> Array:
 				var w := bw[e[0] * bper + k]
 				if w > 0.0:
 					var bone := bb[e[0] * bper + k]
-					if hips_bind >= 0 and bone in leg_bind:
+					if hips_bind >= 0 and bone in leg_bind and not bottom_wear:
 						bone = hips_bind    # otherwise a raised knee lifts the front hem out over the thigh
 					d[bone] = d.get(bone, 0.0) + w * f
 		for bone in d:
@@ -833,10 +1051,16 @@ func _hide(fit: Dictionary) -> PackedInt32Array:
 	var hem_pts := PackedVector3Array()
 	var loops := _rims()
 	var hem_y := INF
+	var waist_y := INF    # trousers: lowest point of the waistband's top edge
+	var top_y := -INF
 	for loop in loops:
 		hem_y = minf(hem_y, pos[loop[0]].y)
+		top_y = maxf(top_y, pos[loop[0]].y)
 	for loop in loops:
 		var hem := absf(pos[loop[0]].y - hem_y) < 0.1
+		if bottom_wear and absf(pos[loop[0]].y - top_y) < 0.1:
+			for i in loop:
+				waist_y = minf(waist_y, pos[i].y)
 		for i in loop:
 			(hem_pts if hem else rim_pts).append(pos[i])
 	var rim_grid := _build_grid(rim_pts, func(_i): return true)
@@ -844,6 +1068,8 @@ func _hide(fit: Dictionary) -> PackedInt32Array:
 	var covered := PackedByteArray()
 	covered.resize(bv.size())
 	for i in bv.size():
+		if bv[i].y > waist_y - HIDE_WAIST:
+			continue
 		var nb := _nearest(grid, pos, bv[i], 1)
 		if nb.is_empty() or nb[0][1] > HIDE_DIST:
 			continue
@@ -884,7 +1110,7 @@ func _save(name: String, fit: Dictionary, weights: Array, hide: PackedInt32Array
 	var mesh := st.commit()
 	mesh.resource_name = name
 	mesh.set_meta("hide_body", hide)
-	mesh.set_meta("sleeve_u", fit["u"])
+	mesh.set_meta("leg_u" if bottom_wear else "sleeve_u", fit["u"])
 	ResourceSaver.save(mesh, OUT + name + ".res", ResourceSaver.FLAG_COMPRESS)
 	print("saved %s.res: %d verts, %d tris, %s" % [name, sv.size(), sidx.size() / 3, mesh.get_aabb()])
 
