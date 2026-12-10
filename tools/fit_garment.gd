@@ -1,0 +1,906 @@
+extends SceneTree
+## Fits a Meshy upper-body garment (a static, closed, roughly T-posed shirt in its own units, facing +Z like the body) onto
+## the undressed base body and skins it to the body's skeleton, so it plays every clip with the body.
+##   godot --headless --path . --script res://tools/fit_garment.gd -- <garment.fbx> <name>
+## Writes assets/characters/soldier/garments/<name>.res: an ArrayMesh in the body's skin space (bones = the body Skin's
+## bind indices, 4 weights) with the metas
+##   "hide_body"  PackedInt32Array, the body triangles it covers (the model drops them so skin never pokes through)
+##   "sleeve_u"   PackedFloat32Array per vertex: 0 at the shoulder joint, 1 at the cuff, -1 on the torso (for cut variants)
+## and <name>_albedo.jpg, <name>_normal.jpg (2048).
+## Steps: cut the caps Meshy closes the neck, hem and cuffs with; scale the torso (one vertical scale, then width and
+## depth slice by slice to the body's); map each sleeve along the arm (shoulder joint -> elbow -> wrist, thickness to the
+## arm's, folds kept); blend the two over the shoulder; push anything inside the body out; copy the nearest body
+## points' skin weights; mark the body triangles under it.
+
+const BODY := "res://assets/characters/soldier/soldier_base_body.scn"
+const OUT := "res://assets/characters/soldier/garments/"
+## Room between the body and the cloth (metres): the slice fit's ease and the push-out's minimum clearance.
+const EASE := 0.018
+const ARM_EASE := 0.012
+const CLEAR := 0.012
+## Collar top above the neck joint, and the cuff short of the wrist joint (metres).
+const COLLAR_ABOVE_NECK := 0.05
+const CUFF_SHORT := 0.015
+## Body vertices with cloth straight over them (within HIDE_DIST, off the normal by under HIDE_LATERAL) and this far from
+## an opening are hidden.
+const HIDE_DIST := 0.06
+const HIDE_LATERAL := 0.015
+const HIDE_RIM := 0.015
+## The hem hangs loose, so more body is kept under it (you see up under it from low cameras).
+const HIDE_HEM := 0.09
+
+var sv := PackedVector3Array()    # garment
+var sn := PackedVector3Array()
+var suv := PackedVector2Array()
+var sidx := PackedInt32Array()
+var bv := PackedVector3Array()    # body
+var bn := PackedVector3Array()
+var bb := PackedInt32Array()
+var bw := PackedFloat32Array()
+var bper := 8
+var barm := PackedFloat32Array()  # body arm weight, signed by side (+ left / +x, - right)
+var bfinger := PackedFloat32Array()
+var leg_bind := PackedInt32Array()   # body skin binds of the legs; a top hangs from the hips, never the thighs
+var hips_bind := -1
+var sk: Skeleton3D
+var weld := PackedInt32Array()   # garment vertex -> the first vertex at the same place (UV seams split vertices)
+
+
+func _weld() -> void:
+	var seen := {}
+	weld.resize(sv.size())
+	for i in sv.size():
+		var key := Vector3i((sv[i] * 20000.0).round())
+		if not seen.has(key):
+			seen[key] = i
+		weld[i] = seen[key]
+
+
+func _ekey(i: int, j: int) -> Vector2i:
+	var a := weld[i]
+	var b := weld[j]
+	return Vector2i(mini(a, b), maxi(a, b))
+
+
+func _init() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.size() < 2:
+		printerr("usage: -- <garment.fbx> <name>")
+		quit(1)
+		return
+	var mat := _load_garment(args[0].replace("\\", "/"))
+	_load_body()
+	_cut_caps()
+	var fit := _fit()
+	_tame_hem(fit)
+	_push_out(fit)
+	var weights := _weights(fit)
+	var hide := _hide(fit)
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT))
+	var name: String = args[1]
+	_save(name, fit, weights, hide)
+	_textures(name, mat)
+	quit()
+
+
+func _global(n: Node) -> Transform3D:
+	var t := Transform3D()
+	while n != null:
+		if n is Node3D:
+			t = (n as Node3D).transform * t
+		n = n.get_parent()
+	return t
+
+
+func _load_garment(path: String) -> StandardMaterial3D:
+	var doc := FBXDocument.new()
+	var st := FBXState.new()
+	if doc.append_from_file(path, st) != OK:
+		printerr("cannot read ", path)
+		quit(1)
+	var root := doc.generate_scene(st)
+	var mi: MeshInstance3D = root.find_children("*", "MeshInstance3D", true, false)[0]
+	var xf := _global(mi)
+	var a := mi.mesh.surface_get_arrays(0)
+	sv = a[Mesh.ARRAY_VERTEX]
+	sn = a[Mesh.ARRAY_NORMAL]
+	suv = a[Mesh.ARRAY_TEX_UV]
+	sidx = a[Mesh.ARRAY_INDEX]
+	for i in sv.size():
+		sv[i] = xf * sv[i]
+		sn[i] = (xf.basis * sn[i]).normalized()
+	print("garment: %d verts, %d tris, %s" % [sv.size(), sidx.size() / 3, _aabb(sv)])
+	return mi.mesh.surface_get_material(0) as StandardMaterial3D
+
+
+func _aabb(p: PackedVector3Array) -> AABB:
+	var b := AABB(p[0], Vector3.ZERO)
+	for v in p:
+		b = b.expand(v)
+	return b
+
+
+func _load_body() -> void:
+	var body := (load(BODY) as PackedScene).instantiate()
+	sk = body.find_children("*", "Skeleton3D", true, false)[0]
+	var mi: MeshInstance3D = sk.find_children("*", "MeshInstance3D", false, false)[0]
+	var a := mi.mesh.surface_get_arrays(0)
+	bv = a[Mesh.ARRAY_VERTEX]
+	bn = a[Mesh.ARRAY_NORMAL]
+	bb = a[Mesh.ARRAY_BONES]
+	bw = a[Mesh.ARRAY_WEIGHTS]
+	bper = bb.size() / bv.size()
+	var skin: Skin = mi.skin
+	var side := {}
+	var finger := {}
+	for i in skin.get_bind_count():
+		var n := skin.get_bind_name(i)
+		if n == "":
+			n = sk.get_bone_name(skin.get_bind_bone(i))
+		if (n.contains("Arm") or n.contains("Hand")) and not n.contains("Shoulder"):
+			side[i] = 1.0 if n.contains("Left") else -1.0
+		if n.contains("Hand") and not n.ends_with("Hand"):
+			finger[i] = true
+		if n.contains("Leg") or n.contains("Foot") or n.contains("Toe"):
+			leg_bind.append(i)
+		if n.ends_with("Hips"):
+			hips_bind = i
+	barm.resize(bv.size())
+	bfinger.resize(bv.size())
+	for i in bv.size():
+		var s := 0.0
+		var f := 0.0
+		for k in bper:
+			s += bw[i * bper + k] * side.get(bb[i * bper + k], 0.0)
+			if finger.has(bb[i * bper + k]):
+				f += bw[i * bper + k]
+		barm[i] = s
+		bfinger[i] = f
+
+
+func _bone(n: String) -> Vector3:
+	return sk.get_bone_global_rest(sk.find_bone("mixamorig_" + n)).origin
+
+
+# --- caps ---------------------------------------------------------------------------------------------------------
+
+## Meshy closes every opening. Flood from the outermost face at each opening (top, bottom, both ends) across faces facing
+## the same way, and drop them.
+func _cut_caps() -> void:
+	_weld()
+	var nt := sidx.size() / 3
+	var fn := PackedVector3Array()
+	var fc := PackedVector3Array()
+	fn.resize(nt)
+	fc.resize(nt)
+	var edge := {}
+	for t in nt:
+		var a := sv[sidx[t * 3]]
+		var b := sv[sidx[t * 3 + 1]]
+		var c := sv[sidx[t * 3 + 2]]
+		fn[t] = (b - a).cross(c - a).normalized()
+		fc[t] = (a + b + c) / 3.0
+		for k in 3:
+			var key := _ekey(sidx[t * 3 + k], sidx[t * 3 + (k + 1) % 3])
+			if not edge.has(key):
+				edge[key] = []
+			edge[key].append(t)
+	# Godot's FBX import winds triangles clockwise: flip so the normals point out, like the vertex normals.
+	var agree := 0.0
+	for t in mini(nt, 2000):
+		agree += fn[t].dot(sn[sidx[t * 3]])
+	if agree < 0.0:
+		for t in nt:
+			fn[t] = -fn[t]
+	var seeds := {"top": Vector3.UP, "bottom": Vector3.DOWN, "left": Vector3.RIGHT, "right": Vector3.LEFT}
+	var drop := {}
+	for s in seeds:
+		var dir: Vector3 = seeds[s]
+		var best := -1
+		for t in nt:
+			if best < 0 or fc[t].dot(dir) > fc[best].dot(dir):
+				best = t
+		var axis := fn[best]
+		var stack := [best]
+		var n := 0
+		while not stack.is_empty():
+			var t: int = stack.pop_back()
+			if drop.has(t) or fn[t].dot(axis) < 0.55:
+				continue
+			drop[t] = true
+			n += 1
+			for k in 3:
+				for u in edge[_ekey(sidx[t * 3 + k], sidx[t * 3 + (k + 1) % 3])]:
+					if not drop.has(u):
+						stack.append(u)
+		print("cap %-6s %4d tris  axis %s  at %s" % [s, n, axis, fc[best]])
+	var keep := PackedInt32Array()
+	for t in nt:
+		if not drop.has(t):
+			keep.append_array([sidx[t * 3], sidx[t * 3 + 1], sidx[t * 3 + 2]])
+	sidx = keep
+	sidx = _outer_shell(sidx)
+	# Drop the vertices only the caps used.
+	var used := PackedInt32Array()
+	used.resize(sv.size())
+	used.fill(-1)
+	var nv := PackedVector3Array()
+	var nn := PackedVector3Array()
+	var nu := PackedVector2Array()
+	for k in sidx.size():
+		var i := sidx[k]
+		if used[i] < 0:
+			used[i] = nv.size()
+			nv.append(sv[i])
+			nn.append(sn[i])
+			nu.append(suv[i])
+		sidx[k] = used[i]
+	sv = nv
+	sn = nn
+	suv = nu
+	_weld()
+	var loops := _rims()
+	print("after caps: %d verts, %d tris, %d open rims" % [sv.size(), sidx.size() / 3, loops.size()])
+	for l in loops:
+		var b := AABB(sv[l[0]], Vector3.ZERO)
+		for i in l:
+			b = b.expand(sv[i])
+		print("  rim %3d verts  centre %s  size %s" % [l.size(), b.get_center(), b.size])
+
+
+## Meshy builds cloth as a thick shell; once the rims joining them are cut, the outer and inner surfaces come apart.
+## Keep the biggest piece (the outer surface): the inner one would only sit inside the body.
+func _outer_shell(idx: PackedInt32Array) -> PackedInt32Array:
+	var nt := idx.size() / 3
+	var by_edge := {}
+	for t in nt:
+		for k in 3:
+			var key := _ekey(idx[t * 3 + k], idx[t * 3 + (k + 1) % 3])
+			if not by_edge.has(key):
+				by_edge[key] = []
+			by_edge[key].append(t)
+	var comp := PackedInt32Array()
+	comp.resize(nt)
+	comp.fill(-1)
+	var areas := []
+	for s in nt:
+		if comp[s] >= 0:
+			continue
+		var c := areas.size()
+		var area := 0.0
+		var stack := [s]
+		comp[s] = c
+		while not stack.is_empty():
+			var t: int = stack.pop_back()
+			var a := sv[idx[t * 3]]
+			area += (sv[idx[t * 3 + 1]] - a).cross(sv[idx[t * 3 + 2]] - a).length() * 0.5
+			for k in 3:
+				for u in by_edge[_ekey(idx[t * 3 + k], idx[t * 3 + (k + 1) % 3])]:
+					if comp[u] < 0:
+						comp[u] = c
+						stack.append(u)
+		areas.append(area)
+	var best := 0
+	for c in areas.size():
+		if areas[c] > areas[best]:
+			best = c
+	print("pieces after cutting caps (area): ", areas.map(func(a): return snappedf(a, 0.001)), " keeping ", best)
+	var out := PackedInt32Array()
+	for t in nt:
+		if comp[t] == best:
+			out.append_array([idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]])
+	return out
+
+
+## Boundary vertex loops (each a PackedInt32Array, unordered).
+func _rims() -> Array:
+	var count := {}
+	for t in sidx.size() / 3:
+		for k in 3:
+			var key := _ekey(sidx[t * 3 + k], sidx[t * 3 + (k + 1) % 3])
+			count[key] = count.get(key, 0) + 1
+	var adj := {}
+	for key in count:
+		if count[key] == 1:
+			if not adj.has(key.x):
+				adj[key.x] = []
+			if not adj.has(key.y):
+				adj[key.y] = []
+			adj[key.x].append(key.y)
+			adj[key.y].append(key.x)
+	var seen := {}
+	var loops := []
+	for s in adj:
+		if seen.has(s):
+			continue
+		var loop := PackedInt32Array()
+		var stack := [s]
+		while not stack.is_empty():
+			var x: int = stack.pop_back()
+			if seen.has(x):
+				continue
+			seen[x] = true
+			loop.append(x)
+			stack.append_array(adj[x])
+		if loop.size() >= 8:
+			loops.append(loop)
+	return loops
+
+
+# --- fit ----------------------------------------------------------------------------------------------------------
+
+class Sleeve:
+	var pts := PackedVector3Array()   # garment centre line, shoulder joint first
+	var len_s := 0.0
+	var body := PackedVector3Array()  # shoulder joint, elbow, wrist
+	var len_b := 0.0
+	var root_r := 0.0
+	var ratio := PackedFloat32Array() # radial scale per u bin
+
+
+const UBINS := 20
+const YBIN := 0.01
+
+
+func _fit() -> Dictionary:
+	var top := -INF
+	var bottom := INF
+	var reach := 0.0
+	for v in sv:
+		top = maxf(top, v.y)
+		bottom = minf(bottom, v.y)
+		reach = maxf(reach, absf(v.x))
+	# Torso half-width: the widest point of the lower 40 %. Armpit: the lowest point just outside it.
+	var half := 0.0
+	for v in sv:
+		if v.y < bottom + 0.4 * (top - bottom):
+			half = maxf(half, absf(v.x))
+	var armpit := INF
+	for v in sv:
+		if absf(v.x) > half + 0.03 and absf(v.x) < half + 0.06:
+			armpit = minf(armpit, v.y)
+	var b_armpit := INF
+	var j := _bone("LeftArm")
+	for i in bv.size():
+		if barm[i] > 0.5 and bv[i].x < j.x + 0.05:
+			b_armpit = minf(b_armpit, bv[i].y)
+	b_armpit -= 0.02
+	var b_collar := _bone("Neck").y + COLLAR_ABOVE_NECK
+	var kv := (b_collar - b_armpit) / (top - armpit)
+	print("garment top %.3f armpit %.3f bottom %.3f half %.3f reach %.3f -> vertical scale %.3f, hem at %.3f" % [
+			top, armpit, bottom, half, reach, kv, b_armpit + (bottom - armpit) * kv])
+
+	var sleeves := {}
+	for side in [1, -1]:
+		sleeves[side] = _sleeve(side, half, armpit, reach)
+	var w_arm := PackedFloat32Array()
+	var u_of := PackedFloat32Array()
+	w_arm.resize(sv.size())
+	u_of.resize(sv.size())
+	var proj := []
+	proj.resize(sv.size())
+	for i in sv.size():
+		var p := sv[i]
+		var sl: Sleeve = sleeves[1 if p.x >= 0.0 else -1]
+		var c := _closest(sl.pts, p)
+		proj[i] = c
+		var s: float = c[0]
+		var dist := (p - (c[1] as Vector3)).length()
+		var w := smoothstep(-0.03, 0.05, s) * (1.0 - smoothstep(1.3 * sl.root_r, 1.8 * sl.root_r, dist))
+		if s < 0.0 and p.y < armpit:
+			w = 0.0
+		w_arm[i] = w
+		u_of[i] = clampf(s / sl.len_s, 0.0, 1.0) if w > 0.5 else -1.0
+
+	# Torso slices: garment (torso part) by its own y, body (torso vertices) by body y.
+	var g := _slices(sv, func(i): return w_arm[i] < 0.5, bottom, top, YBIN)
+	var b := _slices(bv, func(i): return absf(barm[i]) < 0.5, b_armpit + (bottom - armpit) * kv - 0.05, b_collar + 0.05, YBIN)
+	var out := PackedVector3Array()
+	var nrm := PackedVector3Array()
+	out.resize(sv.size())
+	nrm.resize(sv.size())
+	for side in [1, -1]:
+		_arm_ratio(sleeves[side], w_arm, side)
+	for i in sv.size():
+		var p := sv[i]
+		var n := sn[i]
+		var tp := p
+		var tn := n
+		if w_arm[i] < 1.0:
+			var y := b_armpit + (p.y - armpit) * kv
+			var gs: Vector4 = _slice_at(g, p.y)
+			var bs: Vector4 = _slice_at(b, y)
+			var kx := (bs.x + EASE) / maxf(gs.x, 0.01)
+			var kz := ((bs.w - bs.z) * 0.5 + EASE) / maxf((gs.w - gs.z) * 0.5, 0.01)
+			var gz := (gs.z + gs.w) * 0.5
+			var bz := (bs.z + bs.w) * 0.5
+			tp = Vector3(p.x * kx, y, bz + (p.z - gz) * kz)
+			tn = Vector3(n.x / kx, n.y / kv, n.z / kz).normalized()
+		var ap := tp
+		var an := tn
+		if w_arm[i] > 0.0:
+			var sl: Sleeve = sleeves[1 if p.x >= 0.0 else -1]
+			var c: Array = proj[i]
+			var u: float = c[0] / sl.len_s
+			var ts: Vector3 = c[2]
+			var off: Vector3 = p - (c[1] as Vector3)
+			off -= ts * off.dot(ts)
+			var at := _along(sl.body, u * sl.len_b)
+			var tb: Vector3 = at[1]
+			var r := Quaternion(ts, tb)
+			var kr := sl.ratio[clampi(int(u * UBINS), 0, UBINS - 1)]
+			ap = (at[0] as Vector3) + r * (off * kr)
+			var npar := ts * n.dot(ts)
+			var kl := sl.len_b / sl.len_s
+			an = (r * (npar / kl + (n - npar) / kr)).normalized()
+		out[i] = tp.lerp(ap, w_arm[i])
+		nrm[i] = tn.lerp(an, w_arm[i]).normalized()
+	return {"pos": out, "nrm": nrm, "w_arm": w_arm, "u": u_of}
+
+
+## The sleeve's centre line from bounding-box middles of thin slices across it, extended in to the shoulder joint's
+## place (the torso's edge), and the body arm it maps to.
+func _sleeve(side: int, half: float, armpit: float, reach: float) -> Sleeve:
+	var sl := Sleeve.new()
+	var mids := PackedVector3Array()
+	var x := half + 0.04
+	while x < reach - 0.01:
+		var lo := Vector3(INF, INF, INF)
+		var hi := -lo
+		var n := 0
+		for v in sv:
+			if absf(v.x * side - x) < 0.006 and v.y > armpit - 0.1:
+				lo = lo.min(v)
+				hi = hi.max(v)
+				n += 1
+		if n > 6:
+			mids.append(Vector3(x * side, (lo.y + hi.y) * 0.5, (lo.z + hi.z) * 0.5))
+		x += 0.02
+	# Smooth the centre line (the slices are noisy round the folds).
+	var smooth := mids.duplicate()
+	for k in range(1, mids.size() - 1):
+		smooth[k] = (mids[k - 1] + mids[k] * 2.0 + mids[k + 1]) * 0.25
+	var first := smooth[0]
+	var dir := (smooth[mini(3, smooth.size() - 1)] - first).normalized()
+	var joint := first - dir * ((first.x * side - half) / maxf(absf(dir.x), 0.3))
+	var end := smooth[smooth.size() - 1]
+	var tail := (end - smooth[smooth.size() - 2]).normalized()
+	end += tail * ((reach - end.x * side) / maxf(absf(tail.x), 0.3))
+	sl.pts.append(joint)
+	sl.pts.append_array(smooth)
+	sl.pts.append(end)
+	sl.len_s = _length(sl.pts)
+	var pre := "Left" if side > 0 else "Right"
+	var wrist := _bone(pre + "Hand")
+	var elbow := _bone(pre + "ForeArm")
+	wrist -= (wrist - elbow).normalized() * CUFF_SHORT
+	sl.body = PackedVector3Array([_bone(pre + "Arm"), elbow, wrist])
+	sl.len_b = _length(sl.body)
+	for v in sv:
+		if absf(v.x * side - half - 0.04) < 0.01 and v.y > armpit - 0.02:
+			sl.root_r = maxf(sl.root_r, (v - smooth[0]).length())
+	print("sleeve %s: garment %.3f long (droop %.1f deg, forward %.1f deg) -> arm %.3f m, length scale %.2f, root radius %.3f" % [
+			pre, sl.len_s, rad_to_deg(atan2(first.y - end.y, absf(end.x - first.x))),
+			rad_to_deg(atan2(end.z - first.z, absf(end.x - first.x))), sl.len_b, sl.len_b / sl.len_s, sl.root_r])
+	return sl
+
+
+## Per u bin: (the body arm's mean radius + ease) / the sleeve's mean radius, smoothed.
+func _arm_ratio(sl: Sleeve, w_arm: PackedFloat32Array, side: int) -> void:
+	var gs := PackedFloat32Array()
+	var gn := PackedFloat32Array()
+	var bs := PackedFloat32Array()
+	var bnn := PackedFloat32Array()
+	for a in [gs, gn, bs, bnn]:
+		a.resize(UBINS)
+	for i in sv.size():
+		if w_arm[i] < 0.9 or sv[i].x * side < 0.0:
+			continue
+		var c := _closest(sl.pts, sv[i])
+		var k := clampi(int(c[0] / sl.len_s * UBINS), 0, UBINS - 1)
+		gs[k] += (sv[i] - (c[1] as Vector3)).length()
+		gn[k] += 1
+	for i in bv.size():
+		if barm[i] * side < 0.5:
+			continue
+		var c := _closest(sl.body, bv[i])
+		if c[0] < 0.0 or c[0] > sl.len_b:
+			continue
+		var k := clampi(int(c[0] / sl.len_b * UBINS), 0, UBINS - 1)
+		bs[k] += (bv[i] - (c[1] as Vector3)).length()
+		bnn[k] += 1
+	var raw := PackedFloat32Array()
+	raw.resize(UBINS)
+	var last := 0.55
+	for k in UBINS:
+		if gn[k] > 0 and bnn[k] > 0:
+			last = (bs[k] / bnn[k] + ARM_EASE) / (gs[k] / gn[k])
+		raw[k] = last
+	sl.ratio.resize(UBINS)
+	for k in UBINS:
+		sl.ratio[k] = (raw[maxi(k - 1, 0)] + raw[k] * 2.0 + raw[mini(k + 1, UBINS - 1)]) * 0.25
+	print("  radial scale by u: ", Array(sl.ratio).map(func(r): return snappedf(r, 0.01)))
+
+
+func _length(p: PackedVector3Array) -> float:
+	var l := 0.0
+	for k in p.size() - 1:
+		l += p[k].distance_to(p[k + 1])
+	return l
+
+
+## [arc length (negative before the first point, past the end beyond the last), closest point, tangent].
+func _closest(p: PackedVector3Array, q: Vector3) -> Array:
+	var best := INF
+	var res := []
+	var acc := 0.0
+	for k in p.size() - 1:
+		var a := p[k]
+		var seg := p[k + 1] - a
+		var l := seg.length()
+		var d := seg / l
+		var t := (q - a).dot(d)
+		if k > 0:
+			t = maxf(t, 0.0)
+		if k < p.size() - 2:
+			t = minf(t, l)
+		var c := a + d * t
+		var e := q.distance_squared_to(c)
+		if e < best:
+			best = e
+			res = [acc + t, c, d]
+		acc += l
+	return res
+
+
+## [point, tangent] at arc length s along a polyline (extrapolated past both ends).
+func _along(p: PackedVector3Array, s: float) -> Array:
+	var acc := 0.0
+	for k in p.size() - 1:
+		var seg := p[k + 1] - p[k]
+		var l := seg.length()
+		if s <= acc + l or k == p.size() - 2:
+			var d := seg / l
+			return [p[k] + d * (s - acc), d]
+		acc += l
+	return [p[0], Vector3.RIGHT]
+
+
+## Per y bin: Vector4(half width, unused, z min, z max), gaps filled from neighbours and smoothed.
+func _slices(p: PackedVector3Array, take: Callable, y0: float, y1: float, step: float) -> Dictionary:
+	var n := int(ceil((y1 - y0) / step)) + 1
+	var raw := []
+	raw.resize(n)
+	for i in p.size():
+		if not take.call(i):
+			continue
+		var k := int((p[i].y - y0) / step)
+		if k < 0 or k >= n:
+			continue
+		var s = raw[k]
+		if s == null:
+			raw[k] = Vector4(absf(p[i].x), 0, p[i].z, p[i].z)
+		else:
+			raw[k] = Vector4(maxf(s.x, absf(p[i].x)), 0, minf(s.z, p[i].z), maxf(s.w, p[i].z))
+	var last = null
+	for k in n:
+		if raw[k] == null:
+			raw[k] = last
+		else:
+			last = raw[k]
+	last = null
+	for k in range(n - 1, -1, -1):
+		if raw[k] == null:
+			raw[k] = last
+		else:
+			last = raw[k]
+	var sm := []
+	sm.resize(n)
+	for k in n:
+		var acc := Vector4.ZERO
+		var c := 0
+		for d in range(-2, 3):
+			var q := clampi(k + d, 0, n - 1)
+			acc += raw[q] as Vector4
+			c += 1
+		sm[k] = acc / c
+	return {"y0": y0, "step": step, "s": sm}
+
+
+func _slice_at(sl: Dictionary, y: float) -> Vector4:
+	var s: Array = sl["s"]
+	var f := clampf((y - sl["y0"]) / sl["step"], 0.0, s.size() - 1.001)
+	var k := int(f)
+	return (s[k] as Vector4).lerp(s[mini(k + 1, s.size() - 1)], f - k)
+
+
+# --- body queries -------------------------------------------------------------------------------------------------
+
+const CELL := 0.04
+var _grid := {}
+
+
+func _cell(p: Vector3) -> Vector3i:
+	return Vector3i(floori(p.x / CELL), floori(p.y / CELL), floori(p.z / CELL))
+
+
+func _build_grid(p: PackedVector3Array, take: Callable) -> Dictionary:
+	var g := {}
+	for i in p.size():
+		if not take.call(i):
+			continue
+		var c := _cell(p[i])
+		if not g.has(c):
+			g[c] = PackedInt32Array()
+		g[c].append(i)
+	return g
+
+
+## The k nearest points of the grid within 2 cells, as [index, distance] sorted nearest first.
+func _nearest(g: Dictionary, p: PackedVector3Array, q: Vector3, k: int, reach := 2) -> Array:
+	var c := _cell(q)
+	var found := []
+	for x in range(-reach, reach + 1):
+		for y in range(-reach, reach + 1):
+			for z in range(-reach, reach + 1):
+				var cell = g.get(c + Vector3i(x, y, z))
+				if cell == null:
+					continue
+				for i in cell:
+					found.append([i, q.distance_to(p[i])])
+	found.sort_custom(func(a, b): return a[1] < b[1])
+	return found.slice(0, k)
+
+
+# --- push out, weights, hidden body -------------------------------------------------------------------------------
+
+const HEM_BAND := 0.07
+const HEM_BINS := 48
+
+## The bottom HEM_BAND of the torso hangs straight down: no point may stand further from the torso axis (per angle) than
+## the cloth just above the band. Meshy's loose hems flare out, and over the crotch, where the body narrows into the legs,
+## that flare otherwise juts forward as a flat lip.
+func _tame_hem(fit: Dictionary) -> void:
+	var pos: PackedVector3Array = fit["pos"]
+	var w_arm: PackedFloat32Array = fit["w_arm"]
+	var bottom := INF
+	for i in pos.size():
+		if w_arm[i] < 0.5:
+			bottom = minf(bottom, pos[i].y)
+	var top := bottom + HEM_BAND
+	var c := Vector2.ZERO
+	var n := 0
+	for i in pos.size():
+		if w_arm[i] < 0.5 and pos[i].y > top and pos[i].y < top + 0.05:
+			c += Vector2(pos[i].x, pos[i].z)
+			n += 1
+	c /= maxf(n, 1)
+	var ref := PackedFloat32Array()
+	ref.resize(HEM_BINS)
+	for i in pos.size():
+		if w_arm[i] < 0.5 and pos[i].y > top and pos[i].y < top + 0.05:
+			var d := Vector2(pos[i].x, pos[i].z) - c
+			var b := _hem_bin(d)
+			ref[b] = maxf(ref[b], d.length())
+	for b in HEM_BINS:    # fill any empty bin from its neighbours
+		if ref[b] == 0.0:
+			ref[b] = maxf(ref[(b + 1) % HEM_BINS], ref[(b - 1 + HEM_BINS) % HEM_BINS])
+	var tamed := 0
+	for i in pos.size():
+		if w_arm[i] >= 0.5 or pos[i].y > top:
+			continue
+		var d := Vector2(pos[i].x, pos[i].z) - c
+		var lim := ref[_hem_bin(d)] * 1.02
+		if lim > 0.0 and d.length() > lim:
+			d = d.normalized() * lim
+			pos[i] = Vector3(c.x + d.x, pos[i].y, c.y + d.y)
+			tamed += 1
+	fit["pos"] = pos
+	print("hem: %d vertices pulled in under the band above" % tamed)
+
+
+func _hem_bin(d: Vector2) -> int:
+	return clampi(int((d.angle() + PI) / TAU * HEM_BINS), 0, HEM_BINS - 1)
+
+
+func _adjacency() -> Array:
+	var adj := []
+	adj.resize(sv.size())
+	for i in sv.size():
+		adj[i] = {}
+	for t in sidx.size() / 3:
+		for k in 3:
+			var a := sidx[t * 3 + k]
+			var b := sidx[t * 3 + (k + 1) % 3]
+			adj[a][b] = true
+			adj[b][a] = true
+	for i in sv.size():
+		if weld[i] != i:
+			adj[i][weld[i]] = true
+			adj[weld[i]][i] = true
+	return adj.map(func(d): return PackedInt32Array(d.keys()))
+
+
+## Anything closer to the body than CLEAR (along the nearest body vertex's normal) is pushed out; the push is spread over
+## the neighbours so the cloth bulges smoothly instead of kinking.
+func _push_out(fit: Dictionary) -> void:
+	var pos: PackedVector3Array = fit["pos"]
+	var grid := _build_grid(bv, func(_i): return true)
+	var adj := _adjacency()
+	fit["adj"] = adj
+	for it in 6:
+		var push := PackedVector3Array()
+		push.resize(pos.size())
+		var moved := 0
+		for i in pos.size():
+			var nb := _nearest(grid, bv, pos[i], 6, 1)
+			var best := Vector3.ZERO
+			for e in nb:
+				var d := (pos[i] - bv[e[0]]).dot(bn[e[0]])
+				if d < CLEAR and (CLEAR - d) > best.length():
+					best = bn[e[0]] * (CLEAR - d)
+			push[i] = best
+			if best != Vector3.ZERO:
+				moved += 1
+		for s in 2:
+			var nxt := push.duplicate()
+			for i in pos.size():
+				var acc := Vector3.ZERO
+				for j in adj[i]:
+					acc += push[j]
+				var avg := acc / maxf(adj[i].size(), 1)
+				nxt[i] = avg if avg.length() > push[i].length() else push[i]
+			push = nxt
+		for i in pos.size():
+			pos[i] += push[i]
+		for i in pos.size():
+			pos[i] = pos[weld[i]]    # keep UV-seam twins together
+		print("push-out pass %d: %d vertices inside" % [it, moved])
+	fit["pos"] = pos
+
+
+## Each cloth vertex takes the inverse-distance blend of its 4 nearest body vertices' weights (sleeves only from the
+## same arm, the torso only from the torso), then two smoothing passes, then the 4 largest, normalised.
+func _weights(fit: Dictionary) -> Array:
+	var pos: PackedVector3Array = fit["pos"]
+	var w_arm: PackedFloat32Array = fit["w_arm"]
+	var adj: Array = fit["adj"]
+	var grids := {
+		1: _build_grid(bv, func(i): return barm[i] > 0.3 and bfinger[i] < 0.05),
+		-1: _build_grid(bv, func(i): return barm[i] < -0.3 and bfinger[i] < 0.05),
+		0: _build_grid(bv, func(i): return absf(barm[i]) < 0.7),
+	}
+	var ws := []
+	ws.resize(pos.size())
+	for i in pos.size():
+		var key := 0
+		if w_arm[i] > 0.5:
+			key = 1 if pos[i].x > 0.0 else -1
+		var nb := _nearest(grids[key], bv, pos[i], 4)
+		if nb.is_empty():
+			nb = _nearest(grids[key], bv, pos[i], 4, 5)
+		var d := {}
+		var tot := 0.0
+		for e in nb:
+			var f := 1.0 / maxf(e[1], 0.002)
+			tot += f
+			for k in bper:
+				var w := bw[e[0] * bper + k]
+				if w > 0.0:
+					var bone := bb[e[0] * bper + k]
+					if hips_bind >= 0 and bone in leg_bind:
+						bone = hips_bind    # otherwise a raised knee lifts the front hem out over the thigh
+					d[bone] = d.get(bone, 0.0) + w * f
+		for bone in d:
+			d[bone] /= tot
+		ws[i] = d
+	for s in 2:
+		var nxt := []
+		nxt.resize(ws.size())
+		for i in ws.size():
+			var d: Dictionary = (ws[i] as Dictionary).duplicate()
+			for bone in d:
+				d[bone] *= 0.5
+			var share := 0.5 / maxf(adj[i].size(), 1)
+			for j in adj[i]:
+				for bone in ws[j]:
+					d[bone] = d.get(bone, 0.0) + ws[j][bone] * share
+			nxt[i] = d
+		ws = nxt
+	for i in ws.size():
+		ws[i] = ws[weld[i]]
+	var bones := PackedInt32Array()
+	var weights := PackedFloat32Array()
+	for d in ws:
+		var pairs := []
+		for bone in d:
+			pairs.append([bone, d[bone]])
+		pairs.sort_custom(func(a, b): return a[1] > b[1])
+		var tot := 0.0
+		for k in mini(4, pairs.size()):
+			tot += pairs[k][1]
+		for k in 4:
+			bones.append(pairs[k][0] if k < pairs.size() else 0)
+			weights.append(pairs[k][1] / tot if k < pairs.size() else 0.0)
+	return [bones, weights]
+
+
+## Body triangles whose three vertices all lie close under the cloth (and away from its openings).
+func _hide(fit: Dictionary) -> PackedInt32Array:
+	var pos: PackedVector3Array = fit["pos"]
+	var grid := _build_grid(pos, func(_i): return true)
+	var rim_pts := PackedVector3Array()
+	var hem_pts := PackedVector3Array()
+	var loops := _rims()
+	var hem_y := INF
+	for loop in loops:
+		hem_y = minf(hem_y, pos[loop[0]].y)
+	for loop in loops:
+		var hem := absf(pos[loop[0]].y - hem_y) < 0.1
+		for i in loop:
+			(hem_pts if hem else rim_pts).append(pos[i])
+	var rim_grid := _build_grid(rim_pts, func(_i): return true)
+	var hem_grid := _build_grid(hem_pts, func(_i): return true)
+	var covered := PackedByteArray()
+	covered.resize(bv.size())
+	for i in bv.size():
+		var nb := _nearest(grid, pos, bv[i], 1)
+		if nb.is_empty() or nb[0][1] > HIDE_DIST:
+			continue
+		var off := pos[nb[0][0]] - bv[i]
+		var along := off.dot(bn[i])
+		if along < -0.005 or (off - bn[i] * along).length() > HIDE_LATERAL:
+			continue
+		var r := _nearest(rim_grid, rim_pts, bv[i], 1)
+		if not r.is_empty() and r[0][1] < HIDE_RIM:
+			continue
+		r = _nearest(hem_grid, hem_pts, bv[i], 1, 3)
+		if not r.is_empty() and r[0][1] < HIDE_HEM:
+			continue
+		covered[i] = 1
+	var body := (load(BODY) as PackedScene).instantiate()
+	var mi: MeshInstance3D = body.find_children("*", "MeshInstance3D", true, false)[0]
+	var idx: PackedInt32Array = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX]
+	var hide := PackedInt32Array()
+	for t in idx.size() / 3:
+		if covered[idx[t * 3]] and covered[idx[t * 3 + 1]] and covered[idx[t * 3 + 2]]:
+			hide.append(t)
+	print("hides %d of %d body triangles" % [hide.size(), idx.size() / 3])
+	return hide
+
+
+func _save(name: String, fit: Dictionary, weights: Array, hide: PackedInt32Array) -> void:
+	var a := []
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX] = fit["pos"]
+	a[Mesh.ARRAY_NORMAL] = fit["nrm"]
+	a[Mesh.ARRAY_TEX_UV] = suv
+	a[Mesh.ARRAY_BONES] = weights[0]
+	a[Mesh.ARRAY_WEIGHTS] = weights[1]
+	a[Mesh.ARRAY_INDEX] = sidx
+	var st := SurfaceTool.new()
+	st.create_from_arrays(a)
+	st.generate_tangents()
+	var mesh := st.commit()
+	mesh.resource_name = name
+	mesh.set_meta("hide_body", hide)
+	mesh.set_meta("sleeve_u", fit["u"])
+	ResourceSaver.save(mesh, OUT + name + ".res", ResourceSaver.FLAG_COMPRESS)
+	print("saved %s.res: %d verts, %d tris, %s" % [name, sv.size(), sidx.size() / 3, mesh.get_aabb()])
+
+
+func _textures(name: String, mat: StandardMaterial3D) -> void:
+	if mat == null:
+		printerr("no material")
+		return
+	for pair in [[mat.albedo_texture, "_albedo.jpg"], [mat.normal_texture, "_normal.jpg"]]:
+		if pair[0] == null:
+			printerr("missing texture ", pair[1])
+			continue
+		var img: Image = (pair[0] as Texture2D).get_image()
+		if img.is_compressed():
+			img.decompress()
+		img.convert(Image.FORMAT_RGB8)
+		img.resize(2048, 2048, Image.INTERPOLATE_LANCZOS)
+		img.save_jpg(OUT + name + pair[1], 0.9)
+		print("saved ", name + pair[1])

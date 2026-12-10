@@ -205,5 +205,44 @@ func _run() -> void:
 	a.queue_free()
 	await process_frame
 
+	# --- a fitted garment on the base body
+	var shirt: ArrayMesh = load(GltfSoldierModel.GARMENT_DIR + "shirt.res")
+	var hide: PackedInt32Array = shirt.get_meta("hide_body", PackedInt32Array())
+	_check(hide.size() > 0, "shirt hides the body under it (%d tris)" % hide.size())
+	GltfSoldierModel.base_body = true
+	var naked := GltfSoldierModel.new()
+	root.add_child(naked)
+	var nbody: MeshInstance3D = naked._skel.find_children("*", "MeshInstance3D", false, false)[0]
+	var nbind: int = nbody.skin.get_bind_count()
+	var ntris: int = nbody.mesh.surface_get_array_index_len(0) / 3
+	GltfSoldierModel.garments = ["shirt"]
+	var dressed := GltfSoldierModel.new()
+	root.add_child(dressed)
+	var dskel: Skeleton3D = dressed._skel
+	var shirt_mi := dskel.get_node_or_null("Shirt") as MeshInstance3D
+	_check(shirt_mi != null and shirt_mi.skin != null, "the shirt is skinned to the body's skeleton")
+	var sbones: PackedInt32Array = shirt.surface_get_arrays(0)[Mesh.ARRAY_BONES]
+	var maxb := 0
+	for b in sbones:
+		maxb = maxi(maxb, b)
+	_check(maxb < nbind, "shirt bone indices lie within the body skin (max %d of %d)" % [maxb, nbind])
+	var sw: PackedFloat32Array = shirt.surface_get_arrays(0)[Mesh.ARRAY_WEIGHTS]
+	var on_leg := 0
+	for k in sbones.size():
+		var bn := nbody.skin.get_bind_name(sbones[k])
+		if bn == "":
+			bn = naked._skel.get_bone_name(nbody.skin.get_bind_bone(sbones[k]))
+		if sw[k] > 0.0 and (bn.contains("UpLeg") or bn.ends_with("Leg")):
+			on_leg += 1
+	_check(on_leg == 0, "the shirt hangs from the hips, not the thighs (%d leg weights)" % on_leg)
+	var dbody: MeshInstance3D = dskel.find_children("*", "MeshInstance3D", false, false)[0]
+	var dtris: int = dbody.mesh.surface_get_array_index_len(0) / 3
+	_check(dtris == ntris - hide.size(), "the covered body triangles are dropped (%d -> %d)" % [ntris, dtris])
+	GltfSoldierModel.garments = []
+	GltfSoldierModel.base_body = false
+	naked.queue_free()
+	dressed.queue_free()
+	await process_frame
+
 	print("glTF soldier: %s" % ("PASS" if _fail == 0 else "FAIL (%d)" % _fail))
 	quit(1 if _fail > 0 else 0)

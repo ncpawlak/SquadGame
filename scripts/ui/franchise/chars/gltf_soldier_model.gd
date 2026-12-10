@@ -29,6 +29,12 @@ const SCENE := preload("res://assets/characters/soldier/soldier_mixamo.scn")
 const BASE_SCENE_PATH := "res://assets/characters/soldier/soldier_base_body.scn"
 const BASE_ALBEDO_PATH := "res://assets/characters/soldier/soldier_base_body_albedo.jpg"
 static var base_body := false
+## Opt-in, on the base body only: garments fitted by tools/fit_garment.gd (names under GARMENT_DIR), drawn over it.
+## The body triangles each covers are dropped so skin can't poke through the cloth.
+const GARMENT_DIR := "res://assets/characters/soldier/garments/"
+static var garments: PackedStringArray = []
+static var _covered_body: ArrayMesh
+static var _covered_key := ""
 const KIT_SHADER := preload("res://scripts/ui/franchise/chars/gltf_soldier_kit.gdshader")
 const ALBEDO := preload("res://assets/characters/soldier/soldier_base_texture_0.jpg")
 const NORMAL := preload("res://assets/characters/soldier/soldier_base_normal.jpg")
@@ -154,9 +160,47 @@ func _init() -> void:
 	_kit.set_shader_parameter("mean_lum", _rig.get_meta("mask_luminance", Vector2(0.11, 0.2)))
 	body.material_override = _kit
 	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if base_body and not garments.is_empty():
+		_dress(body)
 	_build_rifle()
 	_anim.play(&"idle")
 	_clip = &"idle"
+
+
+func _dress(body: MeshInstance3D) -> void:
+	var hide := {}
+	for g in garments:
+		var mesh: ArrayMesh = load(GARMENT_DIR + g + ".res")
+		for t in mesh.get_meta("hide_body", PackedInt32Array()):
+			hide[t] = true
+		var mi := MeshInstance3D.new()
+		mi.name = g.capitalize()
+		mi.mesh = mesh
+		mi.skin = body.skin
+		_skel.add_child(mi)
+		mi.skeleton = mi.get_path_to(_skel)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = load(GARMENT_DIR + g + "_albedo.jpg")
+		mat.normal_enabled = true
+		mat.normal_texture = load(GARMENT_DIR + g + "_normal.jpg")
+		mat.roughness = 0.85
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED    # the inside shows through the openings
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var key := ",".join(garments)
+	if _covered_key != key:
+		_covered_key = key
+		var a := body.mesh.surface_get_arrays(0)
+		var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX]
+		var keep := PackedInt32Array()
+		for t in idx.size() / 3:
+			if not hide.has(t):
+				keep.append_array([idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]])
+		a[Mesh.ARRAY_INDEX] = keep
+		_covered_body = ArrayMesh.new()
+		_covered_body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {},
+				body.mesh.surface_get_format(0) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
+	body.mesh = _covered_body
 
 
 func _build_rifle() -> void:
