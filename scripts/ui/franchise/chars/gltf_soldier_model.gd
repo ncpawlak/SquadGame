@@ -24,6 +24,11 @@ extends SoldierModel
 ## (MUTE_*) so the kit reads as dyed cloth. set_skin tints the face, neck and wrists (hair and gloves stay as baked).
 
 const SCENE := preload("res://assets/characters/soldier/soldier_mixamo.scn")
+## Opt-in: the undressed base body (tank top and shorts; same skeleton and clips) for the layered-outfit work. Its
+## textures are only an albedo, so it gets no team tint, a flat normal and a plain cloth roughness.
+const BASE_SCENE_PATH := "res://assets/characters/soldier/soldier_base_body.scn"
+const BASE_ALBEDO_PATH := "res://assets/characters/soldier/soldier_base_body_albedo.jpg"
+static var base_body := false
 const KIT_SHADER := preload("res://scripts/ui/franchise/chars/gltf_soldier_kit.gdshader")
 const ALBEDO := preload("res://assets/characters/soldier/soldier_base_texture_0.jpg")
 const NORMAL := preload("res://assets/characters/soldier/soldier_base_normal.jpg")
@@ -72,6 +77,20 @@ const LEFT_FINGERS := Vector3(-1.0, -0.15, -0.2)
 const LEFT_THUMB_SIDE := Vector3(0.0, 1.0, 0.0)
 ## Extra curl (radians) at the three left index joints on top of the clip's, so the fingers wrap the 4 cm foregrip.
 const LEFT_CURL := [1.1, 1.2, 0.8]
+## Bodies with full finger chains (the base body): curl (radians) per joint for every finger round the pistol grip
+## (right) and the foregrip (left), and the thumb's, which closes across the palm.
+const RIGHT_CURL := [1.4, 1.2, 0.4]
+const THUMB_CURL := [0.35, 0.45, 0.4]
+const FINGERS := ["Index", "Middle", "Ring", "Pinky"]
+## Full hands on the pistol grip: palm against its right face, fingers forward round its front (square to the grip's
+## rake), palm facing left.
+const RIGHT_PALM := RIFLE_GRIP + Vector3(0.06, 0.0, -0.065)
+const RIGHT_FINGERS := Vector3(-1.0, -0.35, 0.15)
+## Full hands on the foregrip: the knuckles at its front-left corner, so the fingers close round its front.
+const LEFT_PALM_FULL := Vector3(-0.155, -0.13, 0.08)
+const LEFT_CURL_FULL := [1.4, 1.2, 0.4]
+## Palm surface above the bones' plane, in metres.
+const PALM_SKIN := 0.015
 ## Where the grip sits between the wrist (0) and the index knuckle (1), and how far toward the palm side, in metres.
 const PALM_T := 0.55
 const PALM_DROP := 0.025
@@ -90,6 +109,7 @@ static var _rifle_in_hand := Transform3D()
 static var _right_in_rifle := Transform3D()
 static var _left_in_rifle := Transform3D()
 static var _rifle_solved := false
+static var _solved_base := false
 static var _gait_natural := []
 
 var _rig: Node3D
@@ -116,17 +136,21 @@ var _kick := 0.0
 
 func _init() -> void:
 	name = "GltfSoldierModel"
-	_rig = SCENE.instantiate()
+	_rig = (load(BASE_SCENE_PATH) as PackedScene if base_body else SCENE).instantiate()
 	_rig.rotation.y = PI    # Mixamo faces +Z, SoldierModel faces -Z
 	add_child(_rig)
 	_skel = _rig.find_children("*", "Skeleton3D", true, false)[0]
 	_anim = _rig.find_children("*", "AnimationPlayer", true, false)[0]
 	var body: MeshInstance3D = _skel.find_children("*", "MeshInstance3D", false, false)[0]
 	_kit.shader = KIT_SHADER
-	_kit.set_shader_parameter("albedo_tex", ALBEDO)
-	_kit.set_shader_parameter("normal_tex", NORMAL)
-	_kit.set_shader_parameter("mr_tex", METAL_ROUGH)
-	_kit.set_shader_parameter("mask_tex", TEAM_MASK)
+	if base_body:
+		_kit.set_shader_parameter("albedo_tex", load(BASE_ALBEDO_PATH))
+		_kit.set_shader_parameter("mr_tex", _plain_cloth())
+	else:
+		_kit.set_shader_parameter("albedo_tex", ALBEDO)
+		_kit.set_shader_parameter("normal_tex", NORMAL)
+		_kit.set_shader_parameter("mr_tex", METAL_ROUGH)
+		_kit.set_shader_parameter("mask_tex", TEAM_MASK)
 	_kit.set_shader_parameter("mean_lum", _rig.get_meta("mask_luminance", Vector2(0.11, 0.2)))
 	body.material_override = _kit
 	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -160,14 +184,22 @@ func _build_rifle() -> void:
 
 
 func _ready() -> void:
-	if not _rifle_solved:
+	if not _rifle_solved or _solved_base != base_body:
 		_solve_rifle()
 		_rifle_solved = true
+		_solved_base = base_body
 		_anim.play(_clip)
 		_anim.seek(0.0, true)
 	_rig_mod.name = "RifleRig"
 	_rig_mod.setup(self)
 	_skel.add_child(_rig_mod)
+
+
+## Roughness 0.8, not metallic (G = roughness, B = metallic), for a body that comes with an albedo only.
+static func _plain_cloth() -> Texture2D:
+	var img := Image.create(4, 4, false, Image.FORMAT_RGB8)
+	img.fill(Color(1.0, 0.8, 0.0))
+	return ImageTexture.create_from_image(img)
 
 
 ## From the idle_aiming pose: the rifle with its pistol grip in the right palm, its handguard toward the left palm and
@@ -181,6 +213,29 @@ func _solve_rifle() -> void:
 	_rifle_in_hand = rh.affine_inverse() * rifle
 	_right_in_rifle = rifle.affine_inverse() * rh
 	_left_in_rifle = support_grip(lh, _palm("Left"), _bone_pos("LeftHandIndex1"), _bone_pos("LeftHandThumb1"))
+	if _skel.find_bone("mixamorig_RightHandPinky1") >= 0:
+		_left_in_rifle = hand_grip(lh, _hand_frame("Left"), LEFT_PALM_FULL, LEFT_FINGERS, Vector3(0, 0, -1))
+		_right_in_rifle = hand_grip(rh, _hand_frame("Right"), RIGHT_PALM, RIGHT_FINGERS, Vector3(0, 0, 1))
+
+
+## Full hands: the hand bone in the rifle frame with the palm centre at `palm_at`, the fingers along `fingers` and the
+## palm facing `facing` (rifle-mesh units / axes). `frame` is _hand_frame's [palm centre, finger direction, palm
+## normal] in skeleton space, `hand` the posed hand bone.
+static func hand_grip(hand: Transform3D, frame: Array, palm_at: Vector3, fingers: Vector3, facing: Vector3) -> Transform3D:
+	var inv := hand.basis.inverse()
+	var have := _frame(inv * frame[1], inv * frame[2])
+	var rot := _frame(fingers, facing) * have.inverse()
+	return Transform3D(rot, palm_at * RIFLE_SCALE - rot * (hand.affine_inverse() * frame[0]))
+
+
+## [palm centre, finger direction, palm normal] of a full hand (skeleton space), from the wrist, the middle-finger
+## root and the knuckle line. Mixamo hands: the palm faces knuckles x along on the left, along x knuckles on the right.
+func _hand_frame(side: String) -> Array:
+	var wrist := _bone_pos(side + "Hand")
+	var along := _bone_pos(side + "HandMiddle1") - wrist
+	var knuckles := _bone_pos(side + "HandPinky1") - _bone_pos(side + "HandIndex1")
+	var n := (knuckles.cross(along) if side == "Left" else along.cross(knuckles)).normalized()
+	return [wrist + along * 0.5 + n * PALM_SKIN, along.normalized(), n]
 
 
 ## The left hand bone in the rifle frame for a support grip on the foregrip, from its posed bone `hand`, palm centre
@@ -447,6 +502,7 @@ class RifleRig extends SkeletonModifier3D:
 	var model: GltfSoldierModel
 	var weights := Vector2(-1, -1)    # (two-hand, shoulder); negative until the first frame snaps them
 	var _bones := {}
+	var _full_hands := false
 
 	func setup(m: GltfSoldierModel) -> void:
 		model = m
@@ -454,6 +510,13 @@ class RifleRig extends SkeletonModifier3D:
 		for b in ["RightArm", "RightForeArm", "RightHand", "LeftArm", "LeftForeArm", "LeftHand", "Spine2", "Neck",
 				"LeftHandIndex1", "LeftHandIndex2", "LeftHandIndex3"]:
 			_bones[b] = sk.find_bone("mixamorig_" + b)
+		_full_hands = sk.find_bone("mixamorig_LeftHandPinky1") >= 0 and sk.find_bone("mixamorig_RightHandPinky1") >= 0
+		if _full_hands:
+			for side in ["Left", "Right"]:
+				for f in FINGERS + ["Thumb"]:
+					for i in 3:
+						var b: String = "%sHand%s%d" % [side, f, i + 1]
+						_bones[b] = sk.find_bone("mixamorig_" + b)
 
 	func snap() -> void:
 		weights = Vector2(-1, -1)
@@ -479,9 +542,37 @@ class RifleRig extends SkeletonModifier3D:
 		rifle = rifle.translated_local(Vector3(model.kick_offset(), 0, 0))
 		model._rifle.transform = rifle
 		_reach("Right", rifle * GltfSoldierModel._right_in_rifle)
+		if _full_hands:
+			_fist("Right", RIGHT_CURL, 1.0)
 		if weights.x > 0.0:
 			_reach("Left", lh.interpolate_with(rifle * GltfSoldierModel._left_in_rifle, weights.x))
-			_curl(rifle.basis * Vector3.DOWN, weights.x)
+			if _full_hands:
+				_fist("Left", LEFT_CURL_FULL, weights.x)
+			else:
+				_curl(rifle.basis * Vector3.DOWN, weights.x)
+
+	## Closes every finger of a full hand toward its palm by `curl` per joint (scaled by `w`), and the thumb across
+	## it. The palm normal comes from the knuckle line and finger direction, so it follows whatever the IK did.
+	func _fist(side: String, curl: Array, w: float) -> void:
+		var palm: Vector3 = model._hand_frame(side)[2]
+		for f in FINGERS:
+			_bend(side + "Hand" + f, palm, curl, w)
+		_bend(side + "HandThumb", palm, THUMB_CURL, w)
+
+	## Turns each joint of a finger chain about (its direction x palm normal), which swings it toward the palm.
+	func _bend(chain: String, palm: Vector3, curl: Array, w: float) -> void:
+		var sk := get_skeleton()
+		for i in 3:
+			var b: int = _bones["%s%d" % [chain, i + 1]]
+			if b < 0:
+				continue
+			var g := sk.get_bone_global_pose(b)
+			var child: int = _bones["%s%d" % [chain, i + 2]] if i < 2 else -1
+			var tip := sk.get_bone_global_pose(child).origin if child >= 0 else g.origin + g.basis.y.normalized()
+			var axis := (tip - g.origin).cross(palm)
+			if axis.length_squared() < 1e-10:
+				continue
+			sk.set_bone_global_pose(b, Transform3D(Basis(axis.normalized(), curl[i] * w) * g.basis, g.origin))
 
 	## Wraps the left fingers round the foregrip: each index joint (the other fingers are skinned to it) turns about
 	## `axis` (fingers forward, palm right: the rifle's down) by its LEFT_CURL angle, compounding like a real fist.

@@ -3,7 +3,8 @@
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- shots <out dir> [WxH]
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- perf [WxH] [seconds]
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- gltfshots <out dir> [WxH] gltf
-## Add `gltf` to any command to swap in the imported Meshy soldier (GltfSoldierModel) on every actor.
+## Add `gltf` to any command to swap in the imported Meshy soldier (GltfSoldierModel) on every actor; add `basebody` as
+## well for the undressed base body (GltfSoldierModel.base_body).
 ## Needs a real window (not --headless).
 extends SceneTree
 
@@ -23,6 +24,8 @@ func _main() -> void:
 	var args := Array(OS.get_cmdline_user_args())
 	gltf = args.has("gltf")
 	args.erase("gltf")
+	GltfSoldierModel.base_body = args.has("basebody")
+	args.erase("basebody")
 	if gltf:
 		process_frame.connect(_swap_models)
 	var cmd: String = args[0] if args.size() > 0 else "shots"

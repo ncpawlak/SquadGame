@@ -1,6 +1,8 @@
 extends SceneTree
 ## Builds the glTF-model soldier assets from the Mixamo downloads (not committed: 18 MB character + ~14 MB of clips + 31 MB rifle).
-##   godot --headless --path . --script res://tools/build_mixamo_soldier.gd -- <source dir> [--rifle-only]
+##   godot --headless --path . --script res://tools/build_mixamo_soldier.gd -- <source dir> [--rifle-only] [--base <fbx>]
+##   --base <fbx>: build only the undressed base body (Mixamo FBX, albedo embedded) with the same clips, to
+##                 assets/characters/soldier/soldier_base_body.scn + soldier_base_body_albedo.jpg (2048)
 ## The source dir holds:
 ##   character.fbx   the Meshy soldier re-rigged on Mixamo (skin, 41-bone mixamorig skeleton with fingers)
 ##   *.fbx           animation-only clips: the Mixamo Pro Rifle Pack names ("idle.fbx", "run forward left.fbx", ...) plus
@@ -58,7 +60,12 @@ func _init() -> void:
 		for g in ["walk", "run", "sprint"]:
 			clips["%s %s" % [g, d]] = ["%s_%s" % [g, d.replace(" ", "_")], true]
 		clips["walk crouching %s" % d] = ["crouch_walk_%s" % d.replace(" ", "_"), true]
-	var soldier := _soldier(clips)
+	var base_at := args.find("--base")
+	if base_at >= 0:
+		_base_body(args[base_at + 1].replace("\\", "/"), clips)
+		quit()
+		return
+	var soldier := _soldier(clips, src + "character.fbx")
 	var lum := _mask(soldier)
 	var root := soldier.owner as Node3D
 	root.set_meta("mask_luminance", lum)
@@ -79,12 +86,34 @@ func _load_fbx(path: String) -> Node:
 	return doc.generate_scene(st)
 
 
-func _soldier(clips: Dictionary) -> MeshInstance3D:
-	var root := _load_fbx(src + "character.fbx") as Node3D
+## The undressed base body (tank top and shorts) for layered outfits: the same skeleton and clips as the soldier, its own
+## albedo (embedded in the Mixamo FBX) saved at 2048, no team mask and no rifle.
+func _base_body(fbx: String, clips: Dictionary) -> void:
+	var body := _soldier(clips, fbx)
+	var mat := _source_material
+	if mat != null and mat.albedo_texture != null:
+		var img := mat.albedo_texture.get_image()
+		img.resize(2048, 2048, Image.INTERPOLATE_LANCZOS)
+		img.save_jpg(OUT + "soldier_base_body_albedo.jpg", 0.92)
+		print("saved soldier_base_body_albedo.jpg")
+	else:
+		printerr("no embedded albedo in ", fbx)
+	var ps := PackedScene.new()
+	ps.pack(body.owner)
+	ResourceSaver.save(ps, OUT + "soldier_base_body.scn", ResourceSaver.FLAG_COMPRESS)
+	print("saved soldier_base_body.scn")
+
+
+var _source_material: StandardMaterial3D
+
+
+func _soldier(clips: Dictionary, fbx: String) -> MeshInstance3D:
+	var root := _load_fbx(fbx) as Node3D
 	root.name = "SoldierMixamo"
 	var skel: Skeleton3D = root.find_children("*", "Skeleton3D", true, false)[0]
 	var mi: MeshInstance3D = root.find_children("*", "MeshInstance3D", true, false)[0]
 	mi.name = "Body"
+	_source_material = mi.mesh.surface_get_material(0) as StandardMaterial3D
 	for i in skel.get_bone_count():
 		var r := skel.get_bone_rest(i)
 		r.origin *= UNIT
