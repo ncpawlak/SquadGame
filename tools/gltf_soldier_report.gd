@@ -1,10 +1,10 @@
-## Inspects the imported glTF soldier (assets/characters/soldier/soldier_base.glb): rig, clips, skin weights and how the mesh
+## Inspects the built Mixamo soldier (assets/characters/soldier/soldier_mixamo.scn, from tools/build_mixamo_soldier.gd): rig, clips, skin weights and how the mesh
 ## deforms through each clip (CPU-skinned: ground contact, height, stretched triangles), plus the gait numbers
 ## GltfSoldierModel derives from the clips.
 ##   godot --headless --path . --script res://tools/gltf_soldier_report.gd
 extends SceneTree
 
-const PATH := "res://assets/characters/soldier/soldier_base.glb"
+const PATH := "res://assets/characters/soldier/soldier_mixamo.scn"
 
 
 func _init() -> void:
@@ -66,15 +66,15 @@ func _main() -> void:
 	var unused := PackedStringArray()
 	for i in skin.get_bind_count():
 		if not bone_use.has(i):
-			unused.append(skin.get_bind_name(i))
+			unused.append(String(skin.get_bind_name(i)) if skin.get_bind_name(i) != &"" else skel.get_bone_name(skin.get_bind_bone(i)))
 	print("verts %d, %d influences slot(s) per vertex, influence histogram %s" % [verts.size(), per, infl_hist])
 	print("weight sum off by >1%%: %d, unweighted: %d, binds %d, binds with no weighted verts: %s" % [bad_sum, zero, skin.get_bind_count(), ", ".join(unused)])
 
-	print("== deformation (CPU skinning, model space incl. the 0.01 root scale)")
+	print("== deformation (CPU skinning, model space, metres)")
 	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
 	var bind_bone := PackedInt32Array()
 	for i in skin.get_bind_count():
-		bind_bone.append(skel.find_bone(skin.get_bind_name(i)))
+		bind_bone.append(skel.find_bone(skin.get_bind_name(i)) if skin.get_bind_name(i) != &"" else skin.get_bind_bone(i))
 	var rest := _skin(skel, skin, bind_bone, verts, bones, weights, per, mi)
 	var lo := Vector3.INF
 	var hi := -Vector3.INF
@@ -92,7 +92,7 @@ func _main() -> void:
 		var worst_bone := ""
 		var stretched := 0
 		var feet_z := []
-		var steps := 12
+		var steps := 6
 		for f in steps:
 			ap.play(an)
 			ap.seek(a.length * f / steps, true)
@@ -115,7 +115,7 @@ func _main() -> void:
 					var dev := maxf(ratio, 1.0 / maxf(ratio, 0.001))
 					if dev > worst:
 						worst = dev
-						worst_bone = skin.get_bind_name(bones[i0 * per])
+						worst_bone = skel.get_bone_name(bind_bone[bones[i0 * per]])
 			stretched = maxi(stretched, cnt)
 			feet_z.append([(skel.global_transform * skel.get_bone_global_pose(foot_l)).origin, (skel.global_transform * skel.get_bone_global_pose(foot_r)).origin])
 		var zmin := 99.0

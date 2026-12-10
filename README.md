@@ -160,12 +160,16 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   Continue to Results. Space / Enter / click skips; Sim to End goes straight to the plain final card.
   Headless guard: `godot --headless --path . --script res://tests/viewer3d_tests.gd` (a match played through the 3D
   viewer equals `MatchEngine.simulate`); screenshots / frame time: `tools/shot_viewer3d.gd` (see its header).
-  **Imported 3D soldier (experimental, off by default):** `assets/characters/soldier/soldier_base.glb` is a Meshy AI rigged
-  soldier (24 Mixamo bones, full 36k-tri mesh, no LODs, looping Walking / Running / Casual_Walk clips; 2048 textures).
-  `chars/gltf_soldier_model.gd` (`GltfSoldierModel`) plays it in the broadcast viewer: walk and run clips scaled to ground
-  speed, a held pose for the other states, a short flinch and a topple for hit and death, the v2 rifle IK'd into the hands,
-  team-coloured armbands (the baked uniform texture can't be tinted). Turn it on with `SoldierActor.USE_GLTF`, or pass
-  `gltf` to `tools/shot_viewer3d.gd` (`gltfshots <dir>` saves close-ups and wide shots). Rig and deformation report:
+  **Imported 3D soldier (experimental, off by default):** `assets/characters/soldier/soldier_mixamo.scn` is the Meshy AI
+  soldier re-rigged on Mixamo (41 bones with thumbs and index fingers, full 36k-tri mesh, no LODs, 2048 textures) with 49
+  Mixamo Pro Rifle Pack clips plus reload, hit reactions and victory, built by `tools/build_mixamo_soldier.gd` (loops made
+  in place; also writes the team mask and `assets/weapons/m4/`). `chars/gltf_soldier_model.gd` (`GltfSoldierModel`) plays
+  it in the broadcast viewer: 8-direction walk / run / sprint / crouch-walk clips picked from the move hint and scaled to
+  ground speed, idle / aim / crouch-aim / reload / victory, hit reactions by the state he was hit in, and a deterministic
+  death clip by the killing shot's direction. An M4 rides the right hand (grip and foregrip solved from the aiming pose)
+  with its muzzle at `get_muzzle()`. `chars/gltf_soldier_kit.gdshader` tints the shirt (main colour) and trousers (base
+  colour) through a mask, keeping the camo detail. Turn it on with `SoldierActor.USE_GLTF`, or pass `gltf` to
+  `tools/shot_viewer3d.gd` (`gltfshots <dir>` saves close-ups, posed frames and wide shots). Rig and deformation report:
   `godot --headless --path . --script res://tools/gltf_soldier_report.gd`.
 - **Each week**: all teams train at each soldier's intensity, every match is played, XP is awarded, then fatigue
   and injuries update. AI teams train every week on Auto (rest the exhausted, ease veterans, push fresh young players) and auto-spend skill points. Home → **Weekly Training** opens the
@@ -668,7 +672,7 @@ godot --headless --path . --script res://tests/fps_drill_tests.gd  # 3D combine 
 godot --headless --path . --script res://tests/fps_match_tests.gd  # first-person hill match rules and bots (also fps_arena/bot_role/match_game/play_tests)
 godot --headless --path . --script res://tests/fantasy_draft_ui.gd  # fantasy draft room and Set Roster tile
 godot --headless --path . --script res://tests/fx_tests.gd  # UI animation helpers and CapBar end states
-godot --headless --path . --script res://tests/gltf_soldier_tests.gd  # imported Meshy soldier: asset, states, rifle IK, death
+godot --headless --path . --script res://tests/gltf_soldier_tests.gd  # Mixamo-rigged Meshy soldier: asset, clip choice, rifle, team colours
 godot --headless --path . --script res://tests/data_edit_tests.gd  # Data Edit model on a scratch copy of league.json
 godot --headless --path . --script res://tests/camp_tests.gd  # focus camp: formula, groups, run-all, determinism
 godot --headless --path . --script res://tests/potential_sort_tests.gd  # POT sort key: grade first, stars tiebreak

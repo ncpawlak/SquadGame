@@ -1,6 +1,7 @@
 extends SceneTree
-## Imported Meshy soldier (GltfSoldierModel): asset import (rig, full-res mesh with no LODs, looping clips, height),
-## state -> clip mapping and playback speed, rifle IK and muzzle, team colour, death and respawn, and an actor driving it.
+## Mixamo-rigged Meshy soldier (GltfSoldierModel): the built asset (41-bone rig with fingers, full-res mesh with no LODs,
+## the Pro Rifle Pack clips, in-place loops), state -> clip choice (directional gaits, hit and death variants), the M4 in
+## the hands and its muzzle, the team-colour shader, and an actor driving it.
 ## Run: godot --headless --path . --script res://tests/gltf_soldier_tests.gd
 
 var _fail := 0
@@ -18,8 +19,8 @@ func _check(ok: bool, what: String) -> void:
 		print("  ok   ", what)
 
 
-func _head_y(sk: Skeleton3D) -> float:
-	return (sk.global_transform * sk.get_bone_global_pose(sk.find_bone("mixamorig_Head"))).origin.y
+func _bone(sk: Skeleton3D, b: String) -> Vector3:
+	return (sk.global_transform * sk.get_bone_global_pose(sk.find_bone(b))).origin
 
 
 func _step(m: GltfSoldierModel, secs: float) -> void:
@@ -30,79 +31,116 @@ func _step(m: GltfSoldierModel, secs: float) -> void:
 
 func _run() -> void:
 	# --- the asset
-	var scene: PackedScene = load("res://assets/characters/soldier/soldier_base.glb")
-	_check(scene != null, "soldier_base.glb loads")
-	var glb := scene.instantiate()
-	root.add_child(glb)
-	var skel: Skeleton3D = glb.find_children("*", "Skeleton3D", true, false)[0]
-	_check(skel.get_bone_count() == 24, "24 Mixamo bones (got %d)" % skel.get_bone_count())
-	for b in ["mixamorig_Hips", "mixamorig_Head", "mixamorig_RightHand", "mixamorig_LeftHand", "mixamorig_LeftArm"]:
+	var rig: Node3D = GltfSoldierModel.SCENE.instantiate()
+	root.add_child(rig)
+	var skel: Skeleton3D = rig.find_children("*", "Skeleton3D", true, false)[0]
+	_check(skel.get_bone_count() == 41, "41 Mixamo bones (got %d)" % skel.get_bone_count())
+	for b in ["mixamorig_Hips", "mixamorig_Head", "mixamorig_RightHand", "mixamorig_RightHandIndex1", "mixamorig_LeftHandThumb1"]:
 		_check(skel.find_bone(b) >= 0, "bone %s" % b)
-	var mi: MeshInstance3D = glb.find_children("*", "MeshInstance3D", true, false)[0]
+	var mi: MeshInstance3D = skel.find_children("*", "MeshInstance3D", false, false)[0]
 	var tris: int = mi.mesh.surface_get_array_index_len(0) / 3
-	_check(tris > 36000, "full-resolution mesh kept (%d tris)" % tris)
-	var lods: int = RenderingServer.mesh_get_surface(mi.mesh.get_rid(), 0).get("lods", []).size()
-	_check(lods == 0, "no generated LODs (got %d)" % lods)
-	var anim: AnimationPlayer = glb.find_children("*", "AnimationPlayer", true, false)[0]
-	for clip in ["Walking", "Running", "Casual_Walk"]:
-		_check(anim.has_animation(clip) and anim.get_animation(clip).loop_mode == Animation.LOOP_LINEAR, "%s loops" % clip)
-	var head: float = (skel.global_transform * skel.get_bone_global_rest(skel.find_bone("mixamorig_HeadTop_End"))).origin.y
-	_check(head > 1.7 and head < 1.9, "about 1.8 m tall (head top %.2f)" % head)
-	glb.queue_free()
+	_check(tris >= 36000, "full-resolution mesh kept (%d tris)" % tris)
+	_check(RenderingServer.mesh_get_surface(mi.mesh.get_rid(), 0).get("lods", []).size() == 0, "no generated LODs")
+	var anim: AnimationPlayer = rig.find_children("*", "AnimationPlayer", true, false)[0]
+	_check(anim.get_animation_list().size() == 49, "49 clips (got %d)" % anim.get_animation_list().size())
+	for g in ["walk", "run", "sprint", "crouch_walk"]:
+		for d in GltfSoldierModel.DIRS:
+			var a := anim.get_animation("%s_%s" % [g, d])
+			if a == null or a.loop_mode != Animation.LOOP_LINEAR:
+				_check(false, "%s_%s exists and loops" % [g, d])
+				continue
+			# in place: the hips end where they start (no root drift for the actor's positions to fight)
+			var t := a.find_track(NodePath("%s:mixamorig_Hips" % anim.get_node(anim.root_node).get_path_to(skel)), Animation.TYPE_POSITION_3D)
+			if t >= 0:
+				var drift: Vector3 = a.position_track_interpolate(t, a.length) - a.position_track_interpolate(t, 0.0)
+				_check(Vector2(drift.x, drift.z).length() < 0.05, "%s_%s stays in place (drift %.3f m)" % [g, d, Vector2(drift.x, drift.z).length()])
+			_check((a.get_meta("move", Vector2.ZERO) as Vector2).distance_to(GltfSoldierModel.DIRS[d]) < 0.35, "%s_%s moves %s" % [g, d, d])
+	for c in ["idle", "idle_aiming", "crouch", "crouch_aiming", "reload", "victory", "hit_standing", "hit_crouched",
+			"hit_walking", "hit_sprinting", "hit_headshot", "death_front", "death_back", "death_right",
+			"death_front_headshot", "death_back_headshot", "death_crouch_headshot"]:
+		_check(anim.has_animation(c), "clip %s" % c)
+	anim.play(&"idle")
+	anim.seek(0.5, true)
+	var top := _bone(skel, "mixamorig_HeadTop_End").y
+	_check(top > 1.65 and top < 1.95, "stands about 1.8 m tall in idle (head top %.2f)" % top)
+	_check(_bone(skel, "mixamorig_LeftToeBase").y < 0.15, "feet on the ground in idle")
+	rig.queue_free()
+
+	# --- clip choice (pure, deterministic)
+	_check(GltfSoldierModel.nearest_dir(Vector2(0, -1)) == "forward", "forward")
+	_check(GltfSoldierModel.nearest_dir(Vector2(0.1, 1)) == "backward", "backpedal")
+	_check(GltfSoldierModel.nearest_dir(Vector2(1, -0.1)) == "right", "strafe right")
+	var edge := Vector2(0.906, -0.423)    # 25 degrees off right, just past the 22.5 degree boundary
+	_check(GltfSoldierModel.nearest_dir(edge, "right") == "right" and GltfSoldierModel.nearest_dir(edge, "forward_right") == "forward_right",
+		"hysteresis keeps the current direction near a boundary")
+	_check(GltfSoldierModel.hit_clip(SoldierModel.CROUCH) == &"hit_crouched" and GltfSoldierModel.hit_clip(SoldierModel.SPRINT) == &"hit_sprinting" \
+		and GltfSoldierModel.hit_clip(SoldierModel.RUN) == &"hit_walking" and GltfSoldierModel.hit_clip(SoldierModel.AIM) == &"hit_standing", "hit variant by state")
+	_check(GltfSoldierModel.death_clip(Vector2(0, 1), false, false) == &"death_front", "shot from the front")
+	_check(GltfSoldierModel.death_clip(Vector2(0, -1), false, false) == &"death_back", "shot from behind")
+	_check(GltfSoldierModel.death_clip(Vector2(-1, 0), false, false) == &"death_right", "shot from the right")
+	_check(GltfSoldierModel.death_clip(Vector2(0, -1), true, false) == &"death_back_headshot", "headshot from behind")
+	_check(GltfSoldierModel.death_clip(Vector2(1, 0), true, true) == &"death_crouch_headshot", "crouched headshot")
+	_check(GltfSoldierModel.death_clip(Vector2(0.3, 0.8), false, false) == GltfSoldierModel.death_clip(Vector2(0.3, 0.8), false, false), "death choice is deterministic")
 
 	# --- the model
 	var m := GltfSoldierModel.new()
 	root.add_child(m)
 	await process_frame
-	_check(m.head_height() > 1.7, "head_height")
-	var anim2: AnimationPlayer = m.find_children("*", "AnimationPlayer", true, false)[0]
-	m.set_state(SoldierModel.IDLE, false, 0.0, 0.0)
-	await _step(m, 0.3)
-	_check(anim2.speed_scale == 0.0, "idle holds a still pose")
-	m.set_state(SoldierModel.WALK, false, 1.6, 0.1)
-	await _step(m, 0.2)
-	_check(anim2.current_animation == "Walking" and anim2.speed_scale > 0.5, "walk plays Walking (rate %.2f)" % anim2.speed_scale)
-	m.set_state(SoldierModel.RUN, false, 2.5, 0.1)
-	await _step(m, 0.2)
-	var slow := anim2.speed_scale
-	_check(anim2.current_animation == "Running", "run plays Running")
-	m.set_state(SoldierModel.SPRINT, false, 5.0, 0.1)
-	await _step(m, 0.2)
-	_check(anim2.speed_scale > slow, "playback rate follows ground speed (%.2f -> %.2f)" % [slow, anim2.speed_scale])
-	for st in SoldierModel.ALL_STATES:
-		if st != SoldierModel.DEATH:
-			m.set_state(st, false, 0.0, 0.1)
-			await _step(m, 0.05)
-	_check(true, "every non-death state is accepted")
+	var ap: AnimationPlayer = m.find_children("*", "AnimationPlayer", true, false)[0]
+	m.set_hint({"move": Vector2(1, 0)})
+	m.set_state(SoldierModel.RUN, false, 2.0, 0.1)
+	_check(m.current_clip() == &"run_right", "run with a sideways move plays run_right (%s)" % m.current_clip())
+	var slow := ap.speed_scale
+	m.set_hint({"move": Vector2(0, -1)})
+	m.set_state(SoldierModel.SPRINT, false, 8.0, 0.1)
+	_check(m.current_clip() == &"sprint_forward" and ap.speed_scale > slow, "sprint forward, faster playback (%.2f -> %.2f)" % [slow, ap.speed_scale])
+	m.set_hint({"move": Vector2.ZERO, "engaged": true})
+	m.set_state(SoldierModel.CROUCH, false, 0.0, 0.1)
+	_check(m.current_clip() == &"crouch_aiming", "engaged crouch aims")
+	m.set_state(SoldierModel.HIT, false, 0.0, 0.05)
+	_check(m.current_clip() == &"hit_crouched" and ap.speed_scale >= 1.0, "hit while crouched")
+	for st in [SoldierModel.IDLE, SoldierModel.AIM, SoldierModel.PEEK, SoldierModel.RELOAD, SoldierModel.CELEBRATE, SoldierModel.WALK]:
+		m.set_state(st, false, 0.5, 0.1)
+		_check(ap.has_animation(m.current_clip()) and ap.current_animation == m.current_clip(), "%s plays %s" % [st, m.current_clip()])
 
 	# rifle and hands
-	m.set_state(SoldierModel.AIM, true, 0.0, 0.1)
-	await _step(m, 0.6)
+	m.set_hint({"move": Vector2.ZERO, "engaged": true})
+	m.set_state(SoldierModel.AIM, true, 0.0, 0.0)
+	await _step(m, 0.3)
 	var muzzle := m.get_muzzle()
 	_check(muzzle != null and muzzle.is_inside_tree(), "muzzle exists")
+	_check(muzzle.global_basis.get_scale().is_equal_approx(Vector3.ONE), "muzzle has unit scale (shot fx parent to it)")
 	var mskel: Skeleton3D = m.find_children("*", "Skeleton3D", true, false)[0]
-	await mskel.skeleton_updated  # IK is applied after the skeleton update, then the pose is reset
-	var hand: Vector3 = (mskel.global_transform * mskel.get_bone_global_pose(mskel.find_bone("mixamorig_RightHand"))).origin
-	var grip: Vector3 = m.find_child("GripR", true, false).global_position
-	_check(hand.distance_to(grip) < 0.02, "right hand on the pistol grip (%.3f m)" % hand.distance_to(grip))
-	_check(muzzle.global_position.z < -0.4 and muzzle.global_position.y > 1.0, "muzzle forward (-Z) at chest height %s" % muzzle.global_position)
+	var rifle_mi: MeshInstance3D = m.find_child("M4", true, false)
+	var length: float = rifle_mi.get_aabb().size.x * rifle_mi.global_basis.get_scale().x
+	_check(absf(length - 0.85) < 0.05, "rifle about 0.85 m long (%.2f)" % length)
+	var rhand := _bone(mskel, "mixamorig_RightHand")
+	var lhand := _bone(mskel, "mixamorig_LeftHand")
+	_check(rhand.distance_to(muzzle.global_position) > 0.5, "muzzle well ahead of the grip hand")
+	_check((-muzzle.global_basis.z).dot(Vector3(0, 0, -1)) > 0.7, "muzzle points forward (-Z) when aiming")
+	var fore: Vector3 = rifle_mi.global_transform * GltfSoldierModel.RIFLE_FOREGRIP
+	_check(lhand.distance_to(fore) < 0.15, "left hand at the foregrip (%.3f m)" % lhand.distance_to(fore))
 
 	# team colour
-	m.set_outfit(Color.RED, Color.WHITE)
-	var band: MeshInstance3D = null
-	for n in m.find_children("*", "MeshInstance3D", true, false):
-		if n.mesh is CylinderMesh:
-			band = n
-	_check(band != null and (band.material_override as StandardMaterial3D).albedo_color == Color.RED, "armbands take the kit colour")
+	m.set_outfit(Color.RED, Color.YELLOW, Color(0.15, 0.15, 0.15))
+	var body: MeshInstance3D = mskel.find_children("*", "MeshInstance3D", false, false)[0]
+	var kit := body.material_override as ShaderMaterial
+	_check(kit != null and kit.get_shader_parameter("main_col") == Color.RED, "shirt takes the main colour")
+	_check(kit.get_shader_parameter("second_col") == Color(0.15, 0.15, 0.15), "trousers take the base colour")
+	m.set_outfit(Color.BLUE, Color.YELLOW)
+	_check(kit.get_shader_parameter("second_col") == Color.YELLOW, "trousers fall back to the trim")
 
 	# death and respawn
-	m.begin_death(Vector2(0, 1), false)
+	m.begin_death(Vector2(0, -1), false)
 	m.set_state(SoldierModel.DEATH, false, 0.0, 0.1)
-	await _step(m, 1.0)
-	_check(_head_y(mskel) < 0.6, "death topples the body (head y %.2f)" % _head_y(mskel))
-	m.set_state(SoldierModel.IDLE, false, 0.0, 0.1)
+	_check(m.current_clip() == &"death_back", "death plays the chosen clip")
+	m.pose_at(99.0)
+	await process_frame
+	_check(_bone(mskel, "mixamorig_Head").y < 0.6, "death ends on the ground (head y %.2f)" % _bone(mskel, "mixamorig_Head").y)
+	m.set_state(SoldierModel.IDLE, false, 0.0, 0.0)
+	ap.speed_scale = 1.0
 	await _step(m, 0.3)
-	_check(_head_y(mskel) > 1.5, "respawn stands it back up (head y %.2f)" % _head_y(mskel))
+	_check(_bone(mskel, "mixamorig_Head").y > 1.4, "respawn stands him back up")
 	m.queue_free()
 
 	# --- an actor driving it

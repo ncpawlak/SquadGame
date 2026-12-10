@@ -414,18 +414,35 @@ func _gltf_shots() -> void:
 				id = k
 				break
 	var a: SoldierActor = viewer.actors[id]
+	# The subject is parked on the open centre spot (the actor stops driving it) so cover never blocks the camera.
+	a.set_process(false)
+	a.global_position = Vector3(0.0, a.global_position.y, 0.0)
 	var cam := Camera3D.new()
 	cam.fov = 35.0
 	a.get_parent().add_child(cam)
-	for side in [["front", 0.6], ["back", PI + 0.5]]:
-		var fwd := -a.model.global_basis.z
-		var dir := fwd.rotated(Vector3.UP, side[1])
-		var focus := a.global_position + Vector3(0, 1.25, 0)
-		cam.global_position = focus + dir * 4.2 + Vector3(0, 0.9, 0)
+	var shots := [["closeup_hero_front", SoldierModel.IDLE, false, 0.0, 0.0, 1.25, 4.2],
+			["closeup_hero_34", SoldierModel.AIM, true, 0.0, 0.6, 1.25, 4.2],
+			["closeup_hero_back", SoldierModel.IDLE, false, 0.0, PI + 0.5, 1.25, 4.2],
+			["pose_run", SoldierModel.RUN, false, 2.4, 1.2, 1.0, 4.6],
+			["pose_crouch_aim", SoldierModel.CROUCH, true, 0.0, 0.7, 0.8, 4.2],
+			["pose_reload", SoldierModel.RELOAD, false, 0.0, 0.7, 1.1, 4.2],
+			["pose_death", SoldierModel.DEATH, false, 0.0, 0.5, 0.4, 5.0]]
+	var times := {"pose_run": 0.3, "pose_crouch_aim": 0.5, "pose_reload": 1.3, "pose_death": 99.0}
+	for s in shots:
+		var m := a.model
+		if s[1] == SoldierModel.DEATH:
+			m.begin_death(Vector2(0, 1), false)
+		m.set_hint({"move": Vector2(0, -1) if s[3] > 0.0 else Vector2.ZERO, "engaged": s[2]})
+		m.set_state(s[1], s[2], s[3], 0.0)
+		if m is GltfSoldierModel:
+			(m as GltfSoldierModel).pose_at(times.get(s[0], 0.4))
+		var focus := a.global_position + Vector3(0, s[5], 0)
+		cam.global_position = focus + (-m.global_basis.z).rotated(Vector3.UP, s[4]) * s[6] + Vector3(0, 0.7, 0)
 		cam.look_at(focus)
 		cam.make_current()
 		for i in 6: await process_frame
-		await _save("gltf_closeup_hero_%s" % side[0])
+		await _save("gltf_" + s[0])
+	a.set_process(true)
 	cam.queue_free()
 	viewer.paused = false
 	await _finish()
