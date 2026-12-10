@@ -179,6 +179,12 @@ func _dress(body: MeshInstance3D) -> void:
 		for other in tk:
 			if other in garments:
 				tuck[other] = tk[other]
+		# Tucking pulls the other garment inside the skin, so the skin it then covers is hidden too.
+		var th: Dictionary = mesh.get_meta("tuck_hide", {})
+		for other in th:
+			if other in garments:
+				for t in th[other]:
+					hide[t] = true
 	for g in garments:
 		var mesh: ArrayMesh = load(GARMENT_DIR + g + ".res")
 		if tuck.has(g):

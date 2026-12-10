@@ -9,6 +9,7 @@ extends SceneTree
 ##   "leg_u"      (trousers instead of sleeve_u) 0 just below the crotch, 1 at the cuff, -1 on the seat (for shorts)
 ##   "tuck"       (boots) {"pants": PackedVector3Array}: the fitted trousers' vertices with the legs tucked into the
 ##                shafts, swapped in by the model when both are worn (fit the trousers first; refit the boots after)
+##   "tuck_hide"  (boots) {"pants": PackedInt32Array}: more body triangles to drop when the trousers are tucked in
 ## Boots (<name> "boots") are placed rigidly per foot (scale, heading, sole on the ground) and never pushed out, so the
 ## leather keeps its modelled shape.
 ## and <name>_albedo.jpg, <name>_normal.jpg (2048).
@@ -497,7 +498,7 @@ func _fit() -> Dictionary:
 # --- boots --------------------------------------------------------------------------------------------------------
 
 ## Room past the bare foot's heel-to-toe length and how far the sole sinks below the body's lowest point (metres).
-const TOE_ROOM := 0.03
+const TOE_ROOM := 0.04
 const SOLE_SINK := 0.005
 ## Trousers tucked into the boots (see _tuck), when fitted already.
 const TUCKED := "pants"
@@ -594,34 +595,23 @@ const TUCK_ANG := 24
 const TUCK_INSET := 0.008
 const TUCK_FLARE := 0.7
 const TUCK_BLOUSE := 0.12
+## Body hidden under the boots up to this far above the shaft top (the rim's thickness covers the edge) and, with the
+## trousers tucked in (pulled in past the shin's skin), up to TUCK_BLOUSE + TUCK_HIDE_EXTRA above it.
+const BOOT_HIDE_ABOVE := 0.005
+const TUCK_HIDE_EXTRA := 0.03
 
 
-## The fitted trousers with their legs tucked into the (rigid) boots: every trouser vertex below a shaft top is pulled
-## toward the shin axis to just inside the shaft, and above the top the allowed radius widens at TUCK_FLARE so the cloth
-## blouses over the rim. Returned as replacement vertex positions for the trousers (empty when none are fitted); the
-## model swaps them in only when both are worn, so the boots themselves keep their modelled shape.
-func _tuck(fit: Dictionary) -> PackedVector3Array:
-	var path := OUT + TUCKED + ".res"
-	if not ResourceLoader.exists(path):
-		print("no %s fitted: nothing to tuck" % TUCKED)
-		return PackedVector3Array()
-	var pv: PackedVector3Array = (load(path) as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
-	var bp: PackedVector3Array = fit["pos"]
+## Each boot's shaft around its shin (knee -> ankle) axis: {side, cx, ank, d (up the shin), e1, e2, top (shaft top
+## height per angle bin), prof (smoothed inner radius per (height, angle) bin)}.
+func _shafts(bp: PackedVector3Array) -> Array:
 	var cx := _aabb(bp).get_center().x
-	var out := pv.duplicate()
-	var moved := 0
+	var res := []
 	for side in [1, -1]:
 		var lr := "Left" if side > 0 else "Right"
 		var ank := _bone(lr + "Foot")
 		var d := (_bone(lr + "Leg") - ank).normalized()
 		var e1 := (Vector3.RIGHT - d * d.x).normalized()
-		var e2 := d.cross(e1)
-		var polar := func(p: Vector3) -> Vector3:    # (height along the shin, radius, angle bin)
-			var q := p - ank
-			var h := q.dot(d)
-			var r := Vector2(q.dot(e1), q.dot(e2))
-			return Vector3(h, r.length(), posmod(int(floor((r.angle() + PI) / TAU * TUCK_ANG)), TUCK_ANG))
-		# Shaft inner radius per (height, angle) bin, and the top per angle.
+		var sh := {"side": side, "cx": cx, "ank": ank, "d": d, "e1": e1, "e2": d.cross(e1)}
 		var inner := {}
 		var top := PackedFloat32Array()
 		top.resize(TUCK_ANG)
@@ -629,7 +619,7 @@ func _tuck(fit: Dictionary) -> PackedVector3Array:
 		for p in bp:
 			if (p.x - cx) * side <= 0.0:
 				continue
-			var c: Vector3 = polar.call(p)
+			var c := _polar(sh, p)
 			if c.y > 0.2:
 				continue
 			var k := Vector2i(floori(c.x / TUCK_H), int(c.z))
@@ -647,32 +637,87 @@ func _tuck(fit: Dictionary) -> PackedVector3Array:
 						s += inner[kk]
 						n += 1
 			prof[k] = s / n
-		var radius := func(h: float, a: int) -> float:
-			var hb := floori(h / TUCK_H)
-			for reach in 4:
-				for dh in [0, -reach, reach]:
-					for da in [0, -reach, reach]:
-						var kk := Vector2i(hb + dh, posmod(a + da, TUCK_ANG))
-						if prof.has(kk):
-							return prof[kk]
-			return INF
+		sh["top"] = top
+		sh["prof"] = prof
+		res.append(sh)
+	return res
+
+
+## (height along the shin, radius, angle bin) of p about a shaft's axis.
+func _polar(sh: Dictionary, p: Vector3) -> Vector3:
+	var q: Vector3 = p - sh["ank"]
+	var r := Vector2(q.dot(sh["e1"]), q.dot(sh["e2"]))
+	return Vector3(q.dot(sh["d"]), r.length(), posmod(int(floor((r.angle() + PI) / TAU * TUCK_ANG)), TUCK_ANG))
+
+
+func _shaft_radius(sh: Dictionary, h: float, a: int) -> float:
+	var prof: Dictionary = sh["prof"]
+	var hb := floori(h / TUCK_H)
+	for reach in 4:
+		for dh in [0, -reach, reach]:
+			for da in [0, -reach, reach]:
+				var kk := Vector2i(hb + dh, posmod(a + da, TUCK_ANG))
+				if prof.has(kk):
+					return prof[kk]
+	return INF
+
+
+## Body triangles (on a boot's side) whose vertices all lie below its shaft top plus `above`. The boots are closed from
+## the sole up, so nothing under them is ever seen; hiding all of it (not only what lies close under the leather) stops
+## the bare foot and ankle poking through the rigid shell in any pose.
+func _under_boots(shafts: Array, above: float) -> PackedInt32Array:
+	var under := PackedByteArray()
+	under.resize(bv.size())
+	for i in bv.size():
+		for sh in shafts:
+			if bleg[i] * sh["side"] < 0.5:
+				continue
+			var c := _polar(sh, bv[i])
+			if c.y < 0.25 and c.x < (sh["top"] as PackedFloat32Array)[int(c.z)] + above:
+				under[i] = 1
+	var body := (load(BODY) as PackedScene).instantiate()
+	var mi: MeshInstance3D = body.find_children("*", "MeshInstance3D", true, false)[0]
+	var idx: PackedInt32Array = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX]
+	body.free()
+	var out := PackedInt32Array()
+	for t in idx.size() / 3:
+		if under[idx[t * 3]] and under[idx[t * 3 + 1]] and under[idx[t * 3 + 2]]:
+			out.append(t)
+	return out
+
+
+## The fitted trousers with their legs tucked into the (rigid) boots: every trouser vertex below a shaft top is pulled
+## toward the shin axis to just inside the shaft, and above the top the allowed radius widens at TUCK_FLARE so the cloth
+## blouses over the rim. Returned as replacement vertex positions for the trousers (empty when none are fitted); the
+## model swaps them in only when both are worn, so the boots themselves keep their modelled shape.
+func _tuck(fit: Dictionary) -> PackedVector3Array:
+	var path := OUT + TUCKED + ".res"
+	if not ResourceLoader.exists(path):
+		print("no %s fitted: nothing to tuck" % TUCKED)
+		return PackedVector3Array()
+	var pv: PackedVector3Array = (load(path) as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var out := pv.duplicate()
+	var moved := 0
+	for sh in fit["shafts"]:
+		var top: PackedFloat32Array = sh["top"]
 		var rim := PackedFloat32Array()    # shaft radius at its top, per angle
 		rim.resize(TUCK_ANG)
 		for a in TUCK_ANG:
-			rim[a] = radius.call(top[a] - TUCK_H, a)
+			rim[a] = _shaft_radius(sh, top[a] - TUCK_H, a)
+		var ank: Vector3 = sh["ank"]
+		var d: Vector3 = sh["d"]
 		for i in pv.size():
-			if (pv[i].x - cx) * side <= 0.0:
+			if (pv[i].x - sh["cx"]) * sh["side"] <= 0.0:
 				continue
-			var c: Vector3 = polar.call(pv[i])
+			var c := _polar(sh, pv[i])
 			var a := int(c.z)
 			var allow := INF
 			if c.x < top[a]:
-				allow = radius.call(c.x, a) - TUCK_INSET
+				allow = _shaft_radius(sh, c.x, a) - TUCK_INSET
 			elif c.x < top[a] + TUCK_BLOUSE:
 				allow = rim[a] - TUCK_INSET * 0.5 + (c.x - top[a]) * TUCK_FLARE
 			if c.y > allow and allow > 0.0:
-				var q := pv[i] - ank
-				var axial := ank + d * q.dot(d)
+				var axial := ank + d * (pv[i] - ank).dot(d)
 				out[i] = axial + (pv[i] - axial) * (allow / c.y)
 				moved += 1
 	print("tucked %d of %d %s vertices into the boots" % [moved, pv.size(), TUCKED])
@@ -1157,6 +1202,7 @@ func _push_out(fit: Dictionary) -> void:
 	fit["adj"] = adj
 	if boots:
 		# Rigid leather: the boots keep their modelled shape (the foot under them is hidden) and the trousers tuck in.
+		fit["shafts"] = _shafts(pos)
 		fit["tuck"] = _tuck(fit)
 		return
 	for it in 6:
@@ -1323,11 +1369,23 @@ func _save(name: String, fit: Dictionary, weights: Array, hide: PackedInt32Array
 	st.generate_tangents()
 	var mesh := st.commit()
 	mesh.resource_name = name
+	if boots:
+		var merged := {}
+		for t in hide:
+			merged[t] = true
+		for t in _under_boots(fit["shafts"], BOOT_HIDE_ABOVE):
+			merged[t] = true
+		hide = PackedInt32Array(merged.keys())
+		hide.sort()
+		print("boots hide %d body triangles in all" % hide.size())
 	mesh.set_meta("hide_body", hide)
 	if not boots:
 		mesh.set_meta("leg_u" if bottom_wear else "sleeve_u", fit["u"])
 	elif not (fit["tuck"] as PackedVector3Array).is_empty():
 		mesh.set_meta("tuck", {TUCKED: fit["tuck"]})
+		var th := _under_boots(fit["shafts"], TUCK_BLOUSE + TUCK_HIDE_EXTRA)
+		mesh.set_meta("tuck_hide", {TUCKED: th})
+		print("tucked %s hide %d body triangles" % [TUCKED, th.size()])
 	ResourceSaver.save(mesh, OUT + name + ".res", ResourceSaver.FLAG_COMPRESS)
 	print("saved %s.res: %d verts, %d tris, %s" % [name, sv.size(), sidx.size() / 3, mesh.get_aabb()])
 

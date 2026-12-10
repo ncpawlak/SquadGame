@@ -320,6 +320,12 @@ func _run() -> void:
 			"boots sit on the ground, shin-high (%s)" % bbox)
 	for t in bhide:
 		both[t] = true
+	# Tucked in, the trousers sit inside the shins' skin, so the boots also hide the skin up to just above the blousing.
+	var bth: Dictionary = boots.get_meta("tuck_hide", {})
+	_check((bth.get("pants", PackedInt32Array()) as PackedInt32Array).size() > bhide.size(),
+			"boots hide more of the legs when the trousers are tucked in")
+	for t in bth.get("pants", PackedInt32Array()):
+		both[t] = true
 	GltfSoldierModel.garments = ["shirt", "pants", "boots"]
 	var shod := GltfSoldierModel.new()
 	root.add_child(shod)
@@ -327,6 +333,14 @@ func _run() -> void:
 	_check(boots_mi != null and boots_mi.skin != null, "the boots are skinned to the body's skeleton")
 	var fbody: MeshInstance3D = shod._skel.find_children("*", "MeshInstance3D", false, false)[0]
 	_check(fbody.mesh.surface_get_array_index_len(0) / 3 == ntris - both.size(), "shirt + pants + boots drop the union of their covered triangles")
+	# Nothing of the bare feet is left to poke through the rigid boots.
+	var fa := fbody.mesh.surface_get_arrays(0)
+	var fv: PackedVector3Array = fa[Mesh.ARRAY_VERTEX]
+	var low := 0
+	for i in fa[Mesh.ARRAY_INDEX]:
+		if fv[i].y < bbox.end.y - 0.05:
+			low += 1
+	_check(low == 0, "no body left inside the boots (%d indices below the shaft tops)" % low)
 	# The trousers tuck into the (rigid) boots: only the lower legs move, inward toward the shins, and only when both are worn.
 	var pants_res: ArrayMesh = load(GltfSoldierModel.GARMENT_DIR + "pants.res")
 	var tucked_mi := shod._skel.get_node_or_null("Pants") as MeshInstance3D
