@@ -109,6 +109,11 @@ const RIG_RATE := 8.0
 ## share of the hand's twist about the forearm that the forearm takes (the Mixamo rig has no twist bones).
 const ELBOW_FOLLOW := {"Left": 0.8, "Right": 0.4}
 const WRIST_TWIST_SHARE := 0.5
+## The elbow's hinge axis in the upper-arm bone's frame (bone along +Y), as the Mixamo clips bend it.
+const HINGE_LOCAL := {"Left": Vector3(0.0, 0.0, 1.0), "Right": Vector3(0.0, 0.0, -1.0)}
+## The chest the elbows must stay out of, round Spine2 plus an elbow's thickness: half width (chest right), half depth
+## (forward), and how far forward of Spine2 its middle sits, in metres.
+const TORSO_HALF := Vector3(0.22, 0.17, 0.03)
 
 ## Solved once from the idle_aiming pose (shared by all): the rifle relative to the right hand bone, and both hand
 ## bones relative to the rifle.
@@ -674,6 +679,26 @@ class RifleRig extends SkeletonModifier3D:
 		var fwd := up.cross(right)
 		return ra + right * POCKET.x + up * POCKET.y + fwd * POCKET.z
 
+	## The elbow direction (round its circle about the shoulder-wrist line) nearest `pole` that keeps the elbow out of
+	## the chest (an ellipse round Spine2 in the chest's right / forward plane) and no higher than the shoulder.
+	func _clear_elbow(a: Vector3, dir: Vector3, cos_a: float, l1: float, pole: Vector3) -> Vector3:
+		var sk := get_skeleton()
+		var c := sk.get_bone_global_pose(_bones["Spine2"]).origin
+		var up := (sk.get_bone_global_pose(_bones["Neck"]).origin - c).normalized()
+		var right := sk.get_bone_global_pose(_bones["RightArm"]).origin - sk.get_bone_global_pose(_bones["LeftArm"]).origin
+		right = (right - up * right.dot(up)).normalized()
+		var fwd := up.cross(right)
+		var centre := a + dir * (l1 * cos_a)
+		var radius := l1 * sqrt(1.0 - cos_a * cos_a)
+		for i in 37:
+			var p := pole if i == 0 else Basis(dir, deg_to_rad(5.0 * ceili(i / 2.0) * (1 - 2 * (i % 2)))) * pole
+			var rel := centre + p * radius - c
+			var x := rel.dot(right) / TORSO_HALF.x
+			var z := (rel.dot(fwd) - TORSO_HALF.z) / TORSO_HALF.y
+			if x * x + z * z >= 1.0 and (centre + p * radius - a).dot(up) <= 0.0:
+				return p
+		return pole
+
 	## Two-bone IK: bends the arm (keeping its elbow's side) so the hand bone lands on `target`.
 	func _reach(side: String, target: Transform3D) -> void:
 		var sk := get_skeleton()
@@ -703,14 +728,21 @@ class RifleRig extends SkeletonModifier3D:
 		var along := hand_rot * (rest.inverse() * Vector3.UP)
 		var ideal := -(along - dir * along.dot(dir))
 		if ideal.length_squared() > 1e-6:
-			var swung := pole.slerp(ideal.normalized(), ELBOW_FOLLOW[side])
-			if swung.y > pole.y and swung.y > 0.0:
-				swung = (swung - Vector3.UP * (swung.y - maxf(pole.y, 0.0)))
-				swung = (swung - dir * swung.dot(dir)).normalized()
-			pole = swung
+			pole = pole.slerp(ideal.normalized(), ELBOW_FOLLOW[side])
+		pole = _clear_elbow(a, dir, cos_a, l1, pole)
 		var elbow := a + dir * (l1 * cos_a) + pole * (l1 * sqrt(1.0 - cos_a * cos_a))
-		var r1 := Basis(Quaternion((b - a).normalized(), (elbow - a).normalized()))
-		var up_b := r1 * gu.basis
+		var ud := (elbow - a).normalized()
+		var n := ud.cross((wrist - elbow).normalized())
+		var up_b: Basis
+		if n.length_squared() > 1e-6:
+			# Roll the upper arm so its elbow hinge axis (as the clips bend it) is normal to the arm's bend plane;
+			# otherwise the elbow bends sideways and the biceps folds into the chest.
+			var h: Vector3 = HINGE_LOCAL[side]
+			var want := Basis(ud, n.normalized(), ud.cross(n.normalized()))
+			var have := Basis(Vector3.UP, h, Vector3.UP.cross(h))
+			up_b = (want * have.inverse()) * Basis.from_scale(gu.basis.get_scale())
+		else:
+			up_b = Basis(Quaternion((b - a).normalized(), ud)) * gu.basis
 		sk.set_bone_global_pose(upper, Transform3D(up_b, a))
 		# The elbow is a hinge: the forearm keeps its rest roll relative to the upper arm, just bent onto the new
 		# forearm line. The hand's twist about that line (pronation) is then split between the forearm and the wrist,
