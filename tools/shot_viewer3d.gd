@@ -4,7 +4,7 @@
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- perf [WxH] [seconds]
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- gltfshots <out dir> [WxH] gltf
 ## Add `gltf` to any command to swap in the imported Meshy soldier (GltfSoldierModel) on every actor; add `basebody` as
-## well for the undressed base body (GltfSoldierModel.base_body), and any of `shirt`, `pants`, `boots` with it to dress it in the
+## well for the undressed base body (GltfSoldierModel.base_body), and any of `shirt`, `pants`, `boots`, `helmet` with it to dress it in the
 ## fitted garments.
 ## Needs a real window (not --headless).
 extends SceneTree
@@ -28,7 +28,7 @@ func _main() -> void:
 	GltfSoldierModel.base_body = args.has("basebody")
 	args.erase("basebody")
 	var worn := PackedStringArray()
-	for g in ["shirt", "pants", "boots"]:
+	for g in ["shirt", "pants", "boots", "helmet"]:
 		if args.has(g):
 			worn.append(g)
 			args.erase(g)
@@ -491,6 +491,7 @@ func _perf(secs: float) -> void:
 		await _watch(3, true, low)
 		var times: Array = []
 		var draw_calls := 0
+		var prims := 0
 		var last := Time.get_ticks_usec()
 		var t_end := Time.get_ticks_msec() + int(secs * 1000.0)
 		while Time.get_ticks_msec() < t_end:
@@ -501,14 +502,15 @@ func _perf(secs: float) -> void:
 			times.append((now - last) / 1000.0)
 			last = now
 			draw_calls = maxi(draw_calls, int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
+			prims = maxi(prims, int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)))
 		times = times.slice(30)
 		times.sort()
 		var sum := 0.0
 		for t in times:
 			sum += t
-		print("PERF %s 5x rain: frames %d avg %.2f ms (%.0f fps) p95 %.2f ms max %.2f ms draw_calls %d process %.2f ms" % [
+		print("PERF %s 5x rain: frames %d avg %.2f ms (%.0f fps) p95 %.2f ms max %.2f ms draw_calls %d prims %d process %.2f ms" % [
 			"LOW" if low else "HIGH", times.size(), sum / times.size(), 1000.0 * times.size() / sum,
-			times[int(times.size() * 0.95)], times[-1], draw_calls, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0])
+			times[int(times.size() * 0.95)], times[-1], draw_calls, prims, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0])
 		await _finish()
 
 
