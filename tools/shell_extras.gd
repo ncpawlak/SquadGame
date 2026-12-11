@@ -509,11 +509,12 @@ func build(pieces: Array, rects: Array) -> void:
 ## Lays out its own UVs.
 func headset(rim) -> void:
 	var H := _head
-	# Flat-faced oval shell with rounded edges over a slim cushion (ComTac III): about 38 mm proud of the head.
-	var cup := [Vector2(0.0, 0.038), Vector2(0.024, 0.037), Vector2(0.035, 0.035), Vector2(0.041, 0.031),
-			Vector2(0.044, 0.025), Vector2(0.041, 0.022), Vector2(0.044, 0.017), Vector2(0.045, 0.009),
-			Vector2(0.041, 0.001), Vector2(0.035, -0.001), Vector2(0.028, 0.003), Vector2(0.027, 0.014),
-			Vector2(0.0, 0.016)]
+	# Flat-faced oval shell with rounded edges over the cushion (ComTac III): about 55 mm proud of the head, so the
+	# cups stand just out past the helmet's sides and rails.
+	var cup := [Vector2(0.0, 0.055), Vector2(0.024, 0.054), Vector2(0.035, 0.052), Vector2(0.041, 0.048),
+			Vector2(0.044, 0.041), Vector2(0.041, 0.035), Vector2(0.044, 0.029), Vector2(0.045, 0.016),
+			Vector2(0.041, 0.001), Vector2(0.035, -0.001), Vector2(0.028, 0.003), Vector2(0.027, 0.016),
+			Vector2(0.0, 0.018)]
 	var ends := {}
 	for sd in [1, -1]:
 		var e: Vector3 = ear_c[sd]
@@ -535,7 +536,7 @@ func headset(rim) -> void:
 			lathe(p - out * 0.002, out, Vector3.UP, puck, Vector2.ONE, 20,
 					Rect2(0.5 if sd > 0 else 0.75, 0.52, 0.25, 0.2))
 			# Arm: off the puck, out past the rail and down onto the top of the cup's shell.
-			var top := c + Vector3(0.03 * sd, CUP_SCALE.x * 0.03, 0.0)
+			var top := c + Vector3(0.043 * sd, CUP_SCALE.x * 0.03, 0.0)
 			var arm := curve([p + out * 0.006, p + out * 0.016 + Vector3(0, -0.012, 0),
 					top + Vector3(0, 0.014, 0), top], 0.004)
 			tube(arm, 0.006, 10, Rect2(0.0, 0.52 + (0.0 if sd > 0 else 0.06), 0.5, 0.05))
@@ -559,7 +560,7 @@ func headset(rim) -> void:
 	# above the Head joint).
 	var c: Vector3 = ends[1]
 	var mouth := surf(H + Vector3(0.028, 0.048, 0.14))
-	var boom := curve([c + Vector3(0.026, -0.02, 0.034), Vector3(H.x + 0.09, H.y + 0.052, H.z + 0.08),
+	var boom := curve([c + Vector3(0.036, -0.02, 0.034), Vector3(H.x + 0.09, H.y + 0.052, H.z + 0.08),
 			Vector3(H.x + 0.064, H.y + 0.049, H.z + 0.118), mouth[0] + mouth[1] * 0.016], 0.005)
 	tube(boom, 0.0032, 8, Rect2(0.0, 0.64, 1.0, 0.06))
 	var tip := boom[boom.size() - 1]
