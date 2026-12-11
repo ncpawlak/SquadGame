@@ -22,7 +22,11 @@ const UNDERSHIRT_S := 0.2
 const COLLAR_R := 0.088
 const COLLAR_TOP := 0.05
 const CUT_OFFSET := {"tee": 0.006, "tank": 0.006, "long": 0.006, "pants": 0.009, "helmet": 0.022,
-		"wristband": 0.010, "guard": 0.013, "glove": 0.003}
+		"wristband": 0.010, "guard": 0.013, "glove": 0.003, "headset": 0.0, "headset_neck": 0.0}
+const Extras := preload("res://tools/shell_extras.gd")
+## Helmet UVs: the dome's body UVs are scaled into the left of the texture, the hardware (shell_extras.gd) packed to the
+## right of this, as large as they fit.
+const HELMET_UV_SPLIT := 0.6
 ## Trousers: waist above the Hips joint (fit_garment.gd's WAIST_ABOVE_HIPS) and hem above the ankle joint.
 const PANTS_WAIST := 0.10
 const PANTS_HEM := 0.03
@@ -131,6 +135,8 @@ func _init() -> void:
 				t = 1.0 + (p - el).dot(wr - el) / (wr - el).length_squared()
 		if cut == "pants":
 			ok = not on_arm and p.y < waist_y and p.y > ankle_y and foot < 0.3
+		elif cut.begins_with("headset"):
+			ok = false
 		elif cut == "helmet":
 			var f := clampf(inverse_lerp(head_z.x, head_z.y, p.z), 0.0, 1.0)
 			# High-cut: the rim arches over the ears (their tops sit about Head+0.13 at z -0.05).
@@ -166,6 +172,31 @@ func _init() -> void:
 				ouv.append(uv[j])
 			oi.append(remap[j])
 	kept = ov.size()
+	if cut == "helmet" or cut.begins_with("headset"):
+		var hn := PackedFloat32Array()
+		hn.resize(v.size())
+		for i in v.size():
+			for k in per:
+				var nm: String = bind_name.get(bones[i * per + k], "")
+				if nm.contains("Head") or nm.contains("Neck"):
+					hn[i] += wts[i * per + k]
+		var ex := Extras.new(v, n, idx, hn, head_j)
+		var rim := func(z: float) -> float:
+			var f := clampf(inverse_lerp(head_z.x, head_z.y, z), 0.0, 1.0)
+			var ear := 1.0 - smoothstep(HELMET_EAR.y, HELMET_EAR.y + 0.03, absf(z - HELMET_EAR.x))
+			return head_j.y + lerpf(HELMET_BACK, HELMET_BROW, f) + HELMET_EAR_LIFT * ear
+		if cut == "helmet":
+			var pieces := ex.helmet(rim)
+			ex.build(pieces, _pack_helmet_uv(ov, ouv, oi, pieces))
+		else:
+			ex.headset(rim if cut == "headset" else null)
+		var base := ov.size()
+		ov.append_array(ex.v)
+		on.append_array(ex.n)
+		ouv.append_array(ex.uv)
+		for i in ex.idx:
+			oi.append(base + i)
+		print("%s hardware: %d verts, %d tris" % [cut, ex.v.size(), ex.idx.size() / 3])
 
 	var out_arr := []
 	out_arr.resize(Mesh.ARRAY_MAX)
@@ -196,3 +227,56 @@ func _init() -> void:
 	root.free()
 	body.free()
 	quit(0 if err == OK else 1)
+
+
+## Scales the dome's UVs (in place) into the left HELMET_UV_SPLIT of the texture, keeping their proportions, and packs
+## the hardware pieces (their webbing width across, path length along) in columns to the right at the same texel
+## density, shrunk if they would not fit. Returns each piece's UV rect.
+func _pack_helmet_uv(ov: PackedVector3Array, ouv: PackedVector2Array, oi: PackedInt32Array, pieces: Array) -> Array:
+	var lo := Vector2(INF, INF)
+	var hi := -lo
+	for t in ouv:
+		lo = lo.min(t)
+		hi = hi.max(t)
+	var k := minf(HELMET_UV_SPLIT / (hi.x - lo.x), 1.0 / (hi.y - lo.y))
+	for i in ouv.size():
+		ouv[i] = (ouv[i] - lo) * k
+	var a3 := 0.0
+	var a2 := 0.0
+	for t in oi.size() / 3:
+		var p := ov[oi[t * 3]]
+		a3 += (ov[oi[t * 3 + 1]] - p).cross(ov[oi[t * 3 + 2]] - p).length()
+		var q := ouv[oi[t * 3]]
+		var e1 := ouv[oi[t * 3 + 1]] - q
+		var e2 := ouv[oi[t * 3 + 2]] - q
+		a2 += absf(e1.x * e2.y - e1.y * e2.x)
+	var density := sqrt(a2 / a3) if a3 > 0.0 else 2.0
+	var order := range(pieces.size())
+	order.sort_custom(func(x, y): return Extras.length(pieces[x][1]) > Extras.length(pieces[y][1]))
+	# Webbing and buckles carry the fine detail: as large as fits, never below the dome's density.
+	var scale := maxf(density, 30.0)
+	const GAP := 0.008
+	while true:
+		var rects := []
+		rects.resize(pieces.size())
+		var x := HELMET_UV_SPLIT + GAP
+		var y := 0.0
+		var col := 0.0
+		var ok := true
+		for i in order:
+			var sz := Vector2(float(pieces[i][2]) * scale, Extras.length(pieces[i][1]) * scale)
+			if y + sz.y > 1.0:
+				x += col + GAP
+				y = 0.0
+				col = 0.0
+			if x + sz.x > 1.0 or sz.y > 1.0:
+				ok = false
+				break
+			rects[i] = Rect2(Vector2(x, y), sz)
+			y += sz.y + GAP
+			col = maxf(col, sz.x)
+		if ok:
+			print("helmet UVs: dome %.2f UV/m, hardware at %.2f UV/m" % [density, scale])
+			return rects
+		scale *= 0.95
+	return []

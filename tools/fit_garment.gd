@@ -98,6 +98,9 @@ var side_only := 0
 ## Albedo pixels darker than this (linear luminance) are padding or deep creases, left out of the fabric's mean colour.
 const MATCH_FLOOR := 0.01
 const SHELL_SNAP := 0.003
+## A helmet shell's hardware (tools/shell_extras.gd) is packed right of export_shell.gd's HELMET_UV_SPLIT: rigid on the
+## Head however close it comes to where the dome would sit over some skin.
+const SHELL_HARDWARE_U := 0.6
 const SHELL_RIM_PASSES := 4
 const SHELL_OVER := 0.004
 const SHELL_OVER_FADE := 0.04
@@ -894,18 +897,38 @@ func _fit_rigid(top: float, bottom: float, half: float, armpit: float, reach: fl
 ## and put back on the offset surface.
 func _fit_shell() -> Dictionary:
 	var grid := _build_grid(bv, func(_i): return true)
-	var ds := PackedFloat32Array()
-	for i in range(0, sv.size(), 7):
+	# The offset: the commonest distance out along the normal over the vertices standing straight over a body vertex
+	# (procedural hardware riding on a helmet shell is neither, and may outnumber the dome).
+	var bins := {}
+	for i in sv.size():
 		var nb := _nearest(grid, bv, sv[i], 1)
-		if not nb.is_empty():
-			ds.append((sv[i] - bv[nb[0][0]]).dot(bn[nb[0][0]]))
-	ds.sort()
-	var off := ds[ds.size() / 2]
+		if nb.is_empty():
+			continue
+		var j: int = nb[0][0]
+		var d := (sv[i] - bv[j]).dot(bn[j])
+		if (sv[i] - bv[j] - bn[j] * d).length() < 0.001:
+			var key := roundi(d * 2000.0)
+			bins[key] = bins.get(key, 0) + 1
+	var off := 0.0
+	var most := 0
+	for key in bins:
+		if bins[key] > most:
+			most = bins[key]
+			off = key / 2000.0
+	# Headgear and headsets may carry hardware that is not on the body (tools/shell_extras.gd): rigid on the Head. A
+	# headset is nothing but (no offset found over a real cut): all of it.
+	var head_part := slots.has("headgear") or slots.has("ears")
+	var all_rigid := head_part and most < 50
+	var attached := 0
 	var src := PackedInt32Array()
 	src.resize(sv.size())
 	var miss := 0
 	var worst := 0.0
 	for i in sv.size():
+		if all_rigid:
+			src[i] = -1
+			attached += 1
+			continue
 		var best := -1
 		var bd := INF
 		# Far out (a helmet's offset) the source is not always among the nearest: search from below the shell too.
@@ -914,12 +937,16 @@ func _fit_shell() -> Dictionary:
 			if d < bd:
 				bd = d
 				best = e[0]
+		if head_part and (bd > SHELL_SNAP or slots.has("headgear") and suv[i].x > SHELL_HARDWARE_U):
+			src[i] = -1
+			attached += 1
+			continue
 		src[i] = best
 		worst = maxf(worst, bd)
 		if bd > SHELL_SNAP:
 			miss += 1
-	print("shell: offset %.4f, worst match %.4f, %d of %d vertices off the body by more than %.3f" % [
-			off, worst, miss, sv.size(), SHELL_SNAP])
+	print("shell: offset %.4f, worst match %.4f, %d of %d vertices off the body by more than %.3f, %d rigid on the Head" % [
+			off, worst, miss, sv.size(), SHELL_SNAP, attached])
 	if miss > sv.size() / 50:
 		printerr("not a shell from tools/export_shell.gd (or Meshy moved it): fit it without `shell`")
 		return {}
@@ -927,6 +954,8 @@ func _fit_shell() -> Dictionary:
 	# opened a slit the body shows through: weld shell vertices whose body sources coincide, at their average.
 	var groups := {}
 	for i in sv.size():
+		if src[i] < 0:
+			continue
 		var key := Vector3i((bv[src[i]] * 20000.0).round())
 		if not groups.has(key):
 			groups[key] = []
@@ -960,6 +989,8 @@ func _fit_shell() -> Dictionary:
 	for key in count:
 		if count[key] == 1:
 			for pr in [[key.x, key.y], [key.y, key.x]]:
+				if src[pr[0]] < 0:
+					continue
 				if not rim.has(pr[0]):
 					rim[pr[0]] = []
 				rim[pr[0]].append(pr[1])
@@ -997,6 +1028,17 @@ func _fit_shell() -> Dictionary:
 	var fold_legs := _shell_top()
 	for i in sv.size():
 		var j := src[i]
+		if j < 0 and not all_rigid:
+			# Attached hardware (a chin strap on the jaw) moves with the skin under it, not the Head alone, or the face
+			# slides out from behind it in any pose.
+			var near := _nearest(grid, bv, sv[i], 1)
+			if not near.is_empty():
+				j = near[0][0]
+		if j < 0:
+			bones.append_array([head_bind, 0, 0, 0])
+			weights.append_array([1.0, 0.0, 0.0, 0.0])
+			u_of[i] = -1.0
+			continue
 		var d := {}
 		for k in bper:
 			var w := bw[j * bper + k]
@@ -1073,6 +1115,8 @@ func _shell_hide(sf: Dictionary) -> PackedInt32Array:
 	covered.resize(bv.size())
 	for i in sv.size():
 		var j := src[i]
+		if j < 0:
+			continue
 		var r := _nearest(rim_grid, rim_pts, bv[j], 1)
 		if r.is_empty() or r[0][1] > margin:
 			covered[j] = 1
@@ -2132,6 +2176,7 @@ func _write_part(id: String) -> void:
 		p.layer = SoldierPart.Layer.OUTER if boots or helmet else SoldierPart.Layer.BASE
 		if shell and not slots.is_empty():
 			p.layer = SoldierPart.Layer.ARMOUR if slots[0].begins_with("wrist") \
+					else SoldierPart.Layer.ACCESSORY if slots[0] == "ears" \
 					else SoldierPart.Layer.OUTER if slots[0] == "headgear" or slots[0].begins_with("glove") \
 					else SoldierPart.Layer.BASE
 	p.slots = slots
