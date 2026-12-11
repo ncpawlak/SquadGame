@@ -93,9 +93,13 @@ func _run() -> void:
 	var foot: float = ap.speed_scale * ap.get_animation(m.current_clip()).get_meta("speed") * GltfSoldierModel.ACTOR_SCALE
 	_check(absf(foot - 2.2) < 0.05, "stride speed matches the ground speed, no foot slide (%.2f m/s)" % foot)
 	m.set_state(SoldierModel.RUN, false, 6.0, 0.1)
+	_check(m.current_clip() == &"walk_right", "a gait flip within GAIT_HOLD is ignored (%s)" % m.current_clip())
+	m.advance(GltfSoldierModel.GAIT_HOLD)
+	m.set_state(SoldierModel.RUN, false, 6.0, 0.1)
 	_check(m.current_clip() == &"run_right", "a fast run plays run_right (%s)" % m.current_clip())
 	var slow := ap.speed_scale
 	m.set_hint({"move": Vector2(0, -1)})
+	m.advance(GltfSoldierModel.GAIT_HOLD)
 	m.set_state(SoldierModel.SPRINT, false, 10.0, 0.1)
 	_check(m.current_clip() == &"sprint_forward" and ap.speed_scale > slow, "sprint forward, faster playback (%.2f -> %.2f)" % [slow, ap.speed_scale])
 	var nat := [2.55, 6.38, 9.56]
@@ -149,6 +153,36 @@ func _run() -> void:
 	await process_frame
 	var in_hand := mskel.get_bone_global_pose(mskel.find_bone("mixamorig_RightHand")) * GltfSoldierModel._rifle_in_hand
 	_check(m._rifle.transform.origin.distance_to(in_hand.origin) < 0.01, "reload carries the rifle in the right hand")
+	# reloading on the move: the upper body reloads, the legs keep striding (no sliding)
+	m.set_state(SoldierModel.AIM, true, 0.0, 0.0)
+	m.set_hint({"move": Vector2(0, -1)})
+	m.set_state(SoldierModel.WALK, false, 2.2, 0.0)
+	await _step(m, 0.3)
+	var walk_phase := ap.current_animation_position / ap.current_animation_length
+	m.set_state(SoldierModel.RELOAD, false, 2.2, 0.0)
+	_check(absf(m._legs_phase - walk_phase) < 0.02, "the leg layer starts in step with the walk")
+	await _step(m, 0.4)
+	var ll := m.leg_layer()
+	_check(m.current_clip() == &"reload" and is_equal_approx(ll[0], 1.0) and ll[1] == &"walk_forward",
+			"a moving reload layers walk_forward legs under it (%s, %.2f)" % [ll[1], ll[0]])
+	var upleg := mskel.find_bone("mixamorig_LeftUpLeg")
+	var rots: Array[Quaternion] = []
+	var grab_leg := func() -> void: rots.append(mskel.get_bone_pose_rotation(upleg))
+	mskel.skeleton_updated.connect(grab_leg)
+	await _step(m, 0.5)
+	mskel.skeleton_updated.disconnect(grab_leg)
+	var swing := 0.0
+	for q in rots:
+		swing = maxf(swing, rots[0].angle_to(q))
+	_check(swing > 0.3, "the thigh swings while reloading on the move (%.2f rad)" % swing)
+	var lphase := m._legs_phase
+	m.set_state(SoldierModel.WALK, false, 2.2, 0.0)
+	_check(absf(ap.current_animation_position / ap.current_animation_length - lphase) < 0.02, "back to walking in step")
+	m.set_hint({"move": Vector2.ZERO})
+	m.set_state(SoldierModel.RELOAD, false, 0.0, 0.0)
+	await _step(m, 0.3)
+	_check(m.leg_layer()[0] == 0.0, "a standing reload keeps the clip's own legs")
+	m.set_hint({"move": Vector2.ZERO, "engaged": true})
 	m.set_state(SoldierModel.AIM, true, 0.0, 0.0)
 
 	# team colour (muted to cloth), camo, skin

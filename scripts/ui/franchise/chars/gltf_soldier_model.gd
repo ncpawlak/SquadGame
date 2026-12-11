@@ -13,6 +13,7 @@ extends SoldierModel
 ##   HIT    by the state he was hit in: hit_crouched / hit_sprinting / hit_walking (walk, run) / hit_standing
 ##   DEATH  by the killing shot: death_front / death_back / death_right / *_headshot / death_crouch_headshot; held on
 ##          its last frame (deterministic: no randomness, the sim is deterministic)
+##   On the move, reload / peek / celebrate / hit_standing keep their upper body over the gait's hips and legs (LegLayer).
 ## The clips are in place (loop root drift removed by the build tool), so the actor's interpolated positions move him.
 ## The M4 is placed every frame by RifleRig (a SkeletonModifier3D, after the clip): the clips were retargeted onto this
 ## body, so their hands no longer sit where a rifle would. The rig takes the rifle's direction and cant from the clip
@@ -53,6 +54,9 @@ const RATE_MAX := 1.6
 const GAITS := ["walk", "run", "sprint"]
 ## Hysteresis around the switch speed between two gaits (their geometric mean), so a speed near it never flickers.
 const GAIT_BAND := 0.1
+## A gait or direction, once chosen, is kept at least this long (seconds): the sim's speed and heading jitter between
+## ticks would otherwise swap walk / run and forward / diagonal several times a second.
+const GAIT_HOLD := 0.25
 ## Hit reactions are long (0.4-1.8 s) but the actor's HIT state lasts 0.35 s: play them faster, so the flinch reads.
 const HIT_SHOWN := 0.6
 ## The 8 clip directions (suffix -> move in the model frame: x right, y back). The clips' "move" metas agree.
@@ -105,6 +109,14 @@ const ONE_HAND_CLIPS := [&"reload", &"victory"]
 const AIM_CLIPS := [&"idle_aiming", &"crouch_aiming"]
 ## Clips with empty hands (the rifle is not drawn while they play in tools/outfit_lab.gd).
 const UNARMED_CLIPS := [&"breathing_idle"]
+## Standing upper-body clips that can play while he moves (reload on the move, peeking out, a stumble, celebrating):
+## their legs stand still, so while he is moving LegLayer poses the hips and legs from the gait clip for his speed and
+## direction (LEG_BONES), stride-matched like locomotion, fading in and out at LEG_RATE per second.
+const LEG_LAYER_CLIPS := [&"reload", &"idle_aiming", &"idle", &"victory", &"hit_standing"]
+const LEG_BONES := ["Hips", "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase", "RightUpLeg", "RightLeg", "RightFoot",
+		"RightToeBase"]
+const LEG_MIN_SPEED := 0.3
+const LEG_RATE := 6.0
 ## How fast the rig's two-hand and shoulder weights follow a clip change (per second).
 const RIG_RATE := 8.0
 ## Arm IK: how far the elbow swings from the clip's toward lining the forearm up with the gripping hand (0..1), and the
@@ -155,6 +167,14 @@ var _dir := "forward"
 var _gait := "walk"
 var _death_clip := &"death_front"
 var _kick := 0.0
+## The leg layer: gait clip under the upper-body clip, its stride phase (0..1), playback rate and weight.
+var _legs_clip := &""
+var _legs_phase := 0.0
+var _legs_rate := 1.0
+var _legs_w := 0.0
+var _legs_on := false
+var _legs_mod := LegLayer.new()
+var _since_gait := 9.0
 
 
 func _init() -> void:
@@ -234,6 +254,9 @@ func _ready() -> void:
 		_solved_base = base_body
 		_anim.play(_clip)
 		_anim.seek(0.0, true)
+	_legs_mod.name = "LegLayer"
+	_legs_mod.setup(self)
+	_skel.add_child(_legs_mod)
 	_rig_mod.name = "RifleRig"
 	_rig_mod.setup(self)
 	_skel.add_child(_rig_mod)
@@ -404,16 +427,42 @@ func set_state(state: StringName, firing: bool, speed: float, blend: float) -> v
 		_state = state
 	var clip := _choose()
 	var restart := entering and state in [HIT, RELOAD, DEATH]
+	_update_legs(clip)
 	_play(clip, blend, restart)
 	_anim.speed_scale = _rate(clip)
+
+
+## Picks the leg layer's gait clip while a standing upper-body clip plays on the move; it starts in step with the
+## gait he was in.
+func _update_legs(clip: StringName) -> void:
+	var on := clip in LEG_LAYER_CLIPS and _speed > LEG_MIN_SPEED and _move.length() > 0.1
+	if on:
+		_pick_gait()
+		var legs := StringName("%s_%s" % [_gait, _dir])
+		if not _legs_on and _legs_w <= 0.0 and _is_gait(_clip) and _anim.current_animation_length > 0.0:
+			_legs_phase = fposmod(_anim.current_animation_position / _anim.current_animation_length, 1.0)
+		_legs_clip = legs
+		_legs_rate = _rate(legs)
+	_legs_on = on
+
+
+## Re-picks the gait and direction for the speed and move hint, unless one was picked within GAIT_HOLD.
+func _pick_gait() -> void:
+	if _since_gait < GAIT_HOLD:
+		return
+	var d := nearest_dir(_move, _dir)
+	var g := gait_for(_speed, _gait_speeds(), _gait)
+	if d != _dir or g != _gait:
+		_since_gait = 0.0
+	_dir = d
+	_gait = g
 
 
 ## The clip for the current state, from the move / engaged hints and (hit, death) how he was hit.
 func _choose() -> StringName:
 	match _state:
 		WALK, RUN, SPRINT:
-			_dir = nearest_dir(_move, _dir)
-			_gait = gait_for(_speed, _gait_speeds(), _gait)
+			_pick_gait()
 			return StringName("%s_%s" % [_gait, _dir])
 		CROUCH:
 			if _speed > 0.3 and _move.length() > 0.1:
@@ -495,7 +544,9 @@ func _play(clip: StringName, blend: float, restart: bool) -> void:
 	if clip == _clip and not restart:
 		return
 	var phase := -1.0
-	if _clip != &"" and _anim.has_animation(_clip) and _anim.get_animation(_clip).loop_mode != Animation.LOOP_NONE:
+	if _legs_w > 0.0 and _is_gait(clip) and not _is_gait(_clip):
+		phase = _legs_phase    # back to plain locomotion in step with the leg layer
+	elif _clip != &"" and _anim.has_animation(_clip) and _anim.get_animation(_clip).loop_mode != Animation.LOOP_NONE:
 		var a := _anim.get_animation(clip)
 		if a != null and a.loop_mode != Animation.LOOP_NONE and _is_gait(clip) and _is_gait(_clip):
 			phase = _anim.current_animation_position / _anim.get_animation(_clip).length
@@ -586,6 +637,10 @@ func begin_death(shot_local: Vector2, headshot: bool, _ragdoll := false) -> void
 
 
 func advance(delta: float) -> void:
+	_since_gait += delta
+	_legs_w = move_toward(_legs_w, 1.0 if _legs_on else 0.0, delta * LEG_RATE)
+	if _legs_clip != &"" and (_legs_on or _legs_w > 0.0):
+		_legs_phase = fposmod(_legs_phase + delta * _legs_rate / _anim.get_animation(_legs_clip).length, 1.0)
 	if _kick > 0.0:
 		_kick = maxf(0.0, _kick - delta * 9.0)
 
@@ -599,6 +654,57 @@ func rig_targets() -> Vector2:
 ## The rifle's rest place behind the muzzle while recoiling, in metres along the stock.
 func kick_offset() -> float:
 	return 0.05 * _kick
+
+
+## The leg layer's weight now (0 = the upper-body clip's own legs) and its gait clip; for tests and tools.
+func leg_layer() -> Array:
+	return [_legs_w, _legs_clip]
+
+
+## Poses the hips and legs from the leg layer's gait clip (see LEG_LAYER_CLIPS), before RifleRig.
+class LegLayer extends SkeletonModifier3D:
+	var model: GltfSoldierModel
+	var _bones := {}             # bone name -> index
+	var _tracks := {}            # clip -> {bone name: [rotation track, position track]}
+
+	func setup(m: GltfSoldierModel) -> void:
+		model = m
+		for b in LEG_BONES:
+			_bones[b] = m._skel.find_bone("mixamorig_" + b)
+
+	func _clip_tracks(clip: StringName) -> Dictionary:
+		if not _tracks.has(clip):
+			var a := model._anim.get_animation(clip)
+			var d := {}
+			for i in a.get_track_count():
+				var bone := String(a.track_get_path(i).get_concatenated_subnames()).trim_prefix("mixamorig_")
+				if not bone in LEG_BONES:
+					continue
+				if not d.has(bone):
+					d[bone] = [-1, -1]
+				if a.track_get_type(i) == Animation.TYPE_ROTATION_3D:
+					d[bone][0] = i
+				elif a.track_get_type(i) == Animation.TYPE_POSITION_3D:
+					d[bone][1] = i
+			_tracks[clip] = d
+		return _tracks[clip]
+
+	func _process_modification_with_delta(_delta: float) -> void:
+		var w := model._legs_w
+		if w <= 0.0 or model._legs_clip == &"":
+			return
+		var sk := get_skeleton()
+		var a := model._anim.get_animation(model._legs_clip)
+		var t := model._legs_phase * a.length
+		var tr := _clip_tracks(model._legs_clip)
+		for b in tr:
+			var i: int = _bones[b]
+			if i < 0:
+				continue
+			if tr[b][0] >= 0:
+				sk.set_bone_pose_rotation(i, sk.get_bone_pose_rotation(i).slerp(a.rotation_track_interpolate(tr[b][0], t), w))
+			if tr[b][1] >= 0:
+				sk.set_bone_pose_position(i, sk.get_bone_pose_position(i).lerp(a.position_track_interpolate(tr[b][1], t), w))
 
 
 ## Places the rifle each frame after the clip and IKs the arms onto it (see the header).

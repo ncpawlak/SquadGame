@@ -3,6 +3,7 @@
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- shots <out dir> [WxH]
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- perf [WxH] [seconds]
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- gltfshots <out dir> [WxH] gltf
+##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- anims <out dir> [WxH] [seconds] gltf [basebody parts...]
 ## Add `gltf` to any command to swap in the imported Meshy soldier (GltfSoldierModel) on every actor; add `basebody` as
 ## well for the undressed base body (GltfSoldierModel.base_body), and any catalogued part ids with it (PartCatalog, e.g.
 ## shirt_combat; the old `shirt`, `pants`, `boots`, `helmet` still work) to dress it in that SoldierLoadout.
@@ -40,7 +41,7 @@ func _main() -> void:
 		process_frame.connect(_swap_models)
 	var cmd: String = args[0] if args.size() > 0 else "shots"
 	var size_arg := ""
-	if cmd == "shots" or cmd == "gltfshots" or cmd == "cluster" or cmd == "melee" or cmd == "cues" or cmd == "combat" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes" or cmd == "replay" or cmd == "clutch":
+	if cmd == "shots" or cmd == "gltfshots" or cmd == "anims" or cmd == "cluster" or cmd == "melee" or cmd == "cues" or cmd == "combat" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes" or cmd == "replay" or cmd == "clutch":
 		out = args[1] if args.size() > 1 else out
 		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" and cmd != "victory" and cmd != "vperf" and cmd != "intro" and cmd != "sizes" and cmd != "replay" and cmd != "clutch" else ""
 	else:
@@ -97,6 +98,8 @@ func _main() -> void:
 		await _perf(float(args[2]) if args.size() > 2 else 20.0)
 	elif cmd == "gltfshots":
 		await _gltf_shots()
+	elif cmd == "anims":
+		await _anim_audit(float(args[3]) if args.size() > 3 else 90.0)
 	else:
 		await _shots()
 	quit(0)
@@ -486,6 +489,88 @@ func m_idle(a: SoldierActor) -> void:
 	a.model.set_state(SoldierModel.IDLE, false, 0.0, 0.0)
 	if a.model is GltfSoldierModel:
 		(a.model as GltfSoldierModel).pose_at(0.4)
+
+
+## Live-match animation audit for GltfSoldierModel (run with `gltf`): every frame, every soldier's actor state against
+## the clip the model chose and the one the AnimationPlayer plays. Prints the state -> clip table, mismatches, clip
+## flicker (a clip replaced within 0.15 s, hits and deaths aside), gait foot slide (ground speed vs the clip's stride at
+## its playback rate) and whether worn parts stay skinned to the skeleton; saves one crop per state seen.
+func _anim_audit(secs: float) -> void:
+	await _watch(3, false)
+	viewer.set_speed(2.0)
+	var table := {}       # state -> {clip: frames}
+	var shot := {}
+	var frames := 0
+	var mismatch := 0
+	var mismatch_ex := []
+	var flicker := 0
+	var flick_pairs := {}
+	var switches := 0
+	var gait_frames := 0
+	var slide_frames := 0
+	var unbound := 0
+	var since := {}       # actor id -> seconds on the current clip
+	var last := {}
+	var t_end := Time.get_ticks_msec() + int(secs * 1000.0)
+	while Time.get_ticks_msec() < t_end and is_instance_valid(viewer):
+		if viewer._hold:
+			viewer.continue_from_card()
+		await process_frame
+		var dt := get_root().get_process_delta_time()
+		for id in viewer.actors:
+			var a: SoldierActor = viewer.actors[id]
+			if not (a.model is GltfSoldierModel):
+				continue
+			var m := a.model as GltfSoldierModel
+			var ap := m.animation_player()
+			var st := String(a.state)
+			var clip := m.current_clip()
+			frames += 1
+			if not table.has(st):
+				table[st] = {}
+			table[st][clip] = int(table[st].get(clip, 0)) + 1
+			var a_clip: Animation = ap.get_animation(clip) if ap.has_animation(clip) else null
+			var playing := ap.current_animation == String(clip) or (a_clip != null and a_clip.loop_mode == Animation.LOOP_NONE and ap.current_animation == "")
+			if a_clip == null or not playing:
+				mismatch += 1
+				if mismatch_ex.size() < 8:
+					mismatch_ex.append("%s:%s/%s" % [st, clip, ap.current_animation])
+			if last.get(id, &"") != clip:
+				var cur := String(last.get(id, ""))
+				if cur != "" and float(since.get(id, 9.0)) < 0.15 and not cur.begins_with("hit_") and not String(clip).begins_with("hit_") and not String(clip).begins_with("death_"):
+					flicker += 1
+					var pair := "%s>%s" % [cur, clip]
+					flick_pairs[pair] = int(flick_pairs.get(pair, 0)) + 1
+				if cur != "":
+					switches += 1
+				last[id] = clip
+				since[id] = 0.0
+			else:
+				since[id] = float(since.get(id, 0.0)) + dt
+			if a_clip != null and GltfSoldierModel._is_gait(clip) and a._speed > 0.3:
+				gait_frames += 1
+				var stride: float = a_clip.get_meta("speed", 0.0) * GltfSoldierModel.ACTOR_SCALE * ap.speed_scale
+				if stride > 0.0 and absf(a._speed / stride - 1.0) > 0.25:
+					slide_frames += 1
+			for mi in m.worn_instances():
+				if mi.skeleton.is_empty() or mi.get_node_or_null(mi.skeleton) != m.skeleton():
+					unbound += 1
+			if not shot.has(st) and a.model.is_visible_in_tree():
+				shot[st] = true
+				viewer.select_soldier(id)
+				await _save_crop("anim_%s_%s" % [st.to_lower(), clip], a, 3.0)
+	print("ANIM frames %d (soldier-frames), clip switches %d, mismatches %d %s, flicker %d, gait slide >25%%: %d / %d, unbound worn parts %d" % [
+		frames, switches, mismatch, mismatch_ex, flicker, slide_frames, gait_frames, unbound])
+	var fp := flick_pairs.keys()
+	fp.sort_custom(func(x, y): return flick_pairs[x] > flick_pairs[y])
+	print("ANIM flicker pairs: ", fp.slice(0, 12).map(func(k): return "%s %d" % [k, flick_pairs[k]]))
+	for st in table:
+		var row: Dictionary = table[st]
+		var parts := []
+		for c in row:
+			parts.append("%s %d" % [c, row[c]])
+		print("ANIM %-10s %s" % [st, ", ".join(parts)])
+	await _finish()
 
 
 func _perf(secs: float) -> void:
