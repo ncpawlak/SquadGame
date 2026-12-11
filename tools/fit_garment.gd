@@ -17,6 +17,9 @@ extends SceneTree
 ## out, so the leather keeps its modelled shape.
 ## A helmet (id containing "helmet") is rigid on the Head bone: the chin strap is cut off, and it is scaled, pitched and
 ## seated (lowered until the liner meets the skull) so the front rim stays above the brow; the scalp under it is hidden.
+## `asis=<k>`: a garment cut from a Meshy part split of the dressed base body (already in the body's frame, feet at
+## y = 0) is only scaled by k, pushed out and skinned, e.g. the split vest:
+##   -- vest.glb vest_plate_carrier_split asis=1.0165 vest
 ## New textures need an import before the .tres can point at
 ## them: godot --headless --path . --import, then -- --part <part id> to refresh the .tres.
 ## Steps: cut the caps Meshy closes the neck, hem and cuffs with; scale the torso (one vertical scale, then width and
@@ -75,6 +78,10 @@ var sleeve_k := 1.0
 var sleeveless := false
 ## Set when a sleeveless garment's armholes are joined to its neck in one top rim (_fit).
 var strap_armholes := false
+## `asis=<k>`: the garment was modelled on the base body itself (a Meshy part split of the dressed body), so it already
+## sits right: it is only scaled by k (the body's height over the source figure's) with its feet at the body's feet,
+## then pushed out and skinned. Sleeveless only; worn like a strapped carrier (VEST_CLEAR, hides no skin).
+var asis := 0.0
 ## Such a vest (a plate carrier) is sized at the chest this far below the armpit, with this much room for the shirt.
 const VEST_CHEST_BELOW := 0.12
 const VEST_EASE := 0.025
@@ -192,6 +199,10 @@ func _main() -> void:
 			cuff = a.trim_prefix("cuff=")
 		elif a == "sleeveless":
 			sleeveless = true
+		elif a.begins_with("asis="):
+			asis = float(a.trim_prefix("asis="))
+			sleeveless = true
+			strap_armholes = true
 		elif a == "hollow":
 			hollow = true
 		elif a == "rigid":
@@ -242,11 +253,14 @@ func _main() -> void:
 		return
 	if hollow:
 		await _strip_inner()
-	_cut_caps()
-	var fit := _fit_boots() if boots else _fit_bottom() if bottom_wear else _fit()
+	if asis > 0.0:
+		_weld()
+	else:
+		_cut_caps()
+	var fit := _fit_asis() if asis > 0.0 else _fit_boots() if boots else _fit_bottom() if bottom_wear else _fit()
 	if bottom_wear:
 		_tame_hem(fit, true, WAIST_BAND)
-	elif not boots:
+	elif not boots and asis <= 0.0:
 		_tame_hem(fit)
 	_push_out(fit)
 	if bottom_wear:
@@ -687,6 +701,24 @@ class Sleeve:
 
 const UBINS := 20
 const YBIN := 0.01
+
+
+## `asis` garments: one uniform scale, feet to the body's feet (the source figure stands at y = 0, centred, facing +Z).
+func _fit_asis() -> Dictionary:
+	var floor_y := INF
+	for v in bv:
+		floor_y = minf(floor_y, v.y)
+	var out := PackedVector3Array()
+	var nrm := PackedVector3Array()
+	var w_arm := PackedFloat32Array()
+	var u_of := PackedFloat32Array()
+	for i in sv.size():
+		out.append(sv[i] * asis + Vector3(0.0, floor_y, 0.0))
+		nrm.append(sn[i])
+		w_arm.append(0.0)
+		u_of.append(-1.0)
+	print("as is: scale %.4f, body floor %.3f -> %s" % [asis, floor_y, _aabb(out)])
+	return {"pos": out, "nrm": nrm, "w_arm": w_arm, "u": u_of}
 
 
 func _fit() -> Dictionary:

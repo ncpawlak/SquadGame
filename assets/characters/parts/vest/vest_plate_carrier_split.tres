@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="SoldierPart" format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/characters/parts/vest/vest_plate_carrier_split.res" id="1_0o1c2"]
+[ext_resource type="Texture2D" path="res://assets/characters/parts/vest/vest_plate_carrier_split_albedo.jpg" id="1_nw00v"]
+[ext_resource type="Script" path="res://scripts/ui/franchise/chars/parts/soldier_part.gd" id="2_hnos4"]
+[ext_resource type="Texture2D" path="res://assets/characters/parts/vest/vest_plate_carrier_split_normal.jpg" id="3_xj86w"]
+
+[resource]
+script = ExtResource("2_hnos4")
+id = &"vest_plate_carrier_split"
+display_name = "Vest Plate Carrier Split"
+slots = PackedStringArray("vest")
+split_into = PackedStringArray()
+mesh = ExtResource("1_0o1c2")
+albedo = ExtResource("1_nw00v")
+normal = ExtResource("3_xj86w")
+hides_slots = PackedStringArray()
+tags = PackedStringArray()
+covers = PackedStringArray()
+tri_count = 11982
