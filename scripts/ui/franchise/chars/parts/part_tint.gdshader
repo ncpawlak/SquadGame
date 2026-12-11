@@ -2,8 +2,8 @@ shader_type spatial;
 render_mode cull_disabled;
 // A worn SoldierPart with parts of it in the team colour. The material is shared per part (OutfitAssembler); the colour
 // is a per-soldier instance uniform (GltfSoldierModel sets it), so a squad in one loadout still shares every material.
-// mask_tex (tools/build_tint_masks.gd) picks what takes the colour: a shirt's solid panels, the trousers' multicam
-// green. There the tint keeps the cloth's own light and dark detail: a texel becomes
+// mask_tex (tools/build_tint_masks.gd) picks what takes the colour: a shirt's solid panels and the camo's green
+// specks (sleeves and trousers). There the tint keeps the cloth's own light and dark detail: a texel becomes
 // `tint * its luminance / the tinted texels' mean luminance` (contrast `detail`).
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic;

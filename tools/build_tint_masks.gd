@@ -39,7 +39,9 @@ func _init() -> void:
 		var img := Image.load_from_file(ProjectSettings.globalize_path(src))
 		img.convert(Image.FORMAT_RGB8)
 		img.resize(SIZE, SIZE, Image.INTERPOLATE_BILINEAR)
-		var mask := _solid(img) if role == "main" else _green(img)
+		var mask := _green(img)
+		if role == "main":
+			mask = _max(_solid(img), mask)
 		var out := mask_path(src)
 		mask.save_png(ProjectSettings.globalize_path(out))
 		print("%s (%s): %.0f%% tinted -> %s" % [src.get_file(), role, 100.0 * _coverage(img, mask), out])
@@ -111,6 +113,14 @@ func _green(img: Image) -> Image:
 	mask.resize(SIZE / 2, SIZE / 2, Image.INTERPOLATE_BILINEAR)
 	mask.resize(SIZE, SIZE, Image.INTERPOLATE_BILINEAR)
 	return mask
+
+
+func _max(a: Image, b: Image) -> Image:
+	for y in SIZE:
+		for x in SIZE:
+			if b.get_pixel(x, y).r > a.get_pixel(x, y).r:
+				a.set_pixel(x, y, b.get_pixel(x, y))
+	return a
 
 
 func _coverage(img: Image, mask: Image) -> float:

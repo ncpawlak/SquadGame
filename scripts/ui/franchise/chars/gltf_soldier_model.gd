@@ -334,8 +334,8 @@ func set_team_color(color: Color) -> void:
 
 
 ## Shirt = main, trousers = base (the kit's lower half), or the trim when no base is given; armband = trim.
-## Worn parts (base body) follow their SoldierPart.tint_role and tint mask: the shirt's solid panels take main, the
-## trousers' multicam green takes base; sleeves' camo, vest, helmet, boots, gloves and guards stay as baked.
+## Worn parts (base body) wear the main colour through their tint masks: the shirt's solid panels and the camo's green
+## specks on sleeves and trousers; the rest of the camo, vest, helmet, boots, gloves and guards stay as baked.
 func set_outfit(main: Color, trim: Color, base := Color(0, 0, 0, 0)) -> void:
 	_second_col = mute(base if base.a > 0.0 else trim, MUTE_BASE)
 	_kit.set_shader_parameter("second_col", _second_col)
@@ -360,7 +360,7 @@ func _tint_worn() -> void:
 			continue
 		var p := PartCatalog.get_part(StringName(mi.name))
 		var role := p.tint_role() if p != null else "none"
-		mi.set_instance_shader_parameter(&"tint_col", _second_col if role == "base" else _main_col)
+		mi.set_instance_shader_parameter(&"tint_col", _main_col if role in ["main", "base"] else _second_col)
 		mi.set_instance_shader_parameter(&"tint_on", 1.0 if _tinted else 0.0)
 
 

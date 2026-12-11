@@ -600,7 +600,7 @@ func _run() -> void:
 	_check(shirt_mat.get_shader_parameter("mask_tex") is Texture2D and pants_mat != null
 			and pants_mat.get_shader_parameter("mask_tex") is Texture2D, "shirt and trousers tint through their masks")
 	_check((twin_a._skel.get_node("pants_multicam").get_instance_shader_parameter(&"tint_col") as Color).is_equal_approx(
-			GltfSoldierModel.mute(Color(0.2, 0.2, 0.25), GltfSoldierModel.MUTE_BASE)), "trousers take the base colour")
+			ca), "the trousers' camo specks take the main colour")
 	var baked := true
 	for id in [&"boots_coyote", &"helmet_mich", &"vest_plate_carrier_split"]:
 		var n := twin_b._skel.get_node_or_null(NodePath(String(id)))
