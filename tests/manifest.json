@@ -29,6 +29,7 @@
     "franchise_smoke":            {"tags": ["fast", "ui"]},
     "fx_tests":                   {"tags": ["fast", "ui"]},
     "gltf_soldier_tests":         {"tags": ["fast", "ui"]},
+    "face_match_tests":           {"tags": ["fast"]},
     "impact_fx_tests":            {"tags": ["fast", "ui"]},
     "intro_facts_tests":          {"tags": ["fast"]},
     "intro_sequence_tests":       {"tags": ["fast", "ui"]},

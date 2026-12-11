@@ -14,7 +14,7 @@ extends Node3D
 ##   godot --path . res://tools/outfit_lab.tscn -- --shots shots/lab --parts helmet_mich,glove_tactical_R
 ##       [--pose idle_aiming@0.5 | --pose rest] [--views full_front,head_R,hand_R] [--size 1280x720] [--rifle off] [--ui]
 ##       [--team BKN,BOS:away]    (several teams: one set of views each, file names prefixed with the team)
-##       [--hair 3]    (facial hair colour: index into Look.HAIR)
+##       [--hair 3]    (facial hair colour: index into Look.HAIR, or an html colour like 3a2a1e)
 ## `--parts none` shows the undressed body; without --parts the saved loadout is used.
 
 const SAVE_PATH := "user://outfit_lab_loadout.json"
@@ -704,7 +704,7 @@ func _parse_cli() -> Dictionary:
 			"--team":
 				out["teams"] = Array(v.split(","))
 			"--hair":
-				out["hair"] = int(v)
+				out["hair"] = v
 			"--ui":
 				out["ui"] = true
 				i -= 1
@@ -722,7 +722,8 @@ func _run_shots(cli: Dictionary) -> void:
 	if cli.has("rifle"):
 		set_rifle(cli["rifle"])
 	if cli.has("hair"):
-		model.set_hair(Look.HAIR[clampi(cli["hair"], 0, Look.HAIR.size() - 1)])
+		var h: String = cli["hair"]
+		model.set_hair(Look.HAIR[clampi(int(h), 0, Look.HAIR.size() - 1)] if h.is_valid_int() else Color.html(h))
 	var pose: String = cli.get("pose", "idle")
 	var at := -1.0
 	if "@" in pose:
