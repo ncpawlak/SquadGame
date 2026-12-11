@@ -73,6 +73,12 @@ var head_bind := -1
 var cuff := ""
 var sleeve_k := 1.0
 var sleeveless := false
+## Set when a sleeveless garment's armholes are joined to its neck in one top rim (_fit).
+var strap_armholes := false
+## Such a vest (a plate carrier) is sized at the chest this far below the armpit, with this much room for the shirt.
+const VEST_CHEST_BELOW := 0.12
+const VEST_EASE := 0.025
+const VEST_CLEAR := 0.03           # a carrier stands this far off the skin: its padded liner rides over the shirt
 ## `hollow`: the garment is a closed double wall (outer and inner cloth joined round its openings) rather than capped;
 ## the inner wall is stripped by casting rays (_strip_inner) instead of cutting caps.
 var hollow := false
@@ -241,7 +247,9 @@ func _main() -> void:
 	if bottom_wear:
 		_snug_waist(fit)
 	var weights := _weights(fit)
-	var hide := _hide(fit)
+	# A strapped carrier rides over the shirt, pushed clear of the body, so it hides no skin (its strap gaps would
+	# otherwise show holes).
+	var hide := PackedInt32Array() if strap_armholes else _hide(fit)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out))
 	var name: String = args[1]
 	_save(name, fit, weights, hide)
@@ -692,13 +700,25 @@ func _fit() -> Dictionary:
 	var armpit := INF
 	if sleeveless:
 		# The armholes: open rims off the middle (the collar and hem are centred); the armpit is their lowest point.
-		for loop in _rims():
+		var rims := _rims()
+		for loop in rims:
 			var c := Vector3.ZERO
 			for i in loop:
 				c += sv[i] / loop.size()
 			if absf(c.x) > 0.3 * half:
 				for i in loop:
 					armpit = minf(armpit, sv[i].y)
+		if armpit == INF:
+			# Armholes joined to the neck in one top rim (a plate carrier's shoulder straps): its lowest off-centre point.
+			for loop in rims:
+				var c := Vector3.ZERO
+				for i in loop:
+					c += sv[i] / loop.size()
+				if c.y > (top + bottom) * 0.5:
+					for i in loop:
+						if absf(sv[i].x) > 0.5 * half:
+							armpit = minf(armpit, sv[i].y)
+							strap_armholes = true
 	else:
 		for v in sv:
 			if absf(v.x) > half + 0.03 and absf(v.x) < half + 0.06:
@@ -811,9 +831,32 @@ func _fit_rigid(top: float, bottom: float, half: float, armpit: float, reach: fl
 	# Uniform above the armpit (sleeves and shoulders keep their modelled shape); below it only the length is taken in
 	# (by the collar-to-armpit ratio) so the hem lands at the modelled proportion; flat fabric there hides the squash.
 	var ku := maxf(kv, maxf(kx, kz))
+	var t := Vector3(0.0, b_armpit - armpit * ku, (b_lo.z + b_hi.z) * 0.5 - (g_lo.z + g_hi.z) * 0.5 * ku)
+	if strap_armholes:
+		# The strap-joined rim only bounds the armpit loosely and is all straps at that height. Scale the plates' band
+		# (halfway down from it) to the chest a hand below the armpit, and hang the straps from the collar line.
+		var gm := (armpit + bottom) * 0.5
+		var bm := b_armpit - VEST_CHEST_BELOW
+		g_lo = Vector3(INF, INF, INF)
+		g_hi = -g_lo
+		for v in sv:
+			if absf(v.y - gm) < 0.05:
+				g_lo = g_lo.min(v)
+				g_hi = g_hi.max(v)
+		b_lo = Vector3(INF, INF, INF)
+		b_hi = -b_lo
+		for i in bv.size():
+			if absf(bv[i].y - bm) < 0.02 and absf(barm[i]) < 0.5:
+				b_lo = b_lo.min(bv[i])
+				b_hi = b_hi.max(bv[i])
+		kx = ((b_hi.x - b_lo.x) * 0.5 + VEST_EASE) / maxf((g_hi.x - g_lo.x) * 0.5, 0.01)
+		kz = ((b_hi.z - b_lo.z) * 0.5 + VEST_EASE) / maxf((g_hi.z - g_lo.z) * 0.5, 0.01)
+		ku = maxf(kx, kz)
+		kv = ku
+		var b_collar := _bone("Neck").y + COLLAR_ABOVE_NECK
+		t = Vector3(0.0, b_collar - top * ku, (b_lo.z + b_hi.z) * 0.5 - (g_lo.z + g_hi.z) * 0.5 * ku)
 	var k := Vector3(ku, ku, ku)
 	var k_low := minf(kv, ku)
-	var t := Vector3(0.0, b_armpit - armpit * ku, (b_lo.z + b_hi.z) * 0.5 - (g_lo.z + g_hi.z) * 0.5 * ku)
 	print("rigid: scale %.3f (height %.3f, chest width %.3f, depth %.3f), below armpit %.3f, hem at %.3f" % [
 			ku, kv, kx, kz, k_low, b_armpit - (armpit - bottom) * k_low])
 	sleeve_k = kv
@@ -866,7 +909,7 @@ func _fit_rigid(top: float, bottom: float, half: float, armpit: float, reach: fl
 			p = ax + (p - ax) * lerpf(1.0, tr0[4], f * smoothstep(0.0, 0.1, c[0] / maxf(sleeves[side_i].len_s, 0.01) + 0.05))
 		var q := p * k + t
 		var n := sn[i]
-		var low := 1.0 - smoothstep(half, half + 0.08, absf(p.x)) if p.y < armpit else 0.0
+		var low := 1.0 - smoothstep(half, half + 0.08, absf(p.x)) if p.y < armpit and not strap_armholes else 0.0
 		if low > 0.0:
 			q.y = lerpf(q.y, b_armpit - (armpit - p.y) * k_low, low)
 			n = Vector3(n.x, n.y * lerpf(1.0, ku / k_low, low), n.z)
@@ -1998,7 +2041,7 @@ func _snug_waist(fit: Dictionary) -> void:
 ## the neighbours so the cloth bulges smoothly instead of kinking.
 func _push_out(fit: Dictionary) -> void:
 	var pos: PackedVector3Array = fit["pos"]
-	var clear := BOTTOM_CLEAR if bottom_wear else CLEAR
+	var clear := BOTTOM_CLEAR if bottom_wear else (VEST_CLEAR if strap_armholes else CLEAR)
 	var ov := bv.duplicate()
 	var on := bn.duplicate()
 	var oc := PackedFloat32Array()

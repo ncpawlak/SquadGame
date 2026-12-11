@@ -17,7 +17,7 @@ extends Node3D
 const SAVE_PATH := "user://outfit_lab_loadout.json"
 const SHOT_DIR := "shots/lab"
 const DEFAULT_PARTS := ["shirt_combat", "pants_multicam", "boots_coyote", "helmet_mich", "glove_shell_L",
-		"glove_shell_R", "forearm_guard_od_L", "forearm_guard_od_R"]
+		"glove_shell_R", "forearm_guard_od_L", "forearm_guard_od_R", "vest_plate_carrier"]
 const REST := "(rest pose)"
 ## name: [bone ("" = the model's feet), height above it, yaw, pitch, distance]. The soldier faces -Z, his right is +X.
 const VIEWS := {
