@@ -50,7 +50,8 @@ func _init(bv: PackedVector3Array, bn: PackedVector3Array, bidx: PackedInt32Arra
 			continue
 		var in_ear := absf(r.x) > 0.066 and r.y > 0.055 and r.y < 0.175 and r.z > -0.065 and r.z < 0.03
 		if in_ear:
-			if absf(r.x) > 0.076:
+			# The ear proper: the skull above it (to about 0.175) is nearly as wide and would lift the box's centre.
+			if absf(r.x) > 0.08 and r.y < 0.125:
 				var sd := 1 if r.x > 0.0 else -1
 				ear_box[sd] = AABB(r, Vector3.ZERO) if not ear_any[sd] else (ear_box[sd] as AABB).expand(r)
 				ear_any[sd] = true
