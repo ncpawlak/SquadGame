@@ -89,6 +89,12 @@ var shell := false
 ## texture made on one cut fits a later, larger cut of the same garment (Meshy pads the unused UV space with the
 ## cloth's colour, so the newly covered areas get that).
 var tex_from := ""
+## `match=<part id>`: colour-match the albedo to that part's fabric (_match_albedo), so pieces of different garments
+## textured in separate Meshy runs can be worn side by side. Also `-- --match <part id> <reference part id>` for a part
+## already imported (rewrites its albedo jpg; then --import).
+var match_to := ""
+## Albedo pixels darker than this (linear luminance) are padding or deep creases, left out of the fabric's mean colour.
+const MATCH_FLOOR := 0.01
 const SHELL_SNAP := 0.003
 const SHELL_RIM_PASSES := 4
 const SHELL_OVER := 0.004
@@ -120,6 +126,21 @@ func _init() -> void:
 
 func _main() -> void:
 	var args := OS.get_cmdline_user_args()
+	if args.size() == 3 and args[0] == "--match":
+		var part := PartCatalog.get_part(StringName(args[1]))
+		if part == null or part.albedo == null:
+			printerr("no part %s with an albedo" % args[1])
+			quit(1)
+			return
+		var path := ProjectSettings.globalize_path(part.albedo.resource_path)
+		var img := Image.load_from_file(path)
+		if not _match_albedo(img, args[2]):
+			quit(1)
+			return
+		img.save_jpg(path, 0.9)
+		print("saved ", path, ": run --import")
+		quit()
+		return
 	if args.size() >= 2 and args[0] == "--part":
 		# Refresh a fitted part's .tres only (after --import brings in new textures).
 		var id: String = args[1]
@@ -160,6 +181,8 @@ func _main() -> void:
 			shell = true
 		elif a.begins_with("tex="):
 			tex_from = a.trim_prefix("tex=").replace("\\", "/")
+		elif a.begins_with("match="):
+			match_to = a.trim_prefix("match=")
 		else:
 			rest.append(a)
 	if rest.is_empty() and sleeveless:
@@ -2052,8 +2075,62 @@ func _textures(name: String, mat: StandardMaterial3D) -> void:
 			img.decompress()
 		img.convert(Image.FORMAT_RGB8)
 		img.resize(2048, 2048, Image.INTERPOLATE_LANCZOS)
+		if pair[1] == "_albedo.jpg" and match_to != "":
+			_match_albedo(img, match_to)
 		img.save_jpg(out + name + pair[1], 0.9)
 		print("saved ", name + pair[1])
+
+
+## The fabric's mean colour (linear RGB), over pixels brighter than MATCH_FLOOR.
+static func _fabric_mean(img: Image) -> Vector3:
+	var d := img.get_data()
+	var sum := Vector3.ZERO
+	var n := 0
+	var lut := PackedFloat32Array()
+	for v in 256:
+		lut.append(Color(v / 255.0, 0, 0).srgb_to_linear().r)
+	for p in range(0, d.size(), 3 * 7):   # every 7th pixel is plenty for a mean
+		var c := Vector3(lut[d[p]], lut[d[p + 1]], lut[d[p + 2]])
+		if c.dot(Vector3(0.2126, 0.7152, 0.0722)) > MATCH_FLOOR:
+			sum += c
+			n += 1
+	return sum / maxi(n, 1)
+
+
+## Scales img (RGB8, sRGB) per channel in linear light so its fabric's mean colour is reference part `ref`'s.
+## Shading and print detail keep their contrast; only the dye changes.
+func _match_albedo(img: Image, ref: String) -> bool:
+	var rp := PartCatalog.get_part(StringName(ref))
+	if rp == null or rp.albedo == null:
+		printerr("match: no part %s with an albedo" % ref)
+		return false
+	var ri := Image.load_from_file(ProjectSettings.globalize_path(rp.albedo.resource_path))
+	if ri.is_compressed():
+		ri.decompress()
+	ri.clear_mipmaps()
+	ri.convert(Image.FORMAT_RGB8)
+	if img.is_compressed():
+		img.decompress()
+	img.clear_mipmaps()
+	img.convert(Image.FORMAT_RGB8)
+	var want := _fabric_mean(ri)
+	var have := _fabric_mean(img)
+	var gain := want / have
+	var luts := []
+	for ch in 3:
+		var lut := PackedByteArray()
+		for v in 256:
+			var lin := Color(v / 255.0, 0, 0).srgb_to_linear().r * gain[ch]
+			lut.append(clampi(roundi(Color(minf(lin, 1.0), 0, 0).linear_to_srgb().r * 255.0), 0, 255))
+		luts.append(lut)
+	var d := img.get_data()
+	for p in range(0, d.size(), 3):
+		d[p] = luts[0][d[p]]
+		d[p + 1] = luts[1][d[p + 1]]
+		d[p + 2] = luts[2][d[p + 2]]
+	img.set_data(img.get_width(), img.get_height(), false, Image.FORMAT_RGB8, d)
+	print("match %s: fabric mean %s -> %s (gain %s)" % [ref, have, want, gain])
+	return true
 
 
 # --- helmet -------------------------------------------------------------------------------------------------------

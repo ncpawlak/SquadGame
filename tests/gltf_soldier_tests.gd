@@ -438,7 +438,8 @@ func _run() -> void:
 		parts_hide.append_array(hide_of.call(piece.call(id)))
 		parts_tris += (piece.call(id) as SoldierPart).tri_count
 	parts_hide.sort()
-	_check(parts_tris == whole.tri_count and parts_hide == whole_hide,
+	# The armhole clip splits the triangles it cuts, so the pieces may add a few.
+	_check(parts_tris >= whole.tri_count and parts_tris <= whole.tri_count * 1.05 and parts_hide == whole_hide,
 			"torso + both long sleeves are the whole shirt (%d / %d tris, %d / %d hidden)" % [parts_tris, whole.tri_count,
 			parts_hide.size(), whole_hide.size()])
 	var split_root := (load("res://assets/characters/soldier/soldier_base_body.scn") as PackedScene).instantiate()
@@ -476,6 +477,37 @@ func _run() -> void:
 			&"shirt_combat_torso"], "rolling one sleeve keeps the rest of the shirt (%s)" % [mixed.part_ids()])
 	mixed.equip("shirt_combat")
 	_check(mixed.part_ids() == [&"pants_multicam", &"shirt_combat"], "the whole shirt replaces its pieces")
+	mixed.clear_slot(&"sleeve_L")
+	mixed.clear_slot(&"sleeve_R")
+	_check(mixed.part_ids() == [&"pants_multicam", &"shirt_combat_torso"],
+			"clearing both sleeves of a whole shirt leaves its torso (%s)" % [mixed.part_ids()])
+	var arm_root := (load("res://assets/characters/soldier/soldier_base_body.scn") as PackedScene).instantiate()
+	var arm_skel: Skeleton3D = arm_root.find_children("*", "Skeleton3D", true, false)[0]
+	var arm_body: MeshInstance3D = arm_skel.find_children("*", "MeshInstance3D", false, false)[0]
+	var arm_bind := {}
+	for b in arm_body.skin.get_bind_count():
+		var bn := arm_body.skin.get_bind_name(b)
+		if bn == "":
+			bn = arm_skel.get_bone_name(arm_body.skin.get_bind_bone(b))
+		if (bn.contains("Arm") or bn.contains("Hand")) and not bn.contains("Shoulder"):
+			arm_bind[b] = true
+	var arm_arrays := arm_body.mesh.surface_get_arrays(0)
+	var arm_bones: PackedInt32Array = arm_arrays[Mesh.ARRAY_BONES]
+	var arm_wts: PackedFloat32Array = arm_arrays[Mesh.ARRAY_WEIGHTS]
+	var arm_idx: PackedInt32Array = arm_arrays[Mesh.ARRAY_INDEX]
+	var arm_nb := arm_bones.size() / (arm_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	var arm_past := 0
+	for t in hide_of.call(piece.call("torso")):
+		for j in 3:
+			var v := arm_idx[t * 3 + j]
+			var w := 0.0
+			for k in arm_nb:
+				w += arm_wts[v * arm_nb + k] if arm_bind.has(arm_bones[v * arm_nb + k]) else 0.0
+			if w >= 0.5:
+				arm_past += 1
+				break
+	arm_root.free()
+	_check(arm_past == 0, "a sleeveless torso hides no skin past the armhole (%d triangles would show holes)" % arm_past)
 	GltfSoldierModel.default_loadout = SoldierLoadout.of(["shirt_combat_torso", "shirt_combat_sleeve_rolled_L",
 			"shirt_combat_sleeve_short_R"])
 	var split_m := GltfSoldierModel.new()

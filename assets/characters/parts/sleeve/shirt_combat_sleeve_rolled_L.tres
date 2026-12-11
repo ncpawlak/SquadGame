@@ -17,4 +17,4 @@ normal = ExtResource("3_hcm1g")
 hides_slots = PackedStringArray()
 tags = PackedStringArray("rolled")
 covers = PackedStringArray("upper_arm_L")
-tri_count = 4273
+tri_count = 4533

@@ -24,24 +24,32 @@ func equip(part) -> bool:
 		return false
 	for s in p.slots:
 		if parts.has(StringName(s)):
-			var old := PartCatalog.get_part(parts[StringName(s)])
-			take_off(parts[StringName(s)])
-			if old != null and old.id != p.id:
-				for piece_id in old.split_into:
-					var piece := PartCatalog.get_part(StringName(piece_id))
-					if piece != null and not Array(piece.slots).any(func(ps): return p.slots.has(ps)):
-						for ps in piece.slots:
-							parts[StringName(ps)] = piece.id
+			_split_off(parts[StringName(s)], p.slots)
 	for s in p.slots:
 		parts[StringName(s)] = p.id
 	emit_changed()
 	return true
 
 
-## Empties a slot (and the other slots its part fills).
+## Takes `id` off; if it splits into pieces (SoldierPart.split_into), the ones clear of `slots` stay on.
+func _split_off(id: StringName, slots: PackedStringArray) -> void:
+	var old := PartCatalog.get_part(id)
+	take_off(id)
+	if old == null:
+		return
+	for piece_id in old.split_into:
+		var piece := PartCatalog.get_part(StringName(piece_id))
+		if piece != null and piece.id != id and not Array(piece.slots).any(func(ps): return slots.has(ps)):
+			for ps in piece.slots:
+				parts[StringName(ps)] = piece.id
+
+
+## Empties a slot. A part that splits keeps its other pieces on (clearing a sleeve of a whole shirt leaves its torso
+## and other sleeve); one that doesn't comes off from every slot it fills.
 func clear_slot(slot: StringName) -> void:
 	if parts.has(slot):
-		take_off(parts[slot])
+		_split_off(parts[slot], PackedStringArray([slot]))
+		emit_changed()
 
 
 func take_off(id: StringName) -> void:

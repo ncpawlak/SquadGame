@@ -106,8 +106,10 @@ func _arm_len(side: int) -> float:
 ## Each top triangle's side (by its centre's x) and each vertex's skin weight on that side's arm bones (upper arm, forearm,
 ## hand). The armhole is where that weight crosses ARMHOLE: the torso and the sleeves are both clipped along it, so they
 ## share one smooth seam instead of a staircase of whole triangles.
+var arm := {}   # body skin bind index -> 1 left arm / -1 right arm
+
+
 func _classify() -> void:
-	var arm := {}
 	var skin: Skin = body.skin
 	for b in skin.get_bind_count():
 		var n := skin.get_bind_name(b)
@@ -136,8 +138,25 @@ func _classify() -> void:
 	front_sign = signf(e.dot(N[I[0]] + N[I[1]] + N[I[2]]))
 
 
-## The top's hidden body triangles, each to the part whose cloth is nearest it.
+## The top's hidden body triangles: a sleeve's are those with any vertex past the armhole (by the body's own arm
+## weight, the field the cloth is clipped on), so the torso hides only skin it covers whole and can be worn without
+## sleeves; how far down the arm each lies is its nearest cloth's sleeve_u.
 func _share_hide() -> void:
+	var ba := body.mesh.surface_get_arrays(0)
+	var bb: PackedInt32Array = ba[Mesh.ARRAY_BONES]
+	var bw: PackedFloat32Array = ba[Mesh.ARRAY_WEIGHTS]
+	var bl := PackedFloat32Array()
+	var br := PackedFloat32Array()
+	var nb := bb.size() / (ba[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	bl.resize(bb.size() / nb)
+	br.resize(bb.size() / nb)
+	for i in bl.size():
+		for k in nb:
+			var s: int = arm.get(bb[i * nb + k], 0)
+			if s > 0:
+				bl[i] += bw[i * nb + k]
+			elif s < 0:
+				br[i] += bw[i * nb + k]
 	var grid := {}
 	for i in V.size():
 		var k := Vector3i((V[i] / CELL).floor())
@@ -162,12 +181,16 @@ func _share_hide() -> void:
 						if d < bd:
 							bd = d
 							best = i
-		if best < 0 or U[best] < 0.0:
+		owner_u[h] = U[best] if best >= 0 and U[best] >= 0.0 else -1.0
+		var l := 0.0
+		var r := 0.0
+		for j in 3:
+			l = maxf(l, bl[bi[t * 3 + j]])
+			r = maxf(r, br[bi[t * 3 + j]])
+		if maxf(l, r) < ARMHOLE:
 			owner[h] = 0
-			owner_u[h] = -1.0
 		else:
-			owner[h] = 1 if V[best].x >= 0.0 else -1
-			owner_u[h] = U[best]
+			owner[h] = 1 if l >= r else -1
 
 
 ## The hidden body triangles a part keeps covered: its side's, under cloth with sleeve_u below `below`.

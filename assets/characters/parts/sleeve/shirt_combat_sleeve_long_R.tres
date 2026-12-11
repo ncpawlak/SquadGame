@@ -17,4 +17,4 @@ normal = ExtResource("3_ajfvi")
 hides_slots = PackedStringArray("wrist_R")
 tags = PackedStringArray("long")
 covers = PackedStringArray("upper_arm_R", "elbow_R", "forearm_R")
-tri_count = 5180
+tri_count = 5382
