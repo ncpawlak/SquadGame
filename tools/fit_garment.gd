@@ -81,7 +81,8 @@ const VEST_EASE := 0.025
 const VEST_BACK_EASE := 0.05       # the back plate's outside this far off the back, clear of its own liner
 const VEST_SIDE_EASE := 0.025      # the carrier's sides this far off the torso
 const VEST_WIDTH_BIN := 0.02
-const VEST_WIDTH_MIN := 0.6
+const VEST_WIDTH_MIN := 0.25
+const VEST_WIDTH_KEEP := 0.75     # of the torso's half-width: the carrier's middle that keeps its modelled width
 const VEST_CLEAR := 0.03           # a carrier stands this far off the skin: its padded liner rides over the shirt
 ## `hollow`: the garment is a closed double wall (outer and inner cloth joined round its openings) rather than capped;
 ## the inner wall is stripped by casting rays (_strip_inner) instead of cutting caps.
@@ -971,26 +972,41 @@ func _fit_vest_width(out: PackedVector3Array, nrm: PackedVector3Array) -> void:
 	for q in out:
 		var b := int((q.y - y_lo) / VEST_WIDTH_BIN)
 		hw_g[b] = maxf(hw_g[b], absf(q.x))
-	var s := PackedFloat32Array()
-	s.resize(nb)
-	for b in nb:
-		s[b] = clampf((hw_b[b] + VEST_SIDE_EASE) / hw_g[b], VEST_WIDTH_MIN, 1.0) if hw_b[b] > 0.0 and hw_g[b] > 0.0 else 1.0
+	# Smooth the measured widths over neighbouring heights so the draw-in eases from band to band.
 	for _pass in 3:
-		var sm := s.duplicate()
+		var sb := hw_b.duplicate()
+		var sg := hw_g.duplicate()
 		for b in nb:
-			sm[b] = (s[maxi(b - 1, 0)] + s[b] + s[mini(b + 1, nb - 1)]) / 3.0
-		s = sm
+			var b0 := maxi(b - 1, 0)
+			var b1 := mini(b + 1, nb - 1)
+			sb[b] = (hw_b[b0] + hw_b[b] + hw_b[b1]) / 3.0
+			sg[b] = (hw_g[b0] + hw_g[b] + hw_g[b1]) / 3.0
+		hw_b = sb
+		hw_g = sg
 	var lo := 1.0
 	for b in nb:
-		lo = minf(lo, s[b])
-	print("  sides drawn in to as little as %.0f%%" % (lo * 100.0))
+		if hw_b[b] > 0.0 and hw_g[b] > 0.0:
+			lo = minf(lo, (hw_b[b] + VEST_SIDE_EASE) / hw_g[b])
+	print("  sides drawn in to as little as %.0f%% overall (front panel kept)" % (lo * 100.0))
 	for i in out.size():
 		var f := (out[i].y - y_lo) / VEST_WIDTH_BIN - 0.5
 		var b0 := clampi(int(floor(f)), 0, nb - 1)
-		var k := lerpf(s[b0], s[mini(b0 + 1, nb - 1)], clampf(f - floor(f), 0.0, 1.0))
-		out[i].x *= k
+		var b1 := mini(b0 + 1, nb - 1)
+		var w := clampf(f - floor(f), 0.0, 1.0)
+		var hb := lerpf(hw_b[b0], hw_b[b1], w)
+		var hg := lerpf(hw_g[b0], hw_g[b1], w)
+		var target := hb + VEST_SIDE_EASE
+		if hb <= 0.0 or hg <= target:
+			continue
+		# The middle (front panel, its magazines and pouches) keeps its modelled width; only what lies outside it (the
+		# cummerbund's wrap, the straps' outer edges) is taken in, so the outer edge lands on the target.
+		var keep := target * VEST_WIDTH_KEEP
+		var ax := absf(out[i].x)
+		if ax <= keep:
+			continue
+		var k := maxf((target - keep) / (hg - keep), VEST_WIDTH_MIN)
+		out[i].x = signf(out[i].x) * (keep + (ax - keep) * k)
 		nrm[i] = Vector3(nrm[i].x / k, nrm[i].y, nrm[i].z).normalized()
-
 
 ## `shell`: see the var. The shell's offset is measured back (median distance along the body normals), each vertex is
 ## matched to the body vertex that, pushed out by it, lands on it, and copies its weights (legs folded into the hips as
