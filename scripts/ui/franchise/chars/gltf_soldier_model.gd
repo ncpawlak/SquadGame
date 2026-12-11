@@ -391,9 +391,21 @@ func _tint_worn() -> void:
 		if not mi.material_override is ShaderMaterial:
 			continue
 		var p := PartCatalog.get_part(StringName(mi.name))
+		if p != null and "beard" in p.tags:
+			mi.set_instance_shader_parameter(&"hair_col", _hair_col)
+			continue
 		var role := p.tint_role() if p != null else "none"
 		mi.set_instance_shader_parameter(&"tint_col", _main_col if role in ["main", "base"] else _second_col)
 		mi.set_instance_shader_parameter(&"tint_on", 1.0 if _tinted else 0.0)
+
+
+## The hair colour (Look.HAIR) a worn facial-hair part (tag "beard") is drawn in.
+func set_hair(color: Color) -> void:
+	_hair_col = color
+	_tint_worn()
+
+
+var _hair_col := Color("#3b2618")
 
 
 ## The skin tone (Look.SKIN): the baked skin scaled channel by channel by `tone / SKIN_BAKED` (linear), so SKIN_BAKED

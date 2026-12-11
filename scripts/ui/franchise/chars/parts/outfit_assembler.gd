@@ -76,14 +76,23 @@ static func dress(skel: Skeleton3D, body: MeshInstance3D, base_mesh: ArrayMesh, 
 				for t in th[other]:
 					hide[t] = true
 	var out: Array[MeshInstance3D] = []
+	var face := loadout.part_in(&"face")
 	for p in drawn:
+		var mesh := p.mesh
+		var variant := ""
+		if p.mesh.has_meta("per_face"):
+			var per: Dictionary = p.mesh.get_meta("per_face")
+			if not per.has(String(face)):
+				continue
+			mesh = per[String(face)]
+			variant = String(face)
 		var mi := MeshInstance3D.new()
 		mi.name = String(p.id)
-		mi.mesh = _tucked_mesh(p, tuck[String(p.id)]) if tuck.has(String(p.id)) else _under_mesh(p, ids)
+		mi.mesh = _tucked_mesh(p, tuck[String(p.id)]) if tuck.has(String(p.id)) else _under_mesh(p, ids, mesh, variant)
 		mi.skin = body.skin
 		skel.add_child(mi)
 		mi.skeleton = mi.get_path_to(skel)
-		mi.material_override = _material(p)
+		mi.material_override = _material(p, mesh, variant)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		out.append(mi)
 	body.mesh = _covered_body(base_mesh, ",".join(ids), hide)
@@ -130,20 +139,23 @@ static func _tucked_mesh(p: SoldierPart, by: SoldierPart) -> ArrayMesh:
 	return m
 
 
-## `p` pulled inside the drawn parts its "under" meta names (each one's offsets added), or its own mesh.
-static func _under_mesh(p: SoldierPart, ids: PackedStringArray) -> ArrayMesh:
-	var under: Dictionary = p.mesh.get_meta("under", {})
+## `mesh` (default `p`'s own; a "per_face" part's mesh for the worn head, named by `variant`) pulled inside the drawn
+## parts its "under" meta names (each one's offsets added), or that mesh unchanged.
+static func _under_mesh(p: SoldierPart, ids: PackedStringArray, mesh: ArrayMesh = null, variant := "") -> ArrayMesh:
+	if mesh == null:
+		mesh = p.mesh
+	var under: Dictionary = mesh.get_meta("under", {})
 	var by := PackedStringArray()
 	for other in under:
 		if String(other) in ids:
 			by.append(String(other))
 	if by.is_empty():
-		return p.mesh
+		return mesh
 	by.sort()
-	var k := "%s|under|%s" % [p.id, ",".join(by)]
+	var k := "%s|%s|under|%s" % [p.id, variant, ",".join(by)]
 	if _tucked.has(k):
 		return _tucked[k]
-	var a := p.mesh.surface_get_arrays(0)
+	var a := mesh.surface_get_arrays(0)
 	var base: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
 	var pos := base.duplicate()
 	for other in by:
@@ -156,16 +168,27 @@ static func _under_mesh(p: SoldierPart, ids: PackedStringArray) -> ArrayMesh:
 	a[Mesh.ARRAY_VERTEX] = pos
 	var m := ArrayMesh.new()
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {},
-			p.mesh.surface_get_format(0) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
-	for meta in p.mesh.get_meta_list():
-		m.set_meta(meta, p.mesh.get_meta(meta))
+			mesh.surface_get_format(0) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
+	for meta in mesh.get_meta_list():
+		m.set_meta(meta, mesh.get_meta(meta))
 	_tucked[k] = m
 	return m
 
 
-static func _material(p: SoldierPart) -> Material:
-	if _materials.has(p.id):
-		return _materials[p.id]
+## `p`'s material. A facial-hair part (its mesh has a "mask" meta: that head's mask texture) gets beard.gdshader on its
+## style's channels ("chan" meta), one per (part, head) variant.
+static func _material(p: SoldierPart, mesh: ArrayMesh = null, variant := "") -> Material:
+	var key := "%s|%s" % [p.id, variant]
+	if _materials.has(key):
+		return _materials[key]
+	if mesh != null and mesh.has_meta("mask"):
+		var bm := ShaderMaterial.new()
+		bm.shader = BEARD_SHADER
+		bm.set_shader_parameter("mask_tex", load(String(mesh.get_meta("mask"))))
+		bm.set_shader_parameter("chan", p.mesh.get_meta("chan", Vector3(1, 0, 0)))
+		bm.set_shader_parameter("density", p.mesh.get_meta("density", 1.0))
+		_materials[key] = bm
+		return bm
 	var role := p.tint_role()
 	var mask := tint_mask(p) if TINT.has(role) else null
 	var mat: Material
@@ -188,10 +211,11 @@ static func _material(p: SoldierPart) -> Material:
 		sh.set_shader_parameter("mean_lum", mean_luminance(p, mask))
 		sh.set_shader_parameter("detail", TINT[role].detail)
 		mat = sh
-	_materials[p.id] = mat
+	_materials[key] = mat
 	return mat
 
 
+const BEARD_SHADER := preload("res://scripts/ui/franchise/chars/parts/beard.gdshader")
 const TINT_SHADER := preload("res://scripts/ui/franchise/chars/parts/part_tint.gdshader")
 ## Per tint role, how much of the cloth's own light and dark survives under the team colour.
 const TINT := {

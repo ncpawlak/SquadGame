@@ -24,6 +24,12 @@ func _frames(n: int) -> void:
 		await process_frame
 
 
+## Whether `a` is `b` or a reshaped copy of it (same vertices and triangles, e.g. tucked under a helmet).
+func _same_layout(a: Mesh, b: Mesh) -> bool:
+	return a == b or (a.surface_get_array_len(0) == b.surface_get_array_len(0)
+			and a.surface_get_array_index_len(0) == b.surface_get_array_index_len(0))
+
+
 func _run() -> void:
 	var lab = load("res://tools/outfit_lab.tscn").instantiate()
 	lab.persist = false
@@ -117,6 +123,29 @@ func _run() -> void:
 		_check((m.skeleton().get_node("head_h1") as MeshInstance3D).mesh != free_skull, "a helmet tucks the head under it")
 		lab.equip("none", "face")
 		_check(m._head_ratio == Vector3.ZERO, "taking it off gives the skin back to the Look")
+
+	# facial hair: one fitted variant per head (its own mask), only over a head, in the hair colour
+	var beard := PartCatalog.get_part(&"beard_boxed")
+	if beard != null and head != null:
+		lab.equip("beard_boxed")
+		_check(m.skeleton().get_node_or_null("beard_boxed") == null, "a beard needs a head to sit on")
+		lab.equip("head_h1")
+		lab.equip("beard_boxed")
+		var b1: MeshInstance3D = m.skeleton().get_node_or_null("beard_boxed")
+		var per: Dictionary = beard.mesh.get_meta("per_face")
+		_check(b1 != null and _same_layout(b1.mesh, per["head_h1"]) and b1.material_override is ShaderMaterial,
+				"a beard draws its variant fitted to the worn head (tucked under the helmet)")
+		m.set_hair(Look.HAIR[4])
+		_check(b1 != null and (b1.get_instance_shader_parameter(&"hair_col") as Color).is_equal_approx(Look.HAIR[4]),
+				"the beard takes the hair colour")
+		var mat1: Material = b1.material_override if b1 != null else null
+		lab.equip("head_h5")
+		var b5: MeshInstance3D = m.skeleton().get_node_or_null("beard_boxed")
+		_check(b5 != null and _same_layout(b5.mesh, per["head_h5"]) and b5.material_override != mat1
+				and (b5.get_instance_shader_parameter(&"hair_col") as Color).is_equal_approx(Look.HAIR[4]),
+				"changing head swaps the beard's variant and mask, keeping the colour")
+		lab.equip("none", "lower_face")
+		lab.equip("none", "face")
 
 	# team kit: a team's home / away colours on the shirt, kept through a redress; "" goes back to the bake
 	lab.equip("shirt_combat")

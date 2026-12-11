@@ -81,6 +81,10 @@ func set_camo(_on: bool) -> void:
 func set_skin(_color: Color) -> void:
 	pass
 
+## The player's hair colour (Look.HAIR), for facial hair. Optional: the default does nothing.
+func set_hair(_color: Color) -> void:
+	pass
+
 ## The detail level this model uses while the quality tier is High (0 HERO, 1 GAME, 2 LOW); the actor sets it by camera
 ## distance. Optional: the default does nothing.
 func set_base_detail(_level: int) -> void:

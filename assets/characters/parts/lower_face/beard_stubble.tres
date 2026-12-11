@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="SoldierPart" format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/characters/parts/lower_face/beard_stubble.res" id="1_n6njh"]
+[ext_resource type="Script" path="res://scripts/ui/franchise/chars/parts/soldier_part.gd" id="2_cep5x"]
+
+[resource]
+script = ExtResource("2_cep5x")
+id = &"beard_stubble"
+display_name = "Stubble"
+slots = PackedStringArray("lower_face")
+split_into = PackedStringArray()
+mesh = ExtResource("1_n6njh")
+layer = 0
+hides_slots = PackedStringArray()
+requires = {
+"face": "head"
+}
+tags = PackedStringArray("beard")
+covers = PackedStringArray()
+tri_count = 2920
+tint = "none"

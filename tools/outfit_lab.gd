@@ -14,6 +14,7 @@ extends Node3D
 ##   godot --path . res://tools/outfit_lab.tscn -- --shots shots/lab --parts helmet_mich,glove_tactical_R
 ##       [--pose idle_aiming@0.5 | --pose rest] [--views full_front,head_R,hand_R] [--size 1280x720] [--rifle off] [--ui]
 ##       [--team BKN,BOS:away]    (several teams: one set of views each, file names prefixed with the team)
+##       [--hair 3]    (facial hair colour: index into Look.HAIR)
 ## `--parts none` shows the undressed body; without --parts the saved loadout is used.
 
 const SAVE_PATH := "user://outfit_lab_loadout.json"
@@ -702,6 +703,8 @@ func _parse_cli() -> Dictionary:
 				out["rifle"] = v != "off"
 			"--team":
 				out["teams"] = Array(v.split(","))
+			"--hair":
+				out["hair"] = int(v)
 			"--ui":
 				out["ui"] = true
 				i -= 1
@@ -718,6 +721,8 @@ func _run_shots(cli: Dictionary) -> void:
 		DisplayServer.window_set_size(Vector2i(int(wh[0]), int(wh[1])))
 	if cli.has("rifle"):
 		set_rifle(cli["rifle"])
+	if cli.has("hair"):
+		model.set_hair(Look.HAIR[clampi(cli["hair"], 0, Look.HAIR.size() - 1)])
 	var pose: String = cli.get("pose", "idle")
 	var at := -1.0
 	if "@" in pose:
@@ -799,6 +804,16 @@ func _build_ui() -> void:
 	_kit_lbl.add_theme_font_size_override("font_size", 12)
 	_kit_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_panel_box.add_child(_kit_lbl)
+
+	_header("HAIR (facial hair colour)")
+	var hair_opt := OptionButton.new()
+	for i in Look.HAIR.size():
+		var img := Image.create(16, 16, false, Image.FORMAT_RGB8)
+		img.fill(Look.HAIR[i])
+		hair_opt.add_icon_item(ImageTexture.create_from_image(img), "Look.HAIR[%d]  #%s" % [i, Look.HAIR[i].to_html(false)])
+	hair_opt.select(1)
+	hair_opt.item_selected.connect(func(i): model.set_hair(Look.HAIR[i]))
+	_panel_box.add_child(hair_opt)
 
 	_header("POSE")
 	_clip_opt.add_item(REST)
