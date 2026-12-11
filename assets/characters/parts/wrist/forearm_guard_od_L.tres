@@ -15,6 +15,7 @@ mesh = ExtResource("1_xv4da")
 albedo = ExtResource("1_o47b0")
 normal = ExtResource("3_7p2yt")
 layer = 3
+tint = "base"
 hides_slots = PackedStringArray()
 tags = PackedStringArray()
 covers = PackedStringArray("forearm_L")

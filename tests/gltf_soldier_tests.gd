@@ -610,6 +610,9 @@ func _run() -> void:
 	_check(lum > 0.01 and lum < 0.6, "the shirt's masked mean luminance is measured (%.3f)" % lum)
 	_check(PartCatalog.get_part(&"helmet_mich").tint_role() == "none" and PartCatalog.get_part(&"glove_shell_L").tint_role() == "none"
 			and PartCatalog.get_part(&"shirt_combat_sleeve_rolled_L").tint_role() == "main", "tint roles by slot")
+	var od_guard := PartCatalog.get_part(&"forearm_guard_od_L")
+	_check(od_guard.tint_role() == "base" and OutfitAssembler.tint_mask(od_guard) != null,
+			"the forearm guards' OD plates tint through a mask")
 	twin_b.set_loadout(twin_b.loadout)
 	_check((twin_b._skel.get_node("shirt_combat").get_instance_shader_parameter(&"tint_col") as Color).is_equal_approx(cb),
 			"redressing keeps the kit colours")

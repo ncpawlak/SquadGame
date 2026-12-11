@@ -15,6 +15,8 @@ const SOLID_STD := Vector2(0.025, 0.05)   # sRGB luminance std: fully solid belo
 # adapts to each texture: the greenest GREEN_SHARE of its coloured texels (but never below GREEN_MIN_HUE, so a garment
 # with no green gets none), fading out past real greens. Saturation and value keep the cream and near-black out.
 const GREEN_SHARE := 0.25
+## Hard gear (wrist slots) is plain OD, not camo: all of its green is taken.
+const GEAR_SHARE := 1.0
 const GREEN_MIN_HUE := 0.13
 const GREEN_FADE := 0.012
 const GREEN_MAX_HUE := Vector2(0.36, 0.42)
@@ -39,7 +41,8 @@ func _init() -> void:
 		var img := Image.load_from_file(ProjectSettings.globalize_path(src))
 		img.convert(Image.FORMAT_RGB8)
 		img.resize(SIZE, SIZE, Image.INTERPOLATE_BILINEAR)
-		var mask := _green(img)
+		var gear := String(p.slots[0]).begins_with("wrist") if not p.slots.is_empty() else false
+		var mask := _green(img, GEAR_SHARE if gear else GREEN_SHARE)
 		if role == "main":
 			mask = _max(_solid(img), mask)
 		var out := mask_path(src)
@@ -93,7 +96,7 @@ func _solid(img: Image) -> Image:
 
 
 ## Multicam green blotches by hue, softened a pixel.
-func _green(img: Image) -> Image:
+func _green(img: Image, share: float) -> Image:
 	var hues := PackedFloat32Array()
 	for y in range(0, SIZE, 2):
 		for x in range(0, SIZE, 2):
@@ -101,7 +104,7 @@ func _green(img: Image) -> Image:
 			if c.v >= GREEN_VAL and c.s >= GREEN_SAT.x and c.h < GREEN_MAX_HUE.y:
 				hues.append(c.h)
 	hues.sort()
-	var cut := maxf(GREEN_MIN_HUE, hues[int(hues.size() * (1.0 - GREEN_SHARE))] if hues.size() > 0 else 1.0)
+	var cut := maxf(GREEN_MIN_HUE, hues[mini(int(hues.size() * (1.0 - share)), hues.size() - 1)] if hues.size() > 0 else 1.0)
 	var mask := Image.create(SIZE, SIZE, false, Image.FORMAT_L8)
 	for y in SIZE:
 		for x in SIZE:
