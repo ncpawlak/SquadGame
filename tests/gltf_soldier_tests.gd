@@ -341,7 +341,7 @@ func _run() -> void:
 		if fv[i].y < bbox.end.y - 0.05:
 			low += 1
 	_check(low == 0, "no body left inside the boots (%d indices below the shaft tops)" % low)
-	# The trousers tuck into the (rigid) boots: only the lower legs move, inward toward the shins, and only when both are worn.
+	# The trousers blouse over the (rigid) boots: only the lower legs move, a little, and only when both are worn.
 	var pants_res: ArrayMesh = PartCatalog.get_part(&"pants_multicam").mesh
 	var tucked_mi := shod._skel.get_node_or_null("pants_multicam") as MeshInstance3D
 	_check(tucked_mi != null and tucked_mi.mesh != pants_res, "with boots on, the trousers use their tucked shape")

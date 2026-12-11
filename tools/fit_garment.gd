@@ -8,9 +8,9 @@ extends SceneTree
 ##   "hide_body"  PackedInt32Array, the body triangles it covers (the model drops them so skin never pokes through)
 ##   "sleeve_u"   PackedFloat32Array per vertex: 0 at the shoulder joint, 1 at the cuff, -1 on the torso (for cut variants)
 ##   "leg_u"      (trousers instead of sleeve_u) 0 just below the crotch, 1 at the cuff, -1 on the seat (for shorts)
-##   "tuck"       (boots) {legs part id: PackedVector3Array}: each fitted trousers' vertices with the legs tucked into
+##   "tuck"       (boots) {legs part id: PackedVector3Array}: each fitted trousers' vertices with the legs bloused over
 ##                the shafts, swapped in by OutfitAssembler when both are worn (fit trousers first; refit boots after)
-##   "tuck_hide"  (boots) {legs part id: PackedInt32Array}: more body triangles to drop when those are tucked in
+##   "tuck_hide"  (boots) {legs part id: PackedInt32Array}: more body triangles to drop when those are bloused
 ## and <part id>.tres, its SoldierPart (slots: the args after the id, else by kind: top = torso + both sleeves, trousers
 ## = legs, boots = feet, helmet = headgear; covers from BodyRegions). Refitting keeps the .tres's hand-set fields.
 ## Boots (a part id containing "boot") are placed rigidly per foot (scale, heading, sole on the ground) and never pushed
@@ -1249,12 +1249,20 @@ func _fit_boots() -> Dictionary:
 ## Bins of the shaft profile around the shin (knee -> ankle) axis: height step (m) and angle count.
 const TUCK_H := 0.01
 const TUCK_ANG := 24
-## How far the tucked trousers sit inside the shaft, and how steeply they blouse out above its top (radius per height).
+## How far the tucked trousers sit inside the shaft.
 const TUCK_INSET := 0.008
-const TUCK_FLARE := 0.7
-const TUCK_BLOUSE := 0.12
+## Bloused trousers: the hem covers BLOUSE_DOWN of the shaft's top and rolls under into it over BLOUSE_ROLL; the cloth
+## puffs up to BLOUSE_PUFF past the leather, gathered into BLOUSE_PLEATS folds (+-BLOUSE_PLEAT of the puff), up to
+## BLOUSE_UP above the rim, then eases back to the fitted leg over BLOUSE_BLEND.
+const BLOUSE_DOWN := 0.035
+const BLOUSE_ROLL := 0.012
+const BLOUSE_UP := 0.07
+const BLOUSE_BLEND := 0.05
+const BLOUSE_PUFF := 0.018
+const BLOUSE_PLEATS := 7.0
+const BLOUSE_PLEAT := 0.45
 ## Body hidden under the boots up to this far above the shaft top (the rim's thickness covers the edge) and, with the
-## trousers tucked in (pulled in past the shin's skin), up to TUCK_BLOUSE + TUCK_HIDE_EXTRA above it.
+## trousers bloused over them, up to BLOUSE_UP + TUCK_HIDE_EXTRA above it.
 const BOOT_HIDE_ABOVE := 0.005
 const TUCK_HIDE_EXTRA := 0.03
 
@@ -1351,9 +1359,9 @@ func _under_boots(shafts: Array, above: float) -> PackedInt32Array:
 	return out
 
 
-## The fitted trousers with their legs tucked into the (rigid) boots: every trouser vertex below a shaft top is pulled
-## toward the shin axis to just inside the shaft, and above the top the allowed radius widens at TUCK_FLARE so the cloth
-## blouses over the rim. Returned per catalogued legs part as replacement vertex positions ({part id:
+## The fitted trousers bloused over the (rigid) boots: below a hem just under each shaft top the legs are pulled inside
+## the leather, the hem rolls under, and above it the cloth puffs out over the rim in gathered folds before easing back
+## to the fitted leg. Returned per catalogued legs part as replacement vertex positions ({part id:
 ## PackedVector3Array}, empty when none are fitted); OutfitAssembler swaps them in only when both are worn, so the boots
 ## themselves keep their modelled shape.
 func _tuck(fit: Dictionary) -> Dictionary:
@@ -1367,41 +1375,67 @@ func _tuck(fit: Dictionary) -> Dictionary:
 
 
 func _tuck_one(fit: Dictionary, part: SoldierPart) -> PackedVector3Array:
-	if part.tags.has("over_boot"):
+	if not part.tags.has("bloused"):
 		return _over_one(fit, part)
 	var pv: PackedVector3Array = part.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 	var out := pv.duplicate()
 	var moved := 0
 	for sh in fit["shafts"]:
 		var top: PackedFloat32Array = sh["top"]
-		var rim := PackedFloat32Array()    # shaft radius at its top, per angle
-		rim.resize(TUCK_ANG)
+		var orim := PackedFloat32Array()    # shaft's outer radius at its top, per angle
+		orim.resize(TUCK_ANG)
 		for a in TUCK_ANG:
-			rim[a] = _shaft_radius(sh, top[a] - TUCK_H, a)
+			orim[a] = _shaft_radius(sh, top[a] - TUCK_H, a, "oprof")
 		var ank: Vector3 = sh["ank"]
 		var d: Vector3 = sh["d"]
 		for i in pv.size():
 			if (pv[i].x - sh["cx"]) * sh["side"] <= 0.0:
 				continue
 			var c := _polar(sh, pv[i])
+			if c.y > 0.2 or c.y <= 0.0:
+				continue
 			var a := int(c.z)
-			var allow := INF
-			if c.x < top[a]:
-				allow = _shaft_radius(sh, c.x, a) - TUCK_INSET
-			elif c.x < top[a] + TUCK_BLOUSE:
-				allow = rim[a] - TUCK_INSET * 0.5 + (c.x - top[a]) * TUCK_FLARE
-			if c.y > allow and allow > 0.0:
+			var hem := top[a] - BLOUSE_DOWN
+			var r := c.y
+			if c.x < hem - BLOUSE_ROLL:
+				# Inside the shaft: never seen, kept clear of the leather.
+				r = minf(c.y, _shaft_radius(sh, c.x, a) - TUCK_INSET)
+			elif c.x < hem:
+				# The hem rolls under the blouse into the shaft.
+				var o := _shaft_radius(sh, c.x, a, "oprof") + OVER_EASE
+				var f := (c.x - (hem - BLOUSE_ROLL)) / BLOUSE_ROLL
+				r = lerpf(_shaft_radius(sh, c.x, a) - TUCK_INSET, o, f)
+			elif c.x < top[a] + BLOUSE_UP + BLOUSE_BLEND:
+				var o: float = (_shaft_radius(sh, c.x, a, "oprof") if c.x < top[a] - TUCK_H else orim[a]) + OVER_EASE
+				var t := clampf((c.x - hem) / (BLOUSE_DOWN + BLOUSE_UP), 0.0, 1.0)
+				var q := pv[i] - ank
+				var th := atan2(q.dot(sh["e2"]), q.dot(sh["e1"]))
+				var bulge := BLOUSE_PUFF * sin(PI * pow(t, 0.6)) * (1.0 + BLOUSE_PLEAT * sin(th * BLOUSE_PLEATS))
+				r = maxf(c.y, o) + bulge
+				if c.x > top[a] + BLOUSE_UP:
+					r = lerpf(r, c.y, smoothstep(0.0, 1.0, (c.x - top[a] - BLOUSE_UP) / BLOUSE_BLEND))
+			if is_finite(r) and r > 0.0 and absf(r - c.y) > 1e-5:
 				var axial := ank + d * (pv[i] - ank).dot(d)
-				out[i] = axial + (pv[i] - axial) * (allow / c.y)
+				out[i] = axial + (pv[i] - axial) * (r / c.y)
 				moved += 1
-	print("tucked %d of %d %s vertices into the boots" % [moved, pv.size(), part.id])
+	print("bloused %d of %d %s vertices over the boots" % [moved, pv.size(), part.id])
 	return out
 
 
-## Trousers tagged "over_boot" go over the shaft instead: every vertex beside the boot (below its top) is pushed out to
-## OVER_EASE past the shaft's outer surface, fading out over OVER_BLEND above the top so the leg falls straight.
+## Trousers worn over the boots (every legs part not tagged "bloused") hang straight: beside the shaft each leg is a tube
+## OVER_EASE past the collar's outer radius (per angle), draped over the boot wherever it swells past that (the instep),
+## fading back to the fitted leg over OVER_BLEND above the top. The leg below that is remapped (not clamped, so the
+## cloth keeps its spacing) down to a hem OVER_HEM along the shin from the ankle joint: the bottom of the laces.
 const OVER_EASE := 0.008
 const OVER_BLEND := 0.08
+## The tube follows the shaft's collar: its widest over this band below the top.
+const OVER_COLLAR := 0.04
+const OVER_HEM := -0.01
+## The drape over the instep never rises more than this past the tube; the toe box below stays covered by the boot.
+const OVER_INSTEP := 0.025
+## Height bins for the leg's envelope, and the deepest fold kept below it.
+const OVER_ENV_H := 0.02
+const OVER_FOLD := 0.02
 
 
 func _over_one(fit: Dictionary, part: SoldierPart) -> PackedVector3Array:
@@ -1412,21 +1446,74 @@ func _over_one(fit: Dictionary, part: SoldierPart) -> PackedVector3Array:
 		var top: PackedFloat32Array = sh["top"]
 		var ank: Vector3 = sh["ank"]
 		var d: Vector3 = sh["d"]
+		# Tube radius per angle: the collar's widest, plus ease.
+		var tube := PackedFloat32Array()
+		tube.resize(TUCK_ANG)
+		for a in TUCK_ANG:
+			var r := 0.0
+			var h := top[a] - OVER_COLLAR
+			while h < top[a]:
+				var o := _shaft_radius(sh, h, a, "oprof")
+				if o < INF:
+					r = maxf(r, o)
+				h += TUCK_H
+			tube[a] = r + OVER_EASE
+		# The leg's lowest point per angle: the stretch below the blend is lifted by remapping it onto [hem, blend], so
+		# the cloth keeps its spacing (and its texture) instead of piling up at the hem.
+		var lo := PackedFloat32Array()
+		lo.resize(TUCK_ANG)
+		lo.fill(INF)
+		# The leg's outer envelope per (angle, height bin): each vertex is pushed out by the tube's gap to it, so the
+		# folds keep their depth instead of all landing on one cylinder (which stacks them into streaks).
+		var env := {}
+		for i in pv.size():
+			if (pv[i].x - sh["cx"]) * sh["side"] <= 0.0:
+				continue
+			var c := _polar(sh, pv[i])
+			if c.y > 0.0 and c.y <= 0.2 and c.x <= top[int(c.z)] + OVER_BLEND:
+				lo[int(c.z)] = minf(lo[int(c.z)], c.x)
+				var key := Vector2i(int(c.z), floori(c.x / OVER_ENV_H))
+				env[key] = maxf(env.get(key, 0.0), c.y)
 		for i in pv.size():
 			if (pv[i].x - sh["cx"]) * sh["side"] <= 0.0:
 				continue
 			var c := _polar(sh, pv[i])
 			var a := int(c.z)
-			if c.y > 0.2 or c.x > top[a] + OVER_BLEND:
+			if c.y > 0.2 or c.y <= 0.0 or c.x > top[a] + OVER_BLEND:
 				continue
-			var need := _shaft_radius(sh, minf(c.x, top[a] - TUCK_H), a, "oprof") + OVER_EASE
-			if c.x > top[a]:
-				need = lerpf(need, c.y, (c.x - top[a]) / OVER_BLEND)
-			if c.y < need and need < INF and c.y > 0.0:
-				var axial := ank + d * (pv[i] - ank).dot(d)
-				out[i] = axial + (pv[i] - axial) * (need / c.y)
-				moved += 1
-	print("pushed %d of %d %s vertices out over the boots" % [moved, pv.size(), part.id])
+			# Everything is sampled smoothly between the angle bins (and the envelope between height bins too): stepping
+			# from bin to bin tears the cloth into horizontal streaks.
+			var q: Vector3 = pv[i] - ank
+			var af := (Vector2(q.dot(sh["e1"]), q.dot(sh["e2"])).angle() + PI) / TAU * TUCK_ANG - 0.5
+			var a0 := posmod(floori(af), TUCK_ANG)
+			var a1 := (a0 + 1) % TUCK_ANG
+			var wa := af - floorf(af)
+			var t_top := lerpf(top[a0], top[a1], wa)
+			var low := lerpf(minf(lo[a0], 1.0), minf(lo[a1], 1.0), wa)
+			var hf := c.x / OVER_ENV_H - 0.5
+			var h0 := floori(hf)
+			var wh := hf - h0
+			var e := 0.0
+			for k in 4:
+				var kk := Vector2i(a0 if k < 2 else a1, h0 + (k & 1))
+				e += float(env.get(kk, c.y)) * (wa if k >= 2 else 1.0 - wa) * (wh if k & 1 else 1.0 - wh)
+			var tb := t_top + OVER_BLEND
+			var h := c.x
+			if c.x < tb:
+				h = OVER_HEM + (c.x - low) * (tb - OVER_HEM) / maxf(tb - low, 0.001)
+			# Hang at the collar's tube, draped over the boot where it swells past that (the instep under the laces).
+			var o0 := _shaft_radius(sh, h, a0, "oprof")
+			var o1 := _shaft_radius(sh, h, a1, "oprof")
+			var tr := lerpf(tube[a0], tube[a1], wa)
+			var drape := minf(lerpf(o0 if o0 < INF else 0.0, o1 if o1 < INF else 0.0, wa) + OVER_EASE, tr + OVER_INSTEP)
+			var r := maxf(tr, drape) + maxf(c.y - e, -OVER_FOLD)
+			if c.x > t_top:
+				r = lerpf(r, c.y, smoothstep(0.0, 1.0, (c.x - t_top) / OVER_BLEND))
+			var axial := ank + d * (pv[i] - ank).dot(d)
+			var radial := (pv[i] - axial) / c.y
+			out[i] = ank + d * h + radial * maxf(r, c.y)
+			moved += 1
+	print("hung %d of %d %s vertices straight over the boots" % [moved, pv.size(), part.id])
 	return out
 
 
@@ -2154,7 +2241,7 @@ func _save(name: String, fit: Dictionary, weights: Array, hide: PackedInt32Array
 		mesh.set_meta("leg_u" if bottom_wear else "sleeve_u", fit["u"])
 	elif not (fit["tuck"] as Dictionary).is_empty():
 		mesh.set_meta("tuck", fit["tuck"])
-		var th := _under_boots(fit["shafts"], TUCK_BLOUSE + TUCK_HIDE_EXTRA)
+		var th := _under_boots(fit["shafts"], BLOUSE_UP + TUCK_HIDE_EXTRA)
 		var ths := {}
 		for id in fit["tuck"]:
 			ths[id] = th
