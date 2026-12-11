@@ -3,7 +3,8 @@ extends RefCounted
 ## Turns a SoldierLoadout into meshes on a base-body skeleton:
 ##   1. resolve: drop parts whose requires fail, or whose slot a drawn part hides (on its layer or above; see SoldierPart)
 ##   2. tucks: an outer part's "tuck" meta swaps in another drawn part's tucked shape (trousers inside boots), and its
-##      "tuck_hide" drops the extra skin that shape then covers
+##      "tuck_hide" drops the extra skin that shape then covers; a part's own "under" meta ({other part id: its vertices
+##      pulled inside that one}) is applied for each such part drawn (a head squeezed inside a helmet), deltas summed
 ##   3. the body without every triangle a drawn part covers ("hide_body"), so skin never pokes through
 ##   4. one MeshInstance3D per drawn part (named by its id) skinned to the body's Skin
 ## Everything built is shared: tucked meshes per (part, tucker), materials per part, and covered bodies per (body mesh,
@@ -78,7 +79,7 @@ static func dress(skel: Skeleton3D, body: MeshInstance3D, base_mesh: ArrayMesh, 
 	for p in drawn:
 		var mi := MeshInstance3D.new()
 		mi.name = String(p.id)
-		mi.mesh = _tucked_mesh(p, tuck[String(p.id)]) if tuck.has(String(p.id)) else p.mesh
+		mi.mesh = _tucked_mesh(p, tuck[String(p.id)]) if tuck.has(String(p.id)) else _under_mesh(p, ids)
 		mi.skin = body.skin
 		skel.add_child(mi)
 		mi.skeleton = mi.get_path_to(skel)
@@ -119,6 +120,39 @@ static func _tucked_mesh(p: SoldierPart, by: SoldierPart) -> ArrayMesh:
 	if (a[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() != pos.size():
 		push_warning("tuck of %s by %s does not match its mesh; refit %s" % [p.id, by.id, by.id])
 		return p.mesh
+	a[Mesh.ARRAY_VERTEX] = pos
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {},
+			p.mesh.surface_get_format(0) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
+	for meta in p.mesh.get_meta_list():
+		m.set_meta(meta, p.mesh.get_meta(meta))
+	_tucked[k] = m
+	return m
+
+
+## `p` pulled inside the drawn parts its "under" meta names (each one's offsets added), or its own mesh.
+static func _under_mesh(p: SoldierPart, ids: PackedStringArray) -> ArrayMesh:
+	var under: Dictionary = p.mesh.get_meta("under", {})
+	var by := PackedStringArray()
+	for other in under:
+		if String(other) in ids:
+			by.append(String(other))
+	if by.is_empty():
+		return p.mesh
+	by.sort()
+	var k := "%s|under|%s" % [p.id, ",".join(by)]
+	if _tucked.has(k):
+		return _tucked[k]
+	var a := p.mesh.surface_get_arrays(0)
+	var base: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	var pos := base.duplicate()
+	for other in by:
+		var u: PackedVector3Array = under[other]
+		if u.size() != base.size():
+			push_warning("under %s of %s does not match its mesh; refit %s" % [other, p.id, p.id])
+			continue
+		for i in pos.size():
+			pos[i] += u[i] - base[i]
 	a[Mesh.ARRAY_VERTEX] = pos
 	var m := ArrayMesh.new()
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {},

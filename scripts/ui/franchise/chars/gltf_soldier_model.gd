@@ -194,6 +194,7 @@ func _init() -> void:
 	if base_body:
 		_kit.set_shader_parameter("albedo_tex", load(BASE_ALBEDO_PATH))
 		_kit.set_shader_parameter("mr_tex", _plain_cloth())
+		_kit.set_shader_parameter("skin_by_hue", true)
 	else:
 		_kit.set_shader_parameter("albedo_tex", ALBEDO)
 		_kit.set_shader_parameter("normal_tex", NORMAL)
@@ -223,6 +224,12 @@ func set_loadout(l: SoldierLoadout) -> void:
 	if l != null:
 		_worn = OutfitAssembler.dress(_skel, _body, _bare_mesh, l)
 		_tint_worn()
+	_head_ratio = Vector3.ZERO
+	for mi in _worn:
+		var p := PartCatalog.get_part(StringName(mi.name))
+		if p != null and p.mesh != null and p.mesh.has_meta("skin_ratio"):
+			_head_ratio = p.mesh.get_meta("skin_ratio")
+	_apply_skin()
 
 
 func _build_rifle() -> void:
@@ -391,12 +398,28 @@ func _tint_worn() -> void:
 
 ## The skin tone (Look.SKIN): the baked skin scaled channel by channel by `tone / SKIN_BAKED` (linear), so SKIN_BAKED
 ## keeps the bake and the face keeps its shading and features. The ratio is softened (^SKIN_GAMMA) so the darkest tones
-## keep readable features under the broadcast lighting.
+## keep readable features under the broadcast lighting. A worn head part (face slot) brings its own skin, so while one is
+## worn the body's remaining skin follows the head's tone (its "skin_ratio" mesh meta) instead.
 func set_skin(color: Color) -> void:
-	var t := color.srgb_to_linear()
+	_skin_tone = color
+	_apply_skin()
+
+
+func _apply_skin() -> void:
+	if _head_ratio != Vector3.ZERO:
+		_kit.set_shader_parameter("skin_ratio", _head_ratio)
+		return
+	if _skin_tone.a <= 0.0:
+		_kit.set_shader_parameter("skin_ratio", Vector3.ONE)
+		return
+	var t := _skin_tone.srgb_to_linear()
 	var b := SKIN_BAKED.srgb_to_linear()
 	_kit.set_shader_parameter("skin_ratio", Vector3(pow(t.r / b.r, SKIN_GAMMA), pow(t.g / b.g, SKIN_GAMMA),
 			pow(t.b / b.b, SKIN_GAMMA)))
+
+
+var _skin_tone := Color(0, 0, 0, 0)   # the requested tone; alpha 0 = none (the bake)
+var _head_ratio := Vector3.ZERO       # a worn head's skin over the body's bake; zero = no head worn
 
 
 const SKIN_GAMMA := 0.6

@@ -24,6 +24,8 @@ uniform float detail : hint_range(0.0, 1.0) = 0.75;
 uniform float solid_detail : hint_range(0.0, 1.0) = 0.3;
 uniform float camo : hint_range(0.0, 1.0) = 0.0;
 uniform float strength : hint_range(0.0, 1.0) = 1.0;
+// No mask (the base body, whose texture is skin and grey/white underwear only): skin is any saturated texel.
+uniform bool skin_by_hue = false;
 
 float shade(float l, float mean, float d) {
 	return clamp(mix(1.0, l / mean, d), 0.0, 2.5);
@@ -32,6 +34,10 @@ float shade(float l, float mean, float d) {
 void fragment() {
 	vec3 a = texture(albedo_tex, UV).rgb;
 	vec4 m = texture(mask_tex, UV) * strength;
+	if (skin_by_hue) {
+		float hi = max(a.r, max(a.g, a.b));
+		m.b = smoothstep(0.08, 0.18, (hi - min(a.r, min(a.g, a.b))) / max(hi, 1e-4));
+	}
 	float l = dot(a, vec3(0.2126, 0.7152, 0.0722));
 	vec3 shirt = mix(main_col, trim_col, m.a) * shade(l, mean_lum.x, detail);
 	vec3 legs = second_col * shade(l, mean_lum.y, solid_detail);

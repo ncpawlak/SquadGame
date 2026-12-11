@@ -105,6 +105,19 @@ func _run() -> void:
 	_check(lab.loadout.part_ids() == before and m.skeleton().get_node_or_null("glove_tactical_L") != null,
 			"reload parts keeps the loadout")
 
+	# a head part: the body's skin follows its tone, and under a helmet its skull is tucked inside
+	lab.clear_outfit()
+	var head := PartCatalog.get_part(&"head_h1")
+	if head != null:
+		lab.equip("head_h1")
+		_check(m.body_instance().mesh.surface_get_array_index_len(0) / 3 < bare and m._kit.get_shader_parameter("skin_ratio")
+				== head.mesh.get_meta("skin_ratio"), "a head part replaces the head and sets the body's skin to its tone")
+		var free_skull: Mesh = (m.skeleton().get_node("head_h1") as MeshInstance3D).mesh
+		lab.equip("helmet_mich")
+		_check((m.skeleton().get_node("head_h1") as MeshInstance3D).mesh != free_skull, "a helmet tucks the head under it")
+		lab.equip("none", "face")
+		_check(m._head_ratio == Vector3.ZERO, "taking it off gives the skin back to the Look")
+
 	# team kit: a team's home / away colours on the shirt, kept through a redress; "" goes back to the bake
 	lab.equip("shirt_combat")
 	lab.set_team("BKN")

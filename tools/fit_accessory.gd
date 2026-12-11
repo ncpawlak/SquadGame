@@ -15,6 +15,9 @@ extends "res://tools/fit_garment.gd"
 ##   headset  ear defenders with a headband over the crown (cups at ±X): rigid on the Head, scaled so the cushions
 ##            clear the ears, the band lifted onto the crown. Writes <id> (slot ears, needs no helmet) and <id>_cups (the
 ##            band cut off, for wearing under a helmet with a "mount" tag).
+##   head     a bald Meshy head or bust (Y up, face +Z): scaled so its skull matches the body's, crowns aligned, cut under
+##            the shirt collar with its neck faded onto the body's, skinned from the body's neck and head. Writes <id> in
+##            slot face (SKIN layer, tag "head"), hiding the body's head and neck above the cut.
 ## The .res / textures / .tres are written like the garment fitter's (hide_body meta only); run --import and then
 ## fit_garment.gd -- --part <id> once the textures are new. New parts get the kind's layer, tags, requires and name;
 ## refitting keeps hand edits.
@@ -59,7 +62,7 @@ var o_mat: StandardMaterial3D
 func _main() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() < 3:
-		printerr("usage: -- <accessory.fbx> <glove|wrist|guard|headset> <part id> [fingerless]")
+		printerr("usage: -- <accessory.fbx> <glove|wrist|guard|headset|head> <part id> [fingerless]")
 		quit(1)
 		return
 	o_mat = _load_garment(args[0].replace("\\", "/"))
@@ -91,6 +94,10 @@ func _main() -> void:
 			_reset(false)
 			r = _fit_headset(true)
 			_emit(id + "_cups", ["ears"], r, SoldierPart.Layer.ACCESSORY, PackedStringArray(), {"headgear": "mount"}, [])
+		"head":
+			_reset(false)
+			var r := _fit_head()
+			_emit(id, ["face"], r, SoldierPart.Layer.SKIN, PackedStringArray(["head"]), {}, [])
 		_:
 			printerr("unknown kind ", kind)
 			quit(1)
@@ -151,6 +158,10 @@ func _emit(id: String, part_slots: Array, r: Dictionary, layer: int, tags: Packe
 	var mesh := st.commit()
 	mesh.resource_name = id
 	mesh.set_meta("hide_body", r["hide"])
+	if r.has("under"):
+		mesh.set_meta("under", r["under"])
+	if r.has("skin_ratio"):
+		mesh.set_meta("skin_ratio", r["skin_ratio"])
 	ResourceSaver.save(mesh, out + id + ".res", ResourceSaver.FLAG_COMPRESS)
 	print("saved %s.res: %d verts, %d tris, hides %d body tris, %s" % [id, sv.size(), sidx.size() / 3,
 		(r["hide"] as PackedInt32Array).size(), mesh.get_aabb()])
@@ -845,3 +856,290 @@ func _fit_headset(cups_only: bool) -> Dictionary:
 			covered[i] = 1
 	var w := _rigid(pos.size(), "Head")
 	return {"pos": pos, "nrm": nrm, "bones": w[0], "weights": w[1], "hide": _tris(covered)}
+
+
+# --- head ---------------------------------------------------------------------------------------------------------
+
+## The skull band (metres below the crown) whose width and depth the head is scaled and centred by: above the ears and
+## brow, where every head is just skull.
+const SKULL_BAND := Vector2(0.03, 0.07)
+## The neck cut, this far below the shirt collar's lowest lip; the head's neck is blended onto the body's from the cut
+## (exactly the body's) up to NECK_BLEND above it (the head's own).
+const NECK_UNDER_COLLAR := 0.015
+const NECK_BLEND := 0.06
+const NECK_INSET := 0.006
+const NECK_REACH := 0.09
+const NECK_BINS := 24
+## Head skin this far proud of its own neck surface (the chin, the jaw) starts to be spared the neck blend; fully at twice.
+const CHIN_PROUD := 0.012
+
+
+## A Meshy head or bust (Y up, face +Z): scaled uniformly so its skull matches the body's over SKULL_BAND, crowns
+## aligned; cut under the collar, its neck faded onto the body's so the seam closes; skinned from the body's neck and head;
+## the body above the cut hidden.
+func _fit_head() -> Dictionary:
+	var neck := _bone("Neck")
+	var b_neck := _bind("Neck")
+	var b_head := _bind("Head")
+	var hw := PackedFloat32Array()
+	hw.resize(bv.size())
+	var top := -INF
+	for i in bv.size():
+		var w := 0.0
+		for k in bper:
+			if bb[i * bper + k] in [b_neck, b_head]:
+				w += bw[i * bper + k]
+		hw[i] = w
+		if w > 0.5:
+			top = maxf(top, bv[i].y)
+	var body_skull := _skull(bv, func(i): return hw[i] > 0.9, top, 1.0)
+	# The Meshy head's crown and skull, iterated since its band depends on the scale.
+	var mb := _aabb(sv)
+	var m_top := mb.position.y + mb.size.y
+	var s := body_skull.x / (0.5 * mb.size.x)
+	var m_skull := Vector3.ZERO
+	for it in 6:
+		m_skull = _skull(sv, func(_i): return true, m_top, s)
+		s = body_skull.x / m_skull.x
+	print("head: body crown %.3f, skull half-width %.4f (z %.4f); source %s, skull half-width %.3f; scale %.5f" % [
+		top, body_skull.x, body_skull.z, mb, m_skull.x, s])
+	var pos := PackedVector3Array()
+	var nrm := PackedVector3Array()
+	for i in sv.size():
+		var v := sv[i]
+		pos.append(Vector3(neck.x + (v.x - m_skull.y) * s, top + (v.y - m_top) * s, body_skull.z + (v.z - m_skull.z) * s))
+		nrm.append(sn[i])
+	sv = pos
+	# The collar: the combat shirt's top near the neck, lowest round it.
+	var cut := neck.y + 0.03
+	var shirt := PartCatalog.get_part(&"shirt_combat")
+	var tops := PackedFloat32Array()
+	tops.resize(NECK_BINS)
+	tops.fill(-INF)
+	if shirt != null:
+		var sp: PackedVector3Array = shirt.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		for v in sp:
+			var d := Vector2(v.x - neck.x, v.z - neck.z)
+			if v.y > neck.y - 0.06 and d.length() < 0.09:
+				var k := int(floor((atan2(d.y, d.x) + PI) / TAU * NECK_BINS)) % NECK_BINS
+				tops[k] = maxf(tops[k], v.y)
+		var lip := INF
+		for t in tops:
+			if t > -INF:
+				lip = minf(lip, t)
+		print("head: collar lip lowest %.3f, highest %.3f (neck bone %.3f)" % [lip, Array(tops).max(), neck.y])
+		cut = lip - NECK_UNDER_COLLAR
+	# Cut: triangles wholly below go, the rest have their low corners raised onto the cut.
+	var keep := PackedInt32Array()
+	for t in sidx.size() / 3:
+		var any := false
+		for j in 3:
+			if sv[sidx[t * 3 + j]].y >= cut:
+				any = true
+		if any:
+			keep.append_array([sidx[t * 3], sidx[t * 3 + 1], sidx[t * 3 + 2]])
+	sn = nrm
+	_compact(keep)
+	for i in sv.size():
+		sv[i].y = maxf(sv[i].y, cut)
+	# The body's neck: centre (its skin's box middle, within NECK_REACH of the bone) and radius per (1 cm, angle) bin,
+	# the innermost skin there, since the trapezius and jaw share the bins farther out.
+	var prof := {}
+	var cen := {}
+	var near := func(i: int) -> bool:
+		return hw[i] > 0.3 and bv[i].y > cut - 0.02 and bv[i].y < cut + NECK_BLEND + 0.02 \
+				and Vector2(bv[i].x - neck.x, bv[i].z - neck.z).length() < NECK_REACH
+	for i in bv.size():
+		if near.call(i):
+			var yk := int(floor(bv[i].y / 0.01))
+			var b: Rect2 = cen.get(yk, Rect2(bv[i].x, bv[i].z, 0, 0))
+			cen[yk] = b.expand(Vector2(bv[i].x, bv[i].z))
+	for yk in cen:
+		cen[yk] = (cen[yk] as Rect2).get_center()
+	for i in bv.size():
+		if near.call(i):
+			var yk := int(floor(bv[i].y / 0.01))
+			var d := Vector2(bv[i].x, bv[i].z) - (cen[yk] as Vector2)
+			var key := Vector2i(yk, _neck_bin(d))
+			if d.length() > 0.02:
+				prof[key] = minf(prof.get(key, INF), d.length())
+	# The head's own neck: its innermost skin per (1 cm, angle) bin round the body's centre. What stands proud of it
+	# (a long face's chin and jaw) is the face, not neck, and is left alone.
+	var centre := func(yk: int):
+		for up in 8:
+			if cen.has(yk + up):
+				return cen[yk + up]
+		return null
+	var hprof := {}
+	for i in sv.size():
+		if sv[i].y > cut + NECK_BLEND:
+			continue
+		var yk := int(floor(sv[i].y / 0.01))
+		var c0 = centre.call(yk)
+		if c0 == null:
+			continue
+		var d := Vector2(sv[i].x, sv[i].z) - (c0 as Vector2)
+		var key := Vector2i(yk, _neck_bin(d))
+		hprof[key] = minf(hprof.get(key, INF), d.length())
+	var moved := 0
+	var spared := 0
+	for i in sv.size():
+		var f := 1.0 - clampf((sv[i].y - cut) / NECK_BLEND, 0.0, 1.0)
+		f = f * f * (3.0 - 2.0 * f)
+		if f > 0.0:
+			var yk := int(floor(sv[i].y / 0.01))
+			var c0 = centre.call(yk)
+			if c0 != null:
+				var d := Vector2(sv[i].x, sv[i].z) - (c0 as Vector2)
+				var a := _neck_bin(d)
+				var own := INF
+				for da in [-1, 0, 1]:
+					own = minf(own, hprof.get(Vector2i(yk, (a + da + NECK_BINS) % NECK_BINS), INF))
+				var proud := d.length() - own
+				if proud > CHIN_PROUD:
+					f *= 1.0 - smoothstep(CHIN_PROUD, 2.0 * CHIN_PROUD, proud)
+					if f <= 0.0:
+						spared += 1
+		# Under the collar the neck goes fully onto the body's, NECK_INSET inside, so it can't poke through the shirt.
+		var ck := int(floor((atan2(sv[i].z - neck.z, sv[i].x - neck.x) + PI) / TAU * NECK_BINS)) % NECK_BINS
+		var inset := 0.0
+		if sv[i].y < tops[ck] + 0.005:
+			f = 1.0
+			inset = NECK_INSET
+		if f <= 0.0:
+			continue
+		# Below the neck-weighted skin (the neck's base) the lowest profile above with this angle stands in.
+		var yk := int(floor(sv[i].y / 0.01))
+		var c := Vector2.ZERO
+		var d := Vector2.ZERO
+		var r := 0.0
+		var n := 0
+		for up in 8:
+			if cen.has(yk + up):
+				c = cen[yk + up]
+				d = Vector2(sv[i].x, sv[i].z) - c
+				var a := _neck_bin(d)
+				for da in [-1, 0, 1]:
+					var key := Vector2i(yk + up, (a + da + NECK_BINS) % NECK_BINS)
+					if prof.has(key):
+						r += prof[key]
+						n += 1
+				if n > 0:
+					break
+		if n == 0 or d.length() < 1e-5:
+			continue
+		var nd := d.normalized() * lerpf(d.length(), r / n - inset, f)
+		sv[i].x = c.x + nd.x
+		sv[i].z = c.y + nd.y
+		moved += 1
+	print("head: cut at %.3f, %d verts blended onto the neck, %d spared (chin); %d verts, %d tris" % [cut, moved, spared,
+			sv.size(), sidx.size() / 3])
+	var w := _copy_weights(sv, func(i): return hw[i] > 0.3)
+	var covered := PackedByteArray()
+	covered.resize(bv.size())
+	for i in bv.size():
+		if hw[i] > 0.3 and bv[i].y > cut + 0.003:
+			covered[i] = 1
+	var under := _under_headgear(Vector3(neck.x, top - 0.1, body_skull.z))
+	return {"pos": sv, "nrm": sn, "bones": w[0], "weights": w[1], "hide": _tris(covered), "under": under,
+		"skin_ratio": _skin_ratio(neck, cut, hw)}
+
+
+## The head's neck skin over the body's (linear, channel by channel) in the band just above the cut, so the model can
+## tint the body's remaining skin (the neck under the collar, the wrists) to the head's tone.
+func _skin_ratio(neck: Vector3, cut: float, hw: PackedFloat32Array) -> Vector3:
+	var lo := cut + 0.01
+	var hi := cut + 0.05
+	var head_img := o_mat.albedo_texture.get_image()
+	if head_img.is_compressed():
+		head_img.decompress()
+	var head := _mean_skin(head_img, suv, func(i): return sv[i].y > lo and sv[i].y < hi, sv.size())
+	var body := (load(BODY) as PackedScene).instantiate()
+	var mi: MeshInstance3D = body.find_children("*", "MeshInstance3D", true, false)[0]
+	var buv: PackedVector2Array = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV]
+	body.free()
+	var body_img := Image.load_from_file(ProjectSettings.globalize_path(BODY_ALBEDO))
+	var bod := _mean_skin(body_img, buv, func(i): return hw[i] > 0.3 and bv[i].y > lo and bv[i].y < hi \
+			and Vector2(bv[i].x - neck.x, bv[i].z - neck.z).length() < NECK_REACH, bv.size())
+	var r := Vector3(head.x / bod.x, head.y / bod.y, head.z / bod.z)
+	print("head: neck skin %s vs body %s (linear), ratio %s" % [head, bod, r])
+	return r
+
+
+static func _mean_skin(img: Image, uvs: PackedVector2Array, pick: Callable, n: int) -> Vector3:
+	var sum := Vector3.ZERO
+	var k := 0
+	for i in n:
+		if not pick.call(i):
+			continue
+		var uv := uvs[i]
+		var c := img.get_pixel(clampi(int(uv.x * img.get_width()), 0, img.get_width() - 1),
+				clampi(int(uv.y * img.get_height()), 0, img.get_height() - 1))
+		if c.get_luminance() < 0.15 or c.s < 0.15:
+			continue
+		c = c.srgb_to_linear()
+		sum += Vector3(c.r, c.g, c.b)
+		k += 1
+	return sum / maxi(k, 1)
+
+
+## For each headgear and ears part: the head's vertices pulled UNDER_CLEAR inside its inner surface wherever it covers
+## them (spherical bins round `c`, the inner surface the nearest part vertex per bin), so a skull or ears wider than the
+## base body's stay inside a helmet's shell and a headset's cushions.
+func _under_headgear(c: Vector3) -> Dictionary:
+	var out := {}
+	for q in PartCatalog.all():
+		if q.mesh == null or not (q.slots.has("headgear") or q.slots.has("ears")):
+			continue
+		var qv: PackedVector3Array = q.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var rin := {}
+		for v in qv:
+			var b := _sph_bin(v - c)
+			rin[b] = minf(rin.get(b, INF), (v - c).length())
+		var pos := sv.duplicate()
+		var moved := 0
+		for i in sv.size():
+			var d := sv[i] - c
+			var b := _sph_bin(d)
+			if not rin.has(b):
+				continue
+			var r := INF
+			for da in [-1, 0, 1]:
+				for de in [-1, 0, 1]:
+					r = minf(r, rin.get(Vector2i((b.x + da + UNDER_AZ) % UNDER_AZ, b.y + de), INF))
+			var lim := r - UNDER_CLEAR
+			if d.length() > lim and lim > 0.0:
+				pos[i] = c + d.normalized() * lim
+				moved += 1
+		if moved > 0:
+			out[String(q.id)] = pos
+		print("head under %s: %d verts pulled in" % [q.id, moved])
+	return out
+
+
+const UNDER_CLEAR := 0.003
+const UNDER_AZ := 96
+const UNDER_EL := 48
+
+
+func _sph_bin(d: Vector3) -> Vector2i:
+	var l := maxf(d.length(), 1e-6)
+	var az := int(floor((atan2(d.x, d.z) + PI) / TAU * UNDER_AZ)) % UNDER_AZ
+	var el := clampi(int(floor((asin(clampf(d.y / l, -1.0, 1.0)) + PI * 0.5) / PI * UNDER_EL)), 0, UNDER_EL - 1)
+	return Vector2i(az, el)
+
+
+## Over the skull band below `crown` (metres / scale): (half-width, middle x, middle z).
+func _skull(p: PackedVector3Array, take: Callable, crown: float, scale: float) -> Vector3:
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for i in p.size():
+		var dy := (crown - p[i].y) * scale
+		if dy >= SKULL_BAND.x and dy <= SKULL_BAND.y and take.call(i):
+			lo = Vector2(minf(lo.x, p[i].x), minf(lo.y, p[i].z))
+			hi = Vector2(maxf(hi.x, p[i].x), maxf(hi.y, p[i].z))
+	return Vector3(0.5 * (hi.x - lo.x), 0.5 * (hi.x + lo.x), 0.5 * (hi.y + lo.y))
+
+
+func _neck_bin(d: Vector2) -> int:
+	return int(floor((atan2(d.y, d.x) + PI) / TAU * NECK_BINS)) % NECK_BINS
