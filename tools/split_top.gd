@@ -18,7 +18,7 @@ const BODY := "res://assets/characters/soldier/soldier_base_body.scn"
 ## (metres, 0 for none).
 const CUTS := {
 	"long": {"ring": "wrist", "band": 0.0, "thick": 0.0, "name": "Long sleeve"},
-	"rolled": {"ring": "above_elbow", "band": 0.07, "thick": 0.01, "name": "Rolled sleeve"},
+	"rolled": {"ring": "mid_forearm", "band": 0.07, "thick": 0.01, "name": "Rolled sleeve"},
 	"short": {"ring": "mid_bicep", "band": 0.014, "thick": 0.004, "name": "Short sleeve"},
 }
 ## Skin this close (metres along the arm) above a cut stays drawn: the cut edge lies over it with ease, and a hole there

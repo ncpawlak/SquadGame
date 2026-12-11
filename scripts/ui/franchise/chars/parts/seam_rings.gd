@@ -6,12 +6,14 @@ extends RefCounted
 
 ## A fitted sleeve's cuff stops this short of the wrist joint (the fitter's arm chain ends there).
 const CUFF_SHORT := 0.015
-## Arm rings: [joint the distance is measured from ("shoulder" or "elbow"), metres past it].
+## Arm rings: [joint the distance is measured from ("shoulder" or "elbow"), metres past it], or ["forearm", share of
+## the forearm (elbow -> cuff) past the elbow].
 const ARM := {
 	"shoulder": ["shoulder", 0.0],
 	"mid_bicep": ["shoulder", 0.10],
 	"above_elbow": ["elbow", -0.035],
 	"elbow": ["elbow", 0.0],
+	"mid_forearm": ["forearm", 0.5],
 	"wrist": ["elbow", INF],
 }
 
@@ -34,6 +36,8 @@ static func arm_arc(skel: Skeleton3D, side: int, ring: String) -> float:
 	var upper := c[0].distance_to(c[1])
 	var total := upper + c[1].distance_to(c[2])
 	var r: Array = ARM[ring]
+	if r[0] == "forearm":
+		return upper + (total - upper) * float(r[1])
 	var base := 0.0 if r[0] == "shoulder" else upper
 	return clampf(base + float(r[1]), 0.0, total)
 

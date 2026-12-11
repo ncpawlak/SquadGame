@@ -16,5 +16,5 @@ albedo = ExtResource("1_nele2")
 normal = ExtResource("3_hcm1g")
 hides_slots = PackedStringArray()
 tags = PackedStringArray("rolled")
-covers = PackedStringArray("upper_arm_L")
-tri_count = 5115
+covers = PackedStringArray("upper_arm_L", "elbow_L")
+tri_count = 6750

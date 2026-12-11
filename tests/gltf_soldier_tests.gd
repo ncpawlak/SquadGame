@@ -461,7 +461,7 @@ func _run() -> void:
 				"%s: short < rolled < long sleeve in hidden skin, each within the long's" % sfx)
 		_check(("forearm_" + sfx) in lng.covers and not ("forearm_" + sfx) in rol.covers,
 				"%s: the long sleeve covers the forearm, the rolled one leaves it bare" % sfx)
-		for cut in [["rolled", rol, "above_elbow"], ["short", sho, "mid_bicep"]]:
+		for cut in [["rolled", rol, "mid_forearm"], ["short", sho, "mid_bicep"]]:
 			var su: PackedFloat32Array = (cut[1] as SoldierPart).mesh.get_meta("sleeve_u")
 			var u_end := -1.0
 			for u in su:
