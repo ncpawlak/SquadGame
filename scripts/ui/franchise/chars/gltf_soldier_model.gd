@@ -10,7 +10,8 @@ extends SoldierModel
 ##   WALK, RUN, SPRINT  walk_ / run_ / sprint_<dir>: the gait by ground speed (GAITS: the clip that plays nearest 1x,
 ##                      so the planted foot keeps pace with the ground), the nearest of 8 directions to the move hint
 ##                      (strafe, backpedal), phase kept across changes, playback rate = ground speed / clip speed
-##   HIT    by the state he was hit in: hit_crouched / hit_sprinting / hit_walking (walk, run) / hit_standing
+##   HIT    by the state he was hit in: hit_crouched / hit_sprinting / hit_walking (walk, run) / hit_standing;
+##          a non-lethal headshot (the head_hit hint) plays hit_headshot unless crouched
 ##   DEATH  by the killing shot: death_front / death_back / death_right / *_headshot / death_crouch_headshot; held on
 ##          its last frame (deterministic: no randomness, the sim is deterministic)
 ##   On the move, reload / peek / celebrate / hit_standing keep their upper body over the gait's hips and legs (LegLayer).
@@ -112,7 +113,7 @@ const UNARMED_CLIPS := [&"breathing_idle"]
 ## Standing upper-body clips that can play while he moves (reload on the move, peeking out, a stumble, celebrating):
 ## their legs stand still, so while he is moving LegLayer poses the hips and legs from the gait clip for his speed and
 ## direction (LEG_BONES), stride-matched like locomotion, fading in and out at LEG_RATE per second.
-const LEG_LAYER_CLIPS := [&"reload", &"idle_aiming", &"idle", &"victory", &"hit_standing"]
+const LEG_LAYER_CLIPS := [&"reload", &"idle_aiming", &"idle", &"victory", &"hit_standing", &"hit_headshot"]
 const LEG_BONES := ["Hips", "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase", "RightUpLeg", "RightLeg", "RightFoot",
 		"RightToeBase"]
 const LEG_MIN_SPEED := 0.3
@@ -160,6 +161,7 @@ var _state := IDLE
 var _prev_state := IDLE
 var _firing := false
 var _engaged := false
+var _head_hit := false
 var _move := Vector2.ZERO
 var _speed := 0.0
 var _clip := &""
@@ -416,6 +418,7 @@ static func mute(c: Color, lim: Vector3) -> Color:
 func set_hint(hint: Dictionary) -> void:
 	_move = hint.get("move", Vector2.ZERO)
 	_engaged = hint.get("engaged", false)
+	_head_hit = hint.get("head_hit", false)
 
 
 func set_state(state: StringName, firing: bool, speed: float, blend: float) -> void:
@@ -476,7 +479,7 @@ func _choose() -> StringName:
 		CELEBRATE:
 			return &"victory"
 		HIT:
-			return hit_clip(_prev_state)
+			return hit_clip(_prev_state, _head_hit)
 		DEATH:
 			return _death_clip
 	return &"idle_aiming" if _firing else &"idle"
@@ -516,7 +519,11 @@ func _gait_speeds() -> Array:
 	return _gait_natural
 
 
-static func hit_clip(was: StringName) -> StringName:
+## A head hit snaps the head back (hit_headshot, a standing clip: the leg layer keeps a moving soldier striding),
+## except crouched, where hit_crouched keeps him down.
+static func hit_clip(was: StringName, head := false) -> StringName:
+	if head and was != CROUCH:
+		return &"hit_headshot"
 	match was:
 		CROUCH:
 			return &"hit_crouched"

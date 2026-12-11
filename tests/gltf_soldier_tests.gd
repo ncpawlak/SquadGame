@@ -75,6 +75,8 @@ func _run() -> void:
 		"hysteresis keeps the current direction near a boundary")
 	_check(GltfSoldierModel.hit_clip(SoldierModel.CROUCH) == &"hit_crouched" and GltfSoldierModel.hit_clip(SoldierModel.SPRINT) == &"hit_sprinting" \
 		and GltfSoldierModel.hit_clip(SoldierModel.RUN) == &"hit_walking" and GltfSoldierModel.hit_clip(SoldierModel.AIM) == &"hit_standing", "hit variant by state")
+	_check(GltfSoldierModel.hit_clip(SoldierModel.RUN, true) == &"hit_headshot" and GltfSoldierModel.hit_clip(SoldierModel.AIM, true) == &"hit_headshot" \
+		and GltfSoldierModel.hit_clip(SoldierModel.CROUCH, true) == &"hit_crouched", "a head hit snaps back, except crouched")
 	_check(GltfSoldierModel.death_clip(Vector2(0, 1), false, false) == &"death_front", "shot from the front")
 	_check(GltfSoldierModel.death_clip(Vector2(0, -1), false, false) == &"death_back", "shot from behind")
 	_check(GltfSoldierModel.death_clip(Vector2(-1, 0), false, false) == &"death_right", "shot from the right")
@@ -236,6 +238,13 @@ func _run() -> void:
 	for i in 30:
 		await process_frame
 	_check(a.model is GltfSoldierModel and a.model.get_muzzle() != null, "SoldierActor runs with the glTF model")
+	a.notify_headshot()
+	for i in 3:
+		await process_frame
+	_check(a.model.current_clip() == &"hit_headshot", "a non-lethal headshot plays hit_headshot (%s)" % a.model.current_clip())
+	await create_timer(0.6).timeout
+	await process_frame
+	_check(a.model.current_clip() != &"hit_headshot", "and recovers after the hit (%s)" % a.model.current_clip())
 	a.queue_free()
 	await process_frame
 

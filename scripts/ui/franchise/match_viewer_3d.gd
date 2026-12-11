@@ -913,6 +913,8 @@ func _consume_events() -> void:
 				var shooter: MatchEngine.Combatant = _by_id[e["id"]]
 				_fire_until[e["id"]] = _clock + 1.0
 				_hit_flags[e["id"]] = true
+				if e.get("result", "") == "HEADSHOT" and actors.has(e.get("target")):
+					(actors[e["target"]] as SoldierActor).notify_headshot()
 				cam.notify_event(&"shot", shooter.pos)
 				_shot_fx(e)
 			"kill":

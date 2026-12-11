@@ -110,6 +110,7 @@ var _elapsed := 0.0
 var _snap: Dictionary = {}
 var _alive := true
 var _hit_left := 0.0
+var _hit_head := false
 var _was_suppressed := false
 var _mark: MeshInstance3D
 var _mark_mat: StandardMaterial3D
@@ -244,6 +245,15 @@ func notify_kill(killer_pos: Vector2, headshot := false) -> void:
 	_kill_head = headshot
 
 
+## A non-lethal headshot (the sim's "shot" event with result HEADSHOT): flinch now, and models with a head-hit
+## reaction play it (the "head_hit" hint) for the rest of this HIT.
+func notify_headshot() -> void:
+	if not _alive:
+		return
+	_hit_left = HIT_TIME
+	_hit_head = true
+
+
 ## Teleport (spawn, round reset) without interpolating.
 func snap_to(p: Vector2) -> void:
 	_from = Vector3(p.x, 0, p.y)
@@ -312,6 +322,8 @@ func _process(delta: float) -> void:
 	var inst := moved.length() / maxf(delta, 0.0001)
 	_speed = lerpf(_speed, inst if t < 1.0 else 0.0, 1.0 - exp(-14.0 * delta))
 	_hit_left = maxf(_hit_left - delta, 0.0)
+	if _hit_left <= 0.0:
+		_hit_head = false
 	_update_ground()
 	_update_ring(delta)
 	_update_mark(delta)
@@ -447,6 +459,7 @@ func _hint(sight: Variant) -> Dictionary:
 		var l := b.inverse() * mv.normalized()
 		h["move"] = Vector2(l.x, l.z)
 	h["engaged"] = _aiming
+	h["head_hit"] = _hit_head and _hit_left > 0.0
 	if sight != null and _aiming:
 		var chest := Vector3((sight as Vector3).x, CHEST, (sight as Vector3).z) - (position + Vector3(0, CHEST * 0.9, 0))
 		h["aim"] = b.inverse() * chest
