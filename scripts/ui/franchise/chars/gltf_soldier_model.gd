@@ -347,6 +347,12 @@ func set_camo(on: bool) -> void:
 	_kit.set_shader_parameter("camo", 1.0 if on else 0.0)
 
 
+## Worn parts back to their baked colours (until the next set_team_color / set_outfit).
+func clear_team_kit() -> void:
+	_tinted = false
+	_tint_worn()
+
+
 ## Puts the kit colours on the worn parts' part_tint.gdshader instance uniforms (their materials are shared).
 func _tint_worn() -> void:
 	for mi in _worn:

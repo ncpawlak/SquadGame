@@ -8,13 +8,16 @@ extends Node3D
 ## Parts reload from disk on "Reload parts", or by themselves when "Auto-reload" is on and a part file changes (run the
 ## fitter in another terminal, the soldier re-dresses). The loadout is kept in user://outfit_lab_loadout.json.
 ## Mouse: left drag orbits, right / middle drag pans, wheel zooms. Keys: Space play / pause, F frame the preset again,
-## F12 screenshot to shots/lab/.
+## [ / ] previous / next team kit, F12 screenshot to shots/lab/.
+## Team kit: a league team's home or away colours on the soldier (shirt panels, trousers' multicam green), as in a match.
 ## Shots without the UI (needs a window, not --headless):
 ##   godot --path . res://tools/outfit_lab.tscn -- --shots shots/lab --parts helmet_mich,glove_tactical_R
 ##       [--pose idle_aiming@0.5 | --pose rest] [--views full_front,head_R,hand_R] [--size 1280x720] [--rifle off] [--ui]
+##       [--team BKN,BOS:away]    (several teams: one set of views each, file names prefixed with the team)
 ## `--parts none` shows the undressed body; without --parts the saved loadout is used.
 
 const SAVE_PATH := "user://outfit_lab_loadout.json"
+const TEAM_PATH := "user://outfit_lab_team.txt"
 const SHOT_DIR := "shots/lab"
 const DEFAULT_PARTS := ["shirt_combat", "pants_multicam", "boots_coyote", "helmet_mich", "glove_shell_L",
 		"glove_shell_R", "forearm_guard_od_L", "forearm_guard_od_R", "vest_plate_carrier_split"]
@@ -55,6 +58,10 @@ var speed := 1.0
 var clip := "breathing_idle"
 var rifle_on := true
 var view := "full_front"
+## The kit on the soldier: a team abbrev (LeagueData.TEAMS) or "" for the parts' baked colours; `away` picks the away kit.
+var team := ""
+var away := false
+var teams: Array[Team] = []
 
 var _ui := CanvasLayer.new()
 var _panel_box := VBoxContainer.new()
@@ -64,6 +71,9 @@ var _play_btn := Button.new()
 var _time := HSlider.new()
 var _time_lbl := Label.new()
 var _view_opt := OptionButton.new()
+var _team_opt := OptionButton.new()
+var _away_chk: CheckBox
+var _kit_lbl := Label.new()
 var _parts_box := VBoxContainer.new()
 var _info := Label.new()
 var _status := Label.new()
@@ -95,6 +105,9 @@ func _init() -> void:
 func _ready() -> void:
 	GltfSoldierModel.base_body = true
 	GltfSoldierModel.default_loadout = null
+	for i in LeagueData.TEAMS.size():
+		teams.append(League.team_from_row(LeagueData.TEAMS[i], i + 1))
+	teams.sort_custom(func(a: Team, b: Team): return a.abbrev < b.abbrev)
 	_build_world()
 	model = GltfSoldierModel.new()
 	add_child(model)
@@ -110,6 +123,11 @@ func _ready() -> void:
 	else:
 		load_loadout()
 	_redress()
+	if cli.has("teams"):
+		var t: String = cli["teams"][0]
+		set_team(t.get_slice(":", 0), t.ends_with(":away"))
+	else:
+		_load_team()
 	play(clip)
 	set_view(view)
 	_mtimes = _part_mtimes()
@@ -234,6 +252,63 @@ func load_loadout() -> void:
 		for id in DEFAULT_PARTS:
 			if PartCatalog.get_part(StringName(id)) != null:
 				loadout.equip(id)
+
+
+# --- team kit ------------------------------------------------------------------------------------------------------
+
+func team_by_abbrev(abbrev: String) -> Team:
+	for t in teams:
+		if t.abbrev == abbrev:
+			return t
+	return null
+
+
+## Dresses the soldier in `abbrev`'s kit as the match viewer would (TeamKit.team_kit: home = primary main, away =
+## secondary main), or back to the parts' baked colours for "" / an unknown team.
+func set_team(abbrev: String, away_kit := false) -> void:
+	var t := team_by_abbrev(abbrev)
+	team = t.abbrev if t != null else ""
+	away = away_kit
+	if t == null:
+		model.clear_team_kit()
+		_kit_lbl.text = "baked colours"
+	else:
+		var k := TeamKit.team_kit(t, away)
+		model.set_outfit(k["main"], k["trim"], k["base"])
+		_kit_lbl.text = "%s %s kit   main #%s  trim #%s  base #%s" % [t.abbrev, "away" if away else "home",
+				k["main"].to_html(false), k["trim"].to_html(false), k["base"].to_html(false)]
+	_syncing = true
+	var idx := 0
+	for i in _team_opt.item_count:
+		if _team_opt.get_item_metadata(i) == team:
+			idx = i
+	_team_opt.select(idx)
+	if _away_chk != null:
+		_away_chk.set_pressed_no_signal(away)
+	_syncing = false
+	if persist:
+		var f := FileAccess.open(TEAM_PATH, FileAccess.WRITE)
+		if f != null:
+			f.store_string("%s%s" % [team, ":away" if away else ""])
+
+
+## The next / previous team in the list (wrapping through "baked").
+func step_team(dir: int) -> void:
+	var n := _team_opt.item_count
+	set_team(_team_opt.get_item_metadata(posmod(_team_opt.selected + dir, n)), away)
+
+
+func _load_team() -> void:
+	var s := FileAccess.get_file_as_string(TEAM_PATH).strip_edges()
+	set_team(s.get_slice(":", 0), s.ends_with(":away"))
+
+
+## A swatch of the team's primary (left) and secondary (right) for the team list.
+static func _swatch(t: Team) -> Texture2D:
+	var img := Image.create(28, 14, false, Image.FORMAT_RGB8)
+	img.fill_rect(Rect2i(0, 0, 14, 14), t.color)
+	img.fill_rect(Rect2i(14, 0, 14, 14), t.color2)
+	return ImageTexture.create_from_image(img)
 
 
 ## Rereads every part from disk and re-dresses (after a refit).
@@ -419,6 +494,10 @@ func _unhandled_input(e: InputEvent) -> void:
 			_place_cam()
 	elif key != null and key.pressed and not key.echo:
 		match key.keycode:
+			KEY_BRACKETLEFT:
+				step_team(-1)
+			KEY_BRACKETRIGHT:
+				step_team(1)
 			KEY_SPACE:
 				set_playing(not playing)
 			KEY_F:
@@ -621,6 +700,8 @@ func _parse_cli() -> Dictionary:
 				out["size"] = v
 			"--rifle":
 				out["rifle"] = v != "off"
+			"--team":
+				out["teams"] = Array(v.split(","))
 			"--ui":
 				out["ui"] = true
 				i -= 1
@@ -652,13 +733,17 @@ func _run_shots(cli: Dictionary) -> void:
 	DirAccess.make_dir_recursive_absolute(dir)
 	var views: Array = cli.get("views", ["full_front", "full_back", "full_34", "head_L", "head_R", "hand_L", "hand_R",
 			"arm_L", "arm_R", "feet"])
-	for v in views:
-		set_view(v)
-		for i in 3: await get_tree().process_frame
-		await RenderingServer.frame_post_draw
-		var img := get_viewport().get_texture().get_image()
-		img.save_png("%s/%s.png" % [dir, v])
-		print("saved %s/%s.png" % [dir, v])
+	var kits: Array = cli.get("teams", [""])
+	for t: String in kits:
+		set_team(t.get_slice(":", 0), t.ends_with(":away"))
+		var prefix := "" if kits.size() == 1 else "%s_" % t.replace(":", "_")
+		for v in views:
+			set_view(v)
+			for i in 3: await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+			var img := get_viewport().get_texture().get_image()
+			img.save_png("%s/%s%s.png" % [dir, prefix, v])
+			print("saved %s/%s%s.png" % [dir, prefix, v])
 	get_tree().quit()
 
 
@@ -699,6 +784,21 @@ func _build_ui() -> void:
 	_buttons([["Clear", clear_outfit], ["Default", _on_default], ["Copy ids", _on_copy]])
 	_buttons([["Reload parts", reload_parts]])
 	_check("Auto-reload when part files change", false, _on_auto)
+
+	_header("TEAM KIT")
+	_team_opt.add_item("(baked colours)")
+	_team_opt.set_item_metadata(0, "")
+	for t in teams:
+		_team_opt.add_icon_item(_swatch(t), "%s  %s" % [t.abbrev, t.name])
+		_team_opt.set_item_metadata(_team_opt.item_count - 1, t.abbrev)
+	_team_opt.clip_text = true
+	_team_opt.item_selected.connect(func(i): if not _syncing: set_team(_team_opt.get_item_metadata(i), away))
+	_panel_box.add_child(_team_opt)
+	_away_chk = _check("Away kit (secondary colour main)", false, func(on): set_team(team, on))
+	_buttons([["< Prev ( [ )", func(): step_team(-1)], ["Next ( ] ) >", func(): step_team(1)]])
+	_kit_lbl.add_theme_font_size_override("font_size", 12)
+	_kit_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_panel_box.add_child(_kit_lbl)
 
 	_header("POSE")
 	_clip_opt.add_item(REST)

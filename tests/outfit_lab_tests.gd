@@ -105,6 +105,28 @@ func _run() -> void:
 	_check(lab.loadout.part_ids() == before and m.skeleton().get_node_or_null("glove_tactical_L") != null,
 			"reload parts keeps the loadout")
 
+	# team kit: a team's home / away colours on the shirt, kept through a redress; "" goes back to the bake
+	lab.equip("shirt_combat")
+	lab.set_team("BKN")
+	var shirt: MeshInstance3D = m.skeleton().get_node("shirt_combat")
+	var bkn := lab.team_by_abbrev("BKN") as Team
+	var home_col: Color = shirt.get_instance_shader_parameter(&"tint_col")
+	_check(lab.teams.size() == LeagueData.TEAMS.size() and lab._team_opt.item_count == lab.teams.size() + 1
+			and shirt.get_instance_shader_parameter(&"tint_on") == 1.0
+			and is_equal_approx(home_col.h, GltfSoldierModel.mute(TeamKit.kit(bkn.color), GltfSoldierModel.MUTE_MAIN).h),
+			"picking a team puts its home kit on the shirt")
+	lab.set_team("BKN", true)
+	var away_col: Color = m.skeleton().get_node("shirt_combat").get_instance_shader_parameter(&"tint_col")
+	_check(not away_col.is_equal_approx(home_col) and lab._away_chk.button_pressed, "the away kit wears the secondary")
+	lab.equip("boots_coyote")
+	_check((m.skeleton().get_node("shirt_combat").get_instance_shader_parameter(&"tint_col") as Color).is_equal_approx(away_col),
+			"redressing keeps the team kit")
+	lab.step_team(1)
+	_check(lab.team != "BKN" and lab.away, "next team keeps the away choice")
+	lab.set_team("")
+	_check(m.skeleton().get_node("shirt_combat").get_instance_shader_parameter(&"tint_on") == 0.0
+			and lab._team_opt.selected == 0, "(baked colours) takes the kit off")
+
 	lab.queue_free()
 	GltfSoldierModel.base_body = false
 	await _frames(2)

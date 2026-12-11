@@ -49,6 +49,14 @@ static func outfits(home: Team, away: Team) -> Array:
 	return [{"main": h_main, "trim": h_trim, "base": BASE_HOME}, {"main": a_main, "trim": _trim(a_main, a_other), "base": BASE_AWAY}]
 
 
+## One team's kit with no opponent to dodge: home wears the primary, away the secondary (what `outfits` gives away when
+## nothing clashes). For previews such as the Outfit Lab.
+static func team_kit(t: Team, away := false) -> Dictionary:
+	var main := kit(t.color2 if away else t.color)
+	var other := kit(t.color if away else t.color2)
+	return {"main": main, "trim": _trim(main, other), "base": BASE_AWAY if away else BASE_HOME}
+
+
 ## Ground-ring colours [home, away]: the main kit, lifted for dark floors, unless the main is a washed-out grey or white
 ## (saturation < 0.25) and the trim is vivid, in which case the trim colour carries the team on the ring so the
 ## rings are not all grey. If the two rings would look alike (delta-E < RING_MIN_DELTA_E) one team falls back to its main kit,
