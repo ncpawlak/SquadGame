@@ -5,10 +5,13 @@ extends SceneTree
 ##
 ##   godot --headless --path . --script res://tools/export_shell.gd -- <out.glb> [tee|tank|long] [offset=0.006]
 ##
-## tee: torso from just above the hips to the base of the neck, sleeves to about mid upper arm.
+## tee: torso from just above the hips up to a crew neckline round the neck, sleeves to about mid upper arm.
 ## tank: torso only (no sleeves, shoulders cut inside the deltoid). long: sleeves to the wrist.
 
 const BODY := "res://assets/characters/soldier/soldier_base_body.scn"
+## The collar ring round the neck axis and its highest point above the Neck joint (body units).
+const COLLAR_R := 0.088
+const COLLAR_TOP := 0.05
 
 
 func _init() -> void:
@@ -44,7 +47,12 @@ func _init() -> void:
 	var bone := func(nm: String) -> Vector3:
 		return sk.get_bone_global_rest(sk.find_bone("mixamorig_" + nm)).origin
 	var hem_y: float = bone.call("Hips").y + 0.04
-	var neck_y: float = bone.call("Neck").y - 0.005
+	var neck: Vector3 = bone.call("Neck")
+	var neck_y := neck.y - 0.005
+	# Crew neckline: above neck_y only what stands further than COLLAR_R from the neck axis (the trapezius slope up to the
+	# neck, which a single height cut leaves bare), and never higher than COLLAR_TOP.
+	var collar := func(p: Vector3) -> bool:
+		return p.y < neck_y or (Vector2(p.x - neck.x, p.z - neck.z).length() > COLLAR_R and p.y < neck.y + COLLAR_TOP)
 	var sleeve_t := {"tee": 0.5, "tank": -0.35, "long": 1.85}.get(cut, 0.5) as float
 
 	var keep := PackedByteArray()
@@ -75,9 +83,9 @@ func _init() -> void:
 			var t := (p - sh).dot(el - sh) / (el - sh).length_squared()
 			if t > 1.0:
 				t = 1.0 + (p - el).dot(wr - el) / (wr - el).length_squared()
-			ok = t < sleeve_t and p.y < neck_y
+			ok = t < sleeve_t and collar.call(p)
 		else:
-			ok = p.y > hem_y and p.y < neck_y and leg < 0.3 and head < 0.3
+			ok = p.y > hem_y and collar.call(p) and leg < 0.3 and head < 0.3
 		keep[i] = 1 if ok else 0
 
 	var remap := PackedInt32Array()

@@ -81,6 +81,14 @@ const SLEEVE_TAKE_MIN := 0.6
 ## `rigid` (tops): keep the modelled shape: uniform scale plus a whole-sleeve turn at each shoulder (_fit_rigid) instead
 ## of the slice-by-slice torso fit and the sleeves remapped along the arm.
 var rigid := false
+## `shell` (tops): the garment is a shell tools/export_shell.gd cut from the base body (offset along its normals) and
+## Meshy only retextured, so its geometry is unchanged: every vertex takes its source body vertex's skin weights as is
+## (_fit_shell), and the cut's saw-tooth rims are smoothed. No scaling, sleeve turns or push-out.
+var shell := false
+const SHELL_SNAP := 0.003
+const SHELL_RIM_PASSES := 4
+const SHELL_OVER := 0.004
+const SHELL_OVER_FADE := 0.04
 var sk: Skeleton3D
 var body_mi: MeshInstance3D
 var weld := PackedInt32Array()   # garment vertex -> the first vertex at the same place (UV seams split vertices)
@@ -144,6 +152,8 @@ func _main() -> void:
 			hollow = true
 		elif a == "rigid":
 			rigid = true
+		elif a == "shell":
+			shell = true
 		else:
 			rest.append(a)
 	if rest.is_empty() and sleeveless:
@@ -160,6 +170,18 @@ func _main() -> void:
 			hw.append_array([1.0, 0.0, 0.0, 0.0])
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out))
 		_save(args[1], hf, [hb, hw], hf["hide"])
+		_textures(args[1], mat)
+		_write_part(args[1])
+		quit()
+		return
+	if shell:
+		_weld()
+		var sf := _fit_shell()
+		if sf.is_empty():
+			quit(1)
+			return
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out))
+		_save(args[1], sf, sf["weights"], _hide(sf))
 		_textures(args[1], mat)
 		_write_part(args[1])
 		quit()
@@ -195,8 +217,8 @@ func _global(n: Node) -> Transform3D:
 
 
 func _load_garment(path: String) -> StandardMaterial3D:
-	var doc := FBXDocument.new()
-	var st := FBXState.new()
+	var doc: GLTFDocument = GLTFDocument.new() if path.get_extension().to_lower() == "glb" else FBXDocument.new()
+	var st: GLTFState = GLTFState.new() if path.get_extension().to_lower() == "glb" else FBXState.new()
 	if doc.append_from_file(path, st) != OK:
 		printerr("cannot read ", path)
 		quit(1)
@@ -824,6 +846,130 @@ func _fit_rigid(top: float, bottom: float, half: float, armpit: float, reach: fl
 		out[i] = q
 		nrm[i] = n.normalized()
 	return {"pos": out, "nrm": nrm, "w_arm": w_arm, "u": u_of}
+
+
+## `shell`: see the var. The shell's offset is measured back (median distance along the body normals), each vertex is
+## matched to the body vertex that, pushed out by it, lands on it, and copies its weights (legs folded into the hips as
+## for every top). Then the rims, which follow the body's triangle edges in a saw-tooth, are relaxed along themselves
+## and put back on the offset surface.
+func _fit_shell() -> Dictionary:
+	var grid := _build_grid(bv, func(_i): return true)
+	var ds := PackedFloat32Array()
+	for i in range(0, sv.size(), 7):
+		var nb := _nearest(grid, bv, sv[i], 1)
+		if not nb.is_empty():
+			ds.append((sv[i] - bv[nb[0][0]]).dot(bn[nb[0][0]]))
+	ds.sort()
+	var off := ds[ds.size() / 2]
+	var src := PackedInt32Array()
+	src.resize(sv.size())
+	var miss := 0
+	var worst := 0.0
+	for i in sv.size():
+		var best := -1
+		var bd := INF
+		for e in _nearest(grid, bv, sv[i], 8):
+			var d := sv[i].distance_to(bv[e[0]] + bn[e[0]] * off)
+			if d < bd:
+				bd = d
+				best = e[0]
+		src[i] = best
+		worst = maxf(worst, bd)
+		if bd > SHELL_SNAP:
+			miss += 1
+	print("shell: offset %.4f, worst match %.4f, %d of %d vertices off the body by more than %.3f" % [
+			off, worst, miss, sv.size(), SHELL_SNAP])
+	if miss > sv.size() / 50:
+		printerr("not a shell from tools/export_shell.gd (or Meshy moved it): fit it without `shell`")
+		return {}
+	var pos := sv.duplicate()
+	var count := {}
+	for t in sidx.size() / 3:
+		for k in 3:
+			var key := _ekey(sidx[t * 3 + k], sidx[t * 3 + (k + 1) % 3])
+			count[key] = count.get(key, 0) + 1
+	var rim := {}
+	for key in count:
+		if count[key] == 1:
+			for pr in [[key.x, key.y], [key.y, key.x]]:
+				if not rim.has(pr[0]):
+					rim[pr[0]] = []
+				rim[pr[0]].append(pr[1])
+	var moved := 0.0
+	for it in SHELL_RIM_PASSES:
+		var nxt := {}
+		for w in rim:
+			if rim[w].size() == 2:
+				nxt[w] = pos[w].lerp((pos[rim[w][0]] + pos[rim[w][1]]) * 0.5, 0.5)
+		for w in nxt:
+			pos[w] = nxt[w]
+	for w in rim:
+		var nb := _nearest(grid, bv, pos[w], 1)
+		if not nb.is_empty():
+			var j: int = nb[0][0]
+			pos[w] += bn[j] * (off - (pos[w] - bv[j]).dot(bn[j]))
+		moved = maxf(moved, pos[w].distance_to(sv[w]))
+	# Over the trousers' waistband the shell stands out like any fitted top's hem (CLEAR and a little), or the two
+	# surfaces fight.
+	var band_top := _bone("Hips").y + WAIST_ABOVE_HIPS + SHELL_OVER_FADE
+	for i in sv.size():
+		if weld[i] == i and pos[i].y < band_top:
+			var j := src[i]
+			var f := 1.0 - smoothstep(band_top - SHELL_OVER_FADE, band_top, pos[i].y)
+			pos[i] += bn[j] * maxf(CLEAR + SHELL_OVER - off, 0.0) * f
+	for i in sv.size():
+		pos[i] = pos[weld[i]]
+	print("shell: %d rim vertices relaxed, at most %.4f" % [rim.size(), moved])
+	var bones := PackedInt32Array()
+	var weights := PackedFloat32Array()
+	var w_arm := PackedFloat32Array()
+	var u_of := PackedFloat32Array()
+	w_arm.resize(sv.size())
+	u_of.resize(sv.size())
+	var chains := {1: SeamRings.arm_chain(sk, 1), -1: SeamRings.arm_chain(sk, -1)}
+	for i in sv.size():
+		var j := src[i]
+		var d := {}
+		for k in bper:
+			var w := bw[j * bper + k]
+			if w > 0.0:
+				var bone := bb[j * bper + k]
+				if hips_bind >= 0 and bone in leg_bind:
+					bone = hips_bind
+				d[bone] = d.get(bone, 0.0) + w
+		var pairs := []
+		for bone in d:
+			pairs.append([bone, d[bone]])
+		pairs.sort_custom(func(a, b): return a[1] > b[1])
+		var tot := 0.0
+		for k in mini(4, pairs.size()):
+			tot += pairs[k][1]
+		for k in 4:
+			bones.append(pairs[k][0] if k < pairs.size() else 0)
+			weights.append(pairs[k][1] / tot if k < pairs.size() else 0.0)
+		w_arm[i] = absf(barm[j])
+		u_of[i] = -1.0
+		if absf(barm[j]) > 0.5:
+			u_of[i] = _chain_u(chains[1 if barm[j] > 0.0 else -1], bv[j])
+	return {"pos": pos, "nrm": sn.duplicate(), "w_arm": w_arm, "u": u_of, "weights": [bones, weights]}
+
+
+## Where p projects onto a shoulder -> elbow -> cuff chain, 0 at the shoulder joint and 1 at the cuff.
+func _chain_u(c: PackedVector3Array, p: Vector3) -> float:
+	var total := c[0].distance_to(c[1]) + c[1].distance_to(c[2])
+	var best := INF
+	var arc := 0.0
+	var base := 0.0
+	for s in 2:
+		var a := c[s]
+		var b := c[s + 1]
+		var t := clampf((p - a).dot(b - a) / (b - a).length_squared(), 0.0, 1.0)
+		var d := p.distance_to(a.lerp(b, t))
+		if d < best:
+			best = d
+			arc = base + t * a.distance_to(b)
+		base += a.distance_to(b)
+	return clampf(arc / total, 0.0, 1.0)
 
 
 # --- boots --------------------------------------------------------------------------------------------------------
