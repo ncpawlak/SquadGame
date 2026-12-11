@@ -9,6 +9,10 @@ extends SceneTree
 ## tank: torso only (no sleeves, shoulders cut inside the deltoid). long: sleeves to the wrist.
 
 const BODY := "res://assets/characters/soldier/soldier_base_body.scn"
+const BODY_ALBEDO := "res://assets/characters/soldier/soldier_base_body_albedo.jpg"
+## Undershirt texels: bright and grey (as fit_garment.gd's collar hiding).
+const UNDERSHIRT_V := 0.62
+const UNDERSHIRT_S := 0.2
 ## The collar ring round the neck axis and its highest point above the Neck joint (body units).
 const COLLAR_R := 0.088
 const COLLAR_TOP := 0.05
@@ -54,6 +58,12 @@ func _init() -> void:
 	var collar := func(p: Vector3) -> bool:
 		return p.y < neck_y or (Vector2(p.x - neck.x, p.z - neck.z).length() > COLLAR_R and p.y < neck.y + COLLAR_TOP)
 	var sleeve_t := {"tee": 0.5, "tank": -0.35, "long": 1.85}.get(cut, 0.5) as float
+	# The body's baked white undershirt must never show past the shirt: keep wherever it is painted (torso, upper arm).
+	var albedo := Image.load_from_file(ProjectSettings.globalize_path(BODY_ALBEDO))
+	var undershirt := func(i: int) -> bool:
+		var c := albedo.get_pixel(clampi(int(uv[i].x * albedo.get_width()), 0, albedo.get_width() - 1),
+				clampi(int(uv[i].y * albedo.get_height()), 0, albedo.get_height() - 1))
+		return c.v > UNDERSHIRT_V and c.s < UNDERSHIRT_S
 
 	var keep := PackedByteArray()
 	keep.resize(v.size())
@@ -83,9 +93,9 @@ func _init() -> void:
 			var t := (p - sh).dot(el - sh) / (el - sh).length_squared()
 			if t > 1.0:
 				t = 1.0 + (p - el).dot(wr - el) / (wr - el).length_squared()
-			ok = t < sleeve_t and collar.call(p)
+			ok = t < sleeve_t and collar.call(p) or t < 1.0 and cut != "tank" and undershirt.call(i)
 		else:
-			ok = p.y > hem_y and collar.call(p) and leg < 0.3 and head < 0.3
+			ok = p.y > hem_y and leg < 0.3 and head < 0.3 and (collar.call(p) or undershirt.call(i))
 		keep[i] = 1 if ok else 0
 
 	var remap := PackedInt32Array()

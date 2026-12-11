@@ -85,6 +85,10 @@ var rigid := false
 ## Meshy only retextured, so its geometry is unchanged: every vertex takes its source body vertex's skin weights as is
 ## (_fit_shell), and the cut's saw-tooth rims are smoothed. No scaling, sleeve turns or push-out.
 var shell := false
+## `tex=<file>` (with `shell`): take the textures from another Meshy-textured shell. Shells keep the body's UVs, so a
+## texture made on one cut fits a later, larger cut of the same garment (Meshy pads the unused UV space with the
+## cloth's colour, so the newly covered areas get that).
+var tex_from := ""
 const SHELL_SNAP := 0.003
 const SHELL_RIM_PASSES := 4
 const SHELL_OVER := 0.004
@@ -154,6 +158,8 @@ func _main() -> void:
 			rigid = true
 		elif a == "shell":
 			shell = true
+		elif a.begins_with("tex="):
+			tex_from = a.trim_prefix("tex=").replace("\\", "/")
 		else:
 			rest.append(a)
 	if rest.is_empty() and sleeveless:
@@ -182,6 +188,8 @@ func _main() -> void:
 			return
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out))
 		_save(args[1], sf, sf["weights"], _hide(sf))
+		if tex_from != "":
+			mat = _load_garment(tex_from)
 		_textures(args[1], mat)
 		_write_part(args[1])
 		quit()
