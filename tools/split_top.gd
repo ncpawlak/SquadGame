@@ -6,7 +6,8 @@ extends SceneTree
 ## textures), and sets the top's split_into to the torso and long sleeves (what SoldierLoadout swaps it for when one
 ## sleeve changes). Then run --import.
 ##
-## A torso and sleeves from the same top meet exactly (each triangle goes to one of them, sharing the seam's vertices).
+## A torso and sleeves from the same top meet exactly: both are clipped along the armhole (where the cloth's arm-bone
+## skin weight crosses ARMHOLE), computing the same new vertices on the cut edges, so the seam is a smooth shared ring.
 ## A cut sleeve is clipped at its SeamRings ring (new vertices on the cut edges, so the edge is a clean ring) and gets a
 ## band round the edge: a deep fold for a rolled sleeve, a narrow hem for a short one. Its texture is taken from the
 ## fabric that was cut away, as a real roll is. Each part hides only the body triangles under the cloth it keeps; the
@@ -28,6 +29,8 @@ const CELL := 0.03
 const REACH := 2
 ## Band UVs jumping further than this across one quad (a texture island's edge) are held to one side's.
 const UV_JUMP := 0.05
+## The armhole: arm-bone skin weight at which the torso ends and a sleeve begins (the fitter's own sleeve/torso split).
+const ARMHOLE := 0.5
 
 var src: SoldierPart
 var V: PackedVector3Array
@@ -41,7 +44,9 @@ var U: PackedFloat32Array
 var skel: Skeleton3D
 var body: MeshInstance3D
 var front_sign := 1.0   # sign of the top's (cross(e1, e2) . normal): its front-face winding
-var tri_side := PackedInt32Array()   # per top triangle: 0 torso, 1 left sleeve, -1 right sleeve
+var tri_side := PackedInt32Array()   # per top triangle: the side its centre is on (1 left / +x, -1 right)
+var AL := PackedFloat32Array()       # per top vertex: skin weight on the left arm's bones
+var AR := PackedFloat32Array()       # ... and the right's
 var owner := PackedInt32Array()      # per hidden body triangle (in hide order): 0, 1, -1
 var owner_u := PackedFloat32Array()  # its nearest cloth's sleeve_u
 var hide := PackedInt32Array()
@@ -98,17 +103,35 @@ func _arm_len(side: int) -> float:
 	return c[0].distance_to(c[1]) + c[1].distance_to(c[2])
 
 
-## Each top triangle goes to the torso or a sleeve: a sleeve when most of its corners are on one (sleeve_u >= 0).
+## Each top triangle's side (by its centre's x) and each vertex's skin weight on that side's arm bones (upper arm, forearm,
+## hand). The armhole is where that weight crosses ARMHOLE: the torso and the sleeves are both clipped along it, so they
+## share one smooth seam instead of a staircase of whole triangles.
 func _classify() -> void:
+	var arm := {}
+	var skin: Skin = body.skin
+	for b in skin.get_bind_count():
+		var n := skin.get_bind_name(b)
+		if n == "":
+			n = skel.get_bone_name(skin.get_bind_bone(b))
+		if (n.contains("Arm") or n.contains("Hand")) and not n.contains("Shoulder"):
+			arm[b] = 1 if n.contains("Left") else -1
+	AL.resize(V.size())
+	AR.resize(V.size())
+	for i in V.size():
+		var l := 0.0
+		var r := 0.0
+		for k in 4:
+			var s: int = arm.get(B[i * 4 + k], 0)
+			if s > 0:
+				l += W[i * 4 + k]
+			elif s < 0:
+				r += W[i * 4 + k]
+		AL[i] = l
+		AR[i] = r
 	tri_side.resize(I.size() / 3)
 	for t in I.size() / 3:
-		var n := 0
-		var c := Vector3.ZERO
-		for k in 3:
-			c += V[I[t * 3 + k]]
-			if U[I[t * 3 + k]] >= 0.0:
-				n += 1
-		tri_side[t] = (1 if c.x >= 0.0 else -1) if n >= 2 else 0
+		var c := V[I[t * 3]] + V[I[t * 3 + 1]] + V[I[t * 3 + 2]]
+		tri_side[t] = 1 if c.x >= 0.0 else -1
 	var e := (V[I[1]] - V[I[0]]).cross(V[I[2]] - V[I[0]])
 	front_sign = signf(e.dot(N[I[0]] + N[I[1]] + N[I[2]]))
 
@@ -167,6 +190,9 @@ var _b: PackedInt32Array
 var _w: PackedFloat32Array
 var _u: PackedFloat32Array
 var _i: PackedInt32Array
+var _al: PackedFloat32Array   # per new vertex: left / right arm weight (AL / AR, interpolated on clipped edges)
+var _ar: PackedFloat32Array
+var _key: PackedStringArray   # per new vertex: what it is (a top vertex, or where a clip crosses an edge), for sharing
 var _map := {}
 
 
@@ -179,10 +205,14 @@ func _begin() -> void:
 	_w = PackedFloat32Array()
 	_u = PackedFloat32Array()
 	_i = PackedInt32Array()
+	_al = PackedFloat32Array()
+	_ar = PackedFloat32Array()
+	_key = PackedStringArray()
 	_map = {}
 
 
-func _add(p: Vector3, n: Vector3, tan: Vector4, uv: Vector2, bones: PackedInt32Array, wts: PackedFloat32Array, u: float) -> int:
+func _add(p: Vector3, n: Vector3, tan: Vector4, uv: Vector2, bones: PackedInt32Array, wts: PackedFloat32Array, u: float,
+		al := 0.0, ar := 0.0, key := "") -> int:
 	_v.append(p)
 	_n.append(n)
 	_t.append_array([tan.x, tan.y, tan.z, tan.w])
@@ -190,6 +220,9 @@ func _add(p: Vector3, n: Vector3, tan: Vector4, uv: Vector2, bones: PackedInt32A
 	_b.append_array(bones)
 	_w.append_array(wts)
 	_u.append(u)
+	_al.append(al)
+	_ar.append(ar)
+	_key.append(key)
 	return _v.size() - 1
 
 
@@ -199,28 +232,39 @@ func _tan(i: int) -> Vector4:
 
 ## The new index of top vertex i (copied on first use).
 func _keep(i: int) -> int:
-	if not _map.has(i):
-		_map[i] = _add(V[i], N[i], _tan(i), UV[i], B.slice(i * 4, i * 4 + 4), W.slice(i * 4, i * 4 + 4), U[i])
-	return _map[i]
+	var key := str(i)
+	if not _map.has(key):
+		_map[key] = _add(V[i], N[i], _tan(i), UV[i], B.slice(i * 4, i * 4 + 4), W.slice(i * 4, i * 4 + 4), U[i], AL[i], AR[i], key)
+	return _map[key]
 
 
-## The point where edge i -> j crosses sleeve_u = cu (one per edge, so neighbouring triangles share it).
-func _cross(i: int, j: int, cu: float) -> int:
-	var key := Vector2i(mini(i, j), maxi(i, j))
+## The field a clip works on, per new vertex: 0 sleeve_u (torso as 0), 1 left arm weight, -1 right.
+func _field(f: int, p: int) -> float:
+	return maxf(_u[p], 0.0) if f == 0 else _al[p] if f > 0 else _ar[p]
+
+
+## The point where new edge p - q crosses field f = cut. One per edge (by the endpoints' keys, so neighbouring triangles,
+## and the torso and sleeve on either side of a seam, compute exactly the same point).
+func _cross(p: int, q: int, f: int, cut: float) -> int:
+	if _key[p] > _key[q]:
+		var s := p
+		p = q
+		q = s
+	var key := "%d@%s|%s" % [f, _key[p], _key[q]]
 	if _map.has(key):
 		return _map[key]
-	var ui := maxf(U[i], 0.0)
-	var uj := maxf(U[j], 0.0)
-	var f := clampf((cu - ui) / (uj - ui), 0.0, 1.0)
-	var ti := _tan(i)
-	var tj := _tan(j)
-	var tv := Vector3(ti.x, ti.y, ti.z).lerp(Vector3(tj.x, tj.y, tj.z), f).normalized()
+	var fp := _field(f, p)
+	var fq := _field(f, q)
+	var t := clampf((cut - fp) / (fq - fp), 0.0, 1.0) if fq != fp else 0.5
+	var tp := Vector4(_t[p * 4], _t[p * 4 + 1], _t[p * 4 + 2], _t[p * 4 + 3])
+	var tq := Vector4(_t[q * 4], _t[q * 4 + 1], _t[q * 4 + 2], _t[q * 4 + 3])
+	var tv := Vector3(tp.x, tp.y, tp.z).lerp(Vector3(tq.x, tq.y, tq.z), t).normalized()
 	var wsum := {}
 	for k in 4:
-		wsum[B[i * 4 + k]] = wsum.get(B[i * 4 + k], 0.0) + W[i * 4 + k] * (1.0 - f)
-		wsum[B[j * 4 + k]] = wsum.get(B[j * 4 + k], 0.0) + W[j * 4 + k] * f
+		wsum[_b[p * 4 + k]] = wsum.get(_b[p * 4 + k], 0.0) + _w[p * 4 + k] * (1.0 - t)
+		wsum[_b[q * 4 + k]] = wsum.get(_b[q * 4 + k], 0.0) + _w[q * 4 + k] * t
 	var order := wsum.keys()
-	order.sort_custom(func(a, b): return wsum[a] > wsum[b])
+	order.sort_custom(func(a, b): return wsum[a] > wsum[b] or (wsum[a] == wsum[b] and a < b))
 	var bones := PackedInt32Array()
 	var wts := PackedFloat32Array()
 	var total := 0.0
@@ -230,40 +274,60 @@ func _cross(i: int, j: int, cu: float) -> int:
 		total += wts[k]
 	for k in 4:
 		wts[k] /= total
-	var n := _add(V[i].lerp(V[j], f), N[i].lerp(N[j], f).normalized(), Vector4(tv.x, tv.y, tv.z, ti.w),
-			UV[i].lerp(UV[j], f), bones, wts, cu)
+	var u := lerpf(maxf(_u[p], 0.0), maxf(_u[q], 0.0), t) if _u[p] >= 0.0 or _u[q] >= 0.0 else -1.0
+	var n := _add(_v[p].lerp(_v[q], t), _n[p].lerp(_n[q], t).normalized(), Vector4(tv.x, tv.y, tv.z, tp.w),
+			_uv[p].lerp(_uv[q], t), bones, wts, u, lerpf(_al[p], _al[q], t), lerpf(_ar[p], _ar[q], t), key)
 	_map[key] = n
 	return n
 
 
-## The part of the top on `side` (0 the torso), clipped to sleeve_u <= cu, with a band of height `band` round the cut.
+## Clips polygon `poly` (new indices) to field f <= cut (`below`) or >= cut. Returns [polygon, per point: whether the
+## edge from it to the next lies along the cut].
+func _clip(poly: Array, f: int, cut: float, below: bool) -> Array:
+	var out := []
+	var on := []
+	for k in poly.size():
+		var a: int = poly[k]
+		var b: int = poly[(k + 1) % poly.size()]
+		var ina := _field(f, a) <= cut if below else _field(f, a) >= cut
+		var inb := _field(f, b) <= cut if below else _field(f, b) >= cut
+		if ina:
+			out.append(a)
+			on.append(false)
+		if ina != inb:
+			out.append(_cross(a, b, f, cut))
+			on.append(ina)
+	return [out, on]
+
+
+## The part of the top on `side` (0 the torso), clipped at the armhole, a sleeve also to sleeve_u <= cu, with a band of
+## height `band` round that cut.
 func _sub(side: int, cu: float, band: float, thick: float) -> ArrayMesh:
 	_begin()
-	var cut_edges := []    # [new index a, new index b] along the cut, in winding order
+	var cut_edges := []    # [new index a, new index b] along the sleeve_u cut, in winding order
 	for t in I.size() / 3:
-		if tri_side[t] != side:
+		var ts := tri_side[t]
+		if side != 0 and ts != side:
 			continue
-		var tri := [I[t * 3], I[t * 3 + 1], I[t * 3 + 2]]
-		var poly := []
-		var on_cut := []
-		for k in 3:
-			var a: int = tri[k]
-			var b: int = tri[(k + 1) % 3]
-			var ina := side == 0 or maxf(U[a], 0.0) <= cu
-			var inb := side == 0 or maxf(U[b], 0.0) <= cu
-			if ina:
-				poly.append(_keep(a))
-				on_cut.append(false)
-			if ina != inb:
-				poly.append(_cross(a, b, cu))
-				on_cut.append(true)
+		var poly: Array = _clip([_keep(I[t * 3]), _keep(I[t * 3 + 1]), _keep(I[t * 3 + 2])], ts, ARMHOLE, side == 0)[0]
+		var on := []
+		on.resize(poly.size())
+		on.fill(false)
+		if side != 0 and poly.size() >= 3 and cu < 1.5:
+			var c: Array = _clip(poly, 0, cu, true)
+			poly = c[0]
+			on = c[1]
+		if poly.size() < 3:
+			continue
 		for k in range(1, poly.size() - 1):
 			_i.append_array([poly[0], poly[k], poly[k + 1]])
 		for k in poly.size():
-			if on_cut[k] and on_cut[(k + 1) % poly.size()]:
+			if on[k]:
 				cut_edges.append([poly[k], poly[(k + 1) % poly.size()]])
 	if band > 0.0 and not cut_edges.is_empty():
 		_band(side, cu, band, thick, cut_edges)
+	_compact()
+
 	var a := []
 	a.resize(Mesh.ARRAY_MAX)
 	a[Mesh.ARRAY_VERTEX] = _v
@@ -278,6 +342,41 @@ func _sub(side: int, cu: float, band: float, thick: float) -> ArrayMesh:
 	m.set_meta("sleeve_u", _u)
 	print("  side %d to u %.3f: %d verts, %d tris, %d cut edges" % [side, cu, _v.size(), _i.size() / 3, cut_edges.size()])
 	return m
+
+
+## Drops the new vertices no triangle uses (top vertices copied before their triangle was clipped away).
+func _compact() -> void:
+	var used := PackedInt32Array()
+	used.resize(_v.size())
+	used.fill(-1)
+	var keep := PackedInt32Array()
+	for k in _i.size():
+		if used[_i[k]] < 0:
+			used[_i[k]] = keep.size()
+			keep.append(_i[k])
+		_i[k] = used[_i[k]]
+	var v := PackedVector3Array()
+	var n := PackedVector3Array()
+	var t := PackedFloat32Array()
+	var uv := PackedVector2Array()
+	var b := PackedInt32Array()
+	var w := PackedFloat32Array()
+	var u := PackedFloat32Array()
+	for o in keep:
+		v.append(_v[o])
+		n.append(_n[o])
+		t.append_array(_t.slice(o * 4, o * 4 + 4))
+		uv.append(_uv[o])
+		b.append_array(_b.slice(o * 4, o * 4 + 4))
+		w.append_array(_w.slice(o * 4, o * 4 + 4))
+		u.append(_u[o])
+	_v = v
+	_n = n
+	_t = t
+	_uv = uv
+	_b = b
+	_w = w
+	_u = u
 
 
 ## [point, unit tangent (shoulder -> wrist)] at arc length s along the arm chain (extrapolated past the ends).

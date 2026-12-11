@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="SoldierPart" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/characters/parts/torso/tshirt_shell_albedo.jpg" id="1_kfg6g"]
+[ext_resource type="ArrayMesh" path="res://assets/characters/parts/sleeve/tshirt_shell_sleeve_rolled_L.res" id="2_ojcpt"]
+[ext_resource type="Texture2D" path="res://assets/characters/parts/torso/tshirt_shell_normal.jpg" id="3_pmnph"]
+[ext_resource type="Script" path="res://scripts/ui/franchise/chars/parts/soldier_part.gd" id="4_c5m01"]
+
+[resource]
+script = ExtResource("4_c5m01")
+id = &"tshirt_shell_sleeve_rolled_L"
+display_name = "Rolled sleeve (L)"
+slots = PackedStringArray("sleeve_L")
+split_into = PackedStringArray()
+mesh = ExtResource("2_ojcpt")
+albedo = ExtResource("1_kfg6g")
+normal = ExtResource("3_pmnph")
+hides_slots = PackedStringArray()
+tags = PackedStringArray("rolled")
+covers = PackedStringArray()
+tri_count = 687
