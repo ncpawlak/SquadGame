@@ -78,6 +78,10 @@ var strap_armholes := false
 ## Such a vest (a plate carrier) is sized at the chest this far below the armpit, with this much room for the shirt.
 const VEST_CHEST_BELOW := 0.12
 const VEST_EASE := 0.025
+const VEST_BACK_EASE := 0.05       # the back plate's outside this far off the back, clear of its own liner
+const VEST_SIDE_EASE := 0.025      # the carrier's sides this far off the torso
+const VEST_WIDTH_BIN := 0.02
+const VEST_WIDTH_MIN := 0.6
 const VEST_CLEAR := 0.03           # a carrier stands this far off the skin: its padded liner rides over the shirt
 ## `hollow`: the garment is a closed double wall (outer and inner cloth joined round its openings) rather than capped;
 ## the inner wall is stripped by casting rays (_strip_inner) instead of cutting caps.
@@ -856,6 +860,13 @@ func _fit_rigid(top: float, bottom: float, half: float, armpit: float, reach: fl
 		var b_collar := _bone("Neck").y + COLLAR_ABOVE_NECK
 		t = Vector3(0.0, b_collar - top * ku, (b_lo.z + b_hi.z) * 0.5 - (g_lo.z + g_hi.z) * 0.5 * ku)
 	var k := Vector3(ku, ku, ku)
+	# A carrier's back plate would float well off the back at the width's scale (its front is bulked out by pouches);
+	# the back half (behind the chest's centre) is drawn in so the back plate rests on the back.
+	var back_c := (b_lo.z + b_hi.z) * 0.5
+	var back_k := 1.0
+	if strap_armholes:
+		back_k = clampf((back_c - b_lo.z + VEST_BACK_EASE) / maxf(back_c - (g_lo.z * ku + t.z), 0.01), 0.2, 1.0)
+		print("  back half drawn in to %.0f%%" % (back_k * 100.0))
 	var k_low := minf(kv, ku)
 	print("rigid: scale %.3f (height %.3f, chest width %.3f, depth %.3f), below armpit %.3f, hem at %.3f" % [
 			ku, kv, kx, kz, k_low, b_armpit - (armpit - bottom) * k_low])
@@ -909,6 +920,9 @@ func _fit_rigid(top: float, bottom: float, half: float, armpit: float, reach: fl
 			p = ax + (p - ax) * lerpf(1.0, tr0[4], f * smoothstep(0.0, 0.1, c[0] / maxf(sleeves[side_i].len_s, 0.01) + 0.05))
 		var q := p * k + t
 		var n := sn[i]
+		if back_k < 1.0 and q.z < back_c:
+			q.z = back_c + (q.z - back_c) * back_k
+			n = Vector3(n.x, n.y, n.z / back_k).normalized()
 		var low := 1.0 - smoothstep(half, half + 0.08, absf(p.x)) if p.y < armpit and not strap_armholes else 0.0
 		if low > 0.0:
 			q.y = lerpf(q.y, b_armpit - (armpit - p.y) * k_low, low)
@@ -931,7 +945,51 @@ func _fit_rigid(top: float, bottom: float, half: float, armpit: float, reach: fl
 				u_of[i] = clampf(c[0] / sl.len_s, 0.0, 1.0) * sl.u_end
 		out[i] = q
 		nrm[i] = n.normalized()
+	if strap_armholes:
+		_fit_vest_width(out, nrm)
 	return {"pos": out, "nrm": nrm, "w_arm": w_arm, "u": u_of}
+
+
+## A carrier scaled to the chest stands off the shoulders and its cummerbund off the waist. Height by height, its sides
+## are drawn in (x only, so the front's pouches keep their depth) until its outer edge sits VEST_SIDE_EASE off the torso
+## (arms excluded) at that height.
+func _fit_vest_width(out: PackedVector3Array, nrm: PackedVector3Array) -> void:
+	var y_lo := INF
+	var y_hi := -INF
+	for q in out:
+		y_lo = minf(y_lo, q.y)
+		y_hi = maxf(y_hi, q.y)
+	var nb := int(ceil((y_hi - y_lo) / VEST_WIDTH_BIN)) + 1
+	var hw_b := PackedFloat32Array()
+	var hw_g := PackedFloat32Array()
+	hw_b.resize(nb)
+	hw_g.resize(nb)
+	for i in bv.size():
+		var b := int((bv[i].y - y_lo) / VEST_WIDTH_BIN)
+		if b >= 0 and b < nb and barm[i] < 0.5:
+			hw_b[b] = maxf(hw_b[b], absf(bv[i].x))
+	for q in out:
+		var b := int((q.y - y_lo) / VEST_WIDTH_BIN)
+		hw_g[b] = maxf(hw_g[b], absf(q.x))
+	var s := PackedFloat32Array()
+	s.resize(nb)
+	for b in nb:
+		s[b] = clampf((hw_b[b] + VEST_SIDE_EASE) / hw_g[b], VEST_WIDTH_MIN, 1.0) if hw_b[b] > 0.0 and hw_g[b] > 0.0 else 1.0
+	for _pass in 3:
+		var sm := s.duplicate()
+		for b in nb:
+			sm[b] = (s[maxi(b - 1, 0)] + s[b] + s[mini(b + 1, nb - 1)]) / 3.0
+		s = sm
+	var lo := 1.0
+	for b in nb:
+		lo = minf(lo, s[b])
+	print("  sides drawn in to as little as %.0f%%" % (lo * 100.0))
+	for i in out.size():
+		var f := (out[i].y - y_lo) / VEST_WIDTH_BIN - 0.5
+		var b0 := clampi(int(floor(f)), 0, nb - 1)
+		var k := lerpf(s[b0], s[mini(b0 + 1, nb - 1)], clampf(f - floor(f), 0.0, 1.0))
+		out[i].x *= k
+		nrm[i] = Vector3(nrm[i].x / k, nrm[i].y, nrm[i].z).normalized()
 
 
 ## `shell`: see the var. The shell's offset is measured back (median distance along the body normals), each vertex is

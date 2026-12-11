@@ -30,6 +30,8 @@ const VIEWS := {
 	"head_R": ["Head", 0.08, PI * 0.5, 0.05, 0.7],
 	"head_back": ["Head", 0.08, 0.0, 0.1, 0.75],
 	"torso": ["Spine1", 0.0, PI, 0.05, 1.3],
+	"torso_side": ["Spine1", 0.0, PI * 0.5, 0.05, 1.3],
+	"torso_top": ["Spine2", 0.0, PI * 0.5, 1.45, 1.2],
 	"arm_L": ["LeftForeArm", 0.0, -PI * 0.5, 0.1, 1.0],
 	"arm_R": ["RightForeArm", 0.0, PI * 0.5, 0.1, 1.0],
 	"hand_L": ["LeftHand", 0.0, -PI * 0.5 - 0.4, 0.3, 0.55],

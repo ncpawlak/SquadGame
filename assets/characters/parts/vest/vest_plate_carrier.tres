@@ -9,12 +9,12 @@
 script = ExtResource("2_g0wkq")
 id = &"vest_plate_carrier"
 display_name = "Plate Carrier"
-layer = 3
 slots = PackedStringArray("vest")
 split_into = PackedStringArray()
 mesh = ExtResource("1_0vbbr")
 albedo = ExtResource("1_le20h")
 normal = ExtResource("3_gpy5a")
+layer = 3
 hides_slots = PackedStringArray()
 tags = PackedStringArray()
 covers = PackedStringArray()
