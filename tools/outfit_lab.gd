@@ -462,7 +462,11 @@ func _apply_debug() -> void:
 		mi.visible = not _hidden_parts.has(id)
 		if _xray:
 			if not _xray_mats.has(id):
-				var m := (mi.material_override as StandardMaterial3D).duplicate() as StandardMaterial3D
+				var src := mi.material_override
+				var m := StandardMaterial3D.new()
+				m.albedo_texture = src.albedo_texture if src is StandardMaterial3D \
+						else (src as ShaderMaterial).get_shader_parameter("albedo_tex")
+				m.cull_mode = BaseMaterial3D.CULL_DISABLED
 				m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 				m.albedo_color.a = 0.35
 				m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED

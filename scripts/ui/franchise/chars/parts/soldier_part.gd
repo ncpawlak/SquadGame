@@ -41,6 +41,24 @@ enum Layer { SKIN, BASE, OUTER, ARMOUR, ACCESSORY }
 ## exact hide_body triangles.
 @export var covers := PackedStringArray()
 @export var tri_count := 0
+## How the team kit colours it (part_tint.gdshader, where its albedo's `_tint.png` mask allows): "main" (shirts and
+## sleeves: the solid panels take the kit's main colour), "base" (trousers: the multicam's green takes the lower-half
+## colour), "none" (kept as baked: vest, helmet, boots, gloves, guards, headsets), or "auto" to pick by its first slot.
+@export_enum("auto", "main", "base", "none") var tint := "auto"
+
+
+## The tint role, with "auto" resolved by slot.
+func tint_role() -> String:
+	if tint != "auto":
+		return tint
+	if slots.is_empty():
+		return "none"
+	match String(slots[0]).trim_suffix("_L").trim_suffix("_R"):
+		"torso", "sleeve":
+			return "main"
+		"legs":
+			return "base"
+	return "none"
 
 
 ## Where parts filling `slot` are kept: one folder per body area, left and right together.

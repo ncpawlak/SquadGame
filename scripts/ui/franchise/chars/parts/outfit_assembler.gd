@@ -129,18 +129,92 @@ static func _tucked_mesh(p: SoldierPart, by: SoldierPart) -> ArrayMesh:
 	return m
 
 
-static func _material(p: SoldierPart) -> StandardMaterial3D:
+static func _material(p: SoldierPart) -> Material:
 	if _materials.has(p.id):
 		return _materials[p.id]
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = p.albedo
-	if p.normal != null:
-		mat.normal_enabled = true
-		mat.normal_texture = p.normal
-	mat.roughness = 0.85
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED    # the inside shows through the openings
+	var role := p.tint_role()
+	var mask := tint_mask(p) if TINT.has(role) else null
+	var mat: Material
+	if mask == null:
+		var sm := StandardMaterial3D.new()
+		sm.albedo_texture = p.albedo
+		if p.normal != null:
+			sm.normal_enabled = true
+			sm.normal_texture = p.normal
+		sm.roughness = 0.85
+		sm.cull_mode = BaseMaterial3D.CULL_DISABLED    # the inside shows through the openings
+		mat = sm
+	else:
+		var sh := ShaderMaterial.new()
+		sh.shader = TINT_SHADER
+		sh.set_shader_parameter("albedo_tex", p.albedo)
+		sh.set_shader_parameter("normal_tex", p.normal)
+		sh.set_shader_parameter("use_normal", p.normal != null)
+		sh.set_shader_parameter("mask_tex", mask)
+		sh.set_shader_parameter("mean_lum", mean_luminance(p, mask))
+		sh.set_shader_parameter("detail", TINT[role].detail)
+		mat = sh
 	_materials[p.id] = mat
 	return mat
+
+
+const TINT_SHADER := preload("res://scripts/ui/franchise/chars/parts/part_tint.gdshader")
+## Per tint role, how much of the cloth's own light and dark survives under the team colour.
+const TINT := {
+	"main": {"detail": 0.75},
+	"base": {"detail": 0.5},
+}
+
+
+## Where tools/build_tint_masks.gd writes the mask for an albedo: `legs/pants_multicam_albedo.jpg` ->
+## `legs/pants_multicam_tint.png`.
+static func mask_path(albedo_path: String) -> String:
+	return albedo_path.get_basename().trim_suffix("_albedo") + "_tint.png"
+
+
+## `p`'s tint mask, or null when it has none (the part then wears its bake whatever the team).
+static func tint_mask(p: SoldierPart) -> Texture2D:
+	if p.albedo == null or p.albedo.resource_path.is_empty():
+		return null
+	var path := mask_path(p.albedo.resource_path)
+	return load(path) as Texture2D if ResourceLoader.exists(path) else null
+
+
+## Mean linear luminance of `p`'s albedo where its mesh samples it (at the vertices' UVs, so unused atlas space
+## doesn't count), weighted by `mask` when given, for part_tint.gdshader's shading.
+static func mean_luminance(p: SoldierPart, mask: Texture2D = null) -> float:
+	var img := _readable(p.albedo)
+	if img == null or p.mesh == null:
+		return 0.15
+	var m := _readable(mask)
+	var uvs: PackedVector2Array = p.mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV]
+	if uvs.is_empty():
+		return 0.15
+	var step := maxi(1, uvs.size() / 4000)
+	var sum := 0.0
+	var n := 0.0
+	for i in range(0, uvs.size(), step):
+		var uv := Vector2(fposmod(uvs[i].x, 1.0), fposmod(uvs[i].y, 1.0))
+		var wt := _texel(m, uv).r if m != null else 1.0
+		if wt <= 0.0:
+			continue
+		var c := _texel(img, uv).srgb_to_linear()
+		sum += wt * (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b)
+		n += wt
+	return maxf(sum / n, 0.01) if n > 0.0 else 0.15
+
+
+static func _readable(t: Texture2D) -> Image:
+	var img := t.get_image() if t != null else null
+	if img != null and img.is_compressed():
+		img = img.duplicate()
+		img.decompress()
+	return img
+
+
+static func _texel(img: Image, uv: Vector2) -> Color:
+	return img.get_pixel(clampi(int(uv.x * img.get_width()), 0, img.get_width() - 1),
+			clampi(int(uv.y * img.get_height()), 0, img.get_height() - 1))
 
 
 ## Forget everything built (after parts are refitted).

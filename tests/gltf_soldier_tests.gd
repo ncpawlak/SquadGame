@@ -585,6 +585,34 @@ func _run() -> void:
 	_check(twin_a.loadout.part_in(&"feet") == &"", "each soldier gets its own copy of the default loadout")
 	_check(twin_b._skel.get_node_or_null("boots_coyote") != null and body_b.mesh != body_a.mesh,
 			"set_loadout redresses at runtime")
+	# Team kit on worn parts: shared per-part materials, colours per soldier, masked; vest, helmet and boots stay baked.
+	twin_a.set_outfit(Color.RED, Color.WHITE, Color(0.2, 0.2, 0.25))
+	twin_b.set_outfit(Color.BLUE, Color.WHITE)
+	var shirt_a: MeshInstance3D = twin_a._skel.get_node("shirt_combat")
+	var shirt_b: MeshInstance3D = twin_b._skel.get_node("shirt_combat")
+	var ca: Color = shirt_a.get_instance_shader_parameter(&"tint_col")
+	var cb: Color = shirt_b.get_instance_shader_parameter(&"tint_col")
+	_check(shirt_a.material_override is ShaderMaterial and shirt_a.material_override == shirt_b.material_override
+			and is_equal_approx(ca.h, 0.0) and is_equal_approx(cb.h, Color.BLUE.h) and shirt_a.get_instance_shader_parameter(&"tint_on") == 1.0,
+			"each soldier's shirt takes his main colour on a shared material")
+	var shirt_mat := shirt_a.material_override as ShaderMaterial
+	var pants_mat := twin_a._skel.get_node("pants_multicam").material_override as ShaderMaterial
+	_check(shirt_mat.get_shader_parameter("mask_tex") is Texture2D and pants_mat != null
+			and pants_mat.get_shader_parameter("mask_tex") is Texture2D, "shirt and trousers tint through their masks")
+	_check((twin_a._skel.get_node("pants_multicam").get_instance_shader_parameter(&"tint_col") as Color).is_equal_approx(
+			GltfSoldierModel.mute(Color(0.2, 0.2, 0.25), GltfSoldierModel.MUTE_BASE)), "trousers take the base colour")
+	var baked := true
+	for id in [&"boots_coyote", &"helmet_mich", &"vest_plate_carrier_split"]:
+		var n := twin_b._skel.get_node_or_null(NodePath(String(id)))
+		baked = baked and (n == null or (n as MeshInstance3D).material_override is StandardMaterial3D)
+	_check(baked, "vest, helmet and boots stay as baked")
+	var lum := shirt_mat.get_shader_parameter("mean_lum") as float
+	_check(lum > 0.01 and lum < 0.6, "the shirt's masked mean luminance is measured (%.3f)" % lum)
+	_check(PartCatalog.get_part(&"helmet_mich").tint_role() == "none" and PartCatalog.get_part(&"glove_shell_L").tint_role() == "none"
+			and PartCatalog.get_part(&"shirt_combat_sleeve_rolled_L").tint_role() == "main", "tint roles by slot")
+	twin_b.set_loadout(twin_b.loadout)
+	_check((twin_b._skel.get_node("shirt_combat").get_instance_shader_parameter(&"tint_col") as Color).is_equal_approx(cb),
+			"redressing keeps the kit colours")
 	twin_b.set_loadout(SoldierLoadout.new())
 	await process_frame
 	_check(twin_b._skel.get_node_or_null("shirt_combat") == null and body_b.mesh.surface_get_array_index_len(0) / 3 == ntris,

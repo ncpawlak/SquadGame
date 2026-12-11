@@ -133,6 +133,10 @@ var _body: MeshInstance3D
 var _bare_mesh: ArrayMesh
 var _is_base := false
 var _worn: Array[MeshInstance3D] = []
+## The muted kit colours, kept for parts dressed later. Until a kit is set (_tinted) parts show as baked.
+var _main_col := Color(0.45, 0.15, 0.15)
+var _second_col := Color(0.15, 0.15, 0.17)
+var _tinted := false
 var loadout: SoldierLoadout
 var _kit := ShaderMaterial.new()
 var _rifle_mat := StandardMaterial3D.new()
@@ -196,6 +200,7 @@ func set_loadout(l: SoldierLoadout) -> void:
 	loadout = l
 	if l != null:
 		_worn = OutfitAssembler.dress(_skel, _body, _bare_mesh, l)
+		_tint_worn()
 
 
 func _build_rifle() -> void:
@@ -322,18 +327,35 @@ func head_height() -> float:
 
 
 func set_team_color(color: Color) -> void:
-	_kit.set_shader_parameter("main_col", mute(color, MUTE_MAIN))
+	_main_col = mute(color, MUTE_MAIN)
+	_kit.set_shader_parameter("main_col", _main_col)
+	_tinted = true
+	_tint_worn()
 
 
 ## Shirt = main, trousers = base (the kit's lower half), or the trim when no base is given; armband = trim.
+## Worn parts (base body) follow their SoldierPart.tint_role and tint mask: the shirt's solid panels take main, the
+## trousers' multicam green takes base; sleeves' camo, vest, helmet, boots, gloves and guards stay as baked.
 func set_outfit(main: Color, trim: Color, base := Color(0, 0, 0, 0)) -> void:
-	set_team_color(main)
-	_kit.set_shader_parameter("second_col", mute(base if base.a > 0.0 else trim, MUTE_BASE))
+	_second_col = mute(base if base.a > 0.0 else trim, MUTE_BASE)
+	_kit.set_shader_parameter("second_col", _second_col)
 	_kit.set_shader_parameter("trim_col", mute(trim, MUTE_TRIM))
+	set_team_color(main)
 
 
 func set_camo(on: bool) -> void:
 	_kit.set_shader_parameter("camo", 1.0 if on else 0.0)
+
+
+## Puts the kit colours on the worn parts' part_tint.gdshader instance uniforms (their materials are shared).
+func _tint_worn() -> void:
+	for mi in _worn:
+		if not mi.material_override is ShaderMaterial:
+			continue
+		var p := PartCatalog.get_part(StringName(mi.name))
+		var role := p.tint_role() if p != null else "none"
+		mi.set_instance_shader_parameter(&"tint_col", _second_col if role == "base" else _main_col)
+		mi.set_instance_shader_parameter(&"tint_on", 1.0 if _tinted else 0.0)
 
 
 ## The skin tone (Look.SKIN): the baked skin scaled channel by channel by `tone / SKIN_BAKED` (linear), so SKIN_BAKED
