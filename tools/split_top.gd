@@ -30,7 +30,7 @@ const REACH := 2
 ## Band UVs jumping further than this across one quad (a texture island's edge) are held to one side's.
 const UV_JUMP := 0.05
 ## The armhole: arm-bone skin weight at which the torso ends and a sleeve begins (the fitter's own sleeve/torso split).
-const ARMHOLE := 0.5
+const ARMHOLE := 0.15
 
 var src: SoldierPart
 var V: PackedVector3Array

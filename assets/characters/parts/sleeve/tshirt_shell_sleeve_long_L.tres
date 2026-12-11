@@ -17,4 +17,4 @@ normal = ExtResource("3_ash72")
 hides_slots = PackedStringArray("wrist_L")
 tags = PackedStringArray("long")
 covers = PackedStringArray()
-tri_count = 687
+tri_count = 969

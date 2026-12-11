@@ -17,4 +17,4 @@ normal = ExtResource("3_eiaqs")
 hides_slots = PackedStringArray()
 tags = PackedStringArray("short")
 covers = PackedStringArray()
-tri_count = 3129
+tri_count = 3724

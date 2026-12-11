@@ -503,7 +503,7 @@ func _run() -> void:
 			var w := 0.0
 			for k in arm_nb:
 				w += arm_wts[v * arm_nb + k] if arm_bind.has(arm_bones[v * arm_nb + k]) else 0.0
-			if w >= 0.5:
+			if w >= 0.15:  # split_top.gd ARMHOLE
 				arm_past += 1
 				break
 	arm_root.free()

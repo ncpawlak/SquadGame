@@ -17,4 +17,4 @@ normal = ExtResource("3_jvsmm")
 hides_slots = PackedStringArray()
 tags = PackedStringArray("rolled")
 covers = PackedStringArray("upper_arm_L")
-tri_count = 1835
+tri_count = 2117
