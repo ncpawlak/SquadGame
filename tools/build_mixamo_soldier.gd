@@ -3,6 +3,9 @@ extends SceneTree
 ##   godot --headless --path . --script res://tools/build_mixamo_soldier.gd -- <source dir> [--rifle-only] [--base <fbx>]
 ##   --base <fbx>: build only the undressed base body (Mixamo FBX, albedo embedded) with the same clips, to
 ##                 assets/characters/soldier/soldier_base_body.scn + soldier_base_body_albedo.jpg (2048)
+##   godot --headless --path . --script res://tools/build_mixamo_soldier.gd -- --add-clip <clip.fbx> <name> [once]
+##                 adds (or replaces) one Mixamo animation-only clip (FBX, "without skin") in both built scenes,
+##                 without the source downloads; it loops unless `once`
 ## The source dir holds:
 ##   character.fbx   the Meshy soldier re-rigged on Mixamo (skin, 41-bone mixamorig skeleton with fingers)
 ##   *.fbx           animation-only clips: the Mixamo Pro Rifle Pack names ("idle.fbx", "run forward left.fbx", ...) plus
@@ -49,6 +52,10 @@ func _init() -> void:
 	if args.is_empty():
 		printerr("usage: -- <source dir>")
 		quit(1)
+		return
+	if args[0] == "--add-clip":
+		_add_clip(args)
+		quit()
 		return
 	src = args[0].replace("\\", "/").trim_suffix("/") + "/"
 	if args.has("--rifle-only"):
@@ -162,6 +169,31 @@ func _soldier(clips: Dictionary, fbx: String) -> MeshInstance3D:
 		n.owner = root
 	print("soldier: %d tris, %d clips" % [mesh.surface_get_array_index_len(0) / 3, library.get_animation_list().size()])
 	return mi
+
+
+func _add_clip(args: PackedStringArray) -> void:
+	if args.size() < 3:
+		printerr("usage: -- --add-clip <clip.fbx> <name> [once]")
+		return
+	var c := _load_fbx(args[1].replace("\\", "/"))
+	if c == null:
+		return
+	var ap: AnimationPlayer = c.find_children("*", "AnimationPlayer", true, false)[0]
+	var a: Animation = ap.get_animation(ap.get_animation_list()[0]).duplicate(true)
+	c.free()
+	_fix_clip(a, not args.has("once"))
+	for file in ["soldier_mixamo.scn", "soldier_base_body.scn"]:
+		var root := (load(OUT + file) as PackedScene).instantiate()
+		var player: AnimationPlayer = root.find_children("*", "AnimationPlayer", true, false)[0]
+		var lib := player.get_animation_library("")
+		if lib.has_animation(args[2]):
+			lib.remove_animation(args[2])
+		lib.add_animation(args[2], a)
+		var ps := PackedScene.new()
+		ps.pack(root)
+		ResourceSaver.save(ps, OUT + file, ResourceSaver.FLAG_COMPRESS)
+		root.free()
+		print("%s: %s %.2f s %s" % [file, args[2], a.length, "loop" if a.loop_mode != Animation.LOOP_NONE else "once"])
 
 
 ## Metres, and loops kept in place: the hips' straight-line travel over the clip is removed (the sway stays) and kept as

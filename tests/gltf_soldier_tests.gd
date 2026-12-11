@@ -42,7 +42,7 @@ func _run() -> void:
 	_check(tris >= 36000, "full-resolution mesh kept (%d tris)" % tris)
 	_check(RenderingServer.mesh_get_surface(mi.mesh.get_rid(), 0).get("lods", []).size() == 0, "no generated LODs")
 	var anim: AnimationPlayer = rig.find_children("*", "AnimationPlayer", true, false)[0]
-	_check(anim.get_animation_list().size() == 49, "49 clips (got %d)" % anim.get_animation_list().size())
+	_check(anim.get_animation_list().size() == 50, "50 clips (got %d)" % anim.get_animation_list().size())
 	for g in ["walk", "run", "sprint", "crouch_walk"]:
 		for d in GltfSoldierModel.DIRS:
 			var a := anim.get_animation("%s_%s" % [g, d])
@@ -57,7 +57,7 @@ func _run() -> void:
 			_check((a.get_meta("move", Vector2.ZERO) as Vector2).distance_to(GltfSoldierModel.DIRS[d]) < 0.35, "%s_%s moves %s" % [g, d, d])
 	for c in ["idle", "idle_aiming", "crouch", "crouch_aiming", "reload", "victory", "hit_standing", "hit_crouched",
 			"hit_walking", "hit_sprinting", "hit_headshot", "death_front", "death_back", "death_right",
-			"death_front_headshot", "death_back_headshot", "death_crouch_headshot"]:
+			"death_front_headshot", "death_back_headshot", "death_crouch_headshot", "breathing_idle"]:
 		_check(anim.has_animation(c), "clip %s" % c)
 	anim.play(&"idle")
 	anim.seek(0.5, true)

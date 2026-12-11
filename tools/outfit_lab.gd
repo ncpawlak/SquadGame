@@ -50,7 +50,7 @@ var follow_height := 0.0
 var follow := true
 var playing := true
 var speed := 1.0
-var clip := "idle"
+var clip := "breathing_idle"
 var rifle_on := true
 var view := "full_front"
 
@@ -281,10 +281,16 @@ func play(clip_name: String) -> void:
 		model.rifle_node().visible = false
 	else:
 		model.play_clip(StringName(clip_name))
-		model.rifle_rig().active = rifle_on
-		model.rifle_node().visible = rifle_on
+		var armed := _armed()
+		model.rifle_rig().active = armed
+		model.rifle_node().visible = armed
 		anim.speed_scale = speed if playing else 0.0
 	_sync_clip_ui()
+
+
+## The rifle is drawn (and the hands IK onto it) when it is switched on and the clip holds one.
+func _armed() -> bool:
+	return rifle_on and not StringName(clip) in GltfSoldierModel.UNARMED_CLIPS
 
 
 func set_playing(on: bool) -> void:
@@ -304,9 +310,9 @@ func seek(t: float) -> void:
 func set_rifle(on: bool) -> void:
 	rifle_on = on
 	if clip != REST:
-		model.rifle_rig().active = on
+		model.rifle_rig().active = _armed()
 		model.rifle_rig().snap()
-		model.rifle_node().visible = on
+		model.rifle_node().visible = _armed()
 
 
 func _sync_clip_ui() -> void:

@@ -77,6 +77,8 @@ func _run() -> void:
 	lab.set_debug("bones", false)
 
 	# poses
+	_check(m.current_clip() == &"breathing_idle" and not m.rifle_node().visible and not m.rifle_rig().active,
+			"opens on the breathing idle, empty-handed")
 	lab.play("rest")
 	await _frames(2)
 	_check(not m.rifle_node().visible and not m.animation_player().is_playing(), "rest pose: no clip, no rifle")

@@ -103,6 +103,8 @@ const POCKET := Vector3(-0.05, -0.02, 0.09)
 ## Clips that hold the rifle with both hands (the rest carry it in the right hand), and those that shoulder it.
 const ONE_HAND_CLIPS := [&"reload", &"victory"]
 const AIM_CLIPS := [&"idle_aiming", &"crouch_aiming"]
+## Clips with empty hands (the rifle is not drawn while they play in tools/outfit_lab.gd).
+const UNARMED_CLIPS := [&"breathing_idle"]
 ## How fast the rig's two-hand and shoulder weights follow a clip change (per second).
 const RIG_RATE := 8.0
 ## Arm IK: how far the elbow swings from the clip's toward lining the forearm up with the gripping hand (0..1), and the
