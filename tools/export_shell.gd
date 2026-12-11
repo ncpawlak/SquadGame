@@ -1,0 +1,133 @@
+extends SceneTree
+## Cuts a garment-shaped shell out of the base body (T-pose, the body's own coordinates and UVs), pushes it out along
+## the normals, and writes it as a GLB for Meshy's Texture tool. Because the shell comes from the body itself, the
+## textured result fits exactly and can take the body's skin weights.
+##
+##   godot --headless --path . --script res://tools/export_shell.gd -- <out.glb> [tee|tank|long] [offset=0.006]
+##
+## tee: torso from just above the hips to the base of the neck, sleeves to about mid upper arm.
+## tank: torso only (no sleeves, shoulders cut inside the deltoid). long: sleeves to the wrist.
+
+const BODY := "res://assets/characters/soldier/soldier_base_body.scn"
+
+
+func _init() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.is_empty():
+		push_error("usage: export_shell.gd -- <out.glb> [tee|tank|long] [offset=0.006]")
+		quit(1)
+		return
+	var out_path: String = args[0]
+	var cut := "tee"
+	var offset := 0.006
+	for a in args.slice(1):
+		if a.begins_with("offset="):
+			offset = float(a.substr(7))
+		else:
+			cut = a
+	var body := (load(BODY) as PackedScene).instantiate()
+	var sk: Skeleton3D = body.find_children("*", "Skeleton3D", true, false)[0]
+	var mi: MeshInstance3D = sk.find_children("*", "MeshInstance3D", false, false)[0]
+	var arr := mi.mesh.surface_get_arrays(0)
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var n: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
+	var bones: PackedInt32Array = arr[Mesh.ARRAY_BONES]
+	var wts: PackedFloat32Array = arr[Mesh.ARRAY_WEIGHTS]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var per := bones.size() / v.size()
+	var skin: Skin = mi.skin
+	var bind_name := {}
+	for i in skin.get_bind_count():
+		bind_name[i] = sk.get_bone_name(skin.get_bind_bone(i))
+
+	var bone := func(nm: String) -> Vector3:
+		return sk.get_bone_global_rest(sk.find_bone("mixamorig_" + nm)).origin
+	var hem_y: float = bone.call("Hips").y + 0.04
+	var neck_y: float = bone.call("Neck").y - 0.005
+	var sleeve_t := {"tee": 0.5, "tank": -0.35, "long": 1.85}.get(cut, 0.5) as float
+
+	var keep := PackedByteArray()
+	keep.resize(v.size())
+	var kept := 0
+	for i in v.size():
+		var arm := 0.0
+		var leg := 0.0
+		var head := 0.0
+		var side := 0
+		for k in per:
+			var w := wts[i * per + k]
+			var nm: String = bind_name.get(bones[i * per + k], "")
+			if (nm.contains("Arm") or nm.contains("Hand")) and not nm.contains("Shoulder"):
+				arm += w
+				side = 1 if nm.contains("Left") else -1
+			elif nm.contains("Leg") or nm.contains("Foot") or nm.contains("Toe"):
+				leg += w
+			elif nm.contains("Head"):
+				head += w
+		var p := v[i]
+		var ok := false
+		if arm > 0.4 or (absf(p.x) > 0.12 and p.y > hem_y + 0.25):
+			var s := "Left" if (side if side != 0 else (1 if p.x > 0.0 else -1)) > 0 else "Right"
+			var sh: Vector3 = bone.call(s + "Arm")
+			var el: Vector3 = bone.call(s + "ForeArm")
+			var wr: Vector3 = bone.call(s + "Hand")
+			var t := (p - sh).dot(el - sh) / (el - sh).length_squared()
+			if t > 1.0:
+				t = 1.0 + (p - el).dot(wr - el) / (wr - el).length_squared()
+			ok = t < sleeve_t and p.y < neck_y
+		else:
+			ok = p.y > hem_y and p.y < neck_y and leg < 0.3 and head < 0.3
+		keep[i] = 1 if ok else 0
+
+	var remap := PackedInt32Array()
+	remap.resize(v.size())
+	remap.fill(-1)
+	var ov := PackedVector3Array()
+	var on := PackedVector3Array()
+	var ouv := PackedVector2Array()
+	var oi := PackedInt32Array()
+	for t in idx.size() / 3:
+		var a := idx[t * 3]
+		var b := idx[t * 3 + 1]
+		var c := idx[t * 3 + 2]
+		if keep[a] == 0 or keep[b] == 0 or keep[c] == 0:
+			continue
+		for j in [a, b, c]:
+			if remap[j] < 0:
+				remap[j] = ov.size()
+				ov.append(v[j] + n[j] * offset)
+				on.append(n[j])
+				ouv.append(uv[j])
+			oi.append(remap[j])
+	kept = ov.size()
+
+	var out_arr := []
+	out_arr.resize(Mesh.ARRAY_MAX)
+	out_arr[Mesh.ARRAY_VERTEX] = ov
+	out_arr[Mesh.ARRAY_NORMAL] = on
+	out_arr[Mesh.ARRAY_TEX_UV] = ouv
+	out_arr[Mesh.ARRAY_INDEX] = oi
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, out_arr)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.85, 0.85, 0.85)
+	m.surface_set_material(0, mat)
+	var root := Node3D.new()
+	root.name = "shell_" + cut
+	var smi := MeshInstance3D.new()
+	smi.name = "Shell"
+	smi.mesh = m
+	root.add_child(smi)
+	smi.owner = root
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	var err := doc.append_from_scene(root, state)
+	if err == OK:
+		err = doc.write_to_filesystem(state, out_path)
+	var bb := m.get_aabb()
+	print("shell %s: %d verts, %d tris, size %s, offset %.3f -> %s (%s)" % [
+			cut, kept, oi.size() / 3, bb.size, offset, out_path, error_string(err)])
+	root.free()
+	body.free()
+	quit(0 if err == OK else 1)

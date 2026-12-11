@@ -69,11 +69,18 @@ var helmet := false        # a helmet (name contains "helmet"): one rigid piece 
 var head_bind := -1
 ## Top options (after the part id): `cuff=<SeamRings.ARM ring>` ends the sleeves there instead of at the wrist (a short-
 ## sleeved T-shirt: `cuff=mid_bicep`); `sleeveless` fits a vest or tank top, torso only, with open armholes.
+## `cuff=auto` keeps the sleeve at the torso's scale instead, its cuff clamped between mid_bicep and above_elbow.
 var cuff := ""
+var sleeve_k := 1.0
 var sleeveless := false
 ## `hollow`: the garment is a closed double wall (outer and inner cloth joined round its openings) rather than capped;
 ## the inner wall is stripped by casting rays (_strip_inner) instead of cutting caps.
 var hollow := false
+const SLEEVE_EASE := 0.03
+const SLEEVE_TAKE_MIN := 0.6
+## `rigid` (tops): keep the modelled shape: uniform scale plus a whole-sleeve turn at each shoulder (_fit_rigid) instead
+## of the slice-by-slice torso fit and the sleeves remapped along the arm.
+var rigid := false
 var sk: Skeleton3D
 var body_mi: MeshInstance3D
 var weld := PackedInt32Array()   # garment vertex -> the first vertex at the same place (UV seams split vertices)
@@ -135,6 +142,8 @@ func _main() -> void:
 			sleeveless = true
 		elif a == "hollow":
 			hollow = true
+		elif a == "rigid":
+			rigid = true
 		else:
 			rest.append(a)
 	if rest.is_empty() and sleeveless:
@@ -404,26 +413,62 @@ func _strip_inner() -> void:
 	var outer := PackedByteArray()
 	outer.resize(nt)
 	# Sleeveless: rays from a strap's inner side escape through the open neck, so instead a face is outer when its normal
-	# points away from the torso's vertical axis (the middle of its slice).
+	# points away from the torso's vertical axis (the middle of its slice). Sleeved tops do the same, and a face out on a
+	# sleeve is judged against the sleeve's own axis (the middle of its x slice): rays from a short, wide sleeve's inner
+	# wall escape through its cuff just as easily.
 	var mid := {}
-	if sleeveless:
-		var cnt := {}
+	var smid := {}
+	var half := 0.0
+	var radial := not bottom_wear and not boots and not helmet
+	if radial:
+		var lo := INF
+		var hi := -INF
 		for p in sv:
-			var k := int(floor(p.y / 0.02))
-			mid[k] = mid.get(k, Vector2.ZERO) + Vector2(p.x, p.z)
-			cnt[k] = cnt.get(k, 0) + 1
+			lo = minf(lo, p.y)
+			hi = maxf(hi, p.y)
+		for p in sv:
+			if p.y < lo + 0.4 * (hi - lo):
+				half = maxf(half, absf(p.x))
+		var armpit := INF
+		if not sleeveless:
+			for p in sv:
+				if absf(p.x) > half + 0.03 and absf(p.x) < half + 0.06:
+					armpit = minf(armpit, p.y)
+		else:
+			half = INF
+		var cnt := {}
+		var lo3 := {}
+		var hi3 := {}
+		for p in sv:
+			if absf(p.x) <= half:
+				var k := int(floor(p.y / 0.02))
+				mid[k] = mid.get(k, Vector2.ZERO) + Vector2(p.x, p.z)
+				cnt[k] = cnt.get(k, 0) + 1
+			elif p.y > armpit - 0.02:
+				var k := int(floor(p.x / 0.02))
+				lo3[k] = (lo3.get(k, p) as Vector3).min(p)
+				hi3[k] = (hi3.get(k, p) as Vector3).max(p)
 		for k in mid:
 			mid[k] /= cnt[k]
+		for k in lo3:
+			smid[k] = Vector2((lo3[k].y + hi3[k].y) * 0.5, (lo3[k].z + hi3[k].z) * 0.5)
 	for t in nt:
 		var a := sv[sidx[t * 3]]
-		if sleeveless:
+		if radial:
 			var cc := (a + sv[sidx[t * 3 + 1]] + sv[sidx[t * 3 + 2]]) / 3.0
 			var nn := sn[sidx[t * 3]] + sn[sidx[t * 3 + 1]] + sn[sidx[t * 3 + 2]]
-			var r := Vector2(cc.x, cc.z) - (mid[int(floor(cc.y / 0.02))] as Vector2)
-			var h := Vector2(nn.x, nn.z)
-			if h.length() > absf(nn.y) * 0.6:
-				outer[t] = 1 if h.dot(r) > 0.0 else 0
-				continue
+			if absf(cc.x) > half and smid.has(int(floor(cc.x / 0.02))):
+				var r := Vector2(cc.y, cc.z) - (smid[int(floor(cc.x / 0.02))] as Vector2)
+				var h := Vector2(nn.y, nn.z)
+				if h.length() > absf(nn.x) * 0.6:
+					outer[t] = 1 if h.dot(r) > 0.0 else 0
+					continue
+			elif mid.has(int(floor(cc.y / 0.02))):
+				var r := Vector2(cc.x, cc.z) - (mid[int(floor(cc.y / 0.02))] as Vector2)
+				var h := Vector2(nn.x, nn.z)
+				if h.length() > absf(nn.y) * 0.6:
+					outer[t] = 1 if h.dot(r) > 0.0 else 0
+					continue
 		var c := (a + sv[sidx[t * 3 + 1]] + sv[sidx[t * 3 + 2]]) / 3.0
 		var n := (sn[sidx[t * 3]] + sn[sidx[t * 3 + 1]] + sn[sidx[t * 3 + 2]]).normalized()
 		var u := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
@@ -604,6 +649,9 @@ func _fit() -> Dictionary:
 	print("garment top %.3f armpit %.3f bottom %.3f half %.3f reach %.3f -> vertical scale %.3f, hem at %.3f" % [
 			top, armpit, bottom, half, reach, kv, b_armpit + (bottom - armpit) * kv])
 
+	if rigid:
+		return _fit_rigid(top, bottom, half, armpit, reach, b_armpit, kv)
+	sleeve_k = kv
 	var sleeves := {}
 	for side in [1, -1]:
 		if not sleeveless:
@@ -673,6 +721,108 @@ func _fit() -> Dictionary:
 			an = (r * (npar / kl + (n - npar) / kr)).normalized()
 		out[i] = tp.lerp(ap, w_arm[i])
 		nrm[i] = tn.lerp(an, w_arm[i]).normalized()
+	return {"pos": out, "nrm": nrm, "w_arm": w_arm, "u": u_of}
+
+
+## `rigid` tops: the garment keeps its modelled shape. One uniform scale (the larger of what the collar-to-armpit height
+## and the chest's width and depth need), centred on the chest; each sleeve is then turned as a whole about the body's
+## shoulder joint onto the upper arm's direction, the turn fading in across the shoulder so nothing folds.
+func _fit_rigid(top: float, bottom: float, half: float, armpit: float, reach: float, b_armpit: float,
+		kv: float) -> Dictionary:
+	var g_lo := Vector3(INF, INF, INF)
+	var g_hi := -g_lo
+	for v in sv:
+		if absf(v.y - armpit) < 0.05 and absf(v.x) < half:
+			g_lo = g_lo.min(v)
+			g_hi = g_hi.max(v)
+	var b_lo := Vector3(INF, INF, INF)
+	var b_hi := -b_lo
+	for i in bv.size():
+		if absf(bv[i].y - b_armpit) < 0.02 and absf(barm[i]) < 0.5:
+			b_lo = b_lo.min(bv[i])
+			b_hi = b_hi.max(bv[i])
+	var kx := ((b_hi.x - b_lo.x) * 0.5 + EASE) / maxf((g_hi.x - g_lo.x) * 0.5, 0.01)
+	var kz := ((b_hi.z - b_lo.z) * 0.5 + EASE) / maxf((g_hi.z - g_lo.z) * 0.5, 0.01)
+	# Uniform above the armpit (sleeves and shoulders keep their modelled shape); below it only the length is taken in
+	# (by the collar-to-armpit ratio) so the hem lands at the modelled proportion; flat fabric there hides the squash.
+	var ku := maxf(kv, maxf(kx, kz))
+	var k := Vector3(ku, ku, ku)
+	var k_low := minf(kv, ku)
+	var t := Vector3(0.0, b_armpit - armpit * ku, (b_lo.z + b_hi.z) * 0.5 - (g_lo.z + g_hi.z) * 0.5 * ku)
+	print("rigid: scale %.3f (height %.3f, chest width %.3f, depth %.3f), below armpit %.3f, hem at %.3f" % [
+			ku, kv, kx, kz, k_low, b_armpit - (armpit - bottom) * k_low])
+	sleeve_k = kv
+	var sleeves := {}
+	var turns := {}
+	for side in [1, -1]:
+		if sleeveless:
+			continue
+		var sl := _sleeve(side, half, armpit, reach)
+		sleeves[side] = sl
+		var chain := SeamRings.arm_chain(sk, side)
+		var g_dir := (sl.pts[sl.pts.size() - 1] - sl.pts[0]).normalized()
+		var s_dir := (g_dir * k).normalized()
+		var b_dir := (chain[1] - chain[0]).normalized()
+		# Upper-arm radius (85th percentile of the body around shoulder-to-elbow) sets how far a baggy sleeve is taken in.
+		var radii := PackedFloat32Array()
+		var seg: Vector3 = chain[1] - chain[0]
+		for bp in bv:
+			var tt := (bp - chain[0]).dot(seg) / seg.length_squared()
+			if tt > 0.3 and tt < 1.0:
+				var d := (bp - (chain[0] + seg * tt)).length()
+				if d < 0.09:
+					radii.append(d)
+		radii.sort()
+		var arm_r := radii[int(radii.size() * 0.85)] if radii.size() > 0 else 0.05
+		var take := clampf((arm_r + SLEEVE_EASE) / (sl.root_r * ku), SLEEVE_TAKE_MIN, 1.0)
+		turns[side] = [Quaternion(s_dir, b_dir), chain[0], sl.pts[0], g_dir, take]
+		print("  sleeve %s turned %.1f deg about the shoulder; arm radius %.3f, sleeve taken in to %.0f%%" % [
+				"Left" if side > 0 else "Right", rad_to_deg(s_dir.angle_to(b_dir)), arm_r, take * 100.0])
+	var out := PackedVector3Array()
+	var nrm := PackedVector3Array()
+	var w_arm := PackedFloat32Array()
+	var u_of := PackedFloat32Array()
+	out.resize(sv.size())
+	nrm.resize(sv.size())
+	w_arm.resize(sv.size())
+	u_of.resize(sv.size())
+	for i in sv.size():
+		var p := sv[i]
+		var side_i := 1 if p.x >= 0.0 else -1
+		var c := _closest(sleeves[side_i].pts, p) if not sleeveless else []
+		var f := 0.0
+		if not sleeveless:
+			var tr0: Array = turns[side_i]
+			# How far out along the sleeve (garment units from the shoulder seam); turn and take-in fade in over the shoulder.
+			f = smoothstep(-0.12, 0.08, (p - (tr0[2] as Vector3)).dot(tr0[3] as Vector3))
+			if p.y < armpit:
+				f *= smoothstep(armpit - 0.08, armpit, p.y)
+			var ax: Vector3 = c[1]
+			p = ax + (p - ax) * lerpf(1.0, tr0[4], f * smoothstep(0.0, 0.1, c[0] / maxf(sleeves[side_i].len_s, 0.01) + 0.05))
+		var q := p * k + t
+		var n := sn[i]
+		var low := 1.0 - smoothstep(half, half + 0.08, absf(p.x)) if p.y < armpit else 0.0
+		if low > 0.0:
+			q.y = lerpf(q.y, b_armpit - (armpit - p.y) * k_low, low)
+			n = Vector3(n.x, n.y * lerpf(1.0, ku / k_low, low), n.z)
+		u_of[i] = -1.0
+		if not sleeveless:
+			var side := 1 if p.x >= 0.0 else -1
+			var sl: Sleeve = sleeves[side]
+			var tr: Array = turns[side]
+			var rot := Quaternion.IDENTITY.slerp(tr[0] as Quaternion, f)
+			q = (tr[1] as Vector3) + rot * (q - (tr[1] as Vector3))
+			n = rot * n
+			p = sv[i]
+			var dist := (p - (c[1] as Vector3)).length()
+			var w := smoothstep(-0.03, 0.05, c[0]) * (1.0 - smoothstep(1.3 * sl.root_r, 1.8 * sl.root_r, dist))
+			if c[0] < 0.0 and p.y < armpit:
+				w = 0.0
+			w_arm[i] = w
+			if w > 0.5:
+				u_of[i] = clampf(c[0] / sl.len_s, 0.0, 1.0) * sl.u_end
+		out[i] = q
+		nrm[i] = n.normalized()
 	return {"pos": out, "nrm": nrm, "w_arm": w_arm, "u": u_of}
 
 
@@ -1134,7 +1284,14 @@ func _sleeve(side: int, half: float, armpit: float, reach: float) -> Sleeve:
 	sl.body = chain
 	if cuff != "":
 		# A short sleeve: the body chain stops at the cuff's ring; sleeve_u stays in whole-arm units (u_end).
-		var arc := SeamRings.arm_arc(sk, side, cuff)
+		var arc := 0.0
+		if cuff == "auto":
+			# The sleeve keeps the torso's scale (a fixed ring crushes a long garment sleeve into accordion folds),
+			# its cuff between mid-bicep and just above the elbow.
+			arc = clampf(sl.len_s * sleeve_k, SeamRings.arm_arc(sk, side, "mid_bicep"),
+					SeamRings.arm_arc(sk, side, "above_elbow"))
+		else:
+			arc = SeamRings.arm_arc(sk, side, cuff)
 		var at := _along(chain, arc)
 		sl.body = PackedVector3Array([chain[0]])
 		if arc > chain[0].distance_to(chain[1]) + 0.001:
