@@ -14,7 +14,7 @@ const RAIL_OFF := 0.017
 const RAIL_W := 0.026
 const RAIL_T := 0.014
 ## Headset ear cups: the cushion's face against the head (|x| from the Head joint) and the cup's oval.
-const CUP_X := 0.074
+const CUP_X := 0.072
 const CUP_SCALE := Vector2(1.15, 0.95)
 
 var v := PackedVector3Array()
@@ -509,10 +509,11 @@ func build(pieces: Array, rects: Array) -> void:
 ## Lays out its own UVs.
 func headset(rim) -> void:
 	var H := _head
-	var cup := [Vector2(0.0, 0.066), Vector2(0.02, 0.065), Vector2(0.034, 0.059), Vector2(0.041, 0.049),
-			Vector2(0.043, 0.036), Vector2(0.040, 0.033), Vector2(0.043, 0.024), Vector2(0.044, 0.012),
-			Vector2(0.041, 0.002), Vector2(0.035, -0.001), Vector2(0.028, 0.004), Vector2(0.027, 0.018),
-			Vector2(0.0, 0.021)]
+	# Flat-faced oval shell with rounded edges over a slim cushion (ComTac III): about 38 mm proud of the head.
+	var cup := [Vector2(0.0, 0.038), Vector2(0.024, 0.037), Vector2(0.035, 0.035), Vector2(0.041, 0.031),
+			Vector2(0.044, 0.025), Vector2(0.041, 0.022), Vector2(0.044, 0.017), Vector2(0.045, 0.009),
+			Vector2(0.041, 0.001), Vector2(0.035, -0.001), Vector2(0.028, 0.003), Vector2(0.027, 0.014),
+			Vector2(0.0, 0.016)]
 	var ends := {}
 	for sd in [1, -1]:
 		var e: Vector3 = ear_c[sd]
@@ -534,10 +535,10 @@ func headset(rim) -> void:
 			lathe(p - out * 0.002, out, Vector3.UP, puck, Vector2.ONE, 20,
 					Rect2(0.5 if sd > 0 else 0.75, 0.52, 0.25, 0.2))
 			# Arm: off the puck, out past the rail and down onto the top of the cup's shell.
-			var top := c + Vector3(0.05 * sd, CUP_SCALE.x * 0.03, 0.0)
+			var top := c + Vector3(0.03 * sd, CUP_SCALE.x * 0.03, 0.0)
 			var arm := curve([p + out * 0.006, p + out * 0.016 + Vector3(0, -0.012, 0),
 					top + Vector3(0, 0.014, 0), top], 0.004)
-			tube(arm, 0.0045, 10, Rect2(0.0, 0.52 + (0.0 if sd > 0 else 0.06), 0.5, 0.05))
+			tube(arm, 0.006, 10, Rect2(0.0, 0.52 + (0.0 if sd > 0 else 0.06), 0.5, 0.05))
 	else:
 		# Neckband: from the back of each cup down round the nape, clear of the skin.
 		var pts := []
@@ -554,10 +555,12 @@ func headset(rim) -> void:
 			var s := surf(pts[i])
 			pts[i] = s[0] + s[1] * 0.016
 		tube(curve(pts, 0.006), 0.0055, 10, Rect2(0.0, 0.52, 0.5, 0.1))
-	# Boom mic from the left cup round the cheek to the corner of the mouth.
+	# Boom mic from the front of the left cup, along the cheek to just off the corner of the mouth (lips ≈ 0.048
+	# above the Head joint).
 	var c: Vector3 = ends[1]
-	var boom := curve([c + Vector3(0.05, -0.02, 0.03), Vector3(H.x + 0.095, H.y - 0.004, H.z + 0.075),
-			Vector3(H.x + 0.06, H.y + 0.002, H.z + 0.122), Vector3(H.x + 0.032, H.y + 0.004, H.z + 0.138)], 0.005)
+	var mouth := surf(H + Vector3(0.028, 0.048, 0.14))
+	var boom := curve([c + Vector3(0.026, -0.02, 0.034), Vector3(H.x + 0.09, H.y + 0.052, H.z + 0.08),
+			Vector3(H.x + 0.064, H.y + 0.049, H.z + 0.118), mouth[0] + mouth[1] * 0.016], 0.005)
 	tube(boom, 0.0032, 8, Rect2(0.0, 0.64, 1.0, 0.06))
 	var tip := boom[boom.size() - 1]
 	var dir := (tip - boom[boom.size() - 3]).normalized()
