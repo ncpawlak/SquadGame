@@ -890,7 +890,34 @@ func _fit_shell() -> Dictionary:
 	if miss > sv.size() / 50:
 		printerr("not a shell from tools/export_shell.gd (or Meshy moved it): fit it without `shell`")
 		return {}
+	# Where the body splits a vertex (a UV or hard-normal seam), export_shell pushed each copy along its own normal and
+	# opened a slit the body shows through: weld shell vertices whose body sources coincide, at their average.
+	var groups := {}
+	for i in sv.size():
+		var key := Vector3i((bv[src[i]] * 20000.0).round())
+		if not groups.has(key):
+			groups[key] = []
+		groups[key].append(i)
+	var nrm := sn.duplicate()
 	var pos := sv.duplicate()
+	var slits := 0
+	for key in groups:
+		var g: Array = groups[key]
+		var p := Vector3()
+		var n := Vector3()
+		for i in g:
+			p += sv[i]
+			n += sn[i]
+		p /= g.size()
+		n = n.normalized() if n.length_squared() > 1e-8 else sn[g[0]]
+		for i in g:
+			if pos[i].distance_to(p) > 1e-5:
+				slits += 1
+			weld[i] = g[0]
+			src[i] = src[g[0]]
+			pos[i] = p
+			nrm[i] = n
+	print("shell: %d vertices closed onto seam twins" % slits)
 	var count := {}
 	for t in sidx.size() / 3:
 		for k in 3:
@@ -959,7 +986,7 @@ func _fit_shell() -> Dictionary:
 		u_of[i] = -1.0
 		if absf(barm[j]) > 0.5:
 			u_of[i] = _chain_u(chains[1 if barm[j] > 0.0 else -1], bv[j])
-	return {"pos": pos, "nrm": sn.duplicate(), "w_arm": w_arm, "u": u_of, "weights": [bones, weights]}
+	return {"pos": pos, "nrm": nrm, "w_arm": w_arm, "u": u_of, "weights": [bones, weights]}
 
 
 ## Where p projects onto a shoulder -> elbow -> cuff chain, 0 at the shoulder joint and 1 at the cuff.
