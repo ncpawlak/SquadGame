@@ -93,6 +93,8 @@ var tex_from := ""
 ## textured in separate Meshy runs can be worn side by side. Also `-- --match <part id> <reference part id>` for a part
 ## already imported (rewrites its albedo jpg; then --import).
 var match_to := ""
+## `side=L|R` (with `shell`): keep only that side's half (+x is the left) of a two-piece shell (gloves, wrist bands).
+var side_only := 0
 ## Albedo pixels darker than this (linear luminance) are padding or deep creases, left out of the fabric's mean colour.
 const MATCH_FLOOR := 0.01
 const SHELL_SNAP := 0.003
@@ -162,10 +164,13 @@ func _main() -> void:
 		quit(1)
 		return
 	var mat := _load_garment(args[0].replace("\\", "/"))
-	helmet = (args[1] as String).to_lower().contains("helmet")
-	boots = not helmet and (args[1] as String).to_lower().contains("boot")
-	bottom_wear = not boots and not helmet and _is_bottom()
-	var kind := "helmet" if helmet else "boots" if boots else "bottom" if bottom_wear else "top"
+	shell = "shell" in args.slice(2)
+	var id_l := (args[1] as String).to_lower()
+	# A shell is fitted by its body source alone; its kind (for the default slots) comes from the id.
+	helmet = id_l.contains("helmet") and not shell
+	boots = not helmet and not shell and id_l.contains("boot")
+	bottom_wear = not boots and not helmet and (id_l.contains("pant") or id_l.contains("trouser") if shell else _is_bottom())
+	var kind := "helmet" if helmet or shell and id_l.contains("helmet") else "boots" if boots else "bottom" if bottom_wear else "top"
 	print("garment kind: ", kind)
 	var rest := PackedStringArray()
 	for a in args.slice(2):
@@ -183,6 +188,8 @@ func _main() -> void:
 			tex_from = a.trim_prefix("tex=").replace("\\", "/")
 		elif a.begins_with("match="):
 			match_to = a.trim_prefix("match=")
+		elif a.begins_with("side="):
+			side_only = 1 if a.trim_prefix("side=").to_upper() == "L" else -1
 		else:
 			rest.append(a)
 	if rest.is_empty() and sleeveless:
@@ -204,13 +211,15 @@ func _main() -> void:
 		quit()
 		return
 	if shell:
+		if side_only != 0:
+			_keep_side(side_only)
 		_weld()
 		var sf := _fit_shell()
 		if sf.is_empty():
 			quit(1)
 			return
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out))
-		_save(args[1], sf, sf["weights"], _hide(sf))
+		_save(args[1], sf, sf["weights"], _hide(sf) if _shell_top() else _shell_hide(sf))
 		if tex_from != "":
 			mat = _load_garment(tex_from)
 		_textures(args[1], mat)
@@ -899,7 +908,8 @@ func _fit_shell() -> Dictionary:
 	for i in sv.size():
 		var best := -1
 		var bd := INF
-		for e in _nearest(grid, bv, sv[i], 8):
+		# Far out (a helmet's offset) the source is not always among the nearest: search from below the shell too.
+		for e in _nearest(grid, bv, sv[i], 8) + _nearest(grid, bv, sv[i] - sn[i] * off, 8):
 			var d := sv[i].distance_to(bv[e[0]] + bn[e[0]] * off)
 			if d < bd:
 				bd = d
@@ -962,16 +972,15 @@ func _fit_shell() -> Dictionary:
 		for w in nxt:
 			pos[w] = nxt[w]
 	for w in rim:
-		var nb := _nearest(grid, bv, pos[w], 1)
-		if not nb.is_empty():
-			var j: int = nb[0][0]
-			pos[w] += bn[j] * (off - (pos[w] - bv[j]).dot(bn[j]))
+		# Along the vertex's own source: at a helmet's offset the nearest body point may be an ear.
+		var j := src[w]
+		pos[w] += bn[j] * (off - (pos[w] - bv[j]).dot(bn[j]))
 		moved = maxf(moved, pos[w].distance_to(sv[w]))
 	# Over the trousers' waistband the shell stands out like any fitted top's hem (CLEAR and a little), or the two
 	# surfaces fight.
 	var band_top := _bone("Hips").y + WAIST_ABOVE_HIPS + SHELL_OVER_FADE
 	for i in sv.size():
-		if weld[i] == i and pos[i].y < band_top:
+		if weld[i] == i and pos[i].y < band_top and _shell_top():
 			var j := src[i]
 			var f := 1.0 - smoothstep(band_top - SHELL_OVER_FADE, band_top, pos[i].y)
 			pos[i] += bn[j] * maxf(CLEAR + SHELL_OVER - off, 0.0) * f
@@ -985,6 +994,7 @@ func _fit_shell() -> Dictionary:
 	w_arm.resize(sv.size())
 	u_of.resize(sv.size())
 	var chains := {1: SeamRings.arm_chain(sk, 1), -1: SeamRings.arm_chain(sk, -1)}
+	var fold_legs := _shell_top()
 	for i in sv.size():
 		var j := src[i]
 		var d := {}
@@ -992,7 +1002,7 @@ func _fit_shell() -> Dictionary:
 			var w := bw[j * bper + k]
 			if w > 0.0:
 				var bone := bb[j * bper + k]
-				if hips_bind >= 0 and bone in leg_bind:
+				if fold_legs and hips_bind >= 0 and bone in leg_bind:
 					bone = hips_bind
 				d[bone] = d.get(bone, 0.0) + w
 		var pairs := []
@@ -1009,7 +1019,78 @@ func _fit_shell() -> Dictionary:
 		u_of[i] = -1.0
 		if absf(barm[j]) > 0.5:
 			u_of[i] = _chain_u(chains[1 if barm[j] > 0.0 else -1], bv[j])
-	return {"pos": pos, "nrm": nrm, "w_arm": w_arm, "u": u_of, "weights": [bones, weights]}
+	return {"pos": pos, "nrm": nrm, "w_arm": w_arm, "u": u_of, "weights": [bones, weights], "src": src, "rim": rim, "off": off}
+
+
+## A shell top (torso / sleeves) rather than trousers, a helmet or a glove: it hangs from the hips and is split later.
+func _shell_top() -> bool:
+	for s in slots:
+		if s == "torso" or s.begins_with("sleeve"):
+			return true
+	return false
+
+
+## Drops every triangle whose centre is on the other side of x = 0 (`side`: +1 keeps the left, +x).
+func _keep_side(side: int) -> void:
+	var remap := PackedInt32Array()
+	remap.resize(sv.size())
+	remap.fill(-1)
+	var nv := PackedVector3Array()
+	var nn := PackedVector3Array()
+	var nuv := PackedVector2Array()
+	var ni := PackedInt32Array()
+	for t in sidx.size() / 3:
+		var c := (sv[sidx[t * 3]] + sv[sidx[t * 3 + 1]] + sv[sidx[t * 3 + 2]]) / 3.0
+		if c.x * side <= 0.0:
+			continue
+		for k in 3:
+			var i := sidx[t * 3 + k]
+			if remap[i] < 0:
+				remap[i] = nv.size()
+				nv.append(sv[i])
+				nn.append(sn[i])
+				nuv.append(suv[i])
+			ni.append(remap[i])
+	sv = nv
+	sn = nn
+	suv = nuv
+	sidx = ni
+	print("side %s: %d verts, %d tris" % ["L" if side > 0 else "R", sv.size(), sidx.size() / 3])
+
+
+## A shell's own source triangles: every body vertex a shell vertex was cut from, except within HIDE_RIM of the
+## (relaxed) rims, where the skin under the open edge must stay or the cut shows a hole.
+func _shell_hide(sf: Dictionary) -> PackedInt32Array:
+	var src: PackedInt32Array = sf["src"]
+	var pos: PackedVector3Array = sf["pos"]
+	var rim_pts := PackedVector3Array()
+	for w in sf["rim"]:
+		rim_pts.append(pos[w])
+	var rim_grid := _build_grid(rim_pts, func(_i): return true)
+	# The further the shell stands off, the further in under its open edge the skin shows (a helmet's rim).
+	var margin := HIDE_RIM + 2.0 * float(sf["off"])
+	var covered := PackedByteArray()
+	covered.resize(bv.size())
+	for i in sv.size():
+		var j := src[i]
+		var r := _nearest(rim_grid, rim_pts, bv[j], 1)
+		if r.is_empty() or r[0][1] > margin:
+			covered[j] = 1
+	# Body vertices split at UV seams share a place: cover every copy.
+	var at := {}
+	for j in bv.size():
+		if covered[j]:
+			at[Vector3i((bv[j] * 20000.0).round())] = true
+	for j in bv.size():
+		if at.has(Vector3i((bv[j] * 20000.0).round())):
+			covered[j] = 1
+	var idx: PackedInt32Array = body_mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX]
+	var hide := PackedInt32Array()
+	for t in idx.size() / 3:
+		if covered[idx[t * 3]] and covered[idx[t * 3 + 1]] and covered[idx[t * 3 + 2]]:
+			hide.append(t)
+	print("shell hides %d of %d body triangles" % [hide.size(), idx.size() / 3])
+	return hide
 
 
 ## Where p projects onto a shoulder -> elbow -> cuff chain, 0 at the shoulder joint and 1 at the cuff.
@@ -2049,6 +2130,10 @@ func _write_part(id: String) -> void:
 		p.display_name = id.capitalize()
 	if not ResourceLoader.exists(path):
 		p.layer = SoldierPart.Layer.OUTER if boots or helmet else SoldierPart.Layer.BASE
+		if shell and not slots.is_empty():
+			p.layer = SoldierPart.Layer.ARMOUR if slots[0].begins_with("wrist") \
+					else SoldierPart.Layer.OUTER if slots[0] == "headgear" or slots[0].begins_with("glove") \
+					else SoldierPart.Layer.BASE
 	p.slots = slots
 	p.mesh = ResourceLoader.load(out + id + ".res", "", ResourceLoader.CACHE_MODE_REPLACE)
 	for pair in [["albedo", "_albedo.jpg"], ["normal", "_normal.jpg"]]:

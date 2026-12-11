@@ -3,10 +3,15 @@ extends SceneTree
 ## the normals, and writes it as a GLB for Meshy's Texture tool. Because the shell comes from the body itself, the
 ## textured result fits exactly and can take the body's skin weights.
 ##
-##   godot --headless --path . --script res://tools/export_shell.gd -- <out.glb> [tee|tank|long] [offset=0.006]
+##   godot --headless --path . --script res://tools/export_shell.gd -- <out.glb> [cut] [offset=<metres>]
 ##
 ## tee: torso from just above the hips up to a crew neckline round the neck, sleeves to about mid upper arm.
 ## tank: torso only (no sleeves, shoulders cut inside the deltoid). long: sleeves to the wrist.
+## pants: waist (the fitted trousers' waistband line) to the ankles. helmet: the cranium above the brow and ears, like
+## a high-cut helmet. wristband / guard: a band round the wrist / the forearm from below the elbow to the wrist, both
+## arms. glove: both hands, fingers and a short cuff over the wrist.
+## Each cut has its own default offset (CUT_OFFSET): the layers stack in order skin < glove < shirt < pants waistband
+## under a tucked-out shirt hem < wristband < guard, and the helmet stands off the scalp like a padded shell.
 
 const BODY := "res://assets/characters/soldier/soldier_base_body.scn"
 const BODY_ALBEDO := "res://assets/characters/soldier/soldier_base_body_albedo.jpg"
@@ -16,22 +21,41 @@ const UNDERSHIRT_S := 0.2
 ## The collar ring round the neck axis and its highest point above the Neck joint (body units).
 const COLLAR_R := 0.088
 const COLLAR_TOP := 0.05
+const CUT_OFFSET := {"tee": 0.006, "tank": 0.006, "long": 0.006, "pants": 0.009, "helmet": 0.022,
+		"wristband": 0.010, "guard": 0.013, "glove": 0.003}
+## Trousers: waist above the Hips joint (fit_garment.gd's WAIST_ABOVE_HIPS) and hem above the ankle joint.
+const PANTS_WAIST := 0.10
+const PANTS_HEM := 0.03
+## Helmet rim height above the Head joint at the back of the skull and at the brow (body units, metres).
+const HELMET_BACK := 0.075
+const HELMET_BROW := 0.155
+## Ear cutaway: centre z and half-width where the rim is fully lifted, and the lift.
+const HELMET_EAR := Vector2(-0.05, 0.035)
+const HELMET_EAR_LIFT := 0.045
+## Along the arm chain (1 = elbow, 2 = wrist joint, past 2 = the hand): each arm-band cut's start and end.
+const ARM_BANDS := {"wristband": Vector2(1.78, 1.97), "guard": Vector2(1.22, 1.97), "glove": Vector2(1.86, 99.0)}
 
 
 func _init() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.is_empty():
-		push_error("usage: export_shell.gd -- <out.glb> [tee|tank|long] [offset=0.006]")
+		push_error("usage: export_shell.gd -- <out.glb> [%s] [offset=<metres>]" % "|".join(CUT_OFFSET.keys()))
 		quit(1)
 		return
 	var out_path: String = args[0]
 	var cut := "tee"
-	var offset := 0.006
+	var offset := -1.0
 	for a in args.slice(1):
 		if a.begins_with("offset="):
 			offset = float(a.substr(7))
 		else:
 			cut = a
+	if not CUT_OFFSET.has(cut):
+		push_error("unknown cut %s: one of %s" % [cut, CUT_OFFSET.keys()])
+		quit(1)
+		return
+	if offset < 0.0:
+		offset = CUT_OFFSET[cut]
 	var body := (load(BODY) as PackedScene).instantiate()
 	var sk: Skeleton3D = body.find_children("*", "Skeleton3D", true, false)[0]
 	var mi: MeshInstance3D = sk.find_children("*", "MeshInstance3D", false, false)[0]
@@ -68,9 +92,17 @@ func _init() -> void:
 	var keep := PackedByteArray()
 	keep.resize(v.size())
 	var kept := 0
+	var head_j: Vector3 = bone.call("Head")
+	var head_z := Vector2(INF, -INF)
+	for p in v:
+		if p.y > head_j.y + HELMET_BACK:
+			head_z = Vector2(minf(head_z.x, p.z), maxf(head_z.y, p.z))
+	var waist_y: float = bone.call("Hips").y + PANTS_WAIST
+	var ankle_y: float = bone.call("LeftFoot").y + PANTS_HEM
 	for i in v.size():
 		var arm := 0.0
 		var leg := 0.0
+		var foot := 0.0
 		var head := 0.0
 		var side := 0
 		for k in per:
@@ -81,18 +113,33 @@ func _init() -> void:
 				side = 1 if nm.contains("Left") else -1
 			elif nm.contains("Leg") or nm.contains("Foot") or nm.contains("Toe"):
 				leg += w
+				if nm.contains("Foot") or nm.contains("Toe"):
+					foot += w
 			elif nm.contains("Head"):
 				head += w
 		var p := v[i]
 		var ok := false
-		if arm > 0.4 or (absf(p.x) > 0.12 and p.y > hem_y + 0.25):
+		var on_arm := arm > 0.4 or (absf(p.x) > 0.12 and p.y > hem_y + 0.25)
+		var t := 0.0
+		if on_arm:
 			var s := "Left" if (side if side != 0 else (1 if p.x > 0.0 else -1)) > 0 else "Right"
 			var sh: Vector3 = bone.call(s + "Arm")
 			var el: Vector3 = bone.call(s + "ForeArm")
 			var wr: Vector3 = bone.call(s + "Hand")
-			var t := (p - sh).dot(el - sh) / (el - sh).length_squared()
+			t = (p - sh).dot(el - sh) / (el - sh).length_squared()
 			if t > 1.0:
 				t = 1.0 + (p - el).dot(wr - el) / (wr - el).length_squared()
+		if cut == "pants":
+			ok = not on_arm and p.y < waist_y and p.y > ankle_y and foot < 0.3
+		elif cut == "helmet":
+			var f := clampf(inverse_lerp(head_z.x, head_z.y, p.z), 0.0, 1.0)
+			# High-cut: the rim arches over the ears (their tops sit about Head+0.13 at z -0.05).
+			var ear := 1.0 - smoothstep(HELMET_EAR.y, HELMET_EAR.y + 0.03, absf(p.z - HELMET_EAR.x))
+			ok = head > 0.5 and p.y > head_j.y + lerpf(HELMET_BACK, HELMET_BROW, f) + HELMET_EAR_LIFT * ear
+		elif ARM_BANDS.has(cut):
+			var band: Vector2 = ARM_BANDS[cut]
+			ok = on_arm and t > band.x and t < band.y
+		elif on_arm:
 			ok = t < sleeve_t and collar.call(p) or t < 1.0 and cut != "tank" and undershirt.call(i)
 		else:
 			ok = p.y > hem_y and leg < 0.3 and head < 0.3 and (collar.call(p) or undershirt.call(i))
