@@ -126,6 +126,8 @@ const STANDBY_FIDGETS := [&"standby_dwarf", &"standby_neck_stretch", &"standby_s
 		&"standby_look_around", &"standby_bored", &"standby_offensive", &"standby_warrior"]
 const STANDBY_GAP := Vector2(2.0, 6.0)
 const STANDBY_BLEND := 0.4
+## The empty-handed walk (Mixamo "Walking") used by stroll().
+const WALK_UNARMED := &"walk_unarmed"
 ## Standing upper-body clips that can play while he moves (reload on the move, peeking out, a stumble, celebrating):
 ## their legs stand still, so while he is moving LegLayer poses the hips and legs from the gait clip for his speed and
 ## direction (LEG_BONES), stride-matched like locomotion, fading in and out at LEG_RATE per second.
@@ -756,6 +758,22 @@ func play_clip(clip: StringName) -> void:
 	_play(clip, 0.0, true)
 	_anim.speed_scale = 1.0
 	_rig_mod.snap()
+
+
+## Walks forward without the rifle at `speed` m/s (the caller moves him), e.g. a pregame line-up man stepping out to his
+## mark; stays on the UNARMED standby (no fidgets meanwhile), so set_standby(UNARMED) settles him when he arrives. Falls
+## back to the rifle walk when the scene has no walk_unarmed clip.
+func stroll(speed: float, blend := 0.2) -> void:
+	if not _anim.has_animation(WALK_UNARMED):
+		set_state(WALK, false, speed, blend)
+		return
+	_standby = Standby.UNARMED
+	_rifle.visible = false
+	_rig_mod.active = false
+	_play(WALK_UNARMED, blend, true)
+	var natural: float = _anim.get_animation(WALK_UNARMED).get_meta("speed", 0.0) * ACTOR_SCALE
+	_anim.speed_scale = clampf(speed / natural, RATE_MIN, RATE_MAX) if natural > 0.0 else 1.0
+	_standby_wait = INF
 
 
 # Read access for tools (tools/outfit_lab.gd).

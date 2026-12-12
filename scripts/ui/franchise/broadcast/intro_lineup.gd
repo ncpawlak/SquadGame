@@ -444,7 +444,7 @@ func _frame(lt: float, dur: float, star: float) -> void:
 	cam_xf = Transform3D(Basis.looking_at(look - pos, Vector3.UP), pos)
 	cam_fov = fov
 
-## Man `k`'s step out for window second `lt`: waiting armed by the boards, walking to his mark, then on the unarmed
+## Man `k`'s step out for window second `lt`: standing in the dark by the boards, walking (empty-handed) to his mark, then on the unarmed
 ## standby there (straight to that when animations are reduced). Only switches the model when the phase changes.
 func _walk(ti: int, k: int, n: int, m: Dictionary, lt: float) -> void:
 	var model: GltfSoldierModel = m["model"]
@@ -454,10 +454,9 @@ func _walk(ti: int, k: int, n: int, m: Dictionary, lt: float) -> void:
 		m["phase"] = phase
 		match phase:
 			0:
-				model.set_standby(GltfSoldierModel.Standby.ARMED)
+				model.set_standby(GltfSoldierModel.Standby.UNARMED)
 			1:
-				model.set_hint({})
-				model.set_state(SoldierModel.WALK, false, WALK_FROM / WALK_TIME, 0.2)
+				model.stroll(WALK_FROM / WALK_TIME)
 			2:
 				model.set_standby(GltfSoldierModel.Standby.UNARMED)
 	var mark: Vector3 = m["pos"]

@@ -42,7 +42,10 @@ func _run() -> void:
 	_check(tris >= 36000, "full-resolution mesh kept (%d tris)" % tris)
 	_check(RenderingServer.mesh_get_surface(mi.mesh.get_rid(), 0).get("lods", []).size() == 0, "no generated LODs")
 	var anim: AnimationPlayer = rig.find_children("*", "AnimationPlayer", true, false)[0]
-	_check(anim.get_animation_list().size() == 65, "65 clips (got %d)" % anim.get_animation_list().size())
+	_check(anim.get_animation_list().size() == 66, "66 clips (got %d)" % anim.get_animation_list().size())
+	var wu := anim.get_animation(GltfSoldierModel.WALK_UNARMED)
+	_check(wu != null and wu.loop_mode != Animation.LOOP_NONE and float(wu.get_meta("speed", 0.0)) > 0.5,
+			"walk_unarmed loops in place with a walking speed")
 	for g in ["walk", "run", "sprint", "crouch_walk"]:
 		for d in GltfSoldierModel.DIRS:
 			var a := anim.get_animation("%s_%s" % [g, d])
@@ -266,6 +269,11 @@ func _run() -> void:
 	sm._standby_wait = 0.0
 	sm._process(1.0)
 	_check(sm.current_clip() == &"rifle_idle", "armed standby does not fidget")
+	sm.stroll(1.8)
+	sm._process(30.0)
+	_check(sm.current_clip() == GltfSoldierModel.WALK_UNARMED and not sm._rifle.visible, "stroll: the empty-handed walk, no fidget over it")
+	sm.set_standby(GltfSoldierModel.Standby.UNARMED)
+	_check(sm.current_clip() == &"breathing_idle", "standby settles a stroll")
 	# celebrations (pregame star, postgame MVP)
 	for c: StringName in GltfSoldierModel.CHEERS:
 		_check(sap.has_animation(c) and sap.get_animation(c).loop_mode == Animation.LOOP_NONE, "cheer %s plays once" % c)
