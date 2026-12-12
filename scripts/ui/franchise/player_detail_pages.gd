@@ -209,6 +209,29 @@ func _wrapped(l: Label, min_width := 150) -> Label:
 	return l
 
 
+## His OVR at each position (current one highlighted), on the Ratings tab.
+func _position_tiles(s: Soldier, team: Team) -> Control:
+	var cur_role := pages._row_role(team, s)
+	var ovrs := pages._row(10)
+	for r in Scheme.ROLE_NAMES:
+		var o := s.ovr_at_role(r)
+		var tile := PanelContainer.new()
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var psb := UiKit.flat(UiKit.ACCENT.darkened(0.6) if r == cur_role else UiKit.PANEL_HI, 6, 2 if r == cur_role else 0, UiKit.TRIM)
+		psb.skew = Vector2(UiKit.SKEW, 0)
+		psb.content_margin_left = 16
+		tile.add_theme_stylebox_override("panel", psb)
+		var box := pages._vbox(0)
+		box.add_child(UiKit.label(Scheme.ROLE_NAMES[r].to_upper() + ("  ·  CURRENT" if r == cur_role else ""), 13, UiKit.TEXT if r == cur_role else UiKit.MUTED))
+		var rt := UiKit.rich("[font_size=24][color=%s]%d[/color][/font_size]%s" % [UiKit.hex(UiKit.ovr_color(o)), o, pages.delta_bb(s.morale_ovr_delta(r), 16)], 16)
+		rt.autowrap_mode = TextServer.AUTOWRAP_OFF
+		rt.custom_minimum_size.x = 100
+		box.add_child(rt)
+		tile.add_child(box)
+		ovrs.add_child(tile)
+	return ovrs
+
+
 ## One rating-group chip: its name, rating and a bar. The stats behind it are on the Ratings tab.
 func _group_chip(s: Soldier, g: StringName) -> Control:
 	var rating := s.group_rating(g)
@@ -238,25 +261,30 @@ func _player_overview(s: Soldier, team: Team) -> Control:
 	# Left action rail.
 	var rail := pages._vbox(4)
 	rail.custom_minimum_size.x = 210
-	var add_action := func(text: String, cb: Callable, enabled := true):
+	var add_action := func(text: String, cb: Callable, enabled := true, why := ""):
 		var b := UiKit.button(text, cb, 16)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.custom_minimum_size.y = 38
 		b.disabled = not enabled
+		# Readable when unavailable, with the reason on hover.
+		b.add_theme_color_override("font_disabled_color", UiKit.MUTED)
+		if not enabled and why != "":
+			b.tooltip_text = why
 		rail.add_child(b)
 	if editable:
 		var season := pages._season()
 		var back := func(): _player_refresh(s, 0)
 		if team.green_team.has(s):
 			var cerr := GreenTeam.call_up_error(season, team, s)
-			add_action.call("Call Up to Roster", func(): pages.confirm_call_up(s, back), cerr == "")
+			add_action.call("Call Up to Roster", func(): pages.confirm_call_up(s, back), cerr == "", cerr)
 		else:
 			add_action.call("View in Lineup", func(): pages.hub.open("Lineup", pages.lineup))
 			if s.injury_cover_for != 0:
-				add_action.call("Keep Up for Good", func(): pages.confirm_convert(s, back), GreenTeam.convert_error(season, team, s) == "")
+				var kerr := GreenTeam.convert_error(season, team, s)
+				add_action.call("Keep Up for Good", func(): pages.confirm_convert(s, back), kerr == "", kerr)
 			else:
-				add_action.call("Send Down", func(): pages.confirm_send_down(s, back),
-					GreenTeam.send_down_error(season, team, s) == "")
+				var derr := GreenTeam.send_down_error(season, team, s)
+				add_action.call("Send Down", func(): pages.confirm_send_down(s, back), derr == "", derr)
 		add_action.call("Upgrade Ratings (%d SP)" % s.skill_points, func(): _player_refresh(s, 1))
 		var tr := pages._season().trades
 		add_action.call("★ On the Block" if tr.block.has(s.id) else "Put on Trade Block", func():
@@ -268,7 +296,8 @@ func _player_overview(s: Soldier, team: Team) -> Control:
 		add_action.call("Shop in Trade Center", func(): pages.open_trade(null, {}, Trades.player_asset(s)), Trades.tradeable(s))
 	elif team == null and s.retired_year == 0:
 		add_action.call("Make Offer", func(): pages.open_offer(s))
-		add_action.call("Sign to Green Team", func(): pages.confirm_green_sign(s, func(): _player_refresh(s, 0)), GreenTeam.sign_error(pages._season(), pages._season().user_team(), s) == "")
+		add_action.call("Sign to Green Team", func(): pages.confirm_green_sign(s, func(): _player_refresh(s, 0)), GreenTeam.sign_error(pages._season(), pages._season().user_team(), s) == "",
+			GreenTeam.sign_error(pages._season(), pages._season().user_team(), s))
 	else:
 		if team != null and s.retired_year == 0:
 			add_action.call("Trade for Him", func(): pages.open_trade(team, Trades.player_asset(s)), Trades.tradeable(s))
@@ -289,7 +318,7 @@ func _player_overview(s: Soldier, team: Team) -> Control:
 	var factors := pages._vbox(4)
 	factors.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	factors.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	factors.add_child(UiKit.label("MORALE FACTORS", 12, UiKit.MUTED))
+	factors.add_child(UiKit.label("MORALE FACTORS", 13, UiKit.TEXT.darkened(0.2)))
 	var reasons := Morale.factors(s, team)
 	if reasons.is_empty():
 		reasons.append("Nothing in particular")
@@ -297,7 +326,7 @@ func _player_overview(s: Soldier, team: Team) -> Control:
 		factors.add_child(_wrapped(UiKit.label(r, 15, UiKit.GOOD if r.ends_with("(+)") else (UiKit.BAD if r.ends_with("(-)") else UiKit.TEXT))))
 	var steps := s.morale_steps()
 	factors.add_child(_wrapped(UiKit.label("Morale effect: %s" % ("none (75-85 is neutral)" if steps == 0 else "%d stat%s %s" % [absi(steps), "" if absi(steps) == 1 else "s",
-		"boosted" if steps > 0 else "lowered"]), 14, UiKit.MUTED)))
+		"boosted" if steps > 0 else "lowered"]), 15, UiKit.TEXT.darkened(0.15))))
 	gauges.add_child(factors)
 	body.add_child(gauges)
 
@@ -417,6 +446,8 @@ func _player_ratings(s: Soldier, team: Team) -> Control:
 	bars.add_child(UiKit.label("%d skill points   -   Training: %s" % [s.skill_points, Training.label(s.intensity)], 15, UiKit.INFO))
 	v.add_child(bars)
 	v.add_child(_abilities_section(s))
+	v.add_child(pages._section("OVR BY POSITION"))
+	v.add_child(_position_tiles(s, team))
 	v.add_child(pages._section("RATINGS BY GROUP"))
 	var weights: Dictionary = Scheme.ROLE_WEIGHTS[role]
 	var grid := GridContainer.new()

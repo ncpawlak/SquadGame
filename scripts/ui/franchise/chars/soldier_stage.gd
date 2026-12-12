@@ -6,6 +6,7 @@ extends SubViewportContainer
 
 var model: GltfSoldierModel
 var _vp: SubViewport
+var _floor: Array[MeshInstance3D] = []
 
 
 ## `bg` with alpha 0 lets the page show through (he stands on the page, not in a box).
@@ -19,7 +20,44 @@ static func make(s: Soldier, team: Team, min_size: Vector2, bg := Color(0, 0, 0,
 	if team != null:
 		var kit := TeamKit.team_kit(team)
 		st.model.set_outfit(kit["main"], kit["trim"], kit["base"])
+	st.set_floor(UiKit.accent_of(team) if team != null else UiKit.TRIM)
 	return st
+
+
+## Grounds him: a soft contact shadow under his boots on a faint glow in `glow` (the team accent).
+func set_floor(glow: Color) -> void:
+	for n in _floor:
+		n.queue_free()
+	_floor.clear()
+	_floor.append(_disc(1.7, Color(glow, 0.6), 0.001))
+	_floor.append(_disc(0.9, Color(0, 0, 0, 0.85), 0.002))
+
+
+func _disc(width: float, c: Color, y: float) -> MeshInstance3D:
+	var g := Gradient.new()
+	g.set_color(0, c)
+	g.set_color(1, Color(c, 0.0))
+	var tex := GradientTexture2D.new()
+	tex.gradient = g
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(0.5, 0.0)
+	tex.width = 128
+	tex.height = 128
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_texture = tex
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(width, width)
+	var mi := MeshInstance3D.new()
+	mi.mesh = pm
+	mi.material_override = mat
+	mi.position.y = y
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_vp.add_child(mi)
+	return mi
 
 
 func _build(bg: Color) -> void:
@@ -56,8 +94,8 @@ func _build(bg: Color) -> void:
 	model.set_standby(GltfSoldierModel.Standby.UNARMED)
 	var cam := Camera3D.new()
 	cam.fov = 30.0
-	cam.position = Vector3(0, 1.05, 4.1)
-	cam.rotation.x = -0.04
+	cam.position = Vector3(0, 1.3, 4.6)
+	cam.rotation.x = -0.12
 	_vp.add_child(cam)
 	cam.current = true
 
