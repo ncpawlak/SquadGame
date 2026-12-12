@@ -296,6 +296,16 @@ func _run() -> void:
 	a.queue_free()
 	await process_frame
 
+	# --- the menu stage (player card): base body in his look, unarmed standby
+	var stage := SoldierStage.make(Soldier.new(), null, Vector2(200, 300))
+	root.add_child(stage)
+	await process_frame
+	_check(stage.model.standby() == GltfSoldierModel.Standby.UNARMED and stage.model.current_clip() == &"breathing_idle"
+		and not stage.model._rifle.visible, "SoldierStage: he stands breathing, empty-handed")
+	_check(stage.model._skel.find_children("*", "MeshInstance3D", false, false).size() > 1, "SoldierStage: he wears his 3D look")
+	stage.queue_free()
+	await process_frame
+
 	# --- a fitted garment on the base body
 	var shirt: ArrayMesh = PartCatalog.get_part(&"shirt_combat").mesh
 	var hide: PackedInt32Array = shirt.get_meta("hide_body", PackedInt32Array())

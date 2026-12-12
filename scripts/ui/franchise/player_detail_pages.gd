@@ -209,67 +209,6 @@ func _wrapped(l: Label, min_width := 150) -> Label:
 	return l
 
 
-## A boxed panel used by the Overview's right column.
-func _side_panel() -> PanelContainer:
-	var p := PanelContainer.new()
-	var sb := UiKit.flat(Color(UiKit.PANEL, 0.85), 4, 1, Color(1, 1, 1, 0.08))
-	sb.border_width_top = 3
-	sb.border_color = UiKit.TRIM
-	sb.content_margin_left = 20
-	sb.content_margin_right = 20
-	sb.content_margin_top = 14
-	sb.content_margin_bottom = 16
-	p.add_theme_stylebox_override("panel", sb)
-	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	p.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	return p
-
-
-## Overview right column: his four abilities as emblems with names (descriptions are on the Ratings tab),
-## then his OVR at each position.
-func _player_snapshot(s: Soldier, team: Team) -> Control:
-	var col := pages._vbox(8)
-	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var p := _side_panel()
-	var v := pages._vbox(2)
-	p.add_child(v)
-	v.add_child(UiKit.heading("Abilities", 20))
-	for i in Abilities.MAX_SLOTS:
-		v.add_child(_ability_medal(s.abilities[i] if i < s.abilities.size() else {}))
-	var more := UiKit.button("Ability details", func(): _player_refresh(s, 1), 14)
-	more.size_flags_horizontal = Control.SIZE_SHRINK_END
-	v.add_child(more)
-	col.add_child(p)
-	col.add_child(_position_panel(s, team))
-	return col
-
-
-func _position_panel(s: Soldier, team: Team) -> Control:
-	var p := _side_panel()
-	var v := pages._vbox(6)
-	p.add_child(v)
-	var cur_role := pages._row_role(team, s)
-	var ovrs := pages._row(8)
-	for r in Scheme.ROLE_NAMES:
-		var o := s.ovr_at_role(r)
-		var tile := PanelContainer.new()
-		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var psb := UiKit.flat(UiKit.ACCENT.darkened(0.6) if r == cur_role else UiKit.PANEL_HI, 6, 2 if r == cur_role else 0, UiKit.TRIM)
-		psb.skew = Vector2(UiKit.SKEW, 0)
-		psb.content_margin_left = 16
-		tile.add_theme_stylebox_override("panel", psb)
-		var box := pages._vbox(0)
-		box.add_child(UiKit.label(Scheme.ROLE_NAMES[r].to_upper(), 13, UiKit.MUTED))
-		var rt := UiKit.rich("[font_size=24][color=%s]%d[/color][/font_size]%s" % [UiKit.hex(UiKit.ovr_color(o)), o, pages.delta_bb(s.morale_ovr_delta(r), 16)], 16)
-		rt.autowrap_mode = TextServer.AUTOWRAP_OFF
-		rt.custom_minimum_size.x = 100
-		box.add_child(rt)
-		tile.add_child(box)
-		ovrs.add_child(tile)
-	v.add_child(ovrs)
-	return p
-
-
 ## One rating-group chip: its name, rating and a bar. The stats behind it are on the Ratings tab.
 func _group_chip(s: Soldier, g: StringName) -> Control:
 	var rating := s.group_rating(g)
@@ -370,23 +309,8 @@ func _player_overview(s: Soldier, team: Team) -> Control:
 		chips.add_child(_group_chip(s, g))
 	body.add_child(chips)
 	h.add_child(body)
-	h.add_child(_player_snapshot(s, team))
-	return h
-
-
-## One compact row: a round tier emblem and the ability's name ({} = an open slot).
-func _ability_medal(e: Dictionary) -> Control:
-	var h := pages._row(14)
-	h.custom_minimum_size.y = 40
-	var tier := int(e.get("tier", 0))
-	h.add_child(AbilityEmblem.new(tier, 34.0, e.is_empty()))
-	var name_label: Label
-	if e.is_empty():
-		name_label = UiKit.display("OPEN SLOT", 20, UiKit.MUTED)
-	else:
-		name_label = UiKit.display(Abilities.ability_name(e["id"]).to_upper(), 22, Color.WHITE if tier > 0 else UiKit.MUTED)
-	name_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	h.add_child(name_label)
+	# He stands to the right of his ratings, breathing and fidgeting (abilities and position OVRs live on the Ratings tab).
+	h.add_child(SoldierStage.make(s, team, Vector2(420, 600)))
 	return h
 
 
