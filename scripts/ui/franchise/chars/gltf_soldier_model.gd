@@ -197,7 +197,8 @@ var _standby := Standby.OFF
 var _standby_wait := 0.0
 var _standby_rng := RandomNumberGenerator.new()
 var _claps_left := 0
-
+## When set, the CHEER standby always plays this clip (e.g. teammates applauding behind the MVP) instead of a random one.
+var cheer_clip := &""
 
 func _init() -> void:
 	name = "GltfSoldierModel"
@@ -529,7 +530,7 @@ func flourish(clip := &"") -> void:
 
 
 func _next_cheer(blend: float) -> void:
-	var c := next_cheer(_clip, _standby_rng)
+	var c := next_cheer(_clip, _standby_rng) if cheer_clip == &"" else cheer_clip
 	if _clip == &"cheer_clap" and _claps_left > 0:
 		c = &"cheer_clap"
 		_claps_left -= 1

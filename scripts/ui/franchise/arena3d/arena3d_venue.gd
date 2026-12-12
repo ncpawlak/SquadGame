@@ -150,10 +150,11 @@ func set_quality(q: int) -> void:
 
 ## The crowd's mood (HIGH tier; the LOW band is static): `hype` 0..1 gets more of them bouncing, higher; `thin` 0..1 is
 ## the share of seats left empty. Both 0 is the usual crowd.
-func set_crowd_mood(hype: float, thin: float) -> void:
+func set_crowd_mood(hype: float, thin: float, glow := 0.0) -> void:
 	if _crowd_mat != null:
 		_crowd_mat.set_shader_parameter("hype", clampf(hype, 0.0, 1.0))
 		_crowd_mat.set_shader_parameter("thin", clampf(thin, 0.0, 1.0))
+		_crowd_mat.set_shader_parameter("glow", maxf(glow, 0.0))
 
 
 ## 0 = day, 1 = night: stronger floodlight pools, halos and cones.

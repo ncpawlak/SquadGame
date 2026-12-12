@@ -1,29 +1,35 @@
 class_name IntroLineup
 extends Node3D
 ## The 3D side of the pregame team line-ups in the broadcast intro (see BroadcastIntro, Beat.HOME / Beat.AWAY). For each
-## team window the starting five stand side by side on their touchline as the Meshy base body in their 3D look and team
-## kit, on the unarmed standby (breathing, random fidgets). The arena lights go down, a spotlight with a visible beam comes
-## on over each man in turn, and the stand behind them is on its feet: the home end packed and loud, the away end sparse.
-## Then (the star part of the window) the camera pushes in on the team's star, the other beams dim and he celebrates.
+## team window the starting five wait in the dark by their touchline boards as the Meshy base body in their 3D look and
+## team kit, then step out one at a time onto their marks; each man's spotlight (with a visible beam) ignites as he stops
+## and he goes on the unarmed standby (breathing, random fidgets). The stand behind them is on its feet and lit up: the
+## home end packed and loud, the away end sparse. The camera dollies across the line, rising. Then (the star part of the
+## window) it pushes in on the team's star, a ring of team colour lights the floor under him, the other beams dim and
+## he celebrates.
 ##
 ## It owns no camera: `update(t)` returns true while a window is on, and then `cam_xf` / `cam_fov` hold the pose the
 ## IntroStage should use and `chip_points()` the feet of the five (where the overlay puts their name plates). While a
 ## window is on the match's own actors and the field props are hidden; everything is put back by `release` (also run
 ## when this node leaves the tree). Read-only on the engine.
 ##
-## High: shadowed star key light. Low: no shadows. Reduced animations: no light pop, a still camera.
+## High: shadowed star key light. Low: no shadows. Reduced animations: no walk-out, no light pop, a still camera.
 
 const BEAM_SHADER := preload("res://scripts/ui/franchise/broadcast/intro_beam.gdshader")
-const LINE_Z := 27.4          # the line-up stands this far from the halfway line, just inside the touchline boards
+const LINE_Z := 25.2          # the marks, this far from the halfway line (room behind them to step out from the boards)
 const SPACING := 2.35
 const DIM_SUN := 0.1
 const DIM_AMBIENT := 0.28
 const DIM_SKY := 0.3
 const BEAM_H := 13.0
-const IGNITE_AT := 0.35       # first beam; the others follow STAGGER apart
-const STAGGER := 0.16
+const WALK_FROM := 2.2        # each man waits this far behind his mark, in the dark by the boards
+const WALK_START := 0.3       # the first steps out; the others follow WALK_GAP apart
+const WALK_GAP := 0.38
+const WALK_TIME := 1.2        # seconds from the boards to the mark; his beam ignites as he stops
 const FLOURISH_AT := 0.6      # seconds into the star part when he celebrates
-const MOODS: Array[Vector2] = [Vector2(1.0, 0.0), Vector2(0.45, 0.62)]   # crowd (hype, thin): home packed, away sparse
+const STAR_RING := 5.6        # width of the team-colour ring on the floor under the star
+# crowd (hype, thin, glow): home packed and lit up, away sparse and dimmer
+const MOODS: Array[Vector3] = [Vector3(1.0, 0.0, 0.9), Vector3(0.45, 0.62, 0.35)]
 
 var cam_xf := Transform3D.IDENTITY
 var cam_fov := 38.0
@@ -37,11 +43,14 @@ var _groups: Array = [null, null]   # per team: Node3D holding the five and thei
 var _men: Array = [[], []]    # per team: [{model, id, pos, key, beam, beam_mat, pool_mat}]
 var _fill: Array = [null, null]
 var _rim: Array = [null, null]
+var _ring: Array = [null, null]    # per team: the star's floor ring (MeshInstance3D) and its material
+var _ring_mat: Array = [null, null]
 var _active := -1
 var _flourished := false
 var _saved := false
 var _hidden_actors: Array = []
 var _cones_were := true
+var _lamps_were := true
 var _sun0 := 1.0
 var _amb0 := 1.0
 var _sky0 := 1.0
@@ -68,6 +77,21 @@ static func slot_pos(ti: int, k: int, n: int) -> Vector3:
 	var right := (-f).cross(Vector3.UP)
 	var off := float(k) - (n - 1) * 0.5
 	return Vector3(0, 0, line_z(ti)) + right * off * SPACING + f * 0.16 * off * off
+
+
+## Where man `k` waits before stepping out: WALK_FROM behind his mark, toward the boards.
+static func wait_pos(ti: int, k: int, n: int) -> Vector3:
+	return slot_pos(ti, k, n) - field_dir(ti) * WALK_FROM
+
+
+## Seconds into a line-up window when man `k` steps out, and when he reaches his mark (his beam ignites then and the
+## overlay brings in his name plate).
+static func walk_at(k: int) -> float:
+	return WALK_START + WALK_GAP * k
+
+
+static func arrive_at(k: int) -> float:
+	return walk_at(k) + WALK_TIME
 
 
 ## Call once in the tree. `fives`: [[Soldier] home, [Soldier] away] in the overlay's row order. `kits`: [{main, trim, base}]
@@ -106,7 +130,7 @@ func _build_team(ti: int, five: Array, kit: Dictionary, ring: Color) -> void:
 		m.rotation.y = atan2(-face.x, -face.z)
 		g.add_child(m)
 		m.set_standby(GltfSoldierModel.Standby.UNARMED)
-		var man := {"model": m, "id": so.id if so != null else -1, "pos": p}
+		var man := {"model": m, "id": so.id if so != null else -1, "pos": p, "phase": -1}
 		man.merge(light_rig(g, p, ring))
 		_men[ti].append(man)
 	GltfSoldierModel.base_body = was
@@ -132,6 +156,34 @@ func _build_team(ti: int, five: Array, kit: Dictionary, ring: Color) -> void:
 	rim.global_position = c - f * 4.0 + Vector3(0, 7.0, 0)
 	rim.look_at(c, Vector3.UP)
 	_rim[ti] = rim
+	# the star's ring of team colour on the floor (moved under him when the camera goes to him)
+	var ring_mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(STAR_RING, STAR_RING)
+	ring_mi.mesh = pm
+	var rm := StandardMaterial3D.new()
+	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	rm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	var gt := GradientTexture2D.new()
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(0.5, 0.0)
+	gt.width = 128
+	gt.height = 128
+	var gr := Gradient.new()
+	gr.offsets = PackedFloat32Array([0.0, 0.45, 0.7, 0.78, 1.0])
+	gr.colors = PackedColorArray([Color(1, 1, 1, 0.35), Color(1, 1, 1, 0.2), Color(1, 1, 1, 1), Color(1, 1, 1, 0.55), Color(1, 1, 1, 0)])
+	gt.gradient = gr
+	rm.albedo_texture = gt
+	rm.albedo_color = Color(ring.lightened(0.1), 0.0)
+	ring_mi.material_override = rm
+	ring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring_mi.visible = false
+	g.add_child(ring_mi)
+	_ring[ti] = ring_mi
+	_ring_mat[ti] = rm
 
 
 ## One man's spotlight under `g`, over the feet at `p`: a spot straight down, its visible beam and the pool of light on
@@ -218,12 +270,13 @@ func active_team() -> int:
 	return int(_windows[_active]["team"]) if _active >= 0 else -1
 
 
-## The feet of the five on show (world positions, row order), for the overlay's name plates. Empty when none is on.
+## The feet of the five on show (world positions, row order, where they stand now: a man still stepping out is on
+## his way), for the overlay's name plates. Empty when none is on.
 func chip_points() -> Array:
 	var ti := active_team()
 	if ti < 0:
 		return []
-	return _men[ti].map(func(m: Dictionary) -> Vector3: return m["pos"])
+	return _men[ti].map(func(m: Dictionary) -> Vector3: return (m["model"] as Node3D).position)
 
 
 ## The models of team `ti` (tests, screenshots).
@@ -257,8 +310,8 @@ func _enter(i: int) -> void:
 	for k in 2:
 		_groups[k].visible = k == ti
 	for m: Dictionary in _men[ti]:
-		(m["model"] as GltfSoldierModel).set_standby(GltfSoldierModel.Standby.UNARMED)
-	_arena.set_crowd_mood(MOODS[ti].x, MOODS[ti].y)
+		m["phase"] = -1
+	_arena.set_crowd_mood(MOODS[ti].x, MOODS[ti].y, MOODS[ti].z)
 
 
 ## Everything back to the plain arena (idempotent).
@@ -273,6 +326,8 @@ func release() -> void:
 			_arena.set_props_visible(true)
 			if _arena._venue != null and _arena._venue.cones != null:
 				_arena._venue.cones.visible = _cones_were
+			if _arena._venue != null and _arena._venue.lamps_node != null:
+				_arena._venue.lamps_node.visible = _lamps_were
 		for a in _hidden_actors:
 			if is_instance_valid(a):
 				a.visible = true
@@ -300,6 +355,10 @@ func _save_lights() -> void:
 	if _arena._venue != null and _arena._venue.cones != null:
 		_cones_were = _arena._venue.cones.visible
 		_arena._venue.cones.visible = false
+	# the lit strips (back-wall trim, tunnel bar, hoarding edge) float as stray lines once the lights are down
+	if _arena._venue != null and _arena._venue.lamps_node != null:
+		_lamps_were = _arena._venue.lamps_node.visible
+		_arena._venue.lamps_node.visible = false
 	_arena.set_props_visible(false)
 	for a in _actors.values():
 		if is_instance_valid(a) and a.visible:
@@ -335,8 +394,9 @@ func _frame(lt: float, dur: float, star: float) -> void:
 	var focus := smoothstep(0.0, 0.6, st) if st >= 0.0 and star_k >= 0 else 0.0
 	for k in men.size():
 		var m: Dictionary = men[k]
-		var at := IGNITE_AT + STAGGER * k
-		var on := smoothstep(at, at + 0.3, lt) if not reduced else 1.0
+		_walk(ti, k, men.size(), m, lt)
+		var at := arrive_at(k) - 0.05
+		var on := smoothstep(at, at + 0.25, lt) if not reduced else 1.0
 		var pop := 0.0
 		if not reduced and lt >= at:
 			pop = 1.6 * exp(-9.0 * (lt - at))
@@ -348,19 +408,27 @@ func _frame(lt: float, dur: float, star: float) -> void:
 		else:
 			lvl *= lerpf(1.0, 0.3, focus)
 		set_rig(m, lvl, k == star_k and focus > 0.0 and not low_quality)
+	var ring: MeshInstance3D = _ring[ti]
+	ring.visible = star_k >= 0 and focus > 0.0
+	if ring.visible:
+		ring.position = (men[star_k]["pos"] as Vector3) + Vector3(0, 0.04, 0)
+		ring.rotation.y = st * 0.5 if not reduced else 0.0
+		var flare := 1.0 + (0.8 * exp(-7.0 * (st - IntroSpotlight.IGNITE_AT)) if not reduced and st >= IntroSpotlight.IGNITE_AT else 0.0)
+		(_ring_mat[ti] as StandardMaterial3D).albedo_color.a = 0.85 * focus * flare
 	(_fill[ti] as SpotLight3D).light_energy = 2.6 * smoothstep(0.1, 0.6, lt)
 	(_rim[ti] as SpotLight3D).light_energy = 4.0 * smoothstep(0.1, 0.6, lt)
 	if star_k >= 0 and st >= FLOURISH_AT and not _flourished:
 		_flourished = true
 		(men[star_k]["model"] as GltfSoldierModel).flourish()
-	# the camera: a slow lateral dolly across the line, then a push onto the star
+	# the camera: a slow lateral dolly across the line rising as it goes (the stand fills the back of the frame), then a
+	# push onto the star
 	var f := field_dir(ti)
 	var right := (-f).cross(Vector3.UP)
 	var c := Vector3(0, 0, line_z(ti))
 	var span := star if star >= 0.0 else dur
 	var e := smoothstep(0.0, 1.0, clampf(lt / maxf(span, 0.01), 0.0, 1.0)) if not reduced else 0.5
-	var pos := c + f * lerpf(12.6, 10.6, e) + right * lerpf(-1.4, 1.4, e) + Vector3(0, lerpf(2.3, 1.8, e), 0)
-	var look := c + Vector3(0, 1.3, 0) + right * lerpf(-0.4, 0.4, e)
+	var pos := c + f * lerpf(12.6, 11.0, e) + right * lerpf(-1.4, 1.4, e) + Vector3(0, lerpf(1.35, 2.7, e), 0)
+	var look := c + Vector3(0, lerpf(1.45, 1.6, e), 0) + right * lerpf(-0.4, 0.4, e)
 	var fov := 38.0
 	if star_k >= 0 and st >= 0.0:
 		var s: Vector3 = men[star_k]["pos"]
@@ -375,3 +443,26 @@ func _frame(lt: float, dur: float, star: float) -> void:
 		fov = lerpf(38.0, 32.0, b)
 	cam_xf = Transform3D(Basis.looking_at(look - pos, Vector3.UP), pos)
 	cam_fov = fov
+
+## Man `k`'s step out for window second `lt`: waiting armed by the boards, walking to his mark, then on the unarmed
+## standby there (straight to that when animations are reduced). Only switches the model when the phase changes.
+func _walk(ti: int, k: int, n: int, m: Dictionary, lt: float) -> void:
+	var model: GltfSoldierModel = m["model"]
+	var t0 := walk_at(k)
+	var phase := 2 if reduced or lt >= t0 + WALK_TIME else (1 if lt >= t0 else 0)
+	if phase != int(m["phase"]):
+		m["phase"] = phase
+		match phase:
+			0:
+				model.set_standby(GltfSoldierModel.Standby.ARMED)
+			1:
+				model.set_hint({})
+				model.set_state(SoldierModel.WALK, false, WALK_FROM / WALK_TIME, 0.2)
+			2:
+				model.set_standby(GltfSoldierModel.Standby.UNARMED)
+	var mark: Vector3 = m["pos"]
+	if phase == 2:
+		model.position = mark
+		return
+	var u := clampf((lt - t0) / WALK_TIME, 0.0, 1.0) if phase == 1 else 0.0
+	model.position = wait_pos(ti, k, n).lerp(mark, u)

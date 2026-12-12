@@ -613,7 +613,7 @@ func _draw_team(vw: float, ti: int) -> void:
 	var rows: Array = facts["fives"][ti]
 	if lineup_3d:
 		for k in rows.size():
-			_name_plate(rows[k], _anchor(ti, k, rows.size()), col, _ease_out(_ramp(tb, 0.55 + k * 0.16, 0.4)) * (1.0 - out))
+			_name_plate(rows[k], _anchor(ti, k, rows.size()), col, _ease_out(_ramp(tb, IntroLineup.arrive_at(k) - 0.1, 0.4)) * (1.0 - out))
 	else:
 		_draw_rows(ti, tb, out)
 

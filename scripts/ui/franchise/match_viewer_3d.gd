@@ -616,7 +616,13 @@ func _on_victory_beat(beat: int) -> void:
 			var mc: MatchEngine.Combatant = _by_id.get(r.mvp_id)
 			if mc != null:
 				if VictoryStage.field_mvp_available():
-					vstage.begin_mvp_field(arena3d, actors.values(), mc.soldier)   # the MVP cheering mid-field
+					var mates: Array = []
+					for i in 2:
+						if _squads[i].has(mc):
+							for c: MatchEngine.Combatant in _squads[i]:
+								if c != mc:
+									mates.append(c.soldier)
+					vstage.begin_mvp_field(arena3d, actors.values(), mc.soldier, mates)   # the MVP cheering mid-field
 				else:
 					vstage.begin_mvp(mc.soldier.tag())
 				_vstage_live = true

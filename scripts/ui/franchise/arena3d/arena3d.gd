@@ -166,10 +166,10 @@ func set_team_colors(c0: Color, c1: Color) -> void:
 		_zone_mats[i].albedo_color = Color(c.r, c.g, c.b, 0.3)
 
 
-## The crowd's mood (see Arena3DVenue.set_crowd_mood): both 0 is the usual crowd.
-func set_crowd_mood(hype: float, thin: float) -> void:
+## The crowd's mood (see Arena3DVenue.set_crowd_mood): all 0 is the usual crowd.
+func set_crowd_mood(hype: float, thin: float, glow := 0.0) -> void:
 	if _venue != null:
-		_venue.set_crowd_mood(hype, thin)
+		_venue.set_crowd_mood(hype, thin, glow)
 
 
 ## Shows or hides the field's props (cover, vehicles, glass): the pregame line-ups stand on a clear touchline.
