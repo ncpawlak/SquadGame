@@ -20,7 +20,7 @@ extends Node3D
 const SAVE_PATH := "user://outfit_lab_loadout.json"
 const TEAM_PATH := "user://outfit_lab_team.txt"
 const SHOT_DIR := "shots/lab"
-		const DEFAULT_PARTS := SoldierLook3D.DEFAULT_PARTS
+const DEFAULT_PARTS := SoldierLook3D.DEFAULT_PARTS
 const REST := "(rest pose)"
 ## name: [bone ("" = the model's feet), height above it, yaw, pitch, distance]. The soldier faces -Z, his right is +X.
 const VIEWS := {

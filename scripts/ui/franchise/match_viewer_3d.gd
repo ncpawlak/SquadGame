@@ -474,6 +474,7 @@ func _line_up() -> void:
 			var p := Vector2(x, -10.0 + 5.0 * k)
 			var a: SoldierActor = actors[c.soldier.id]
 			a.snap_to(p)
+			a.standby = GltfSoldierModel.Standby.ARMED   # rifle_idle while lined up (glTF soldiers only)
 			a.push_snapshot({"pos": p, "prev_pos": p, "hp": 100.0, "alive": true, "posture": &"point", "target_pos": Vector2(0.0, p.y)})
 			k += 1
 
@@ -516,6 +517,8 @@ func _end_intro() -> void:
 	if istage != null:
 		istage.queue_free()
 		istage = null
+	for a: SoldierActor in actors.values():
+		a.standby = GltfSoldierModel.Standby.OFF
 	cam.camera.current = true
 	cam.snap()
 	hud.visible = true

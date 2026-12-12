@@ -224,6 +224,10 @@ func set_look_soldier(s: Soldier) -> void:
 
 
 var _look_soldier: Soldier
+## Standby for the pregame line-up and postgame (GltfSoldierModel.set_standby): while he stands idle a GltfSoldierModel
+## breathes and fidgets with empty hands (UNARMED) or holds rifle_idle (ARMED) instead of the match idle or aim; moving,
+## firing or any other state hands him back to the match clips. Other models ignore it.
+var standby := GltfSoldierModel.Standby.OFF
 
 
 func _apply_look3d() -> void:
@@ -359,7 +363,12 @@ func _process(delta: float) -> void:
 		_kill_from = Vector2.INF
 		_kill_head = false
 	model.set_hint(_hint(sight))
-	model.set_state(state, firing, _speed, blend)
+	var g := model as GltfSoldierModel
+	if g != null and standby != GltfSoldierModel.Standby.OFF and state in [SoldierModel.IDLE, SoldierModel.AIM] and not firing:
+		if g.standby() != standby:
+			g.set_standby(standby)
+	else:
+		model.set_state(state, firing, _speed, blend)
 	model.advance(delta)
 	var pop := 1.0
 	if _spawn_left > 0.0:

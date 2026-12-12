@@ -407,6 +407,7 @@ func _look_preview(team: Team) -> Control:
 	GltfSoldierModel.base_body = was
 	_look_model.rotation.y = PI    # face the camera (the model faces -Z)
 	vp.add_child(_look_model)
+	_look_model.set_standby(GltfSoldierModel.Standby.UNARMED)
 	if team != null:
 		var kit := TeamKit.team_kit(team)
 		_look_model.set_outfit(kit["main"], kit["trim"], kit["base"])
@@ -418,6 +419,8 @@ func _look_preview(team: Team) -> Control:
 	cam.current = true
 	var m := _look_model
 	svc.gui_input.connect(func(e: InputEvent):
+		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and is_instance_valid(m):
+			m.standby_settle()    # grabbed: stop fidgeting while being turned
 		if e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0 and is_instance_valid(m):
 			m.rotation.y += e.relative.x * 0.012)
 	return svc

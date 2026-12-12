@@ -109,7 +109,17 @@ const POCKET := Vector3(-0.05, -0.02, 0.09)
 const ONE_HAND_CLIPS := [&"reload", &"victory"]
 const AIM_CLIPS := [&"idle_aiming", &"crouch_aiming"]
 ## Clips with empty hands (the rifle is not drawn while they play in tools/outfit_lab.gd).
-const UNARMED_CLIPS := [&"breathing_idle"]
+const UNARMED_CLIPS := [&"breathing_idle", &"standby_dwarf", &"standby_neck_stretch", &"standby_shoulder_rub",
+		&"standby_arm_stretch", &"standby_look_around", &"standby_bored", &"standby_offensive", &"standby_warrior"]
+## Standby, for menus and the pregame / postgame (set_standby): UNARMED breathes (breathing_idle) with empty hands and,
+## every STANDBY_GAP seconds (random, counted from the end of the last one), blends into a random fidget, never the
+## same one twice running, and back; ARMED holds the rifle at rifle_idle. Each soldier starts at a random point of the
+## loop so a line-up does not breathe in step. set_state (a match) ends it.
+enum Standby { OFF, UNARMED, ARMED }
+const STANDBY_FIDGETS := [&"standby_dwarf", &"standby_neck_stretch", &"standby_shoulder_rub", &"standby_arm_stretch",
+		&"standby_look_around", &"standby_bored", &"standby_offensive", &"standby_warrior"]
+const STANDBY_GAP := Vector2(2.0, 6.0)
+const STANDBY_BLEND := 0.4
 ## Standing upper-body clips that can play while he moves (reload on the move, peeking out, a stumble, celebrating):
 ## their legs stand still, so while he is moving LegLayer poses the hips and legs from the gait clip for his speed and
 ## direction (LEG_BONES), stride-matched like locomotion, fading in and out at LEG_RATE per second.
@@ -177,6 +187,9 @@ var _legs_w := 0.0
 var _legs_on := false
 var _legs_mod := LegLayer.new()
 var _since_gait := 9.0
+var _standby := Standby.OFF
+var _standby_wait := 0.0
+var _standby_rng := RandomNumberGenerator.new()
 
 
 func _init() -> void:
@@ -460,7 +473,62 @@ func set_hint(hint: Dictionary) -> void:
 	_head_hit = hint.get("head_hit", false)
 
 
+## Standby on (Standby.UNARMED / ARMED) or off; off draws the rifle again and leaves the clip to set_state.
+func set_standby(mode: Standby) -> void:
+	_standby = mode
+	var armed := mode != Standby.UNARMED
+	_rifle.visible = armed
+	_rig_mod.active = armed
+	if mode == Standby.OFF:
+		return
+	_standby_rng.randomize()
+	var base := standby_base()
+	_play(base, STANDBY_BLEND if _clip != &"" else 0.0, true)
+	_anim.speed_scale = 1.0
+	_anim.seek(_standby_rng.randf() * _anim.get_animation(base).length, true)
+	_standby_wait = _standby_rng.randf_range(STANDBY_GAP.x, STANDBY_GAP.y)
+	_rig_mod.snap()
+
+
+func standby() -> Standby:
+	return _standby
+
+
+## The loop standby rests in: breathing_idle, or rifle_idle when armed.
+func standby_base() -> StringName:
+	return &"rifle_idle" if _standby == Standby.ARMED else &"breathing_idle"
+
+
+## Back to the resting loop now (e.g. the user grabs him to turn him), the next fidget a fresh gap away.
+func standby_settle() -> void:
+	if _standby == Standby.OFF:
+		return
+	if _clip != standby_base():
+		_play(standby_base(), STANDBY_BLEND, true)
+	_standby_wait = _standby_rng.randf_range(STANDBY_GAP.x, STANDBY_GAP.y)
+
+
+func _process(delta: float) -> void:
+	if _standby != Standby.UNARMED:
+		return
+	if _clip in STANDBY_FIDGETS:
+		if not _anim.is_playing() or _anim.current_animation_position >= _anim.current_animation_length - STANDBY_BLEND:
+			standby_settle()
+		return
+	_standby_wait -= delta
+	if _standby_wait <= 0.0:
+		_play(next_fidget(_clip, _standby_rng), STANDBY_BLEND, true)
+
+
+## A random fidget other than `last` (the one just played).
+static func next_fidget(last: StringName, rng: RandomNumberGenerator) -> StringName:
+	var pool := STANDBY_FIDGETS.filter(func(f: StringName) -> bool: return f != last)
+	return pool[rng.randi_range(0, pool.size() - 1)]
+
+
 func set_state(state: StringName, firing: bool, speed: float, blend: float) -> void:
+	if _standby != Standby.OFF:
+		set_standby(Standby.OFF)
 	_firing = firing
 	_speed = speed
 	var entering := state != _state

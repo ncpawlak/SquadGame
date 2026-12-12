@@ -42,7 +42,7 @@ func _run() -> void:
 	_check(tris >= 36000, "full-resolution mesh kept (%d tris)" % tris)
 	_check(RenderingServer.mesh_get_surface(mi.mesh.get_rid(), 0).get("lods", []).size() == 0, "no generated LODs")
 	var anim: AnimationPlayer = rig.find_children("*", "AnimationPlayer", true, false)[0]
-	_check(anim.get_animation_list().size() == 50, "50 clips (got %d)" % anim.get_animation_list().size())
+	_check(anim.get_animation_list().size() == 59, "59 clips (got %d)" % anim.get_animation_list().size())
 	for g in ["walk", "run", "sprint", "crouch_walk"]:
 		for d in GltfSoldierModel.DIRS:
 			var a := anim.get_animation("%s_%s" % [g, d])
@@ -230,6 +230,46 @@ func _run() -> void:
 	_check(_bone(mskel, "mixamorig_Head").y > 1.4, "respawn stands him back up")
 	m.queue_free()
 
+	# --- standby (menus, line-ups): breathing idle with random fidgets, or rifle_idle armed
+	var sm := GltfSoldierModel.new()
+	root.add_child(sm)
+	await process_frame
+	var sap: AnimationPlayer = sm.find_children("*", "AnimationPlayer", true, false)[0]
+	for f: StringName in GltfSoldierModel.STANDBY_FIDGETS:
+		_check(sap.has_animation(f) and sap.get_animation(f).loop_mode == Animation.LOOP_NONE, "fidget %s plays once" % f)
+	_check(sap.has_animation(&"rifle_idle") and sap.get_animation(&"rifle_idle").loop_mode == Animation.LOOP_LINEAR, "rifle_idle loops")
+	sm.set_standby(GltfSoldierModel.Standby.UNARMED)
+	_check(sm.current_clip() == &"breathing_idle" and not sm._rifle.visible and not sm._rig_mod.active, "unarmed standby: breathing, rifle away")
+	sm._standby_wait = 0.01
+	sm._process(0.05)
+	var fid := sm.current_clip()
+	_check(fid in GltfSoldierModel.STANDBY_FIDGETS, "after the gap a fidget plays (%s)" % fid)
+	sap.seek(sap.current_animation_length - 0.1, true)
+	sm._process(0.016)
+	_check(sm.current_clip() == &"breathing_idle", "and it settles back to breathing at its end")
+	_check(sm._standby_wait >= GltfSoldierModel.STANDBY_GAP.x and sm._standby_wait <= GltfSoldierModel.STANDBY_GAP.y, "next gap within 2-6 s")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var repeats := 0
+	var last := &""
+	for i in 200:
+		var n := GltfSoldierModel.next_fidget(last, rng)
+		repeats += int(n == last)
+		last = n
+	_check(repeats == 0, "never the same fidget twice in a row")
+	sm._standby_wait = 0.01
+	sm._process(0.05)
+	sm.standby_settle()
+	_check(sm.current_clip() == &"breathing_idle", "standby_settle cuts a fidget short")
+	sm.set_standby(GltfSoldierModel.Standby.ARMED)
+	_check(sm.current_clip() == &"rifle_idle" and sm._rifle.visible and sm._rig_mod.active, "armed standby: rifle_idle with the rifle")
+	sm._standby_wait = 0.0
+	sm._process(1.0)
+	_check(sm.current_clip() == &"rifle_idle", "armed standby does not fidget")
+	sm.set_state(SoldierModel.WALK, false, 1.5, 0.2)
+	_check(sm.standby() == GltfSoldierModel.Standby.OFF and sm.current_clip() != &"rifle_idle", "set_state takes him out of standby")
+	sm.queue_free()
+
 	# --- an actor driving it
 	var a := SoldierActor.new()
 	root.add_child(a)
@@ -245,6 +285,14 @@ func _run() -> void:
 	await create_timer(0.6).timeout
 	await process_frame
 	_check(a.model.current_clip() != &"hit_headshot", "and recovers after the hit (%s)" % a.model.current_clip())
+	a.standby = GltfSoldierModel.Standby.ARMED
+	for i in 3:
+		await process_frame
+	_check(a.model.current_clip() == &"rifle_idle", "an actor on standby holds rifle_idle while idle (%s)" % a.model.current_clip())
+	a.standby = GltfSoldierModel.Standby.OFF
+	for i in 3:
+		await process_frame
+	_check(a.model.current_clip() != &"rifle_idle", "and is back on the match clips when it ends (%s)" % a.model.current_clip())
 	a.queue_free()
 	await process_frame
 
