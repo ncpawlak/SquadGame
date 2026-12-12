@@ -42,7 +42,7 @@ func _run() -> void:
 	_check(tris >= 36000, "full-resolution mesh kept (%d tris)" % tris)
 	_check(RenderingServer.mesh_get_surface(mi.mesh.get_rid(), 0).get("lods", []).size() == 0, "no generated LODs")
 	var anim: AnimationPlayer = rig.find_children("*", "AnimationPlayer", true, false)[0]
-	_check(anim.get_animation_list().size() == 59, "59 clips (got %d)" % anim.get_animation_list().size())
+	_check(anim.get_animation_list().size() == 65, "65 clips (got %d)" % anim.get_animation_list().size())
 	for g in ["walk", "run", "sprint", "crouch_walk"]:
 		for d in GltfSoldierModel.DIRS:
 			var a := anim.get_animation("%s_%s" % [g, d])
@@ -266,6 +266,32 @@ func _run() -> void:
 	sm._standby_wait = 0.0
 	sm._process(1.0)
 	_check(sm.current_clip() == &"rifle_idle", "armed standby does not fidget")
+	# celebrations (pregame star, postgame MVP)
+	for c: StringName in GltfSoldierModel.CHEERS:
+		_check(sap.has_animation(c) and sap.get_animation(c).loop_mode == Animation.LOOP_NONE, "cheer %s plays once" % c)
+	sm.set_standby(GltfSoldierModel.Standby.CHEER)
+	var ch := sm.current_clip()
+	_check(ch in GltfSoldierModel.CHEERS and not sm._rifle.visible, "cheer standby: a celebration, empty hands (%s)" % ch)
+	var chained := 0
+	for i in 6:
+		var before := sm.current_clip()
+		sap.seek(sap.current_animation_length - 0.05, true)
+		sm._process(0.016)
+		chained += int(sm.current_clip() in GltfSoldierModel.CHEERS and (sm.current_clip() != before or before == &"cheer_clap"))
+	_check(chained == 6, "cheer standby chains one celebration after another")
+	var crep := 0
+	var clast := &""
+	for i in 200:
+		var n2 := GltfSoldierModel.next_cheer(clast, rng)
+		crep += int(n2 == clast)
+		clast = n2
+	_check(crep == 0, "never the same cheer twice in a row (a clap repeats on its own)")
+	sm.set_standby(GltfSoldierModel.Standby.UNARMED)
+	sm.flourish(&"cheer_fist_pump")
+	_check(sm.current_clip() == &"cheer_fist_pump", "flourish plays a celebration over the unarmed standby")
+	sap.seek(sap.current_animation_length - 0.1, true)
+	sm._process(0.016)
+	_check(sm.current_clip() == &"breathing_idle", "and he settles back to breathing after it")
 	sm.set_state(SoldierModel.WALK, false, 1.5, 0.2)
 	_check(sm.standby() == GltfSoldierModel.Standby.OFF and sm.current_clip() != &"rifle_idle", "set_state takes him out of standby")
 	sm.queue_free()

@@ -10,6 +10,9 @@ var cam: Camera3D
 var reduced := false
 
 var spot: IntroSpotlight   # the star spotlight beats (null when the intro has none)
+var lineup: IntroLineup    # the 3D team line-ups (null: the overlay draws 2D rows)
+var lineup_team := -1
+var lineup_anchors: Array = []
 
 var _keys: Array = []   # [{t, pos, look, fov}]
 var _total := 1.0
@@ -59,9 +62,27 @@ func attach_spotlight(arena: Arena3D, actors: Dictionary, rings: Array, windows:
 	add_child(spot)
 
 
+## The 3D team line-ups (see IntroLineup): `fives` [[Soldier] home, [Soldier] away], `kits` [{main, trim, base}] per team,
+## `windows` BroadcastIntro.lineup_windows(). They own the camera while a window is on.
+func attach_lineup(arena: Arena3D, actors: Dictionary, fives: Array, kits: Array, rings: Array, windows: Array, low_quality: bool) -> void:
+	lineup = IntroLineup.new()
+	add_child(lineup)
+	lineup.setup(arena, actors, fives, kits, rings, windows, low_quality, reduced)
+
+
 ## Puts the camera where the path is `t` seconds into the intro (the overlay's clock, so skipping stays in step).
+## While a 3D line-up is on, `lineup_team` is its team and `lineup_anchors` the viewport px of the five's feet.
 func seek(t: float) -> void:
 	_t = t
+	lineup_team = -1
+	lineup_anchors = []
+	if lineup != null and lineup.update(t):
+		cam.global_transform = lineup.cam_xf
+		cam.fov = lineup.cam_fov
+		lineup_team = lineup.active_team()
+		for p: Vector3 in lineup.chip_points():
+			lineup_anchors.append(cam.unproject_position(p))
+		return
 	if spot != null and spot.update(t):
 		cam.global_transform = spot.cam_xf
 		cam.fov = spot.cam_fov

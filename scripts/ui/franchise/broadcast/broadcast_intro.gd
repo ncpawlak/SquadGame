@@ -1,30 +1,34 @@
 class_name BroadcastIntro
 extends Control
-## Pro-sport broadcast intro drawn over the 3D viewer before a watched match (about 22 to 27 s, skippable):
-##   OPEN (LIVE sting, week and phase, venue, away at home)  ->  MATCHUP (logos, records, table spot, OVR and rank,
-##   series and rivalry)  ->  FIVES (both starting fives)  ->  STAR (a spotlight on one star per team, the away star
-##   first and the home star last: the arena lights dim, a beam hits his spawn ring, his portrait, ratings and true stat
-##   lines slide in; see IntroSpotlight and IntroStarView)  ->  CARDS (record watch / stakes / storyline: only those the
-##   data supports)  ->  FINISH (logos clash, flash, "GAME 1 - TEAM DEATHMATCH").
-## Slanted wipes in the kit colours join the beats. Space / Enter / click skips to the end of the finish.
+## Pro-sport broadcast intro drawn over the 3D viewer before a watched match (skippable):
+##   OPEN (LIVE sting, week and phase, venue, away at home)  ->  CLASH (the two logos rush together, flash)  ->
+##   MATCHUP (logos, records, table spot, OVR and rank, series and rivalry)  ->  HOME then AWAY (each team's starting
+##   five, then a spotlight on that team's star: his portrait, ratings and true stat lines slide in; see IntroStarView)
+##   ->  CARDS (record watch / stakes / storyline: only those the data supports)  ->  FINISH ("GAME 1 - TEAM DEATHMATCH").
+## With `lineup_3d` the host shows the five as 3D models on their touchline under spotlights (IntroLineup) and feeds
+## their feet in through `set_lineup_anchors`, and this overlay puts a name plate under each man; without it (the FPS
+## runner, no Meshy assets) the five are drawn as 2D rows. Slanted wipes in the kit colours join the beats. Space /
+## Enter skips to the end; click / Right goes to the next screen.
 ##
-## Pure view over IntroFacts data: it never touches the engine. The 3D flyover is IntroStage's job; the host drives it
-## from `beat_started`. Signals: `beat_started(beat)`, `cue(name)` audio hooks (&"sting", &"whoosh", &"card_in",
+## Pure view over IntroFacts data: it never touches the engine. The 3D side is IntroStage's job; the host drives it
+## from `time()`. Signals: `beat_started(beat)`, `cue(name)` audio hooks (&"sting", &"whoosh", &"card_in", &"spot",
 ## &"clash", &"flash", &"go"; also forwarded to `Fx.cue`), `finished` (the sequence is over).
 
 signal beat_started(beat: int)
 signal cue(name: StringName)
 signal finished
 
-enum Beat { OPEN, MATCHUP, FIVES, STAR, CARDS, FINISH }
+enum Beat { OPEN, CLASH, MATCHUP, HOME, AWAY, CARDS, FINISH }
 
-## Every screen holds 3 to 5 seconds, longer the more there is to read (the opening and the finish are light, the starting fives
-## and the star spotlights carry the most).
+## Every screen holds 3 to 5 seconds, longer the more there is to read. A team beat is its line-up (LINEUP_S) and then
+## STAR_S for each of that team's stars.
 const OPEN_S := 3.0
+const CLASH_S := 3.0
 const MATCHUP_S := 4.5
-const FIVES_S := 5.0
+const LINEUP_S := 5.0
 const STAR_S := 5.0   # each star's spotlight
 const FINISH_S := 3.0
+const CLASH_AT := 0.75   # seconds into CLASH when the logos meet
 ## A fact card is held for CARD_BASE plus CARD_PER_WORD per word of text, between CARD_MIN and CARD_MAX; if the cards
 ## together would run past the budget they are scaled down (never below CARD_FLOOR), so the intro stays near 40 s.
 ## The budget gives way to the star spotlights: CARDS_BUDGET with none, CARDS_BUDGET_ONE_STAR with one, CARDS_BUDGET_STARS with two.
@@ -47,6 +51,7 @@ var facts: Dictionary
 var teams: Array = []        # [home, away] Team
 var colors: Array = []       # [home, away] HUD colours (kit, readable)
 var reduced := false
+var lineup_3d := false       # the host shows the five as 3D models (and feeds set_lineup_anchors)
 
 var _t := 0.0
 var _beat := -1
@@ -56,13 +61,15 @@ var _c := BroadcastCanvas.new()   # drawing front: forwards to draw_* and can re
 var _card_dur: Array = []     # seconds each fact card is held
 var _beat_at: Array = []     # start second of each Beat, then the total length
 var _cards: Array = []
-var _stars: Array = []       # IntroFacts.stars rows, playing order (away first, home last)
+var _stars: Array = []       # IntroFacts.stars rows, playing order (home first, away last)
 var _star_nodes: Array = []  # Portrait or null per star
 var _logo_psl: Texture2D
 var _five_nodes: Array = []  # [{node, team, idx}]
 var _card_nodes: Array = []  # Portrait or null per card
 var _cue_fired := {}
 var _done := false
+var _anchor_team := -1
+var _anchors: Array = []     # viewport px of the feet of the five on show (from the host), row order
 
 
 ## `soldiers`: soldier id -> Soldier (for portraits).
@@ -71,7 +78,10 @@ func setup(p_facts: Dictionary, p_teams: Array, hud_colors: Array, soldiers: Dic
 	teams = p_teams
 	colors = hud_colors
 	_cards = facts["cards"]
-	_stars = facts.get("stars", [])
+	_stars = (facts.get("stars", []) as Array).duplicate()
+	var home_first: Array = _stars.filter(func(s: Dictionary) -> bool: return int(s["team"]) == 0)
+	home_first.append_array(_stars.filter(func(s: Dictionary) -> bool: return int(s["team"]) != 0))
+	_stars = home_first
 	reduced = Fx.is_reduced()
 	UiKit.install_fonts()
 	var psl := "res://assets/branding/psl_logo.png"
@@ -88,7 +98,7 @@ func setup(p_facts: Dictionary, p_teams: Array, hud_colors: Array, soldiers: Dic
 		cards_total += d
 	var at := 0.0
 	_beat_at = []
-	for d in [OPEN_S, MATCHUP_S, FIVES_S, STAR_S * _stars.size(), cards_total, FINISH_S]:
+	for d in [OPEN_S, CLASH_S, MATCHUP_S, LINEUP_S + STAR_S * _team_stars(0).size(), LINEUP_S + STAR_S * _team_stars(1).size(), cards_total, FINISH_S]:
 		_beat_at.append(at)
 		at += d
 	_beat_at.append(at)
@@ -165,9 +175,19 @@ func card_duration(i: int) -> float:
 	return _card_dur[i]
 
 
-## Second at which star `i` (0 = the first spotlight) starts.
+## Indices into the star list of team `ti`'s stars.
+func _team_stars(ti: int) -> Array:
+	var out: Array = []
+	for i in _stars.size():
+		if int(_stars[i]["team"]) == ti:
+			out.append(i)
+	return out
+
+
+## Second at which star `i` (0 = the first spotlight) starts: after his team's line-up.
 func star_start(i: int) -> float:
-	return _beat_at[Beat.STAR] + STAR_S * i
+	var ti := int(_stars[i]["team"])
+	return _beat_at[Beat.HOME + ti] + LINEUP_S + STAR_S * _team_stars(ti).find(i)
 
 
 func star_count() -> int:
@@ -180,6 +200,42 @@ func star_windows() -> Array:
 	for i in _stars.size():
 		out.append({"t0": star_start(i), "t1": star_start(i) + STAR_S, "id": _stars[i]["id"], "team": _stars[i]["team"]})
 	return out
+
+
+## The team beats for the 3D line-ups: [{t0, t1, team, star_at (-1: no star), star_id}] in intro seconds.
+func lineup_windows() -> Array:
+	var out: Array = []
+	for ti in 2:
+		var ts := _team_stars(ti)
+		out.append({"t0": _beat_at[Beat.HOME + ti], "t1": _beat_at[Beat.HOME + ti + 1], "team": ti,
+			"star_at": star_start(ts[0]) if not ts.is_empty() else -1.0, "star_id": _stars[ts[0]]["id"] if not ts.is_empty() else -1})
+	return out
+
+
+## Second at which beat `b` starts.
+func beat_at(b: int) -> float:
+	return _beat_at[b]
+
+
+## The star whose spotlight is on at `t`, or -1.
+func _star_at(t: float) -> int:
+	for i in _stars.size():
+		if t >= star_start(i) and t < star_start(i) + STAR_S:
+			return i
+	return -1
+
+
+## The host's 3D line-up: viewport-pixel feet of team `ti`'s five (row order). Empty: none on show.
+func set_lineup_anchors(ti: int, pts_px: Array) -> void:
+	_anchor_team = ti
+	_anchors = pts_px
+
+
+## Stage point under man `k` of team `ti`: from the host's anchors, else a fixed row across the bottom.
+func _anchor(ti: int, k: int, n: int) -> Vector2:
+	if ti == _anchor_team and k < _anchors.size():
+		return ((_anchors[k] as Vector2) - _o) / _u
+	return Vector2(_vw() * 0.5 + (k - (n - 1) * 0.5) * 290.0, 690.0)
 
 
 ## Total length in seconds.
@@ -246,13 +302,13 @@ func _cues() -> void:
 		if not _cue_fired.has(k2) and _t >= card_start(ci):
 			_cue_fired[k2] = true
 			_emit_cue(&"card_in")
-	var fa: float = _beat_at[Beat.FINISH]
-	if not _cue_fired.has("clash") and _t >= fa + 0.75:
+	var ca: float = _beat_at[Beat.CLASH]
+	if not _cue_fired.has("clash") and _t >= ca + CLASH_AT:
 		_cue_fired["clash"] = true
 		_emit_cue(&"clash")
 		if not reduced:
 			_emit_cue(&"flash")
-	if not _cue_fired.has("go") and _t >= fa + 1.0:
+	if not _cue_fired.has("go") and _t >= _beat_at[Beat.FINISH] + 0.3:
 		_cue_fired["go"] = true
 		_emit_cue(&"go")
 
@@ -285,10 +341,10 @@ func next_beat() -> void:
 			if _t < card_start(i) + _card_dur[i] - 0.05 and i + 1 < _cards.size():
 				_t = card_start(i + 1)
 				return
-	if _beat == Beat.STAR:
-		for i in _stars.size():
-			if _t < star_start(i) + STAR_S - 0.05 and i + 1 < _stars.size():
-				_t = star_start(i + 1)
+	if _beat == Beat.HOME or _beat == Beat.AWAY:
+		for i in _team_stars(_beat - Beat.HOME):
+			if _t < star_start(i) - 0.05:
+				_t = star_start(i)
 				return
 	if _beat < Beat.FINISH:
 		_t = _beat_at[_beat + 1]
@@ -378,25 +434,25 @@ func _wrap(s: String, w: float, fsize: int, font: Font) -> Array:
 func _layout_nodes() -> void:
 	_u = BroadcastSafe.present_scale(size)
 	_o = BroadcastSafe.present_origin(size)
-	var tb: float = _t - _beat_at[Beat.FIVES]
+	var team_beat := _beat == Beat.HOME or _beat == Beat.AWAY
+	var tb: float = _t - _beat_at[_beat] if _beat >= 0 else 0.0
 	for m in _five_nodes:
 		var p: Portrait = m["node"]
-		var on := _beat == Beat.FIVES
+		var on: bool = team_beat and not lineup_3d and m["team"] == _beat - Beat.HOME and _lineup_out() < 1.0
 		p.visible = on
 		if on:
-			var a := _ease_out(_ramp(tb, 0.35 + m["idx"] * 0.22 + (0.1 if m["team"] == 0 else 0.0), 0.45))
-			var out := _ramp(_t, _beat_at[Beat.STAR] - WIPE_S, WIPE_S)
-			var x0 := _fives_x(m["team"])
-			var ox := (1.0 - a) * (-60.0 if m["team"] == 1 else 60.0)
+			var a := _ease_out(_ramp(tb, 0.35 + m["idx"] * 0.22, 0.45))
+			var x0 := _rows_x()
+			var ox := (1.0 - a) * 60.0
 			p.size = Vector2(84, 84) * _u
-			p.position = _px(Vector2(x0 + 40.0 + ox, _fives_y(m["idx"]) + 6.0))
-			p.modulate.a = a * (1.0 - out)
+			p.position = _px(Vector2(x0 + 40.0 + ox, _fives_y(m["idx"]) + 46.0))
+			p.modulate.a = a * (1.0 - _lineup_out())
 	for si in _star_nodes.size():
 		var pn: Portrait = _star_nodes[si]
 		if pn == null:
 			continue
 		var wt0 := star_start(si)
-		var son: bool = _beat == Beat.STAR and _t >= wt0 and _t < wt0 + STAR_S
+		var son: bool = team_beat and _t >= wt0 and _t < wt0 + STAR_S
 		pn.visible = son
 		if son:
 			var slt := _t - wt0
@@ -432,12 +488,22 @@ static func _card_alpha(lt: float, dur: float) -> float:
 	return _ease_out(_ramp(lt, 0.0, 0.3)) * (1.0 - _ease_out(_ramp(lt, dur - 0.3, 0.3)))
 
 
-func _fives_x(team: int) -> float:
-	return _vw() * 0.5 - 740.0 if team == 1 else _vw() * 0.5 + 40.0
+## The 2D rows of one team's five, centred.
+func _rows_x() -> float:
+	return _vw() * 0.5 - 350.0
 
 
 func _fives_y(idx: int) -> float:
 	return 190.0 + idx * 118.0
+
+
+## 0 -> 1 as the line-up part of the current team beat hands over to its star (or the beat ends).
+func _lineup_out() -> float:
+	if _beat != Beat.HOME and _beat != Beat.AWAY:
+		return 1.0
+	var ts := _team_stars(_beat - Beat.HOME)
+	var end: float = star_start(ts[0]) if not ts.is_empty() else _beat_at[_beat + 1]
+	return _ramp(_t, end - (0.45 if lineup_3d else WIPE_S), 0.45 if lineup_3d else WIPE_S)
 
 
 # --- drawing ---------------------------------------------------------------------------------------
@@ -454,9 +520,12 @@ func _draw() -> void:
 	if _beat == Beat.OPEN:
 		dim = 0.35 + 0.2 * _ramp(_t, 0.0, 1.0)
 	elif _beat == Beat.FINISH:
-		dim = 0.5 * (1.0 - _ramp(_t - _beat_at[Beat.FINISH], 0.9, 0.7))
-	elif _beat == Beat.STAR:
-		dim = 0.1   # the 3D scene is the picture: the arena lights are down already
+		dim = 0.4 * (1.0 - _ramp(_t - _beat_at[Beat.FINISH], 0.5, 0.9))
+	elif _beat == Beat.HOME or _beat == Beat.AWAY:
+		if _star_at(_t) >= 0:
+			dim = 0.1   # the 3D scene is the picture: the arena lights are down already
+		elif lineup_3d:
+			dim = 0.0
 	_c.bleed_rect(_full(), Color(0.02, 0.03, 0.07, dim))
 	var bars := _ease_out(_ramp(_t, 0.0, 0.5)) * 64.0 * (1.0 - _ramp(_t, _beat_at[-1] - 0.5, 0.5))
 	_c.bleed_rect(Rect2(_full().position.x, _full().position.y, _full().size.x, bars), NAVY)
@@ -464,12 +533,12 @@ func _draw() -> void:
 	match _beat:
 		Beat.OPEN:
 			_draw_open(vw)
+		Beat.CLASH:
+			_draw_clash(vw)
 		Beat.MATCHUP:
 			_draw_matchup(vw)
-		Beat.FIVES:
-			_draw_fives(vw)
-		Beat.STAR:
-			_draw_star(vw)
+		Beat.HOME, Beat.AWAY:
+			_draw_team(vw, _beat - Beat.HOME)
 		Beat.CARDS:
 			_draw_cards(vw)
 		Beat.FINISH:
@@ -480,19 +549,18 @@ func _draw() -> void:
 	_c.reset_transform()
 
 
-## Where the slanted wipes run: [{at (second the screen is covered), col}] - one into each beat that has content, and one
-## into the second star.
+## Where the slanted wipes run: [{at (second the screen is covered), col}] - one into each beat that has content, and
+## (2D line-ups only: in 3D the camera push carries it) one into each star.
 func _wipes() -> Array:
 	var out: Array = []
 	for i in range(1, Beat.FINISH + 1):
-		if (i == Beat.CARDS and _cards.is_empty()) or (i == Beat.STAR and _stars.is_empty()):
+		if i == Beat.CARDS and _cards.is_empty():
 			continue
-		var col: Color = colors[i % 2]
-		if i == Beat.STAR:
-			col = colors[int(_stars[0]["team"])]
+		var col: Color = colors[1] if i == Beat.AWAY else colors[0] if i == Beat.HOME else colors[i % 2]
 		out.append({"at": _beat_at[i], "col": col})
-	for k in range(1, _stars.size()):
-		out.append({"at": star_start(k), "col": colors[int(_stars[k]["team"])]})
+	if not lineup_3d:
+		for k in _stars.size():
+			out.append({"at": star_start(k), "col": colors[int(_stars[k]["team"])]})
 	return out
 
 
@@ -513,18 +581,81 @@ func _draw_wipes(_vw: float) -> void:
 	_c.bleed = false
 
 
-func _draw_star(_vw: float) -> void:
-	if _stars.is_empty():
-		return
-	var tb: float = _t - _beat_at[Beat.STAR]
-	var idx := clampi(int(tb / STAR_S), 0, _stars.size() - 1)
-	var lt := tb - idx * STAR_S
+func _draw_star(idx: int) -> void:
+	var lt := _t - star_start(idx)
 	var st: Dictionary = _stars[idx]
 	IntroStarView.draw(self, st, lt, STAR_S, colors[int(st["team"])])
 	# the light flash as the beam comes on
 	if not reduced and lt >= IntroSpotlight.IGNITE_AT:
 		var f := 1.0 - _ramp(lt, IntroSpotlight.IGNITE_AT, 0.35)
 		_c.bleed_rect(_full(), Color(1, 1, 1, 0.55 * f * f))
+
+
+## A team beat: the line-up (3D name plates or 2D rows), then that team's star.
+func _draw_team(vw: float, ti: int) -> void:
+	var si := _star_at(_t)
+	if si >= 0:
+		_draw_star(si)
+		return
+	var tb: float = _t - _beat_at[Beat.HOME + ti]
+	var out := _lineup_out()
+	var col: Color = colors[ti]
+	# header: HOME / AWAY  STARTING FIVE, with the logo and the team name
+	var ha := _ease_out(_ramp(tb, 0.15, 0.45)) * (1.0 - out)
+	var hx := 70.0 - (1.0 - ha) * 80.0
+	_c.poly(_para(hx, hx + 600.0, 84.0, 196.0, 18.0), Color(NAVY, 0.9 * ha))
+	_c.poly(_para(hx, hx + 12.0, 84.0, 196.0, 18.0), Color(col, ha))
+	_logo(teams[ti].abbrev, Rect2(hx + 32.0, 92.0, 96.0, 96.0), ha)
+	var tag := "%s  -  STARTING FIVE" % ("HOME" if ti == 0 else "AWAY")
+	_text(tag, Vector2(hx + 146.0, 128.0), 24, Color(AMBER, ha), UiKit.font_display)
+	var nm: String = teams[ti].name.to_upper()
+	_text(nm, Vector2(hx + 146.0, 176.0), _fit(nm, 420.0, 44, UiKit.font_heavy, 24), Color(1, 1, 1, ha), UiKit.font_heavy)
+	var rows: Array = facts["fives"][ti]
+	if lineup_3d:
+		for k in rows.size():
+			_name_plate(rows[k], _anchor(ti, k, rows.size()), col, _ease_out(_ramp(tb, 0.55 + k * 0.16, 0.4)) * (1.0 - out))
+	else:
+		_draw_rows(ti, tb, out)
+
+
+## The plate under one man of the 3D line-up: callsign, role, OVR. A read-out, not a button: a dark strip, no fill colour.
+func _name_plate(r: Dictionary, feet: Vector2, col: Color, a: float) -> void:
+	if a <= 0.0:
+		return
+	var w := 250.0
+	var x0 := feet.x - w * 0.5
+	var y0 := minf(feet.y + 16.0, 900.0 - 64.0 - 88.0) + (1.0 - a) * 18.0
+	_c.poly(_para(x0, x0 + w, y0, y0 + 80.0, 10.0), Color(NAVY, 0.82 * a))
+	_c.rect(Rect2(x0 + 10.0, y0, w, 4.0), Color(col, a))
+	var tsz := _fit(r["tag"], 160.0, 30, UiKit.font_heavy, 18)
+	_text(r["tag"], Vector2(x0 + 18.0, y0 + 40.0), tsz, Color(1, 1, 1, a), UiKit.font_heavy)
+	_text(String(r["role"]).to_upper(), Vector2(x0 + 18.0, y0 + 68.0), 18, Color(0.72, 0.78, 0.88, a), UiKit.font_bold)
+	var ovr: int = r["ovr"]
+	_text(str(ovr), Vector2(x0 + w - 86.0, y0 + 56.0), 44, Color(UiKit.ovr_color(ovr), a), UiKit.font_heavy, HORIZONTAL_ALIGNMENT_RIGHT, 70.0)
+	_text("OVR", Vector2(x0 + w - 14.0 - 30.0, y0 + 72.0), 13, Color(0.6, 0.66, 0.76, a), UiKit.font_bold)
+
+
+## The 2D line-up: one team's five as rows (portraits are child nodes).
+func _draw_rows(ti: int, tb: float, out: float) -> void:
+	var col: Color = colors[ti]
+	var x0 := _rows_x()
+	var rows: Array = facts["fives"][ti]
+	for k in rows.size():
+		var r: Dictionary = rows[k]
+		var a := _ease_out(_ramp(tb, 0.35 + k * 0.22, 0.45)) * (1.0 - out)
+		var y := _fives_y(k) + 40.0
+		var ox := (1.0 - a) * 60.0
+		_c.poly(_para(x0 + ox, x0 + 700.0 + ox, y, y + 98.0, 18.0), Color(PANEL, 0.97 * a))
+		_c.poly(_para(x0 + ox, x0 + 10.0 + ox, y, y + 98.0, 18.0), Color(col, a))
+		var tsz := _fit(r["tag"], 250.0, 40, UiKit.font_heavy, 22)
+		_text(r["tag"], Vector2(x0 + 150.0 + ox, y + 46.0), tsz, Color(1, 1, 1, a), UiKit.font_heavy)
+		_text(String(r["role"]).to_upper(), Vector2(x0 + 150.0 + ox, y + 82.0), 22, Color(0.7, 0.76, 0.86, a), UiKit.font_bold)
+		var note: String = r["note"]
+		if note != "":
+			_text(note, Vector2(x0 + 400.0 + ox, y + 82.0), 22, Color(AMBER, a), UiKit.font_bold)
+		var ovr: int = r["ovr"]
+		_text(str(ovr), Vector2(x0 + 600.0 + ox, y + 70.0), 58, Color(UiKit.ovr_color(ovr), a), UiKit.font_heavy, HORIZONTAL_ALIGNMENT_RIGHT, 80.0)
+		_text("OVR", Vector2(x0 + 628.0 + ox, y + 26.0), 15, Color(0.6, 0.66, 0.76, a), UiKit.font_bold)
 
 
 func _draw_open(vw: float) -> void:
@@ -618,7 +749,7 @@ static func _ord(n: int) -> String:
 func _draw_matchup(vw: float) -> void:
 	var tb: float = _t - _beat_at[Beat.MATCHUP]
 	var cx := vw * 0.5
-	var out := _ramp(_t, _beat_at[Beat.FIVES] - WIPE_S, WIPE_S)
+	var out := _ramp(_t, _beat_at[Beat.HOME] - WIPE_S, WIPE_S)
 	var a_l := _ease_out(_ramp(tb, 0.3, 0.55)) * (1.0 - out)
 	var a_r := _ease_out(_ramp(tb, 0.45, 0.55)) * (1.0 - out)
 	_team_panel(cx - 120.0 - 650.0, 215.0, 650.0, 470.0, 1, a_l, (1.0 - a_l) * -300.0)
@@ -645,37 +776,6 @@ func _draw_matchup(vw: float) -> void:
 			_text(wl, Vector2(cx - 115.0, cy), 24, Color(0.85, 0.89, 0.95, sa), UiKit.font_bold, HORIZONTAL_ALIGNMENT_CENTER, 230.0)
 			cy += 30.0
 		cy += 12.0
-
-
-func _draw_fives(vw: float) -> void:
-	var tb: float = _t - _beat_at[Beat.FIVES]
-	var out := _ramp(_t, _beat_at[Beat.STAR] - WIPE_S, WIPE_S)
-	var ha := _ease_out(_ramp(tb, 0.1, 0.4))
-	var hw := 520.0 * ha
-	_c.poly(_para(vw * 0.5 - 260.0, vw * 0.5 - 260.0 + hw, 66.0, 130.0, 14.0), Color(AMBER, 1.0 - out))
-	if ha > 0.9:
-		_text("STARTING FIVES", Vector2(vw * 0.5 - 260.0 + 34.0, 114.0), 46, Color(0.1, 0.07, 0.01, 1.0 - out), UiKit.font_heavy)
-	for ti in 2:
-		var col: Color = colors[ti]
-		var x0 := _fives_x(ti)
-		_text(teams[ti].name.to_upper(), Vector2(x0 + 20.0, 168.0), 28, Color(col.lightened(0.45), ha * (1.0 - out)), UiKit.font_display)
-		var rows: Array = facts["fives"][ti]
-		for k in rows.size():
-			var r: Dictionary = rows[k]
-			var a := _ease_out(_ramp(tb, 0.35 + k * 0.22 + (0.1 if ti == 0 else 0.0), 0.45)) * (1.0 - out)
-			var y := _fives_y(k)
-			var ox := (1.0 - a) * (-60.0 if ti == 1 else 60.0)
-			_c.poly(_para(x0 + ox, x0 + 700.0 + ox, y, y + 98.0, 18.0), Color(PANEL, 0.97 * a))
-			_c.poly(_para(x0 + ox, x0 + 10.0 + ox, y, y + 98.0, 18.0), Color(col, a))
-			var tsz := _fit(r["tag"], 250.0, 40, UiKit.font_heavy, 22)
-			_text(r["tag"], Vector2(x0 + 150.0 + ox, y + 46.0), tsz, Color(1, 1, 1, a), UiKit.font_heavy)
-			_text(String(r["role"]).to_upper(), Vector2(x0 + 150.0 + ox, y + 82.0), 22, Color(0.7, 0.76, 0.86, a), UiKit.font_bold)
-			var note: String = r["note"]
-			if note != "":
-				_text(note, Vector2(x0 + 400.0 + ox, y + 82.0), 22, Color(AMBER, a), UiKit.font_bold)
-			var ovr: int = r["ovr"]
-			_text(str(ovr), Vector2(x0 + 600.0 + ox, y + 70.0), 58, Color(UiKit.ovr_color(ovr), a), UiKit.font_heavy, HORIZONTAL_ALIGNMENT_RIGHT, 80.0)
-			_text("OVR", Vector2(x0 + 628.0 + ox, y + 26.0), 15, Color(0.6, 0.66, 0.76, a), UiKit.font_bold)
 
 
 func _draw_cards(vw: float) -> void:
@@ -966,23 +1066,37 @@ func _card_list(c: Dictionary, r: Rect2, a: float, lt: float) -> void:
 		_text(String(e["tag"]), Vector2(r.position.x + 200.0 + cwid + ox, y + 44.0), 34, Color(1, 1, 1, a * ra), UiKit.font_heavy)
 
 
+## The logos rush in from the sides and meet in the middle (flash), then hold apart over the two team names.
+func _draw_clash(vw: float) -> void:
+	var tb: float = _t - _beat_at[Beat.CLASH]
+	var cx := vw * 0.5
+	var move := _ease_back(_ramp(tb, 0.0, CLASH_AT)) if not reduced else _ramp(tb, 0.0, 0.5)
+	var settle := _ease_out(_ramp(tb, CLASH_AT, 0.5))
+	var gap := lerpf(760.0, 20.0, minf(move, 1.0)) + 60.0 * settle
+	var size_logo := 300.0
+	var a := 1.0 - _ramp(tb, CLASH_S - 0.4, 0.35)
+	var ly := 260.0 - 40.0 * (1.0 - minf(move, 1.0))
+	_logo(teams[1].abbrev, Rect2(cx - gap - size_logo, ly, size_logo, size_logo), a)
+	_logo(teams[0].abbrev, Rect2(cx + gap, ly, size_logo, size_logo), a)
+	var na := settle * a
+	if na > 0.0:
+		for ti in 2:
+			var nm: String = teams[ti].name.to_upper()
+			var nx := cx + gap + size_logo * 0.5 if ti == 0 else cx - gap - size_logo * 0.5
+			var nsz := _fit(nm, 420.0, 40, UiKit.font_heavy, 22)
+			_text(nm, Vector2(nx - 220.0, 620.0 + (1.0 - settle) * 20.0), nsz, Color(1, 1, 1, na), UiKit.font_heavy, HORIZONTAL_ALIGNMENT_CENTER, 440.0)
+			_text("HOME" if ti == 0 else "AWAY", Vector2(nx - 220.0, 660.0 + (1.0 - settle) * 20.0), 22, Color(colors[ti].lightened(0.3), na), UiKit.font_display, HORIZONTAL_ALIGNMENT_CENTER, 440.0)
+		_text("VS", Vector2(cx - 60.0, 445.0), 64, Color(AMBER, na), UiKit.font_heavy, HORIZONTAL_ALIGNMENT_CENTER, 120.0)
+	if not reduced and tb >= CLASH_AT:
+		var f := 1.0 - _ramp(tb, CLASH_AT, 0.4)
+		_c.bleed_rect(_full(), Color(1, 1, 1, 0.8 * f * f))
+
+
+## "GAME 1 - <mode>": the match is about to start.
 func _draw_finish(vw: float) -> void:
 	var tb: float = _t - _beat_at[Beat.FINISH]
 	var cx := vw * 0.5
-	# logos rush in from the sides and meet in the middle
-	var move := _ease_back(_ramp(tb, 0.0, 0.75)) if not reduced else _ramp(tb, 0.0, 0.5)
-	var gap := lerpf(760.0, 20.0, minf(move, 1.0))
-	var size_logo := 300.0
-	var a := 1.0 - _ramp(tb, 0.85, 0.35)
-	_logo(teams[1].abbrev, Rect2(cx - gap - size_logo, 300.0 - 40.0 * (1.0 - minf(move, 1.0)), size_logo, size_logo), a)
-	_logo(teams[0].abbrev, Rect2(cx + gap, 300.0 - 40.0 * (1.0 - minf(move, 1.0)), size_logo, size_logo), a)
-	# flash at the clash
-	if not reduced:
-		var f := 1.0 - _ramp(tb, 0.75, 0.4)
-		if tb >= 0.75:
-			_c.bleed_rect(_full(), Color(1, 1, 1, 0.8 * f * f))
-	# GAME 1 bar
-	var ba := _ease_out(_ramp(tb, 0.95, 0.4))
+	var ba := _ease_out(_ramp(tb, 0.2, 0.4))
 	if ba > 0.0:
 		var mode := MatchEngine.mode_name(MatchEngine.GAME_ORDER[0]).to_upper()
 		var txt := "GAME 1   -   %s" % mode

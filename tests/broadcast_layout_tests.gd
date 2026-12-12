@@ -104,7 +104,9 @@ func _check_intro() -> void:
 	var it := BroadcastIntro.new()
 	it.setup(facts, teams, [Color("#1669a4"), Color("#d97732")], _soldiers())
 	var ba: Array = it._beat_at
-	var beats: Array = [["open", ba[0] + 2.45], ["matchup", ba[1] + 3.0], ["fives", ba[2] + 3.0], ["finish clash", ba[BroadcastIntro.Beat.FINISH] + 0.9], ["finish bar", ba[BroadcastIntro.Beat.FINISH] + BroadcastIntro.FINISH_S - 0.5]]
+	var B := BroadcastIntro.Beat
+	var beats: Array = [["open", ba[B.OPEN] + 2.45], ["clash", ba[B.CLASH] + 2.0], ["matchup", ba[B.MATCHUP] + 3.0], ["home line-up", ba[B.HOME] + 3.0],
+		["away line-up", ba[B.AWAY] + 3.0], ["finish bar", ba[B.FINISH] + BroadcastIntro.FINISH_S - 0.5]]
 	for si in it.star_count():
 		beats.append(["star %d early" % si, it.star_start(si) + 0.9])
 		beats.append(["star %d" % si, it.star_start(si) + 2.9])

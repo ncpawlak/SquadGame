@@ -326,11 +326,17 @@ func _check_length(m: ScheduledMatch, f: Dictionary) -> void:
 	_check(it.duration() >= 30.0 and it.duration() <= 48.0, "intro length %.1f s is 30 to 48 s" % it.duration())
 	var ba: Array = it._beat_at
 	var screens_ok := true
-	for b in [BroadcastIntro.Beat.OPEN, BroadcastIntro.Beat.MATCHUP, BroadcastIntro.Beat.FIVES, BroadcastIntro.Beat.FINISH]:
+	for b in [BroadcastIntro.Beat.OPEN, BroadcastIntro.Beat.CLASH, BroadcastIntro.Beat.MATCHUP, BroadcastIntro.Beat.FINISH]:
 		var held: float = ba[b + 1] - ba[b]
 		if held < 3.0 - 0.001 or held > 5.0 + 0.001:
 			screens_ok = false
 			printerr("  beat %d holds %.2f s" % [b, held])
+	for ti in 2:
+		var lw: Dictionary = it.lineup_windows()[ti]
+		var lineup_held: float = (lw["star_at"] if lw["star_at"] >= 0.0 else lw["t1"]) - lw["t0"]
+		if absf(lineup_held - BroadcastIntro.LINEUP_S) > 0.001 or lw["t0"] != ba[BroadcastIntro.Beat.HOME + ti]:
+			screens_ok = false
+			printerr("  team %d line-up holds %.2f s" % [ti, lineup_held])
 	for i in it._cards.size():
 		var cd: float = it.card_duration(i)
 		if cd < 3.0 - 0.001 or cd > 5.0 + 0.001:
@@ -340,7 +346,13 @@ func _check_length(m: ScheduledMatch, f: Dictionary) -> void:
 	var vb := BroadcastVictory.BEAT_AT
 	_check(vb[1] - vb[0] >= 3.0 and vb[2] - vb[1] >= 3.0 and vb[3] - vb[2] >= 3.0 and vb[3] - vb[2] <= 7.0 and vb[2] - vb[1] <= 5.0 and vb[1] - vb[0] <= 5.0, "victory screens hold 3 to 5 s (MVP up to 7 s)")
 	var w: Array = it.star_windows()
-	_check(w.size() == 2 and w[1]["t1"] <= it.card_start(0) + 0.001, "star windows come before the cards")
+	var ordered: bool = w.size() == 2 and w[1]["t1"] <= it.card_start(0) + 0.001
+	for s: Dictionary in w:
+		var tw: Dictionary = it.lineup_windows()[int(s["team"])]
+		ordered = ordered and s["t0"] >= tw["t0"] + BroadcastIntro.LINEUP_S - 0.001 and s["t1"] <= tw["t1"] + 0.001
+	_check(ordered, "each star follows his team's line-up, all before the cards")
+	var home_first := w.size() < 2 or int(w[0]["team"]) == 0
+	_check(home_first and ba[BroadcastIntro.Beat.CLASH] < ba[BroadcastIntro.Beat.HOME] and ba[BroadcastIntro.Beat.HOME] < ba[BroadcastIntro.Beat.AWAY], "clash, then the home line-up, then the away")
 	it.free()
 
 

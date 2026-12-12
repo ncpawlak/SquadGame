@@ -166,6 +166,19 @@ func set_team_colors(c0: Color, c1: Color) -> void:
 		_zone_mats[i].albedo_color = Color(c.r, c.g, c.b, 0.3)
 
 
+## The crowd's mood (see Arena3DVenue.set_crowd_mood): both 0 is the usual crowd.
+func set_crowd_mood(hype: float, thin: float) -> void:
+	if _venue != null:
+		_venue.set_crowd_mood(hype, thin)
+
+
+## Shows or hides the field's props (cover, vehicles, glass): the pregame line-ups stand on a clear touchline.
+func set_props_visible(on: bool) -> void:
+	for n in [get_node_or_null(^"Props"), get_node_or_null(^"Glass"), _prop_set.root if _prop_set != null else null]:
+		if n != null:
+			n.visible = on
+
+
 ## HIGH: sun shadows, animated crowd, light cones, colour grade, vignette, window-lit skyline, full particle counts.
 ## LOW: no shadows, a cheap crowd band, no cones, no grade pass, no vignette, plain skyline, lighter floor shader,
 ## ~30% of the particles.

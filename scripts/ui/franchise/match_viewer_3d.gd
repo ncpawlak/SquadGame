@@ -502,7 +502,16 @@ func _start_intro() -> void:
 	istage = IntroStage.new()
 	_world.add_child(istage)
 	istage.begin(intro.duration(), intro.finish_at(), cam.camera.global_transform, cam.camera.fov, Fx.is_reduced())
-	istage.attach_spotlight(arena3d, actors, _rings, intro.star_windows(), low_quality)   # the star spotlight beats
+	if IntroLineup.available():
+		# the starting fives as 3D models on their touchlines; each team's star gets the push-in there
+		intro.lineup_3d = true
+		var fives: Array = [[], []]
+		for ti in 2:
+			for row: Dictionary in facts["fives"][ti]:
+				fives[ti].append(soldiers.get(row["id"]))
+		istage.attach_lineup(arena3d, actors, fives, _kits, _rings, intro.lineup_windows(), low_quality)
+	else:
+		istage.attach_spotlight(arena3d, actors, _rings, intro.star_windows(), low_quality)   # the star spotlight beats
 	intro.cue.connect(func(n): victory_cue.emit(n))
 	intro.finished.connect(_end_intro)
 	intro.start()
@@ -606,7 +615,10 @@ func _on_victory_beat(beat: int) -> void:
 		BroadcastVictory.Beat.MVP:
 			var mc: MatchEngine.Combatant = _by_id.get(r.mvp_id)
 			if mc != null:
-				vstage.begin_mvp(mc.soldier.tag())
+				if VictoryStage.field_mvp_available():
+					vstage.begin_mvp_field(arena3d, actors.values(), mc.soldier)   # the MVP cheering mid-field
+				else:
+					vstage.begin_mvp(mc.soldier.tag())
 				_vstage_live = true
 
 
@@ -624,7 +636,7 @@ func continue_from_card() -> void:
 	elif _wants_subs():
 		_open_subs()
 	else:
-		_hold = false
+		_hold = intro != null   # never let play start under the intro
 
 
 ## True while the match waits at a game break for the user's lineup.
@@ -667,7 +679,7 @@ func _close_subs() -> void:
 	subs.queue_free()
 	subs = null
 	_hud_show(true)
-	_hold = false
+	_hold = intro != null
 
 
 func _hud_show(on: bool) -> void:
@@ -744,7 +756,7 @@ func toggle_quality() -> void:
 func advance(delta: float) -> void:
 	_clock += delta
 	_clutch_tick(delta)
-	if not paused and not _hold and not engine.finished and _clock >= _hold_until:
+	if not paused and not _hold and intro == null and not engine.finished and _clock >= _hold_until:
 		_acc += delta * speed * clutch_time_scale() / MatchEngine.TICK_SECONDS
 		var guard := 0
 		while _acc >= 1.0 and not _hold and not engine.finished and guard < 40:
@@ -846,6 +858,8 @@ func _process(delta: float) -> void:
 		quality_auto_dropped.emit()
 	if intro != null:
 		istage.seek(intro.time())
+		if intro.lineup_3d:
+			intro.set_lineup_anchors(istage.lineup_team, istage.lineup_anchors)
 	elif _vstage_live:
 		vstage.update(delta)
 	elif _rp_stage != null:

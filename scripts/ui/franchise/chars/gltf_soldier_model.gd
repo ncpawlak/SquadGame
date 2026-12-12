@@ -110,12 +110,18 @@ const ONE_HAND_CLIPS := [&"reload", &"victory"]
 const AIM_CLIPS := [&"idle_aiming", &"crouch_aiming"]
 ## Clips with empty hands (the rifle is not drawn while they play in tools/outfit_lab.gd).
 const UNARMED_CLIPS := [&"breathing_idle", &"standby_dwarf", &"standby_neck_stretch", &"standby_shoulder_rub",
-		&"standby_arm_stretch", &"standby_look_around", &"standby_bored", &"standby_offensive", &"standby_warrior"]
+		&"standby_arm_stretch", &"standby_look_around", &"standby_bored", &"standby_offensive", &"standby_warrior",
+		&"cheer_victory", &"cheer_clap", &"cheer_rally", &"cheer_arms_up", &"cheer_shout", &"cheer_fist_pump"]
+## Empty-handed celebrations (play once): Standby.CHEER chains them at random, never the same twice running (the short
+## clap repeats CLAP_REPEATS times); flourish() plays one over a standby and returns to it.
+const CHEERS := [&"cheer_victory", &"cheer_clap", &"cheer_rally", &"cheer_arms_up", &"cheer_shout", &"cheer_fist_pump"]
+const CLAP_REPEATS := 3
 ## Standby, for menus and the pregame / postgame (set_standby): UNARMED breathes (breathing_idle) with empty hands and,
 ## every STANDBY_GAP seconds (random, counted from the end of the last one), blends into a random fidget, never the
 ## same one twice running, and back; ARMED holds the rifle at rifle_idle. Each soldier starts at a random point of the
 ## loop so a line-up does not breathe in step. set_state (a match) ends it.
-enum Standby { OFF, UNARMED, ARMED }
+## CHEER celebrates with empty hands (CHEERS back to back).
+enum Standby { OFF, UNARMED, ARMED, CHEER }
 const STANDBY_FIDGETS := [&"standby_dwarf", &"standby_neck_stretch", &"standby_shoulder_rub", &"standby_arm_stretch",
 		&"standby_look_around", &"standby_bored", &"standby_offensive", &"standby_warrior"]
 const STANDBY_GAP := Vector2(2.0, 6.0)
@@ -190,6 +196,7 @@ var _since_gait := 9.0
 var _standby := Standby.OFF
 var _standby_wait := 0.0
 var _standby_rng := RandomNumberGenerator.new()
+var _claps_left := 0
 
 
 func _init() -> void:
@@ -473,15 +480,18 @@ func set_hint(hint: Dictionary) -> void:
 	_head_hit = hint.get("head_hit", false)
 
 
-## Standby on (Standby.UNARMED / ARMED) or off; off draws the rifle again and leaves the clip to set_state.
+## Standby on (Standby.UNARMED / ARMED / CHEER) or off; off draws the rifle again and leaves the clip to set_state.
 func set_standby(mode: Standby) -> void:
 	_standby = mode
-	var armed := mode != Standby.UNARMED
+	var armed := mode == Standby.ARMED or mode == Standby.OFF
 	_rifle.visible = armed
 	_rig_mod.active = armed
 	if mode == Standby.OFF:
 		return
 	_standby_rng.randomize()
+	if mode == Standby.CHEER:
+		_next_cheer(0.2 if _clip != &"" else 0.0)
+		return
 	var base := standby_base()
 	_play(base, STANDBY_BLEND if _clip != &"" else 0.0, true)
 	_anim.speed_scale = 1.0
@@ -508,11 +518,47 @@ func standby_settle() -> void:
 	_standby_wait = _standby_rng.randf_range(STANDBY_GAP.x, STANDBY_GAP.y)
 
 
-func _process(delta: float) -> void:
+## Plays one celebration (a CHEERS clip, or a random one when empty) over an UNARMED standby, then settles back to
+## breathing; e.g. the star of a pregame line-up when the camera reaches him.
+func flourish(clip := &"") -> void:
 	if _standby != Standby.UNARMED:
 		return
-	if _clip in STANDBY_FIDGETS:
-		if not _anim.is_playing() or _anim.current_animation_position >= _anim.current_animation_length - STANDBY_BLEND:
+	var c := clip if clip != &"" else next_cheer(&"", _standby_rng)
+	_play(c, 0.25, true)
+	_anim.speed_scale = 1.0
+
+
+func _next_cheer(blend: float) -> void:
+	var c := next_cheer(_clip, _standby_rng)
+	if _clip == &"cheer_clap" and _claps_left > 0:
+		c = &"cheer_clap"
+		_claps_left -= 1
+		blend = 0.08
+	elif c == &"cheer_clap":
+		_claps_left = CLAP_REPEATS - 1
+	_play(c, blend, true)
+	_anim.speed_scale = 1.0
+
+
+## A random celebration other than `last`.
+static func next_cheer(last: StringName, rng: RandomNumberGenerator) -> StringName:
+	var pool := CHEERS.filter(func(f: StringName) -> bool: return f != last)
+	return pool[rng.randi_range(0, pool.size() - 1)]
+
+
+func _clip_ending(blend: float) -> bool:
+	return not _anim.is_playing() or _anim.current_animation_position >= _anim.current_animation_length - blend
+
+
+func _process(delta: float) -> void:
+	if _standby == Standby.CHEER:
+		if _clip_ending(0.2 if _clip != &"cheer_clap" else 0.08):
+			_next_cheer(0.2)
+		return
+	if _standby != Standby.UNARMED:
+		return
+	if _clip in STANDBY_FIDGETS or _clip in CHEERS:
+		if _clip_ending(STANDBY_BLEND):
 			standby_settle()
 		return
 	_standby_wait -= delta

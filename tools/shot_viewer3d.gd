@@ -1087,16 +1087,19 @@ func _intro_shots(only: String) -> void:
 		for cd in it._cards:
 			kinds.append(cd["kind"])
 		print("INTRO %s: %s at %s, cards %s, length %.1f s" % [c[0], m.away.abbrev, m.home.abbrev, kinds, it.duration()])
-		var shots: Array = [["1_open", 1.9], ["2_matchup", ba[1] + 2.0], ["3_fives", ba[2] + 2.8]]
+		var B := BroadcastIntro.Beat
+		var shots: Array = [["1_open", 1.9], ["2_clash", ba[B.CLASH] + 0.85], ["2_clash_names", ba[B.CLASH] + 2.4], ["2_matchup", ba[B.MATCHUP] + 2.0],
+			["3_home_lineup_a", ba[B.HOME] + 1.2], ["3_home_lineup_b", ba[B.HOME] + 3.6], ["3_away_lineup", ba[B.AWAY] + 3.6]]
 		for k in it.star_count():
-			shots.append(["3s_star%d_a" % k, it.star_start(k) + 0.9])   # the beam just on
+			shots.append(["3s_star%d_a" % k, it.star_start(k) + 0.9])   # the push-in
 			shots.append(["3s_star%d_b" % k, it.star_start(k) + 2.8])   # all the lines in
 		for k in ncards:
 			shots.append(["4_card%d" % k, it.card_start(k) + 1.2])
-		shots.append(["5_clash", ba[BroadcastIntro.Beat.FINISH] + 0.85])
-		shots.append(["5_game1", ba[BroadcastIntro.Beat.FINISH] + 1.2])
+		shots.append(["5_game1", ba[B.FINISH] + 1.2])
 		for sh in shots:
 			it.seek(sh[1])
+			if viewer.istage != null:
+				viewer.istage.seek(sh[1])
 			for i in 5: await process_frame
 			await _save("intro_%s_%s" % [c[0], sh[0]])
 		viewer.queue_free()
@@ -1181,8 +1184,11 @@ func _size_shots(only: String) -> void:
 		for i in 6: await process_frame
 		var it: BroadcastIntro = viewer.intro
 		var ba: Array = it._beat_at
-		for sh in [["intro_open", ba[0] + 2.15], ["intro_matchup", ba[1] + 3.0], ["intro_fives", ba[2] + 3.0], ["intro_star", it.star_start(it.star_count() - 1) + 2.8], ["intro_card", it.card_start(0) + 1.2], ["intro_finish", ba[BroadcastIntro.Beat.FINISH] + 1.2]]:
+		var B := BroadcastIntro.Beat
+		for sh in [["intro_open", ba[B.OPEN] + 2.15], ["intro_clash", ba[B.CLASH] + 2.4], ["intro_matchup", ba[B.MATCHUP] + 3.0], ["intro_lineup", ba[B.HOME] + 3.6], ["intro_star", it.star_start(it.star_count() - 1) + 2.8], ["intro_card", it.card_start(0) + 1.2], ["intro_finish", ba[B.FINISH] + 1.2]]:
 			it.seek(sh[1])
+			if viewer.istage != null:
+				viewer.istage.seek(sh[1])
 			for i in 5: await process_frame
 			await _canvas_save(sv, "%s_%s" % [tag, sh[0]])
 		it.seek(ba[-1] - 0.05)
