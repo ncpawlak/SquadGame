@@ -217,7 +217,8 @@ func _position_tiles(s: Soldier, team: Team) -> Control:
 		var o := s.ovr_at_role(r)
 		var tile := PanelContainer.new()
 		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var psb := UiKit.flat(UiKit.ACCENT.darkened(0.6) if r == cur_role else UiKit.PANEL_HI, 6, 2 if r == cur_role else 0, UiKit.TRIM)
+		# Only the current role gets a plate; the rest are plain read-outs (not buttons).
+		var psb := UiKit.flat(UiKit.ACCENT.darkened(0.6) if r == cur_role else Color(0, 0, 0, 0), 6, 2 if r == cur_role else 0, UiKit.TRIM)
 		psb.skew = Vector2(UiKit.SKEW, 0)
 		psb.content_margin_left = 16
 		tile.add_theme_stylebox_override("panel", psb)
@@ -366,7 +367,8 @@ func _ability_card(s: Soldier, e: Dictionary) -> Control:
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p.custom_minimum_size.x = 100
 	p.tooltip_text = String(d["blurb"])
-	var sb := UiKit.flat(UiKit.PANEL_HI if tier > 0 else UiKit.PANEL, 8, 0)
+	# No plate: these aren't clickable. The tier stripe stays.
+	var sb := UiKit.flat(Color(0, 0, 0, 0), 8, 0)
 	sb.border_width_left = 5
 	sb.border_color = col
 	sb.content_margin_left = 10
@@ -413,7 +415,7 @@ func _ability_empty() -> Control:
 	var p := PanelContainer.new()
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p.custom_minimum_size.x = 100
-	var sb := UiKit.flat(Color(0, 0, 0, 0), 8, 2, UiKit.LINE)
+	var sb := UiKit.flat(Color(0, 0, 0, 0), 8, 0)
 	sb.content_margin_left = 10
 	sb.content_margin_top = 5
 	sb.content_margin_bottom = 5
