@@ -285,7 +285,9 @@ func _player_overview(s: Soldier, team: Team) -> Control:
 			else:
 				var derr := GreenTeam.send_down_error(season, team, s)
 				add_action.call("Send Down", func(): pages.confirm_send_down(s, back), derr == "", derr)
-		add_action.call("Upgrade Ratings (%d SP)" % s.skill_points, func(): _player_refresh(s, 1))
+		add_action.call("Upgrade Ratings (%d SP)" % s.skill_points, func():
+			pages._prog_sel_id = s.id
+			pages.hub.open("Player Progression", pages.progression), Progression.can_level_up(s), "No skill points to spend.")
 		var tr := pages._season().trades
 		add_action.call("★ On the Block" if tr.block.has(s.id) else "Put on Trade Block", func():
 			if tr.block.has(s.id):
@@ -436,7 +438,6 @@ func _bar_style(c: Color) -> StyleBoxFlat:
 
 
 func _player_ratings(s: Soldier, team: Team) -> Control:
-	var editable := team != null and team.user_controlled
 	var role := pages._row_role(team, s)
 	var v := pages._vbox(8)
 	var bars := pages._row(24)
@@ -469,18 +470,6 @@ func _player_ratings(s: Soldier, team: Team) -> Control:
 		if not pages._stat_fx.is_empty() and pages._stat_fx["group"] == g and int(pages._stat_fx["sid"]) == s.id and int(pages._stat_fx["old_rating"]) < gr:
 			Fx.rise_text(title, "+%d" % (gr - int(pages._stat_fx["old_rating"])), UiKit.GOOD, 22, Vector2(-40, -4), 0.1, 30.0, true)
 			Fx.flash(title, 0.6, 0.6)
-		if editable and upgradable:
-			var group := g
-			var up := UiKit.button("+1 (%d SP)" % Progression.upgrade_cost(s, g), func():
-				var snap := {"sid": s.id, "group": group, "before": s.stats.duplicate(), "old_rating": s.group_rating(group)}
-				Progression.upgrade_group(s, group)
-				pages._stat_fx = snap
-				_player_refresh(s), 13)
-			up.custom_minimum_size.x = 96
-			up.disabled = not Progression.can_upgrade(s, g)
-			if Progression.is_capped(s, g):
-				up.text = "CAPPED"
-			head_row.add_child(up)
 		box.add_child(head_row)
 		for st in Stats.group_stats(g):
 			box.add_child(_stat_row(s, st, weights.has(st)))
