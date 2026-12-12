@@ -1,8 +1,8 @@
 class_name LeagueEditor
 extends RefCounted
 ## Data Edit's model: every player row of data/league.json, edited in place and written back one line per player
-## (so the file's layout and the git diff stay small). Only identity, ratings and the hand-picked face are edited;
-## contracts, personality, career and morale are left alone.
+## (so the file's layout and the git diff stay small). Only identity, ratings, the hand-picked face and the 3D look are
+## edited; contracts, personality, career and morale are left alone.
 
 const NAME_MAX := 16
 
@@ -99,6 +99,32 @@ func reroll_morph(k: int, seed_value: int) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(seed_value * 15485863 + 31)
 	d["face_ov"]["morph"] = FaceSpec.roll_morph(rng)
+
+
+## The 3D look (Soldier.look3d / SoldierLook3D): one slot's part ("" = automatic, "none" = empty).
+func set_part(k: int, slot: String, id: String) -> void:
+	_store_look3d(k, SoldierLook3D.with_part(rows[k].get("look3d", {}), slot, id))
+
+
+## Facial-hair colour; `automatic` goes back to FaceMatch's.
+func set_hair3d(k: int, color: Color, automatic := false) -> void:
+	var d: Dictionary = rows[k].get("look3d", {}).duplicate(true)
+	if automatic:
+		d.erase(SoldierLook3D.HAIR_KEY)
+	else:
+		d[SoldierLook3D.HAIR_KEY] = color.to_html(false)
+	_store_look3d(k, d)
+
+
+func reset_look3d(k: int) -> void:
+	rows[k].erase("look3d")
+
+
+func _store_look3d(k: int, d: Dictionary) -> void:
+	if d.is_empty():
+		rows[k].erase("look3d")
+	else:
+		rows[k]["look3d"] = d
 
 
 ## Writes the changed lines back. Returns OK, or the file error.

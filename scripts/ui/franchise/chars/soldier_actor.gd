@@ -201,6 +201,7 @@ func set_model(m: SoldierModel) -> void:
 	if _skin.a > 0.0:
 		model.set_skin(_skin)
 	model.set_base_detail(_lod)
+	_apply_look3d()
 	if _plate:
 		_plate.position.y = model.head_height() * BODY_SCALE + 0.45
 
@@ -214,6 +215,23 @@ func set_skin(c: Color) -> void:
 	_skin = c
 	if model:
 		model.set_skin(c)
+
+
+## The player whose 3D look (SoldierLook3D: outfit, head, facial hair) a base-body GltfSoldierModel wears.
+func set_look_soldier(s: Soldier) -> void:
+	_look_soldier = s
+	_apply_look3d()
+
+
+var _look_soldier: Soldier
+
+
+func _apply_look3d() -> void:
+	var g := model as GltfSoldierModel
+	if g == null or not g.is_base_body() or _look_soldier == null:
+		return
+	g.set_loadout(SoldierLook3D.loadout_for(_look_soldier))
+	g.set_hair(SoldierLook3D.hair_for(_look_soldier))
 
 
 ## Picks the model's detail level from the camera: HERO within HERO_NEAR (out to HERO_FAR once there, and for the followed

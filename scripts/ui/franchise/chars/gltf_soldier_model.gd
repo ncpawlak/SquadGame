@@ -210,6 +210,10 @@ func _init() -> void:
 	_clip = &"idle"
 
 
+func is_base_body() -> bool:
+	return _is_base
+
+
 ## Dresses this soldier in `l` (null: undressed), replacing what he wore. Base body only (the original kit is one mesh).
 func set_loadout(l: SoldierLoadout) -> void:
 	if not _is_base:

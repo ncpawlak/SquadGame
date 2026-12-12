@@ -252,6 +252,8 @@ func _build_detail() -> void:
 	_detail.add_child(summary)
 	_update_summary(k)
 
+	_detail.add_child(_look3d_section(k, team))
+
 	_detail.add_child(UiKit.heading("RATINGS  -  0 to 99; each group's cap limits how far skill points can raise it", 16, UiKit.MUTED))
 	var groups := GridContainer.new()
 	groups.columns = 3
@@ -303,6 +305,192 @@ func _group_card(k: int, g: StringName) -> Control:
 
 func _update_avg(lbl: Label, k: int, g: StringName) -> void:
 	lbl.text = "avg %d" % ed.soldier(k).group_rating(g)
+
+
+# --- 3D look ----------------------------------------------------------------
+
+const LOOK_SLOT_LABELS := {&"face": "Head / skin", &"lower_face": "Facial hair", &"headgear": "Headgear",
+	&"ears": "Headset", &"eyes": "Eyewear", &"hair": "Hair", &"torso": "Shirt", &"sleeve_L": "Left sleeve",
+	&"sleeve_R": "Right sleeve", &"vest": "Vest", &"wrist_L": "Left wrist", &"wrist_R": "Right wrist",
+	&"glove_L": "Left glove", &"glove_R": "Right glove", &"legs": "Pants", &"knee": "Knee pads", &"feet": "Boots"}
+## Head and facial hair first: they are what tells players apart.
+const LOOK_SLOT_ORDER := [&"face", &"lower_face", &"headgear", &"ears", &"eyes", &"hair", &"torso", &"sleeve_L",
+	&"sleeve_R", &"vest", &"wrist_L", &"wrist_R", &"glove_L", &"glove_R", &"legs", &"knee", &"feet"]
+const HAIR_NAMES := ["Black", "Dark brown", "Brown", "Light brown", "Blond", "Auburn"]
+const LOOK_PREVIEW := Vector2i(300, 430)
+
+var _look_opts := {}    # slot -> OptionButton
+var _look_hair: OptionButton
+var _look_model: GltfSoldierModel
+
+
+## The 3D look (SoldierLook3D, what the base-body GltfSoldierModel wears in a match): a turnable preview, one picker per
+## outfit slot and the facial-hair colour. "Auto" is the standard kit plus FaceMatch's portrait-matched head and beard.
+func _look3d_section(k: int, team: Team) -> Control:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	box.add_child(UiKit.heading("3D LOOK  -  saved to this player's ID, so it shows in every franchise; Auto = the standard kit rules and the portrait", 16, UiKit.MUTED))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 18)
+	box.add_child(row)
+
+	var pv := VBoxContainer.new()
+	pv.add_theme_constant_override("separation", 6)
+	pv.add_child(_look_preview(team))
+	pv.add_child(UiKit.label("Drag to turn", 13, UiKit.MUTED))
+	pv.add_child(UiKit.button("Reset 3D Look to Auto", func():
+		ed.reset_look3d(k)
+		_look_changed(k), 15))
+	row.add_child(pv)
+
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 10)
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(grid)
+	_look_opts.clear()
+	_look_hair = null
+	for slot in LOOK_SLOT_ORDER:
+		if PartCatalog.for_slot(slot).is_empty():
+			continue
+		var o := OptionButton.new()
+		o.fit_to_longest_item = false
+		o.custom_minimum_size.x = 210
+		o.item_selected.connect(func(i: int):
+			ed.set_part(k, String(slot), String(o.get_item_metadata(i)))
+			_look_changed.call_deferred(k))
+		_look_opts[slot] = o
+		_field(grid, String(LOOK_SLOT_LABELS.get(slot, slot)), o)
+		if slot == &"lower_face":
+			_look_hair = OptionButton.new()
+			_look_hair.custom_minimum_size.x = 210
+			_look_hair.item_selected.connect(func(i: int):
+				var c: Variant = _look_hair.get_item_metadata(i)
+				ed.set_hair3d(k, c if c is Color else Color.BLACK, not (c is Color))
+				_look_changed.call_deferred(k))
+			_field(grid, "Facial hair colour", _look_hair)
+	_refresh_look3d(k)
+	return box
+
+
+func _look_preview(team: Team) -> Control:
+	var svc := SubViewportContainer.new()
+	svc.stretch = true
+	svc.custom_minimum_size = LOOK_PREVIEW
+	svc.mouse_filter = Control.MOUSE_FILTER_STOP
+	var vp := SubViewport.new()
+	vp.own_world_3d = true
+	vp.transparent_bg = false
+	vp.msaa_3d = Viewport.MSAA_4X
+	svc.add_child(vp)
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = UiKit.PANEL_HI
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.55, 0.57, 0.6)
+	env.ambient_light_energy = 0.6
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	var we := WorldEnvironment.new()
+	we.environment = env
+	vp.add_child(we)
+	for l in [[Vector3(-0.7, 0.9, 0.0), 1.3, Color(1.0, 0.96, 0.9)], [Vector3(-0.3, PI * 0.8, 0.0), 0.45, Color(0.8, 0.88, 1.0)],
+			[Vector3(-0.4, 0.0, 0.0), 0.7, Color(1, 1, 1)]]:
+		var d := DirectionalLight3D.new()
+		d.rotation = l[0]
+		d.light_energy = l[1]
+		d.light_color = l[2]
+		vp.add_child(d)
+	var was := GltfSoldierModel.base_body
+	GltfSoldierModel.base_body = true
+	_look_model = GltfSoldierModel.new()
+	GltfSoldierModel.base_body = was
+	_look_model.rotation.y = PI    # face the camera (the model faces -Z)
+	vp.add_child(_look_model)
+	if team != null:
+		var kit := TeamKit.team_kit(team)
+		_look_model.set_outfit(kit["main"], kit["trim"], kit["base"])
+	var cam := Camera3D.new()
+	cam.fov = 30.0
+	cam.position = Vector3(0, 1.05, 4.1)
+	cam.rotation.x = -0.04
+	vp.add_child(cam)
+	cam.current = true
+	var m := _look_model
+	svc.gui_input.connect(func(e: InputEvent):
+		if e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0 and is_instance_valid(m):
+			m.rotation.y += e.relative.x * 0.012)
+	return svc
+
+
+## After a 3D look edit: redress the preview and re-sync every picker (a whole shirt changes the sleeves too).
+func _look_changed(k: int) -> void:
+	_changed(k)
+	_refresh_look3d(k)
+
+
+func _refresh_look3d(k: int) -> void:
+	var s := ed.soldier(k)
+	var auto := SoldierLook3D.auto_loadout(s)
+	var look: Dictionary = ed.rows[k].get("look3d", {})
+	var worn := SoldierLook3D.apply(auto.duplicate(true), look)
+	for slot in _look_opts:
+		var o: OptionButton = _look_opts[slot]
+		o.clear()
+		var auto_id := auto.part_in(slot)
+		o.add_item("Auto  -  %s" % _part_name(auto_id))
+		o.set_item_metadata(0, "")
+		o.add_item("None")
+		o.set_item_metadata(1, SoldierLook3D.NONE)
+		var pick := String(look.get(String(slot), ""))
+		var sel := 0 if pick == "" else (1 if pick == SoldierLook3D.NONE else -1)
+		for p in PartCatalog.for_slot(slot):
+			o.add_item(_part_name(p.id))
+			o.set_item_metadata(o.item_count - 1, String(p.id))
+			o.set_item_tooltip(o.item_count - 1, "%s  (%d tris)" % [p.id, p.tri_count])
+			if sel < 0 and p.id == worn.part_in(slot):
+				sel = o.item_count - 1
+		o.select(maxi(sel, 0))
+	if _look_hair != null:
+		_look_hair.clear()
+		var auto_hair := SoldierLook3D.auto_hair(s)
+		_look_hair.add_item("Auto")
+		_look_hair.set_item_icon(0, _swatch(auto_hair))
+		_look_hair.set_item_metadata(0, null)
+		var cur := String(look.get(SoldierLook3D.HAIR_KEY, ""))
+		var sel := 0
+		var shades: Array = Look.HAIR.duplicate()
+		shades.append(FaceMatch.GRAY)
+		for i in shades.size():
+			var c: Color = shades[i]
+			_look_hair.add_item(HAIR_NAMES[i] if i < HAIR_NAMES.size() else "Gray")
+			_look_hair.set_item_icon(i + 1, _swatch(c))
+			_look_hair.set_item_metadata(i + 1, c)
+			if cur != "" and c.to_html(false) == cur:
+				sel = i + 1
+		if cur != "" and sel == 0:
+			var c := Color.html(cur)
+			_look_hair.add_item("Custom #" + cur)
+			_look_hair.set_item_icon(_look_hair.item_count - 1, _swatch(c))
+			_look_hair.set_item_metadata(_look_hair.item_count - 1, c)
+			sel = _look_hair.item_count - 1
+		_look_hair.select(sel)
+	if is_instance_valid(_look_model):
+		_look_model.set_loadout(worn)
+		_look_model.set_hair(SoldierLook3D.hair_for(s, look))
+
+
+func _part_name(id: StringName) -> String:
+	if id == &"":
+		return "None"
+	var p := PartCatalog.get_part(id)
+	return (p.display_name if p != null and p.display_name != "" else String(id))
+
+
+func _swatch(c: Color) -> Texture2D:
+	var img := Image.create(14, 14, false, Image.FORMAT_RGB8)
+	img.fill(c)
+	return ImageTexture.create_from_image(img)
 
 
 func _update_summary(k: int) -> void:
@@ -389,6 +577,7 @@ func _save() -> void:
 	if err != OK:
 		_toast("Could not write data/league.json (%s). Data Edit only saves when run from the project folder." % error_string(err))
 		return
+	SoldierLook3D.refresh()
 	var n := ed.count()
 	for k in n:
 		_fill_row(k)
