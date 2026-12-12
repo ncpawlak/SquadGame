@@ -66,6 +66,7 @@ var _text: HubText
 
 
 func _ready() -> void:
+	GltfSoldierModel.warm_up()    # the 3D soldiers' shared assets load in the background (player card, pregame)
 	_text = HubText.new()
 	_text.hub = self
 	_settings = HubSettings.new()

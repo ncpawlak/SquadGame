@@ -1,7 +1,7 @@
 class_name GltfSoldierModel
 extends SoldierModel
 ## SoldierModel backed by the Meshy soldier re-rigged on Mixamo (full 36k-triangle mesh, 41 bones with fingers) and the
-## Mixamo Pro Rifle Pack clips, built into one scene by tools/build_mixamo_soldier.gd. Opt in with SoldierActor.USE_GLTF.
+## Mixamo Pro Rifle Pack clips, built into one scene by tools/build_mixamo_soldier.gd. Every match actor uses it (SoldierActor.USE_GLTF).
 ## The full-resolution mesh is used at every distance (no LODs by design), so set_quality / set_base_detail are no-ops.
 ##
 ## States -> clips (cross-faded by the actor's blend time):
@@ -31,6 +31,9 @@ const SCENE := preload("res://assets/characters/soldier/soldier_mixamo.scn")
 const BASE_SCENE_PATH := "res://assets/characters/soldier/soldier_base_body.scn"
 const BASE_ALBEDO_PATH := "res://assets/characters/soldier/soldier_base_body_albedo.jpg"
 static var base_body := false
+## The base body's scene and albedo, kept once loaded so menus that come and go (the player card) don't reload them.
+static var _base_scene: PackedScene
+static var _base_albedo: Texture2D
 ## Opt-in, on the base body only: the outfit new soldiers wear (SoldierLoadout of SoldierPart ids, fitted by
 ## tools/fit_garment.gd), drawn over it by OutfitAssembler; set_loadout changes one soldier's.
 static var default_loadout: SoldierLoadout
@@ -204,7 +207,7 @@ var cheer_clip := &""
 
 func _init() -> void:
 	name = "GltfSoldierModel"
-	_rig = (load(BASE_SCENE_PATH) as PackedScene if base_body else SCENE).instantiate()
+	_rig = (_base_res(BASE_SCENE_PATH) as PackedScene if base_body else SCENE).instantiate()
 	_rig.rotation.y = PI    # Mixamo faces +Z, SoldierModel faces -Z
 	add_child(_rig)
 	_skel = _rig.find_children("*", "Skeleton3D", true, false)[0]
@@ -215,7 +218,7 @@ func _init() -> void:
 	var body := _body
 	_kit.shader = KIT_SHADER
 	if base_body:
-		_kit.set_shader_parameter("albedo_tex", load(BASE_ALBEDO_PATH))
+		_kit.set_shader_parameter("albedo_tex", _base_res(BASE_ALBEDO_PATH))
 		_kit.set_shader_parameter("mr_tex", _plain_cloth())
 		_kit.set_shader_parameter("skin_by_hue", true)
 	else:
@@ -235,6 +238,31 @@ func _init() -> void:
 
 func is_base_body() -> bool:
 	return _is_base
+
+
+## Starts loading what every base-body soldier needs (scene, albedo, the kit parts all players wear) on background
+## threads, so the first one built afterwards (a player card, the pregame line-up) doesn't stall. Safe to call again.
+static func warm_up() -> void:
+	for path in [BASE_SCENE_PATH, BASE_ALBEDO_PATH]:
+		if (_base_scene if path == BASE_SCENE_PATH else _base_albedo) == null \
+				and ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+			ResourceLoader.load_threaded_request(path, "", true)
+	PartCatalog.warm(SoldierLook3D.common_part_ids())
+
+
+static func _base_res(path: String) -> Resource:
+	var have: Resource = _base_scene if path == BASE_SCENE_PATH else _base_albedo
+	if have != null:
+		return have
+	if ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+		have = ResourceLoader.load_threaded_get(path)
+	if have == null:
+		have = load(path)
+	if path == BASE_SCENE_PATH:
+		_base_scene = have
+	else:
+		_base_albedo = have
+	return have
 
 
 ## Dresses this soldier in `l` (null: undressed), replacing what he wore. Base body only (the original kit is one mesh).

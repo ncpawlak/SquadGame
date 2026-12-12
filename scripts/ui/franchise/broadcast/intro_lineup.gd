@@ -27,6 +27,9 @@ const WALK_START := 0.3       # the first steps out; the others follow WALK_GAP 
 const WALK_GAP := 0.38
 const WALK_TIME := 1.2        # seconds from the boards to the mark; his beam ignites as he stops
 const FLOURISH_AT := 0.6      # seconds into the star part when he celebrates
+## What a man does as he reaches his mark (one at random, then back to breathing): a celebration or a swagger idle.
+const ARRIVALS := [&"cheer_victory", &"cheer_rally", &"cheer_arms_up", &"cheer_shout", &"cheer_fist_pump",
+		&"standby_warrior", &"standby_offensive", &"standby_look_around", &"standby_arm_stretch"]
 const STAR_RING := 5.6        # width of the team-colour ring on the floor under the star
 # crowd (hype, thin, glow): home packed and lit up, away sparse and dimmer
 const MOODS: Array[Vector3] = [Vector3(1.0, 0.0, 0.9), Vector3(0.45, 0.62, 0.35)]
@@ -445,7 +448,7 @@ func _frame(lt: float, dur: float, star: float) -> void:
 	cam_fov = fov
 
 ## Man `k`'s step out for window second `lt`: standing in the dark by the boards, walking (empty-handed) to his mark, then on the unarmed
-## standby there (straight to that when animations are reduced). Only switches the model when the phase changes.
+## standby there, opening with a random ARRIVALS clip (straight to standby when animations are reduced). Only switches the model when the phase changes.
 func _walk(ti: int, k: int, n: int, m: Dictionary, lt: float) -> void:
 	var model: GltfSoldierModel = m["model"]
 	var t0 := walk_at(k)
@@ -459,6 +462,8 @@ func _walk(ti: int, k: int, n: int, m: Dictionary, lt: float) -> void:
 				model.stroll(WALK_FROM / WALK_TIME)
 			2:
 				model.set_standby(GltfSoldierModel.Standby.UNARMED)
+				if not reduced:
+					model.flourish(ARRIVALS[randi() % ARRIVALS.size()])    # on his mark: a random celebration or swagger
 	var mark: Vector3 = m["pos"]
 	if phase == 2:
 		model.position = mark

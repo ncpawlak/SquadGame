@@ -22,6 +22,18 @@ const HAIR_KEY := "hair_col"
 const NONE := "none"
 
 
+## Every part the automatic kit can roll (KIT plus each variation), for warming them up before a soldier is built.
+static func common_part_ids() -> Array:
+	var ids: Array = KIT + HEADSETS + PANTS
+	for side in ["L", "R"]:
+		for sleeve in SLEEVES:
+			ids.append("shirt_combat_sleeve_%s_%s" % [sleeve, side])
+		for wrist in WRISTS:
+			if wrist != "":
+				ids.append("%s_%s" % [wrist, side])
+	return ids
+
+
 ## The automatic outfit: the kit and his rolled variations, plus FaceMatch's head and facial hair.
 static func auto_loadout(s: Soldier) -> SoldierLoadout:
 	var l := SoldierLoadout.new()
