@@ -132,6 +132,8 @@ var _lean_default := 1.0
 var _kill_from := Vector2.INF
 var _kill_head := false
 var _just_died := false
+var _death := {}        # how his current death began ({dir, head}), so a restored scene lays him down the same way
+var _settle := false    # the next frame jumps straight to the current pose (restore_snapshot)
 var _aim_at: Variant = null       # engaged: where the rifle points, whatever the legs do
 var _aiming := false              # facing the aim point this frame (false: facing travel)
 var _fleeing := false             # engaged but running away fast with no shot to take: turned to his travel
@@ -286,6 +288,44 @@ func snap_to(p: Vector2) -> void:
 	position = _from
 	_elapsed = tick_seconds
 
+
+## Driven playback (the replay): the model's clips only advance in _process(delta), on the caller's clock.
+func set_driven(on: bool) -> void:
+	if model:
+		model.set_driven(on)
+
+
+## How his current death began ({dir: Vector2 bullet travel in his frame, head: bool}); empty while alive.
+func death_info() -> Dictionary:
+	return _death.duplicate()
+
+
+## Puts him back in the state of snapshot `s` without any of its transitions: no spawn pop, no flinch, no fall. A dead
+## soldier lies in the final pose of the death `death` (death_info()) describes. The replay uses this to set up its first
+## frame and the viewer to hand the live match back afterwards.
+func restore_snapshot(s: Dictionary, death := {}) -> void:
+	_alive = bool(s.get("alive", true))
+	_was_hit = bool(s.get("hit_recently", false))
+	_was_suppressed = bool(s.get("suppressed", false))
+	var q := s.duplicate()
+	q["prev_pos"] = s.get("pos", Vector2.ZERO)
+	push_snapshot(q)
+	snap_to(s.get("pos", Vector2.ZERO))
+	_just_died = false
+	_spawn_left = 0.0
+	_hit_left = 0.0
+	_hit_head = false
+	_speed = 0.0
+	_hp_trail = _hp
+	_kill_from = Vector2.INF
+	_kill_head = false
+	_death = {}
+	_settle = true
+	if not _alive and model:
+		_death = {"dir": death.get("dir", Vector2(0, 1)), "head": bool(death.get("head", false))}
+		model.begin_death(_death["dir"], _death["head"], false)
+
+
 func push_snapshot(s: Dictionary) -> void:
 	var was_alive := _alive
 	_snap = s
@@ -333,6 +373,7 @@ func push_snapshot(s: Dictionary) -> void:
 	_mark_on = _alive and bool(s.get("called", false))
 	if _alive and not was_alive:
 		_spawn_left = SPAWN_TIME
+		_death = {}
 	var hp_frac := clampf(float(s.get("hp", 100.0)) / maxf(float(s.get("max_hp", 100.0)), 1.0), 0.0, 1.0)
 	if _alive and not was_alive:
 		_hp_trail = hp_frac   # respawn: no drain trail
@@ -360,9 +401,12 @@ func _process(delta: float) -> void:
 	state = _resolve_state()
 	_face(delta, moved, sight)
 	var blend := 0.08 if state == SoldierModel.HIT else (0.12 if state == SoldierModel.DEATH else 0.2)
+	if _settle:
+		blend = 0.0
 	if _just_died:
 		_just_died = false
-		model.begin_death(_death_direction(), _kill_head, ragdoll_fx)
+		_death = {"dir": _death_direction(), "head": _kill_head}
+		model.begin_death(_death["dir"], _kill_head, ragdoll_fx)
 		_kill_from = Vector2.INF
 		_kill_head = false
 	model.set_hint(_hint(sight))
@@ -372,6 +416,9 @@ func _process(delta: float) -> void:
 			g.set_standby(standby)
 	else:
 		model.set_state(state, firing, _speed, blend)
+		if _settle and state == SoldierModel.DEATH:
+			model.settle_death()
+	_settle = false
 	model.advance(delta)
 	var pop := 1.0
 	if _spawn_left > 0.0:
@@ -550,7 +597,7 @@ func _face(delta: float, moved: Vector3, sight: Variant) -> void:
 	dir.y = 0.0
 	if dir.length() > 0.05:
 		var want := atan2(-dir.x, -dir.z)
-		_yaw = lerp_angle(_yaw, want, 1.0 - exp(-10.0 * delta))
+		_yaw = want if _settle else lerp_angle(_yaw, want, 1.0 - exp(-10.0 * delta))
 	rotation.y = _yaw
 
 func _do_fire(delta: float, firing: bool) -> void:

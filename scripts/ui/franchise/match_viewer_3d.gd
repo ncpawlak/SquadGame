@@ -124,6 +124,16 @@ var _gate_cb := Callable()
 var _gate_pending := false
 var _last_snaps: Array = []
 var _replay_focus := -1
+var _rp_ticks: Array = []        # the clip's ticks (from the recorder, or a highlight bank entry)
+var _rp_deaths := {}             # soldier id -> SoldierActor.death_info() when the replay began (restored after)
+## Postgame highlight reel (the victory screen's WATCH HIGHLIGHTS): the match's best plays one after another through the
+## same replay, kept in a HighlightBank harvested as the match goes. Only when replays are on.
+var highlights := HighlightBank.new()
+var reel_played := 0             # clips of the reel shown (tests)
+var _reel: Array = []
+var _reel_i := -1
+var _reel_on := false
+var _sun_mask := 0xFFFFF
 
 var _svc: SubViewportContainer
 var _vp: SubViewport
@@ -585,6 +595,7 @@ func _start_victory() -> void:
 	if mc != null:
 		mt = mc.team
 	victory = BroadcastVictory.new()
+	victory.has_highlights = replay_enabled and not _reel_clips().is_empty()
 	add_child(victory)
 	victory.setup(r, engine, _rings, _by_id)   # the vivid ring colours: a grey kit with blue trim shows blue here
 	vstage = VictoryStage.new()
@@ -592,10 +603,12 @@ func _start_victory() -> void:
 	vstage.setup({"main": _kits[w]["main"], "trim": _kits[w]["trim"], "base": _kits[w].get("base", Color(0, 0, 0, 0)), "camo": camo, "ring": _rings[w]},
 		{"main": _kits[mt]["main"], "trim": _kits[mt]["trim"], "base": _kits[mt].get("base", Color(0, 0, 0, 0)), "camo": camo, "ring": _rings[mt]}, low_quality, Fx.is_reduced())
 	if arena3d.sun != null:
+		_sun_mask = arena3d.sun.light_cull_mask
 		arena3d.sun.light_cull_mask = 1   # the stage has its own lights
 	victory.beat_started.connect(_on_victory_beat)
 	victory.cue.connect(func(n): victory_cue.emit(n))
 	victory.continued.connect(continue_from_card)
+	victory.highlights_requested.connect(play_highlights)
 	victory.start()
 
 
@@ -893,6 +906,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_RIGHT]:
 				skip_replay()
 				accept_event()
+			elif event.keycode == KEY_ESCAPE and _reel_on:
+				end_highlights()
+				accept_event()
 			elif event.keycode == KEY_P:
 				toggle_pause()
 				accept_event()
@@ -1015,8 +1031,9 @@ func _shot_fx(e: Dictionary) -> void:
 		_burst(Vector3(at.x, 0.15, at.y), Color(0.7, 0.68, 0.62), 2, 1.2)   # Low tier: the plain puff
 
 
-## Snapshot of every soldier after an engine tick.
-func _push_all(snap: bool) -> void:
+## Snapshot of every soldier after an engine tick. `quiet` (after a replay): straight back into that state without its
+## transitions (no spawn pop, no flinch; the dead lie as they fell, see SoldierActor.restore_snapshot).
+func _push_all(snap: bool, quiet := false) -> void:
 	_last_snaps = []
 	for squad in _squads:
 		for c: MatchEngine.Combatant in squad:
@@ -1044,7 +1061,10 @@ func _push_all(snap: bool) -> void:
 					d["cover_rect"] = cov["rect"]
 					d["cover_h"] = cov["h"]
 			_last_snaps.append(d)
-			a.push_snapshot(d)
+			if quiet:
+				a.restore_snapshot(d, _rp_deaths.get(id, {}))
+			else:
+				a.push_snapshot(d)
 
 
 ## What a soldier keeps his rifle on: a visible target, else the last known threat while the contact is recent
@@ -1206,6 +1226,8 @@ func _record_tick(evs: Array) -> void:
 			cheer = int(e["round"]["winner"])
 	if scope == "round" and engine.mode() != MatchEngine.MODE_SUDDEN_DEATH:
 		scope = ""
+	if replay_enabled and not _instant_final and (scope != "" or _rec.n % HighlightBank.HARVEST_EVERY == 0):
+		highlights.harvest(_rec, _names(), ArenaMap.HILL.get_center())
 	if scope == "" and not _gate_pending:
 		return
 	var cb := _gate_cb if _gate_pending else Callable()
@@ -1221,14 +1243,15 @@ func _record_tick(evs: Array) -> void:
 	_begin_replay(plan, cb, cheer)
 
 
-func _begin_replay(plan: Dictionary, after: Callable, cheer: int) -> void:
-	var ticks := _rec.slice(int(plan["start_n"]), int(plan["end_n"]))
+func _begin_replay(plan: Dictionary, after: Callable, cheer: int, clip: Array = [], extra: Dictionary = {}) -> void:
+	var ticks := clip if not clip.is_empty() else _rec.slice(int(plan["start_n"]), int(plan["end_n"]))
 	if ticks.size() < 2:
 		if after.is_valid():
 			after.call()
 		return
 	last_plan = plan
 	_rp_plan = plan
+	_rp_ticks = ticks
 	_rp_after = after
 	_rp_cheer = cheer
 	_rp = Replay.ENTER
@@ -1247,8 +1270,10 @@ func _begin_replay(plan: Dictionary, after: Callable, cheer: int) -> void:
 	_rp_ui.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_rp_ui.reduced = Fx.is_reduced()
 	_rp_ui.low = low_quality
-	_rp_ui.setup({"title": plan["title"], "tag": kc.soldier.tag(), "sub": "%s  -  %s" % [role, plan["headline"]], "desc": plan["desc"],
-		"team": kc.team, "soldier_id": kc.soldier.id}, teams, _rings, soldiers)
+	var info := {"title": plan["title"], "tag": kc.soldier.tag(), "sub": "%s  -  %s" % [role, plan["headline"]], "desc": plan["desc"],
+		"team": kc.team, "soldier_id": kc.soldier.id}
+	info.merge(extra, true)
+	_rp_ui.setup(info, teams, _rings, soldiers)
 	add_child(_rp_ui)
 	move_child(_rp_ui, _bar.get_index())   # the control bar (pause) stays on top
 	victory_cue.emit(&"whoosh")
@@ -1291,7 +1316,10 @@ func _replay_frame(delta: float) -> void:
 ## The wipe covers the screen: hand the soldiers and the camera to the replay.
 func _replay_switch() -> void:
 	_rp_switched = true
-	var ticks := _rec.slice(int(_rp_plan["start_n"]), int(_rp_plan["end_n"]))
+	var ticks := _rp_ticks
+	_rp_deaths = {}
+	for id in actors:
+		_rp_deaths[id] = (actors[id] as SoldierActor).death_info()
 	_rp_stage = ReplayStage.new()
 	_world.add_child(_rp_stage)
 	_rp_stage.tick_pushed.connect(_replay_event)
@@ -1309,8 +1337,9 @@ func _replay_event(evs: Array, _n: int) -> void:
 			"shot":
 				_shot_fx(e)
 			"kill":
-				var v: SoldierActor = actors[int(e["victim"])]
-				_burst(Vector3(v.position.x, 1.4, v.position.z), Color(1.0, 0.3, 0.2), 7, 3.0)
+				var v: SoldierActor = actors.get(int(e["victim"]))
+				if v != null:
+					_burst(Vector3(v.position.x, 1.4, v.position.z), Color(1.0, 0.3, 0.2), 7, 3.0)
 
 
 ## Back to the live scene: soldiers to where the engine has them, the broadcast camera current again.
@@ -1325,7 +1354,8 @@ func _replay_restore() -> void:
 	_hit_flags.clear()
 	for a: SoldierActor in actors.values():
 		a.set_playback_speed(speed)
-	_push_all(true)
+	_push_all(true, true)
+	_rp_deaths = {}
 	cam.camera.current = true
 	cam.snap()
 	if _rp_cheer >= 0:
@@ -1339,6 +1369,10 @@ func _replay_finish() -> void:
 		_rp_ui.queue_free()
 		_rp_ui = null
 	replays_played += 1
+	if _reel_on:
+		reel_played += 1
+		_reel_next()
+		return
 	hud.visible = true
 	for col in _roster_cols:
 		col.visible = true
@@ -1351,11 +1385,78 @@ func _replay_finish() -> void:
 		_hold_until = _clock + 0.6
 
 
-## Space, Enter, Right or a click: straight past the replay (to the card or the next round).
+## Space, Enter, Right or a click: straight past the replay (to the card or the next round; in the reel, the next play).
 func skip_replay() -> void:
 	if _rp == Replay.NONE:
 		return
 	_replay_finish()
+
+
+func _reel_clips() -> Array:
+	return highlights.reel(HighlightBank.REEL, func(id: int) -> bool: return actors.has(id))
+
+
+## The victory screen's WATCH HIGHLIGHTS: the match's best plays one after another through the replay (the kill cam on
+## each), then back to the leaders slide. The victory stage is closed for it: everyone on the floor back where the match
+## left him, the arena lit again.
+func play_highlights() -> void:
+	if victory == null or _rp != Replay.NONE or _reel_on:
+		return
+	_reel = _reel_clips()
+	if _reel.is_empty():
+		return
+	_reel_on = true
+	_reel_i = -1
+	victory.pause_for_highlights()
+	if vstage != null:
+		vstage.end()
+	_vstage_live = false
+	if arena3d.sun != null:
+		arena3d.sun.light_cull_mask = _sun_mask
+	for squad in _squads:
+		for c: MatchEngine.Combatant in squad:
+			var a: SoldierActor = actors[c.soldier.id]
+			a.celebrating = false
+			a.visible = true
+	_push_all(true, true)
+	cam.camera.current = true
+	cam.snap()
+	_reel_next()
+
+
+func _reel_next() -> void:
+	_reel_i += 1
+	if _reel_i >= _reel.size():
+		end_highlights()
+		return
+	var e: Dictionary = _reel[_reel_i]
+	var plan: Dictionary = (e["plan"] as Dictionary).duplicate()
+	plan["title"] = "MATCH HIGHLIGHTS  %d/%d" % [_reel_i + 1, _reel.size()]
+	_begin_replay(plan, Callable(), -1, e["ticks"], {"hint": "SPACE  next     ESC  end"})
+	if _rp == Replay.NONE:
+		_reel_next.call_deferred()   # an empty clip: on to the next
+
+
+## Esc, or the last play shown: back to the victory screen's leaders slide.
+func end_highlights() -> void:
+	if not _reel_on:
+		return
+	_reel_on = false
+	if _rp != Replay.NONE:
+		_rp_after = Callable()
+		_replay_restore()
+		_rp = Replay.NONE
+		if _rp_ui != null:
+			_rp_ui.queue_free()
+			_rp_ui = null
+	_reel = []
+	_reel_i = -1
+	_hold = true
+	hud.visible = false
+	for col in _roster_cols:
+		col.visible = false
+	if victory != null:
+		victory.resume_from_highlights()
 
 
 ## Sim to End: no replay, drop any that is waiting or running.

@@ -158,6 +158,14 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   When a watched match ends, a ~10 s **victory screen** plays (`broadcast/broadcast_victory.gd` + `victory_stage.gd`): FINAL slam,
   winner celebration with confetti, PLAYER OF THE MATCH on a podium with a stat count-up, then the match leaders and
   Continue to Results. Space / Enter / click skips; Sim to End goes straight to the plain final card.
+  **Replays and kill cam** (`scripts/ui/franchise/replay/`, Settings → Round Replay): the viewer keeps the round's sim
+  snapshots (view-only, the sim is untouched) and after a round `BestPlay` picks its best play (multi-kills, clutches) and
+  `ReplayStage` re-runs it on the real Mixamo soldiers, driven tick by tick from the snapshots. A kill play becomes a
+  **kill cam**: an over-the-shoulder shot behind the shooter (`ReplayShots`, cleared of walls), then a slow-motion close-up
+  of the victim playing his death clip. In TDM a wiped team respawns in the kill's own tick, so `ReplayStage.pin_respawned`
+  keeps such victims dead for the rest of the clip; clips stop at the round's end. `HighlightBank` keeps each round's
+  best play, and the victory screen offers **Watch Highlights**: the match's top 5 plays as a reel, each as a kill cam.
+  Works at Low quality. Screenshots: `tools/shot_viewer3d.gd killcam <dir>`.
   Headless guard: `godot --headless --path . --script res://tests/viewer3d_tests.gd` (a match played through the 3D
   viewer equals `MatchEngine.simulate`); screenshots / frame time: `tools/shot_viewer3d.gd` (see its header).
   **Pregame intro** (`broadcast/broadcast_intro.gd`, 3D side `broadcast/intro_lineup.gd`): OPEN → logo CLASH → MATCHUP →

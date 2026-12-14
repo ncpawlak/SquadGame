@@ -231,6 +231,31 @@ func _run() -> void:
 	ap.speed_scale = 1.0
 	await _step(m, 0.3)
 	_check(_bone(mskel, "mixamorig_Head").y > 1.4, "respawn stands him back up")
+
+	# driven (the replay): the clips only move on the caller's clock, at the player's speed scale
+	m.set_driven(true)
+	m.set_state(SoldierModel.AIM, true, 0.0, 0.1)
+	m.advance(0.1)
+	var p0 := ap.current_animation_position
+	for i in 10:
+		await process_frame
+	var still := is_equal_approx(ap.current_animation_position, p0)
+	ap.speed_scale = 0.25
+	m.advance(0.4)
+	var stepped := ap.current_animation_position - p0
+	if stepped < 0.0:
+		stepped += ap.get_animation(ap.current_animation).length
+	_check(m.is_driven() and still and absf(stepped - 0.1) < 0.01, "driven: frozen between steps, 0.4 s at 0.25x moves the clip 0.1 s (moved %.3f)" % stepped)
+	# a restored death lies in its final pose at once, no fall
+	m.begin_death(Vector2(0, 1), true)
+	m.set_state(SoldierModel.DEATH, false, 0.0, 0.1)
+	m.settle_death()
+	m.advance(1.0 / 60.0)
+	await process_frame
+	_check(m.current_clip() == &"death_front_headshot" and _bone(mskel, "mixamorig_Head").y < 0.6,
+		"settle_death: the death clip's last frame straight away (%s, head y %.2f)" % [m.current_clip(), _bone(mskel, "mixamorig_Head").y])
+	m.set_driven(false)
+	ap.speed_scale = 1.0
 	m.queue_free()
 
 	# --- standby (menus, line-ups): breathing idle with random fidgets, or rifle_idle armed

@@ -30,9 +30,11 @@ func _run() -> void:
 	_stage_math()
 	_shot_choice()
 	_layout()
+	_highlight_bank()
 	await _recorder_and_playback()
 	await _scoring_real()
 	await _viewer_flow()
+	await _reel_flow()
 	print("Replay tests: %d passed, %d failed" % [_passes, _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -110,6 +112,30 @@ func _scoring_synthetic() -> void:
 	plan = BestPlay.find(ticks, rctx)
 	_check(not plan.is_empty() and plan["key_n"] in [20, 28] and String(plan["title"]) == "PLAY OF THE ROUND", "a round clutch is found (%s)" % plan.get("headline"))
 	_check(float(plan["comps"].get("clutch", 0.0)) > 0.0 or float(plan["comps"].get("outnumbered", 0.0)) > 0.0, "clutch components counted")
+	# a game-scope play ending its round stops there, not in the next round's respawn
+	var wt: Array = []
+	for n in 40:
+		var ev4: Array = []
+		if n == 20:
+			ev4.append(_kill(0, 11, 0, 80.0, true, true))
+			ev4.append({"t": "round_end", "round": {"winner": 0, "number": 2}, "score": [2, 0]})
+		wt.append(_tick(n, ev4))
+	var wp := BestPlay.find(wt, ctx)
+	_check(not wp.is_empty() and wp["key_n"] == 20 and wp["end_n"] == 20, "a round-ending play's clip stops at the round end (end_n %s)" % wp.get("end_n"))
+	# a team-deathmatch victim respawns in the kill tick: the replay keeps him down where he fell
+	var rs: Array = [_tick(0, []), _tick(1, [_kill(0, 10, 0)]), _tick(2, [])]
+	for k in [1, 2]:
+		for s: Dictionary in rs[k]["snaps"]:
+			if s["id"] == 10:
+				s["pos"] = Vector2(-44, 0)
+	var pinned := ReplayStage.pin_respawned(rs)
+	var vic := func(tk: Dictionary) -> Dictionary:
+		for s: Dictionary in tk["snaps"]:
+			if s["id"] == 10:
+				return s
+		return {}
+	_check(not vic.call(pinned[1])["alive"] and vic.call(pinned[1])["pos"] == Vector2(20, 1) and not vic.call(pinned[2])["alive"] and vic.call(pinned[2])["pos"] == Vector2(20, 1), "a same-tick respawn is pinned dead where he fell for the rest of the clip")
+	_check(vic.call(rs[1])["alive"] and vic.call(rs[1])["pos"] == Vector2(-44, 0) and vic.call(pinned[0])["alive"], "the recorder's ticks are left alone")
 	# from_n: kills before the start of the round do not count
 	rctx["from_n"] = 29
 	_check(BestPlay.find(ticks, rctx).is_empty(), "nothing before the start of the round counts")
@@ -171,6 +197,7 @@ func _shot_choice() -> void:
 	_check(not ReplayShots.camera_clear(wall, Vector3(2, 1.5, 2)), "a camera inside a prop is rejected")
 	_check(not ReplayShots.camera_clear(wall, Vector3(4.4, 2.0, 2)), "a camera right against a prop is rejected (margin)")
 	_check(ReplayShots.camera_clear(wall, Vector3(7, 2.0, 2)) and ReplayShots.camera_clear(wall, Vector3(2, 4.5, 2)), "a camera clear of it, or above it, is fine")
+	_check(ReplayShots.in_field(Vector3(40, 2, 20)) and not ReplayShots.in_field(Vector3(47.8, 2, 0)) and not ReplayShots.in_field(Vector3(0, 2, -31)), "a kill-cam camera stays inside the hoardings")
 	var k := Vector3(-10, 0, 0)
 	var v := Vector3(10, 0, 0)
 	var ctx := {"bounds": Rect2(-48, -30, 96, 60), "aspect": 16.0 / 9.0}
@@ -355,6 +382,9 @@ func _scoring_real() -> void:
 	var key_ok := true
 	var title_ok := true
 	var names_ok := true
+	var kc_plays := 0
+	var kc_ots := 0
+	var kc_vic := 0
 	for seed_ in [3, 5, 8, 13]:
 		var m := _match(seed_)
 		var v := MatchViewer3D.new()
@@ -410,6 +440,25 @@ func _scoring_real() -> void:
 							elif e2["t"] == "kill" and e2["killer"] == plan["killer"] and e2["victim"] == plan["victim"]:
 								found = true
 					key_ok = key_ok and found
+					if int(plan["victim"]) >= 0:
+						# the kill cam: over the shoulder and the close-up, from where the pair stood at the kill
+						var kp := Vector3.INF
+						var vp := Vector3.INF
+						for t3 in v._rec.slice(plan["key_n"], plan["key_n"]):
+							for s3: Dictionary in t3["snaps"]:
+								var p3: Vector2 = s3["pos"]
+								if int(s3["id"]) == int(plan["killer"]):
+									kp = Vector3(p3.x, 0, p3.y)
+								elif int(s3["id"]) == int(plan["victim"]):
+									vp = Vector3(p3.x, 0, p3.y)
+						if kp != Vector3.INF and vp != Vector3.INF:
+							var sol := ReplayShots.solids(v.engine.arena)
+							kc_plays += 1
+							var o := ReplayShots.choose_ots(sol, kp, vp)
+							if o["ok"]:
+								kc_ots += 1
+							if ReplayShots.choose_victim(sol, kp, vp, int(o["side"]))["ok"]:
+								kc_vic += 1
 				prev_games = g
 		v.queue_free()
 		await process_frame
@@ -418,6 +467,8 @@ func _scoring_real() -> void:
 	_check(window_ok, "clip windows run from the lead-in to the tail around the key kill")
 	_check(key_ok, "the key kill (or capture) really is in its tick")
 	_check(title_ok and names_ok, "every play has a name, a headline and a description")
+	_check(kc_plays >= 5 and kc_ots >= kc_plays * 0.7 and kc_vic >= kc_plays * 0.85,
+		"kill cam: over-the-shoulder found for %d and the victim close-up for %d of %d kill plays" % [kc_ots, kc_vic, kc_plays])
 
 
 # --- viewer flow ---------------------------------------------------------------------------------------------
@@ -454,10 +505,15 @@ func _viewer_flow() -> void:
 	var shots := {}
 	var track_frames := 0
 	var bad_frames := 0
+	var close_frames := 0
+	var close_bad := 0
+	var seen: Array = []
 	while v._rp != MatchViewer3D.Replay.NONE and frames < 20000:
 		frames += 1
 		v.advance(dt)
 		v._replay_frame(dt)
+		if v._rp_stage != null:
+			seen = v._rp_stage.shots_seen.duplicate()
 		if v._rp_stage != null:
 			saw_switch = true
 			camera_changed = camera_changed or v._rp_stage.cam.current
@@ -472,9 +528,22 @@ func _viewer_flow() -> void:
 				var vv: Vector3 = v._rp_stage._vpos
 				if not ReplayShots.camera_clear(sol, cp) or ReplayShots.blocked(sol, cp, kk + Vector3(0, 1.5, 0)) or ReplayShots.blocked(sol, cp, vv + Vector3(0, 1.5, 0)):
 					bad_frames += 1
+			elif v._rp_stage.shot in [&"ots", &"victim"]:
+				close_frames += 1
+				var sol2: Array = v._rp_stage._kc_solids()
+				var cp2: Vector3 = v._rp_stage.cam.global_position
+				var vv2: Vector3 = v._rp_stage._vpos
+				var too_near: bool = v._rp_stage.shot == &"victim" and Vector2(cp2.x - vv2.x, cp2.z - vv2.z).length() < 2.6
+				if too_near or not ReplayShots.camera_clear(sol2, cp2) or (ReplayShots.blocked(sol2, cp2, vv2 + Vector3(0, 1.75, 0)) and ReplayShots.blocked(sol2, cp2, vv2 + Vector3(0, 0.9, 0))):
+					close_bad += 1
 	_check(saw_switch and camera_changed, "the replay camera takes over")
-	_check(shots.has(&"wide") and shots.has(&"track") and shots.has(&"push") and shots.has(&"pull"), "all four shots played (%s)" % str(shots.keys()))
-	_check(track_frames > 60 and bad_frames <= track_frames / 25, "track and push frames: the camera is clear of props and sees shooter and victim (%d bad of %d)" % [bad_frames, track_frames])
+	var shots_ok := seen.size() >= 3
+	var kill_play := int(v._rp_plan.get("victim", -1)) >= 0
+	_check(shots_ok and seen[0] == &"wide" and seen[seen.size() - 1] == &"pull", "the clip opens wide and ends on the pull-out (%s)" % str(seen))
+	_check(not kill_play or seen.has(&"victim") or seen.has(&"push"), "kill play: the kill cam (or its fallback) lands on the victim (%s)" % str(seen))
+	_check(not kill_play or seen.has(&"ots"), "kill play: the over-the-shoulder shot played")
+	_check(close_frames == 0 or close_bad <= close_frames / 25, "kill-cam frames: the camera is clear of props and team-mates, sees the victim and keeps him whole (%d bad of %d)" % [close_bad, close_frames])
+	_check(track_frames == 0 or bad_frames <= track_frames / 25, "track and push frames: the camera is clear of props and sees shooter and victim (%d bad of %d)" % [bad_frames, track_frames])
 	_check(min_rate < 0.3 and max_shake > 0.3, "slow motion (%.2fx) and an impact shake (%.2f) happened" % [min_rate, max_shake])
 	_check(v.hud.card.visible and v.replays_played == 1, "after the replay the intermission card opens")
 	_check(v.cam.camera.current and v._rp_stage == null and v._replay_focus == -1, "the broadcast camera is back, replay focus cleared")
@@ -532,6 +601,137 @@ func _viewer_flow() -> void:
 		v.advance(dt)
 		v._replay_frame(dt)
 	_check(v._rp_stage != null and v._rp_stage.rt > rt1, "resume continues it")
+	v.queue_free()
+	await process_frame
+
+
+# --- highlight bank and reel ---------------------------------------------------------------------------------------
+
+func _hl(key_n: int, killer: int, score: float, len_ := 10, game := 1, victim := 10) -> Dictionary:
+	var ticks: Array = []
+	for i in len_:
+		ticks.append({"n": key_n - len_ / 2 + i})
+	return {"plan": {"key_n": key_n, "start_n": key_n - len_ / 2, "end_n": key_n - len_ / 2 + len_ - 1, "killer": killer, "victim": victim},
+		"ticks": ticks, "score": score, "game_no": game, "key": "%d:%d:%d" % [game, key_n, killer]}
+
+
+func _highlight_bank() -> void:
+	var b := HighlightBank.new()
+	b.add(_hl(100, 1, 20.0, 6))
+	b.add(_hl(100, 1, 20.0, 10))   # the same play harvested again with its tail: replaces
+	b.add(_hl(100, 1, 18.0, 14))   # the same play scored lower: ignored
+	_check(b.entries.size() == 1 and (b.entries[0]["ticks"] as Array).size() == 10, "bank: a play seen twice is kept once, the longer slice of the best score")
+	b.add(_hl(100, 1, 25.0, 8))
+	_check(b.entries.size() == 1 and float(b.entries[0]["score"]) == 25.0, "bank: a higher score for the same play replaces it")
+	for i in 30:
+		b.add(_hl(1000 + i * 40, 2, 15.0 + i, 10))
+	var top_ok := b.entries.size() == HighlightBank.KEEP
+	for i in b.entries.size() - 1:
+		top_ok = top_ok and float(b.entries[i]["score"]) >= float(b.entries[i + 1]["score"])
+	_check(top_ok and float(b.entries[HighlightBank.KEEP - 1]["score"]) == 15.0 + 30 - HighlightBank.KEEP, "bank: only the best %d are kept, best first" % HighlightBank.KEEP)
+	# the reel: non-overlapping, best first, back in match order, and only soldiers who can still be shown
+	var r := HighlightBank.new()
+	r.add(_hl(100, 1, 40.0, 20))
+	r.add(_hl(105, 2, 39.0, 20))   # overlaps the best: left out
+	r.add(_hl(300, 3, 30.0, 10))
+	r.add(_hl(200, 4, 35.0, 10, 1, 77))   # victim 77 left the floor
+	r.add(_hl(500, 5, 20.0, 10))
+	r.add(_hl(600, 6, 10.0, 10))
+	var reel := r.reel(3, func(id: int) -> bool: return id != 77)
+	var keys: Array = reel.map(func(e: Dictionary) -> int: return int(e["plan"]["key_n"]))
+	_check(keys == [100, 300, 500], "reel: the best non-overlapping plays with shown soldiers, in match order (%s)" % str(keys))
+	_check(r.reel(10).size() == 5, "reel: without a filter every non-overlapping play is offered")
+
+
+## A whole match with replays on, to the victory screen; the reel from its WATCH HIGHLIGHTS; and the same match with
+## replays off finishes identically (the replay only reads the engine).
+func _reel_flow() -> void:
+	var dt := 1.0 / 60.0
+	var results := []
+	var v: MatchViewer3D
+	for enabled in [false, true]:
+		var m := _match(5)
+		v = MatchViewer3D.new()
+		v.low_quality = true
+		v.replay_enabled = enabled
+		v.setup(m)
+		v.set_anchors_preset(Control.PRESET_FULL_RECT)
+		root.add_child(v)
+		await process_frame
+		v.set_speed(5.0)
+		var guard := 0
+		while v.victory == null and guard < 600000:
+			guard += 1
+			if v._rp != MatchViewer3D.Replay.NONE:
+				v.skip_replay()
+			elif v._hold and v.hud.card.visible:
+				v.continue_from_card()
+			v.advance(dt)
+			v._replay_frame(dt)
+		var res := v.engine.result()
+		results.append([res.winner_index, res.score.duplicate(), res.mvp_id, v._rec.n])
+		if not enabled:
+			_check(v.victory != null and not v.victory.has_highlights, "replays off: no highlights offered")
+			v.queue_free()
+			await process_frame
+	_check(str(results[0]) == str(results[1]), "replays on and off: identical match (%s / %s)" % [str(results[0]), str(results[1])])
+	_check(v.victory != null and v.victory.has_highlights and v._reel_clips().size() >= 3, "the victory offers WATCH HIGHLIGHTS (%d plays)" % v._reel_clips().size())
+	var clips := v._reel_clips()
+	var chrono := true
+	for i in clips.size() - 1:
+		chrono = chrono and int(clips[i]["plan"]["end_n"]) < int(clips[i + 1]["plan"]["start_n"])
+	_check(chrono and clips.size() <= HighlightBank.REEL, "the reel's plays are in match order and do not overlap")
+	# play it through: the kill cam on each play, a different title each time
+	v.victory.seek(BroadcastVictory.BEAT_AT[3] + 2.0)
+	await process_frame
+	await process_frame
+	v.play_highlights()
+	_check(v._reel_on and v._rp != MatchViewer3D.Replay.NONE and not v.victory.visible, "WATCH HIGHLIGHTS: the reel starts, the victory screen steps aside")
+	var titles := {}
+	var ots_plays := {}
+	var driven_ok := true
+	var frames := 0
+	while v._reel_on and frames < 60000:
+		frames += 1
+		v.advance(dt)
+		v._replay_frame(dt)
+		if v._rp_ui != null:
+			titles[str(v._rp_ui.info.get("title", ""))] = true
+		if v._rp_stage != null:
+			if v._rp_stage.shot == &"ots":
+				ots_plays[v._reel_i] = true
+			for id in v._rp_stage._actors:
+				var a: SoldierActor = v._rp_stage._actors[id]
+				if a.model is GltfSoldierModel and not (a.model as GltfSoldierModel).is_driven():
+					driven_ok = false
+	_check(not v._reel_on and v.reel_played == clips.size(), "the whole reel played (%d of %d)" % [v.reel_played, clips.size()])
+	_check(titles.size() >= clips.size(), "each play is titled MATCH HIGHLIGHTS n/N (%s)" % str(titles.keys()))
+	_check(ots_plays.size() >= 1, "the kill cam's over-the-shoulder shot played in the reel (%d plays)" % ots_plays.size())
+	_check(driven_ok, "replayed soldiers are driven by the replay clock")
+	var back := true
+	var why := ""
+	for squad in v._squads:
+		for c: MatchEngine.Combatant in squad:
+			var a: SoldierActor = v.actors[c.soldier.id]
+			if (a.position - Vector3(c.pos.x, 0, c.pos.y)).length() > 0.01:
+				back = false
+				why = "%d at %s, engine %s" % [c.soldier.id, a.position, c.pos]
+			if a.model is GltfSoldierModel and (a.model as GltfSoldierModel).is_driven():
+				back = false
+				why = "%d still driven" % c.soldier.id
+	_check(back, "after the reel everyone is back where the match ended, no longer driven %s" % why)
+	_check(v.victory.visible and v.victory._beat == BroadcastVictory.Beat.LEADERS and v.cam.camera.current,
+		"after the reel: back on the leaders slide (visible %s, beat %d, cam %s)" % [v.victory.visible, v.victory._beat, v.cam.camera.current])
+	# Esc mid-reel ends it at once
+	v.play_highlights()
+	for i in 90:
+		v.advance(dt)
+		v._replay_frame(dt)
+	var ev := InputEventKey.new()
+	ev.keycode = KEY_ESCAPE
+	ev.pressed = true
+	v._unhandled_input(ev)
+	_check(not v._reel_on and v._rp == MatchViewer3D.Replay.NONE and v._rp_ui == null and v.victory.visible, "Esc ends the reel and returns to the leaders")
 	v.queue_free()
 	await process_frame
 

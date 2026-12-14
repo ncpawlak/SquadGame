@@ -190,6 +190,7 @@ var _dir := "forward"
 var _gait := "walk"
 var _death_clip := &"death_front"
 var _kick := 0.0
+var _driven := false
 ## The leg layer: gait clip under the upper-body clip, its stride phase (0..1), playback rate and weight.
 var _legs_clip := &""
 var _legs_phase := 0.0
@@ -843,7 +844,28 @@ func begin_death(shot_local: Vector2, headshot: bool, _ragdoll := false) -> void
 	_death_clip = death_clip(shot_local, headshot, crouched)
 
 
+## Driven (the replay): the clips advance only in advance(), on the replay's scaled clock, so a slow-motion kill
+## plays its hit and death clips in slow motion too.
+func set_driven(on: bool) -> void:
+	_driven = on
+	_anim.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL if on else AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
+
+
+func is_driven() -> bool:
+	return _driven
+
+
+func settle_death() -> void:
+	if _clip != _death_clip or not _anim.has_animation(_clip):
+		return
+	_anim.play(_clip, 0.0)
+	_anim.seek(_anim.get_animation(_clip).length, true)
+	_rig_mod.snap()
+
+
 func advance(delta: float) -> void:
+	if _driven:
+		_anim.advance(delta)
 	_since_gait += delta
 	_legs_w = move_toward(_legs_w, 1.0 if _legs_on else 0.0, delta * LEG_RATE)
 	if _legs_clip != &"" and (_legs_on or _legs_w > 0.0):
