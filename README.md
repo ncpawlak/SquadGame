@@ -160,7 +160,16 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   Continue to Results. Space / Enter / click skips; Sim to End goes straight to the plain final card.
   Headless guard: `godot --headless --path . --script res://tests/viewer3d_tests.gd` (a match played through the 3D
   viewer equals `MatchEngine.simulate`); screenshots / frame time: `tools/shot_viewer3d.gd` (see its header).
-  **Imported 3D soldier (experimental, off by default):** `assets/characters/soldier/soldier_mixamo.scn` is the Meshy AI
+  **Pregame intro** (`broadcast/broadcast_intro.gd`, 3D side `broadcast/intro_lineup.gd`): OPEN → logo CLASH → MATCHUP →
+  the HOME then AWAY starting five → stakes / storyline cards → "GAME 1 - ...". Each team's five wait in the dark by their
+  touchline boards as 3D soldiers in their look and kit, walk out one at a time (unarmed Mixamo walk) and, as each stops,
+  his spotlight ignites and he does a random cheer or swagger before settling into the breathing idle; name, position and
+  OVR plates sit under their feet. The home stand is packed and loud, the away stand sparse. After about 5 s the camera
+  pushes in on the team's star (ring of team light, he celebrates) while his portrait, ratings and stat lines slide in.
+  The match does not start until the intro has finished (or is skipped). Reduced animations: no walk-out, a still camera.
+  The postgame MVP is shown as the 3D soldier in the middle of the real field doing the victory / cheer clips with his
+  team mates applauding behind him (`victory_stage.gd`, `begin_mvp_field`); without the Meshy assets it falls back to the podium stage.
+  **3D soldier (the default in matches):** `assets/characters/soldier/soldier_mixamo.scn` is the Meshy AI
   soldier re-rigged on Mixamo (41 bones with thumbs and index fingers, full 36k-tri mesh, no LODs, 2048 textures) with 49
   Mixamo Pro Rifle Pack clips plus reload, hit reactions and victory, built by `tools/build_mixamo_soldier.gd` (loops made
   in place; also writes the team mask and `assets/weapons/m4/`). `chars/gltf_soldier_model.gd` (`GltfSoldierModel`) plays
@@ -172,9 +181,22 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   (R shirt, G trousers, B skin, A armband): the shirt takes the team's main colour, the trousers the base colour (solid, or the
   multicam recoloured to three team tones with the Uniform: Camo toggle), an upper-arm band the trim, all muted to dark cloth
   tones and keeping the fabric's folds; the face and neck take the player's `Look` skin tone. Hair, face shape and gloves stay
-  as baked. Turn it on with `SoldierActor.USE_GLTF`, or pass `gltf` to
-  `tools/shot_viewer3d.gd` (`gltfshots <dir>` saves close-ups, posed frames, skin tones and wide shots). Rig and deformation report:
-  `godot --headless --path . --script res://tools/gltf_soldier_report.gd`.
+  as baked. `SoldierActor.USE_GLTF` (on) gives every match actor this model on the undressed **base body**, wearing his
+  player's 3D look; set it false to go back to the procedural `SoldierV2Model` (`tools/shot_viewer3d.gd` `gltfshots <dir>` saves
+  close-ups, posed frames, skin tones and wide shots). Rig and deformation report:
+  `godot --headless --path . --script res://tools/gltf_soldier_report.gd`. Standby (unarmed) plays a breathing idle with
+  random fidgets; `flourish(clip)` plays a one-off cheer from it.
+  **Modular parts** (`scripts/ui/franchise/chars/parts/`, assets in `assets/characters/parts/`): each garment, piece of gear,
+  head and beard is a `SoldierPart` (`.tres` + skinned mesh) fitted onto the base body by `tools/fit_garment.gd`,
+  `fit_accessory.gd` and `fit_facial_hair.gd` (shell cuts: `export_shell.gd`, `split_top.gd`; team-tint masks:
+  `build_tint_masks.gd`). A `SoldierLoadout` maps slot → part id; `OutfitAssembler` resolves hides and tucks, drops the body
+  triangles a part covers and shares meshes between soldiers in the same loadout. `PartCatalog` indexes the part files and
+  loads each one on first use (`warm(ids)` preloads in the background; the hub calls `GltfSoldierModel.warm_up()` so the first
+  player card opens in about 0.3 s). `SoldierLook3D` is a player's look: the standard kit (helmet, plate carrier, combat
+  shirt, boots, gloves) with a per-player roll of variations seeded by his id, the head, beard and facial-hair colour
+  `FaceMatch` (`scripts/core/face_match.gd`, data from `tools/match_faces.gd`) matches to his portrait, then any Data Edit
+  changes. Team colours tint masked shirt panels, the multicam and the forearm guards. `SoldierStage` (`chars/soldier_stage.gd`)
+  is the turnable soldier used on the player card and in Data Edit.
   **Outfit Lab** (`tools/outfit_lab.tscn`): dress, pose and inspect the modular soldier (a part per slot, clip scrub, rifle,
   bone-following camera presets, bare-body / covered-skin / x-ray / bone debug views, a part-rule inspector that saves the
   `.tres`, auto-reload when a fitter rewrites a part). `godot --path . res://tools/outfit_lab.tscn -- --shots <dir> --parts a,b
@@ -455,7 +477,9 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   (filter by skin group; heads already worn by a league player are tagged IN USE, with an option to hide them), previews the
   morphed result, and applies it on Confirm; Reroll Morph re-rolls the ten sliders. A picked head is stored as `face_ov` in
   the player's row (`FaceSpec.make_override`); renaming a player freezes his current head first so it doesn't change with the
-  name. Save writes only the changed players' lines, and only works when run from the project folder (`res://` is read-only
+  name. **3D look**: a turnable preview with a picker per outfit slot (or "none") and a facial-hair colour; Auto is the
+  standard kit plus the portrait-matched head and beard. Changes are stored as `look3d` in the player's row and apply by
+  player ID in every franchise, including saves made before the edit. Save writes only the changed players' lines, and only works when run from the project folder (`res://` is read-only
   in exported builds). `tools/build_league.gd` regenerates the league and would discard these edits. Test:
   `godot --headless --path . --script res://tests/data_edit_tests.gd`.
 - **Portrait tools** (`tools/portraits/`, Python 3.14 venv, not needed to run the game): `add_sheets.py <sheet>...`
@@ -467,7 +491,9 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   and morale rings, group ratings) that follows the hovered/focused row. Below it is a table you can sort by any
   column (click a header; click again to flip). Free Agents, Progression and Contracts use the same sortable tables.
 - **Player page** (Madden style) with tabs: **Overview** (action rail, morale/health/energy/XP rings, morale
-  factors, OVR at each position and every attribute), **Ratings** (spend skill points), **Contract** (details,
+  factors, the six group ratings, and the player as a 3D soldier in his look and team kit on standby to their right;
+  drag to turn him; Upgrade Ratings opens Player Progression for him), **Ratings** (every attribute, his abilities and his
+  OVR at each position; only the current position is highlighted, read-only tiles have no button plate), **Contract** (details,
   re-sign, negotiate an extension (final-year players in season; an agreed extension is shown), release with a confirm step), **Stats** (a Season / Career toggle: Season lists every match this year - opponent, W/L score and the full line - with the season total; Career is the season-by-season lines and career total), **DNA** (motivations, personality, trust, promise status, trade request, chemistry bonds) and
   **Progression**: every rating change with when and why, newest first by season - level-ups (skill points), training
   camp drills, age decline and end-of-season dev star re-grades - with +/- per stat and OVR before → after.
@@ -682,6 +708,8 @@ godot --headless --path . --script res://tests/fantasy_draft_ui.gd  # fantasy dr
 godot --headless --path . --script res://tests/fx_tests.gd  # UI animation helpers and CapBar end states
 godot --headless --path . --script res://tests/gltf_soldier_tests.gd  # Mixamo-rigged Meshy soldier: asset, clip choice, rifle, team colours
 godot --headless --path . --script res://tests/outfit_lab_tests.gd  # Outfit Lab: loads, dresses, poses
+godot --headless --path . --script res://tests/face_match_tests.gd  # portrait -> 3D head, beard and facial-hair colour
+# soldier_model/soldier_anim/soldier_facing_tests pin their actors to SoldierV2Model (the glTF rifle is posed by skeleton modifiers headless runs don't tick)
 godot --headless --path . --script res://tests/data_edit_tests.gd  # Data Edit model on a scratch copy of league.json
 godot --headless --path . --script res://tests/camp_tests.gd  # focus camp: formula, groups, run-all, determinism
 godot --headless --path . --script res://tests/potential_sort_tests.gd  # POT sort key: grade first, stars tiebreak
@@ -842,5 +870,6 @@ Exit code 0 = pass. The slow part is the stat-sensitivity test, which plays 200 
 - Player mode (#100, #101): create-a-player, combine, draft night, career loop, Hall of Fame path and retirement (done)
 - Career growth (#138, #141): weekly plan, stars, gear, sponsors, wear, cap raises, trade requests (done)
 - First-person layer: 3D combine drills and playable career matches (done; next: more modes, franchise-mode play)
+- 3D soldiers: Meshy/Mixamo model in matches, modular parts and per-player looks, player card, 3D pregame line-ups and postgame MVP (done; next: in-game character editor, more parts, over-the-shoulder view)
 - Visual combat
 - Android and PC exports
