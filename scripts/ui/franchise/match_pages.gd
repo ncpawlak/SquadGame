@@ -16,79 +16,288 @@ func _add_weather_chip(parent: Control, m: ScheduledMatch) -> void:
 	parent.add_child(chip)
 
 
-## Pre-match screen for the user's fixture: both starting fives side by side, Watch or Sim.
+const MATCHUP_ROW_H := 262.0
+
+
+## Pre-match screen for the user's fixture. One framed division: the away card over the home card (flush), each a name
+## plate with an OUTFIT dropdown and the starting five live on a lit stage over the zoomed team logo, and the per-game
+## comparison beside them; a clash chip straddles the seam when the picked kits look alike. MATCH OPTIONS below: Play
+## (player mode), Watch, Sim. The picks live in hub.outfit_picks and are worn only in the watched / played match.
 func matchup(m: ScheduledMatch) -> Control:
 	var s := pages._season()
-	var v := pages._vbox(18)
+	var hub = pages.hub
+	var v := pages._vbox(12)
 	v.add_child(UiKit.label("%s  -  AT %s  -  BEST OF 3:  TDM  -  KING OF THE HILL  -  TDM SUDDEN DEATH" % [s.week_label(m.week).to_upper(), m.field().venue.to_upper()], 16, UiKit.MUTED))
 	_add_weather_chip(v, m)
-	var h := pages._row(20)
-	h.alignment = BoxContainer.ALIGNMENT_CENTER
-	h.add_child(_matchup_side(m.away, "AWAY"))
-	var vs := UiKit.label("@", 54, UiKit.MUTED)
-	vs.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	vs.custom_minimum_size.x = 90
-	vs.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	h.add_child(vs)
-	h.add_child(_matchup_side(m.home, "HOME"))
-	v.add_child(h)
-	var btns := pages._row(20)
-	btns.alignment = BoxContainer.ALIGNMENT_CENTER
-	var watch := UiKit.primary_button("WATCH", func(): pages.hub.watch_match(m), 26)
-	watch.custom_minimum_size = Vector2(260, 64)
-	watch.tooltip_text = "Watch the match live (3D broadcast or tactical map, see Settings)."
-	if s.player_mode:
-		var why: String = pages.hub.play_block_reason(m)
-		var play := UiKit.primary_button("PLAY", func(): pages.hub.play_match(m), 26)
-		play.name = "PlayButton"
-		play.custom_minimum_size = Vector2(260, 64)
-		play.disabled = why != ""
-		play.tooltip_text = why if why != "" else "Play your soldier first person in the 3D match. The result counts; Esc to pause or sim the rest."
-		btns.add_child(play)
-	btns.add_child(watch)
-	var sim := UiKit.button("SIM", pages.hub.sim_week, 26)
-	UiKit.style_skewed(sim)
-	sim.custom_minimum_size = Vector2(260, 64)
-	sim.tooltip_text = "Simulate the match instantly and go to the week's results."
-	btns.add_child(sim)
-	v.add_child(btns)
+	var div := PanelContainer.new()
+	div.add_theme_stylebox_override("panel", _pad_box(UiKit.flat(Color(0.03, 0.035, 0.05, 0.9), 12, 1, Color(1, 1, 1, 0.14)), 10))
+	v.add_child(div)
+	var body := pages._row(10)
+	div.add_child(body)
+	var left := Control.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.size_flags_stretch_ratio = 1.8
+	left.custom_minimum_size.y = MATCHUP_ROW_H * 2
+	body.add_child(left)
+	var cards := VBoxContainer.new()
+	cards.add_theme_constant_override("separation", 0)
+	cards.set_anchors_preset(Control.PRESET_FULL_RECT)
+	left.add_child(cards)
+	var kits: Array = TeamKit.picked_outfits(m.home, m.away, hub.outfit_picks)
+	var use_3d: bool = s.settings.viewer_3d
+	var away_row := _matchup_row(m, m.away, true, kits[1], use_3d)
+	var home_row := _matchup_row(m, m.home, false, kits[0], use_3d)
+	cards.add_child(away_row)
+	cards.add_child(home_row)
+	var chip := _clash_chip()
+	left.add_child(chip)
+	var refresh := func():
+		var k: Array = TeamKit.picked_outfits(m.home, m.away, hub.outfit_picks)
+		away_row.get_meta(&"stage").set_kit(k[1])
+		home_row.get_meta(&"stage").set_kit(k[0])
+		chip.visible = TeamKit.clashes(k[0], k[1])
+	for row in [away_row, home_row]:
+		var ob: OptionButton = row.get_meta(&"outfit")
+		var t: Team = row.get_meta(&"team")
+		ob.item_selected.connect(func(i: int):
+			if i == TeamKit.Style.AUTO:
+				hub.outfit_picks.erase(t.abbrev)
+			else:
+				hub.outfit_picks[t.abbrev] = i
+			refresh.call())
+	chip.visible = TeamKit.clashes(kits[0], kits[1])
+	body.add_child(_tale_of_tape(m))
+	v.add_child(_match_options(m))
 	return v
 
 
-func _matchup_side(t: Team, tag: String) -> Control:
+func _pad_box(sb: StyleBoxFlat, pad: int) -> StyleBoxFlat:
+	sb.content_margin_left = pad
+	sb.content_margin_right = pad
+	sb.content_margin_top = pad
+	sb.content_margin_bottom = pad
+	return sb
+
+
+## Centred on the seam between the two cards, overlapping both.
+func _clash_chip() -> Control:
+	var chip := PanelContainer.new()
+	chip.name = "ClashChip"
+	chip.add_theme_stylebox_override("panel", UiKit.flat(Color(0.32, 0.05, 0.06, 0.97), 16, 2, Color(1, 0.45, 0.45)))
+	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var mc := MarginContainer.new()
+	mc.add_theme_constant_override("margin_left", 14)
+	mc.add_theme_constant_override("margin_right", 16)
+	mc.add_theme_constant_override("margin_top", 5)
+	mc.add_theme_constant_override("margin_bottom", 5)
+	chip.add_child(mc)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 8)
+	mc.add_child(hb)
+	hb.add_child(UiKit.display("!", 18, Color(1, 0.75, 0.3)))
+	hb.add_child(UiKit.label("KITS CLASH  -  outfits look alike", 14, Color(1, 0.9, 0.9)))
+	chip.set_anchors_preset(Control.PRESET_CENTER)
+	chip.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	chip.grow_vertical = Control.GROW_DIRECTION_BOTH
+	chip.z_index = 10
+	return chip
+
+
+## MATCH OPTIONS: Play (player mode), Watch and Sim, all solid buttons.
+func _match_options(m: ScheduledMatch) -> Control:
 	var s := pages._season()
-	var p := UiKit.panel(UiKit.PANEL, 14)
-	p.custom_minimum_size.x = 560
-	var col := pages._vbox(8)
-	p.add_child(col)
-	var head := pages._row(12)
-	var sw := ColorRect.new()
-	sw.color = t.color
-	sw.custom_minimum_size = Vector2(10, 64)
-	head.add_child(sw)
-	var names := pages._vbox(2)
-	names.add_child(UiKit.label(tag, 13, UiKit.MUTED))
-	names.add_child(UiKit.label(t.name, 28, Color.WHITE))
-	names.add_child(UiKit.label("Record %s   -   OVR %d" % [s.record_text(t), t.team_ovr()], 15, UiKit.MUTED))
-	head.add_child(names)
-	col.add_child(head)
-	for sid in t.scheme.slot_ids():
-		var so: Soldier = t.lineup[sid]
-		var r := pages._row(12)
-		r.add_child(Portrait.new(so, 56, t.color, t))
-		var nv := pages._vbox(0)
-		nv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		nv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		nv.add_child(UiKit.label(so.tag(), 20, Color.WHITE))
-		nv.add_child(UiKit.label("%s  -  %s" % [t.scheme.label_for_slot(sid), so.full_name()], 14, UiKit.MUTED))
-		r.add_child(nv)
-		var ovr: int = t.ovr_in_slot(so, sid)
-		var o := UiKit.label(str(ovr), 26, UiKit.ovr_color(ovr))
-		o.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		r.add_child(o)
-		var pick := so
-		col.add_child(_click_wrap(r, func(): pages.open_player(pick), 64))
+	var h := pages._row(20)
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	var lbl := UiKit.display("MATCH OPTIONS", 18, UiKit.MUTED)
+	lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(lbl)
+	if s.player_mode:
+		var why: String = pages.hub.play_block_reason(m)
+		var play := UiKit.primary_button("PLAY", func(): pages.hub.play_match(m), 28)
+		play.name = "PlayButton"
+		play.custom_minimum_size = Vector2(280, 60)
+		play.disabled = why != ""
+		play.tooltip_text = why if why != "" else "Play your soldier first person in the 3D match. The result counts; Esc to pause or sim the rest."
+		h.add_child(play)
+	var watch := UiKit.primary_button("WATCH", func(): pages.hub.watch_match(m), 28)
+	watch.name = "WatchButton"
+	watch.custom_minimum_size = Vector2(280, 60)
+	watch.tooltip_text = "Watch the match live in the 3D broadcast."
+	h.add_child(watch)
+	var sim := Button.new()
+	sim.name = "SimButton"
+	sim.text = "SIM"
+	sim.custom_minimum_size = Vector2(280, 60)
+	sim.tooltip_text = "Simulate the match instantly and go to the week's results."
+	_style_solid(sim)
+	sim.add_theme_font_size_override("font_size", 28)
+	UiKit._hook_pop(sim)
+	sim.pressed.connect(pages.hub.sim_week)
+	h.add_child(sim)
+	return h
+
+
+## A filled, bordered, skewed slate button: as clearly a button as the accent primary, but secondary.
+func _style_solid(b: Button) -> void:
+	var mk := func(bg: Color, bc: Color) -> StyleBoxFlat:
+		var sb := UiKit.flat(bg, 3, 2, bc)
+		sb.skew = Vector2(UiKit.SKEW, 0)
+		sb.shadow_color = Color(0, 0, 0, 0.45)
+		sb.shadow_size = 6
+		sb.shadow_offset = Vector2(0, 3)
+		return sb
+	b.add_theme_stylebox_override("normal", mk.call(Color(0.24, 0.26, 0.32), Color(0.75, 0.78, 0.85)))
+	b.add_theme_stylebox_override("hover", mk.call(Color(0.32, 0.34, 0.42), Color.WHITE))
+	b.add_theme_stylebox_override("focus", mk.call(Color(0.32, 0.34, 0.42), Color.WHITE))
+	b.add_theme_stylebox_override("pressed", mk.call(Color(0.18, 0.19, 0.24), Color.WHITE))
+	b.add_theme_stylebox_override("disabled", mk.call(Color(0.14, 0.15, 0.18), Color(1, 1, 1, 0.2)))
+	b.add_theme_color_override("font_color", Color.WHITE)
+	b.add_theme_color_override("font_hover_color", Color.WHITE)
+	b.add_theme_color_override("font_focus_color", Color.WHITE)
+	b.add_theme_color_override("font_pressed_color", Color.WHITE)
+	UiKit.install_fonts()
+	b.add_theme_font_override("font", UiKit.font_display)
+
+
+## The per-game comparison: both clubs' stats and league ranks as split bars.
+func _tale_of_tape(m: ScheduledMatch) -> Control:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", _pad_box(UiKit.flat(Color(1, 1, 1, 0.03), 8), 18))
+	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var v := pages._vbox(16)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	p.add_child(v)
+	var ttl := UiKit.display("TALE OF THE TAPE", 20, Color.WHITE)
+	ttl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(ttl)
+	var hd := pages._row(10)
+	hd.add_child(UiKit.team_logo(m.away, 40))
+	hd.add_child(UiKit.display(m.away.abbrev, 22, UiKit.accent_of(m.away)))
+	var cap := UiKit.label("PER GAME  (LEAGUE RANK)", 12, UiKit.MUTED)
+	cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hd.add_child(cap)
+	hd.add_child(UiKit.display(m.home.abbrev, 22, UiKit.accent_of(m.home)))
+	hd.add_child(UiKit.team_logo(m.home, 40))
+	v.add_child(hd)
+	for row in pages.hub.compare_rows(m.away, m.home):
+		v.add_child(pages.hub.compare_bar(row, UiKit.accent_of(m.away), UiKit.accent_of(m.home)))
 	return p
+
+
+## One team's card: the zoomed logo behind a left scrim, the name plate + outfit dropdown, and the lit five.
+## Metas: &"team", &"outfit" (the OptionButton), &"stage" (the LineupStage).
+func _matchup_row(m: ScheduledMatch, t: Team, away: bool, kit: Dictionary, use_3d: bool) -> Control:
+	var p := Panel.new()
+	p.name = "AwayRow" if away else "HomeRow"
+	p.custom_minimum_size.y = MATCHUP_ROW_H
+	p.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	p.clip_contents = true
+	var sb := UiKit.flat(t.color.darkened(0.86), 0)
+	if away:
+		sb.corner_radius_top_left = 8
+		sb.corner_radius_top_right = 8
+	else:
+		sb.corner_radius_bottom_left = 8
+		sb.corner_radius_bottom_right = 8
+	sb.border_width_left = 5
+	sb.border_color = t.color
+	p.add_theme_stylebox_override("panel", sb)
+	var tex := UiKit.logo_tex(t.abbrev)
+	if tex:
+		var lg := TextureRect.new()
+		lg.texture = tex
+		lg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		lg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		lg.set_anchors_preset(Control.PRESET_FULL_RECT)
+		lg.offset_top = -MATCHUP_ROW_H * 0.5
+		lg.offset_bottom = MATCHUP_ROW_H * 0.5
+		lg.modulate = Color(1, 1, 1, 0.55)
+		lg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		p.add_child(lg)
+	var scrim := TextureRect.new()
+	var gt := GradientTexture2D.new()
+	var gr := Gradient.new()
+	gr.offsets = PackedFloat32Array([0.0, 0.3, 0.45, 1.0])
+	gr.colors = PackedColorArray([Color(0, 0, 0, 0.9), Color(0, 0, 0, 0.6), Color(0, 0, 0, 0.2), Color(0, 0, 0, 0.2)])
+	gt.gradient = gr
+	gt.width = 256
+	gt.height = 4
+	scrim.texture = gt
+	scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	scrim.stretch_mode = TextureRect.STRETCH_SCALE
+	scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_child(scrim)
+	var h := HBoxContainer.new()
+	h.set_anchors_preset(Control.PRESET_FULL_RECT)
+	h.add_theme_constant_override("separation", 0)
+	p.add_child(h)
+	var ob := _outfit_picker(m, t, away)
+	h.add_child(_matchup_plate(m, t, away, ob))
+	var stage := LineupStage.make(t, kit, func(so: Soldier): pages.open_player(so), use_3d)
+	h.add_child(stage)
+	p.set_meta(&"team", t)
+	p.set_meta(&"outfit", ob)
+	p.set_meta(&"stage", stage)
+	return p
+
+
+func _matchup_plate(m: ScheduledMatch, t: Team, away: bool, ob: OptionButton) -> Control:
+	var s := pages._season()
+	var mc := MarginContainer.new()
+	mc.custom_minimum_size.x = 290
+	for k in ["left", "right", "top", "bottom"]:
+		mc.add_theme_constant_override("margin_" + k, 20)
+	var v := pages._vbox(6)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	mc.add_child(v)
+	var top := pages._row(12)
+	top.add_child(UiKit.team_logo(t, 60))
+	var nv := pages._vbox(-2)
+	nv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	nv.add_child(UiKit.label("AWAY" if away else "HOME", 13, UiKit.MUTED))
+	nv.add_child(UiKit.display(t.name.to_upper(), 24, Color.WHITE))
+	top.add_child(nv)
+	v.add_child(top)
+	var opp: Team = m.home if away else m.away
+	var edge: float = t.scheme.edge_vs(opp.scheme)
+	v.add_child(UiKit.label("%s   -   OVR %d   -   %s" % [s.record_text(t), t.team_ovr(), t.scheme.display_name], 14,
+		UiKit.GOOD if edge > 0 else (UiKit.BAD if edge < 0 else UiKit.MUTED)))
+	var sp := Control.new()
+	sp.custom_minimum_size.y = 6
+	v.add_child(sp)
+	v.add_child(UiKit.label("OUTFIT", 12, UiKit.MUTED))
+	v.add_child(ob)
+	return mc
+
+
+## Auto (the clash-safe default) / Primary / Secondary / Black / White, each with a main + trim swatch.
+func _outfit_picker(m: ScheduledMatch, t: Team, away: bool) -> OptionButton:
+	var ob := OptionButton.new()
+	ob.name = "AwayOutfit" if away else "HomeOutfit"
+	ob.custom_minimum_size = Vector2(230, 40)
+	ob.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	ob.add_theme_font_size_override("font_size", 16)
+	ob.add_theme_stylebox_override("normal", UiKit.flat(Color(0.05, 0.06, 0.09, 0.92), 6, 1, Color(1, 1, 1, 0.22)))
+	ob.add_theme_stylebox_override("hover", UiKit.flat(Color(0.08, 0.09, 0.13, 0.95), 6, 1, UiKit.ACCENT))
+	ob.add_theme_stylebox_override("focus", UiKit.flat(Color(0.08, 0.09, 0.13, 0.95), 6, 1, UiKit.ACCENT))
+	ob.get_popup().add_theme_font_size_override("font_size", 16)
+	ob.tooltip_text = "What %s wear in this match. Auto keeps the two sides apart; looks only, the result is not affected." % t.name
+	var auto_kit: Dictionary = TeamKit.auto_outfits(m.home, m.away)[1 if away else 0]
+	for i in TeamKit.STYLE_NAMES.size():
+		var k: Dictionary = auto_kit if i == TeamKit.Style.AUTO else TeamKit.kit_for(t, i, away)
+		ob.add_icon_item(_swatch(k), "Auto  (match-safe)" if i == TeamKit.Style.AUTO else TeamKit.STYLE_NAMES[i], i)
+	ob.select(pages.hub.outfit_picks.get(t.abbrev, TeamKit.Style.AUTO))
+	return ob
+
+
+func _swatch(k: Dictionary) -> Texture2D:
+	var img := Image.create(30, 18, false, Image.FORMAT_RGBA8)
+	img.fill(Color(1, 1, 1, 0.35))
+	img.fill_rect(Rect2i(1, 1, 20, 16), k["main"])
+	img.fill_rect(Rect2i(21, 1, 8, 16), k["trim"])
+	return ImageTexture.create_from_image(img)
 
 
 ## Wraps `content` in a flat button (content ignores the mouse) so the whole row is clickable.

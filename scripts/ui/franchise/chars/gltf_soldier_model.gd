@@ -9,10 +9,13 @@ extends SoldierModel
 ##   CROUCH crouch / crouch_aiming (engaged or firing), crouch_walk_<dir> while moving
 ##   WALK, RUN, SPRINT  walk_ / run_ / sprint_<dir>: the gait by ground speed (GAITS: the clip that plays nearest 1x,
 ##                      so the planted foot keeps pace with the ground), the nearest of 8 directions to the move hint
-##                      (strafe, backpedal), phase kept across changes, playback rate = ground speed / clip speed
+##                      (strafe, backpedal), phase kept across changes, playback rate = ground speed / the clip's
+##                      stride speed (stride_speed: how fast its planted toe travels), and FootPlant pins each stance
+##                      toe to its spot on the ground, so the feet don't skate at sim speeds
 ##   HIT    by the state he was hit in: hit_crouched / hit_sprinting / hit_walking (walk, run) / hit_standing;
 ##          a non-lethal headshot (the head_hit hint) plays hit_headshot unless crouched
-##   DEATH  by the killing shot: death_front / death_back / death_right / *_headshot / death_crouch_headshot; held on
+##   DEATH  by the killing shot, falling away from the shooter (death_clip): death_front_headshot (front, and his left
+##          with a quarter turn toward it) / death_back / death_back_headshot / death_crouch_headshot / death_right; held on
 ##          its last frame (deterministic: no randomness, the sim is deterministic)
 ##   On the move, reload / peek / celebrate / hit_standing keep their upper body over the gait's hips and legs (LegLayer).
 ## The clips are in place (loop root drift removed by the build tool), so the actor's interpolated positions move him.
@@ -139,6 +142,16 @@ const LEG_BONES := ["Hips", "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase", "
 		"RightToeBase"]
 const LEG_MIN_SPEED := 0.3
 const LEG_RATE := 6.0
+## FootPlant: while he walks, a toe within PLANT_HEIGHT of its standing height is planted and pinned where it landed
+## (two-bone leg IK), so the clips' own foot drift and any rate mismatch never slide it over the ground. A pin further
+## than PLANT_REACH (model metres) from the clip's foot lets go (he turned sharply or was moved); a lifted foot's
+## correction fades over PLANT_FADE seconds, and the whole lock fades in and out with locomotion at PLANT_RATE / s.
+const PLANT_HEIGHT := 0.035
+const PLANT_REACH := 0.14
+const PLANT_FADE := 0.12
+const PLANT_RATE := 8.0
+## How fast (1 / s, exponential) he twists through death_turn as he falls.
+const DEATH_TURN_RATE := 9.0
 ## How fast the rig's two-hand and shoulder weights follow a clip change (per second).
 const RIG_RATE := 8.0
 ## Arm IK: how far the elbow swings from the clip's toward lining the forearm up with the gripping hand (0..1), and the
@@ -158,7 +171,6 @@ static var _right_in_rifle := Transform3D()
 static var _left_in_rifle := Transform3D()
 static var _rifle_solved := false
 static var _solved_base := false
-static var _gait_natural := []
 
 var _rig: Node3D
 var _skel: Skeleton3D
@@ -188,7 +200,8 @@ var _speed := 0.0
 var _clip := &""
 var _dir := "forward"
 var _gait := "walk"
-var _death_clip := &"death_front"
+var _death_clip := &"death_front_headshot"
+var _death_turn := 0.0   # extra yaw toward a shot from his left (death_turn), eased in by advance() while he dies
 var _kick := 0.0
 var _driven := false
 ## The leg layer: gait clip under the upper-body clip, its stride phase (0..1), playback rate and weight.
@@ -197,7 +210,8 @@ var _legs_phase := 0.0
 var _legs_rate := 1.0
 var _legs_w := 0.0
 var _legs_on := false
-var _legs_mod := LegLayer.new()
+var _legs_mod := GltfLegLayer.new()
+var _plant_mod := GltfFootPlant.new()
 var _since_gait := 9.0
 var _standby := Standby.OFF
 var _standby_wait := 0.0
@@ -322,6 +336,9 @@ func _ready() -> void:
 	_legs_mod.name = "LegLayer"
 	_legs_mod.setup(self)
 	_skel.add_child(_legs_mod)
+	_plant_mod.name = "FootPlant"
+	_plant_mod.setup(self)
+	_skel.add_child(_plant_mod)
 	_rig_mod.name = "RifleRig"
 	_rig_mod.setup(self)
 	_skel.add_child(_rig_mod)
@@ -497,7 +514,7 @@ const SKIN_GAMMA := 0.6
 const SKIN_BAKED := Color("#ecbf98")
 ## Kit colour limits (max saturation, min value, max value): team colours are bright UI colours; cloth is duller and dark,
 ## since the broadcast lighting brightens albedo ~3.5x (the baked olive shirt is only ~0.37 sRGB).
-const MUTE_MAIN := Vector3(0.6, 0.08, 0.24)
+const MUTE_MAIN := Vector3(0.5, 0.08, 0.22)
 const MUTE_BASE := Vector3(0.35, 0.06, 0.26)
 const MUTE_TRIM := Vector3(0.6, 0.15, 0.5)
 
@@ -696,12 +713,30 @@ static func gait_for(speed: float, natural: Array, current := "walk") -> String:
 	return GAITS[i]
 
 
-## Each gait's natural forward speed in world metres per second (the clips' "speed" metas times ACTOR_SCALE).
+## Each gait's natural forward speed in world metres per second (its forward clip's stride speed times ACTOR_SCALE).
 func _gait_speeds() -> Array:
-	if _gait_natural.is_empty():
-		for g in GAITS:
-			_gait_natural.append(_anim.get_animation(g + "_forward").get_meta("speed", 1.0) * ACTOR_SCALE)
-	return _gait_natural
+	var out := []
+	for g in GAITS:
+		out.append(_natural(StringName(g + "_forward")))
+	return out
+
+
+## The world ground speed at which `clip`, played at 1x, keeps this body's planted foot still.
+func _natural(clip: StringName) -> float:
+	return stride_speed(_anim.get_animation(clip), _skel) * ACTOR_SCALE
+
+
+## How fast the planted foot of `skel` moves back under him while `anim` plays at 1x, in model metres per second: the
+## ground speed the clip is in step with. The clips' "speed" metas were measured on the Meshy kit body; the base body's
+## legs are shaped differently, so the same clip strides about half as fast on it, and a rate from the meta made its
+## feet slide. Sampled from the tracks by forward kinematics (the live player is not disturbed), cached per body.
+static func stride_speed(anim: Animation, skel: Skeleton3D) -> float:
+	return GltfFootPlant.stride(anim, skel).x
+
+
+## The planted toe's height (skeleton space) while `anim` plays: the ground FootPlant pins feet to.
+static func stride_ground(anim: Animation, skel: Skeleton3D) -> float:
+	return GltfFootPlant.stride(anim, skel).y
 
 
 ## A head hit snaps the head back (hit_headshot, a standing clip: the leg layer keeps a moving soldier striding),
@@ -719,17 +754,28 @@ static func hit_clip(was: StringName, head := false) -> StringName:
 	return &"hit_standing"
 
 
-## Deterministic death by the killing shot (`shot_local`: bullet travel, x right, y back). There is no death-from-left
-## clip, so shots from the left fall front or back.
+## Deterministic death by the killing shot (`shot_local`: bullet travel, x right, y back): he falls the way the bullet
+## travels, away from the shooter. By where each clip actually falls (the pack's names don't say): death_front_headshot
+## is the only one that falls backward, so it is every shot from the front; death_back / death_back_headshot /
+## death_crouch_headshot fall forward (shots from behind); death_right falls to his left (shots from his right). There
+## is no fall to his right, so a shot from his left turns him to face it (death_turn) and he falls backward.
+## death_front also falls forward and is not used.
 static func death_clip(shot_local: Vector2, headshot: bool, crouched: bool) -> StringName:
 	var d := shot_local.normalized() if shot_local.length() > 0.01 else Vector2(0, 1)
-	if headshot and crouched:
-		return &"death_crouch_headshot"
-	if headshot:
-		return &"death_front_headshot" if d.y >= 0.0 else &"death_back_headshot"
 	if d.x < -0.7:    # travelling to his left: shot from his right
 		return &"death_right"
-	return &"death_front" if d.y >= 0.0 else &"death_back"
+	if d.x > 0.7 or d.y >= 0.0:    # from his left (turned to face it) or from the front: falls backward
+		return &"death_front_headshot"
+	if headshot:
+		return &"death_crouch_headshot" if crouched else &"death_back_headshot"
+	return &"death_back"
+
+
+## The yaw (radians, + turns him to his left) he twists through as he dies so death_clip's fall goes away from the
+## shooter: a quarter turn toward a shot from his left, else none.
+static func death_turn(shot_local: Vector2) -> float:
+	var d := shot_local.normalized() if shot_local.length() > 0.01 else Vector2(0, 1)
+	return PI * 0.5 if d.x > 0.7 else 0.0
 
 
 func _play(clip: StringName, blend: float, restart: bool) -> void:
@@ -755,11 +801,11 @@ static func _is_gait(clip: StringName) -> bool:
 	return s.begins_with("walk_") or s.begins_with("run_") or s.begins_with("sprint_") or s.begins_with("crouch_walk_")
 
 
-## Playback rate: gaits follow the ground speed (clip speed from the build tool's "speed" meta), hits are sped up.
+## Playback rate: gaits follow the ground speed (the clip's stride speed on this body), hits are sped up.
 func _rate(clip: StringName) -> float:
 	var a := _anim.get_animation(clip)
 	if _is_gait(clip):
-		var natural: float = a.get_meta("speed", 0.0) * ACTOR_SCALE
+		var natural := _natural(clip)
 		return clampf(_speed / natural, RATE_MIN, RATE_MAX) if natural > 0.0 and _speed > 0.05 else 1.0
 	if String(clip).begins_with("hit_"):
 		return maxf(1.0, a.length / HIT_SHOWN)
@@ -800,7 +846,7 @@ func stroll(speed: float, blend := 0.2) -> void:
 	_rifle.visible = false
 	_rig_mod.active = false
 	_play(WALK_UNARMED, blend, true)
-	var natural: float = _anim.get_animation(WALK_UNARMED).get_meta("speed", 0.0) * ACTOR_SCALE
+	var natural := _natural(WALK_UNARMED)
 	_anim.speed_scale = clampf(speed / natural, RATE_MIN, RATE_MAX) if natural > 0.0 else 1.0
 	_standby_wait = INF
 
@@ -835,6 +881,10 @@ func rifle_rig() -> SkeletonModifier3D:
 	return _rig_mod
 
 
+func foot_plant() -> SkeletonModifier3D:
+	return _plant_mod
+
+
 func kick() -> void:
 	_kick = 1.0
 
@@ -842,6 +892,7 @@ func kick() -> void:
 func begin_death(shot_local: Vector2, headshot: bool, _ragdoll := false) -> void:
 	var crouched := _state == CROUCH or (_state == HIT and _prev_state == CROUCH)
 	_death_clip = death_clip(shot_local, headshot, crouched)
+	_death_turn = death_turn(shot_local)
 
 
 ## Driven (the replay): the clips advance only in advance(), on the replay's scaled clock, so a slow-motion kill
@@ -860,12 +911,17 @@ func settle_death() -> void:
 		return
 	_anim.play(_clip, 0.0)
 	_anim.seek(_anim.get_animation(_clip).length, true)
+	_rig.rotation.y = PI + _death_turn
 	_rig_mod.snap()
 
 
 func advance(delta: float) -> void:
 	if _driven:
 		_anim.advance(delta)
+	if _state == DEATH:
+		_rig.rotation.y = lerp_angle(_rig.rotation.y, PI + _death_turn, 1.0 - exp(-DEATH_TURN_RATE * delta))
+	else:
+		_rig.rotation.y = PI
 	_since_gait += delta
 	_legs_w = move_toward(_legs_w, 1.0 if _legs_on else 0.0, delta * LEG_RATE)
 	if _legs_clip != &"" and (_legs_on or _legs_w > 0.0):
@@ -888,49 +944,3 @@ func kick_offset() -> float:
 ## The leg layer's weight now (0 = the upper-body clip's own legs) and its gait clip; for tests and tools.
 func leg_layer() -> Array:
 	return [_legs_w, _legs_clip]
-
-
-## Poses the hips and legs from the leg layer's gait clip (see LEG_LAYER_CLIPS), before RifleRig.
-class LegLayer extends SkeletonModifier3D:
-	var model: GltfSoldierModel
-	var _bones := {}             # bone name -> index
-	var _tracks := {}            # clip -> {bone name: [rotation track, position track]}
-
-	func setup(m: GltfSoldierModel) -> void:
-		model = m
-		for b in LEG_BONES:
-			_bones[b] = m._skel.find_bone("mixamorig_" + b)
-
-	func _clip_tracks(clip: StringName) -> Dictionary:
-		if not _tracks.has(clip):
-			var a := model._anim.get_animation(clip)
-			var d := {}
-			for i in a.get_track_count():
-				var bone := String(a.track_get_path(i).get_concatenated_subnames()).trim_prefix("mixamorig_")
-				if not bone in LEG_BONES:
-					continue
-				if not d.has(bone):
-					d[bone] = [-1, -1]
-				if a.track_get_type(i) == Animation.TYPE_ROTATION_3D:
-					d[bone][0] = i
-				elif a.track_get_type(i) == Animation.TYPE_POSITION_3D:
-					d[bone][1] = i
-			_tracks[clip] = d
-		return _tracks[clip]
-
-	func _process_modification_with_delta(_delta: float) -> void:
-		var w := model._legs_w
-		if w <= 0.0 or model._legs_clip == &"":
-			return
-		var sk := get_skeleton()
-		var a := model._anim.get_animation(model._legs_clip)
-		var t := model._legs_phase * a.length
-		var tr := _clip_tracks(model._legs_clip)
-		for b in tr:
-			var i: int = _bones[b]
-			if i < 0:
-				continue
-			if tr[b][0] >= 0:
-				sk.set_bone_pose_rotation(i, sk.get_bone_pose_rotation(i).slerp(a.rotation_track_interpolate(tr[b][0], t), w))
-			if tr[b][1] >= 0:
-				sk.set_bone_pose_position(i, sk.get_bone_pose_position(i).lerp(a.position_track_interpolate(tr[b][1], t), w))

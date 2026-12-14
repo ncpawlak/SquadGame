@@ -266,7 +266,7 @@ func update_lod(cam_pos: Vector3, force := -1) -> void:
 
 
 ## The killing shot: where the shooter stood and whether it was a headshot. Call before the snapshot that has alive = false;
-## the fall (backward from the front, a slump from behind, a spin from the flank, a snap-back for a headshot) follows it.
+## the fall (away from the shooter: backward from the front, forward from behind, sideways from the flank) follows it.
 func notify_kill(killer_pos: Vector2, headshot := false) -> void:
 	_kill_from = killer_pos
 	_kill_head = headshot

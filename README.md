@@ -140,7 +140,14 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   (DIV / WC) for the current playoff picture. League → Playoffs shows the projected logo bracket in-season and the live
   bracket in the playoffs. Ties: match W/L, then head-to-head, then game differential (games won − lost across the best-of-3
   matches), then TDM point differential.
-- **Match day**: Play Week opens a matchup screen (both starting fives, OVRs; click a soldier for his player card) with **Watch** and **Sim**.
+- **Match day**: Play Week opens a matchup screen (`match_pages.gd` `matchup()`, rows from `chars/lineup_stage.gd`): the away
+  starting five on top and the home five below, split by an **@**. Each row stands live 3D soldiers in a V over the team's
+  zoomed logo, with a spotlight on each man and a callsign + OVR pill (click a pill for his player card). On web or with
+  the 3D viewer off, the rows show portraits instead. Each row has an **Outfit** dropdown (Auto / Primary / Secondary /
+  Black / White, from `TeamKit.Style`) that re-dresses that five at once. A red **CLASH** chip on the seam warns when
+  both mains are too close. The picks are cosmetic only: they are worn in the watched or played match (`TeamKit.choice`),
+  never saved, never touch the sim, and reset after the match. Per-game comparison stats sit on the right, and
+  **MATCH OPTIONS** (Play / **Watch** / **Sim**) sit below. Page headers are just Back plus the title (no breadcrumb).
   Sim plays the week behind the loading screen. Watch opens the live viewer (`scripts/ui/franchise/match_viewer.gd`): a top-down
   tactical map with walls (block movement and sight), crates (low cover) and the hill; soldiers are circles in team
   colours with their callsign, moving and fighting in real time. Shots draw a tracer + muzzle flash and a pop-up
@@ -184,7 +191,7 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   in place; also writes the team mask and `assets/weapons/m4/`). `chars/gltf_soldier_model.gd` (`GltfSoldierModel`) plays
   it in the broadcast viewer: 8-direction walk / run / sprint / crouch-walk clips picked from the move hint, the gait
   (walk / run / sprint) chosen by ground speed so the clip plays near 1x and the feet don't slide, idle / aim / crouch-aim / reload / victory, hit reactions by the state he was hit in, and a deterministic
-  death clip by the killing shot's direction.   The M4 is placed each frame by a `RifleRig` skeleton modifier (`chars/gltf_rifle_rig.gd`): along the line between the palms, with the stock pinned in the
+  death clip by the killing shot's direction.   The M4 is placed each frame by a `RifleRig` skeleton modifier (`chars/gltf_rifle_rig.gd`; the leg layer and foot plant modifiers are `gltf_leg_layer.gd` and `gltf_foot_plant.gd`): along the line between the palms, with the stock pinned in the
   right shoulder for the aim clips and both arms IK'd onto the pistol grip and vertical foregrip (left palm facing in, fingers curled round it; one-handed for reload, victory and
   deaths). Its muzzle is at `get_muzzle()`. `chars/gltf_soldier_kit.gdshader` paints the kit through an RGBA mask
   (R shirt, G trousers, B skin, A armband): the shirt takes the team's main colour, the trousers the base colour (solid, or the
@@ -699,6 +706,7 @@ godot --headless --path . --script res://tests/save_tests.gd    # save/load roun
 godot --headless --path . --script res://tests/save_format_tests.gd  # save format: committed v1 fixture loads, version gate, migrations (fast)
 godot --headless --path . --script res://tests/code_lint_tests.gd  # guardrails: long functions/files, unseeded sim randomness, upward deps (fast; -- --update-baseline)
 godot --headless --path . --script res://tests/ledger_tests.gd  # stat ledger: phase split, once-only recording, saves (fast; ONLY=test_a,test_b)
+godot --headless --path . --script res://tests/matchup_outfit_tests.gd  # Matchup outfit picks, clash chip, picks worn then cleared, no breadcrumb
 godot --headless --path . --script res://tests/ability_tests.gd  # player abilities: tiers, slots, locking, saves (fast; ONLY=test_a,test_b)
 godot --headless --path . --script res://tools/ability_distribution.gd  # dev tool: how many players qualify for each ability at candidate cut-offs
 godot --headless --path . --script res://tests/player_mode_tests.gd  # player mode 1: archetypes, created soldier, saves
