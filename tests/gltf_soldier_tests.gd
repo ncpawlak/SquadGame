@@ -67,6 +67,17 @@ func _run() -> void:
 	var top := _bone(skel, "mixamorig_HeadTop_End").y
 	_check(top > 1.65 and top < 1.95, "stands about 1.8 m tall in idle (head top %.2f)" % top)
 	_check(_bone(skel, "mixamorig_LeftToeBase").y < 0.15, "feet on the ground in idle")
+	# where each death clip's head ends up (the rig faces +Z, his left is +X): death_clip relies on these
+	var falls := {&"death_front_headshot": Vector3(0, 0, -1), &"death_back": Vector3(0, 0, 1),
+		&"death_back_headshot": Vector3(0, 0, 1), &"death_crouch_headshot": Vector3(0, 0, 1), &"death_right": Vector3(1, 0, 0)}
+	for c in falls:
+		anim.play(c)
+		anim.seek(0.0, true)
+		var h0 := _bone(skel, "mixamorig_Head")
+		anim.seek(anim.get_animation(c).length, true)
+		var fell := _bone(skel, "mixamorig_Head") - h0
+		fell.y = 0.0
+		_check(fell.dot(falls[c]) > 0.4, "%s falls %s (head moved %s)" % [c, falls[c], fell])
 	rig.queue_free()
 
 	# --- clip choice (pure, deterministic)
@@ -80,11 +91,16 @@ func _run() -> void:
 		and GltfSoldierModel.hit_clip(SoldierModel.RUN) == &"hit_walking" and GltfSoldierModel.hit_clip(SoldierModel.AIM) == &"hit_standing", "hit variant by state")
 	_check(GltfSoldierModel.hit_clip(SoldierModel.RUN, true) == &"hit_headshot" and GltfSoldierModel.hit_clip(SoldierModel.AIM, true) == &"hit_headshot" \
 		and GltfSoldierModel.hit_clip(SoldierModel.CROUCH, true) == &"hit_crouched", "a head hit snaps back, except crouched")
-	_check(GltfSoldierModel.death_clip(Vector2(0, 1), false, false) == &"death_front", "shot from the front")
+	# every death falls away from the shooter (see death_clip for which way each clip really falls)
+	_check(GltfSoldierModel.death_clip(Vector2(0, 1), false, false) == &"death_front_headshot", "shot from the front falls backward")
+	_check(GltfSoldierModel.death_clip(Vector2(0, 1), false, true) == &"death_front_headshot", "crouched shot from the front falls backward")
 	_check(GltfSoldierModel.death_clip(Vector2(0, -1), false, false) == &"death_back", "shot from behind")
 	_check(GltfSoldierModel.death_clip(Vector2(-1, 0), false, false) == &"death_right", "shot from the right")
+	_check(GltfSoldierModel.death_clip(Vector2(1, 0), false, false) == &"death_front_headshot"
+			and GltfSoldierModel.death_turn(Vector2(1, 0)) > 1.5, "shot from the left: turns to face it, falls backward")
+	_check(GltfSoldierModel.death_turn(Vector2(0, 1)) == 0.0 and GltfSoldierModel.death_turn(Vector2(-1, 0)) == 0.0, "no turn otherwise")
 	_check(GltfSoldierModel.death_clip(Vector2(0, -1), true, false) == &"death_back_headshot", "headshot from behind")
-	_check(GltfSoldierModel.death_clip(Vector2(1, 0), true, true) == &"death_crouch_headshot", "crouched headshot")
+	_check(GltfSoldierModel.death_clip(Vector2(0, -1), true, true) == &"death_crouch_headshot", "crouched headshot from behind")
 	_check(GltfSoldierModel.death_clip(Vector2(0.3, 0.8), false, false) == GltfSoldierModel.death_clip(Vector2(0.3, 0.8), false, false), "death choice is deterministic")
 
 	# --- the model
@@ -95,7 +111,8 @@ func _run() -> void:
 	m.set_hint({"move": Vector2(1, 0)})
 	m.set_state(SoldierModel.RUN, false, 2.2, 0.1)
 	_check(m.current_clip() == &"walk_right", "a sim-speed run sideways strides with walk_right (%s)" % m.current_clip())
-	var foot: float = ap.speed_scale * ap.get_animation(m.current_clip()).get_meta("speed") * GltfSoldierModel.ACTOR_SCALE
+	var mskel0: Skeleton3D = m.find_children("*", "Skeleton3D", true, false)[0]
+	var foot: float = ap.speed_scale * GltfSoldierModel.stride_speed(ap.get_animation(m.current_clip()), mskel0) * GltfSoldierModel.ACTOR_SCALE
 	_check(absf(foot - 2.2) < 0.05, "stride speed matches the ground speed, no foot slide (%.2f m/s)" % foot)
 	m.set_state(SoldierModel.RUN, false, 6.0, 0.1)
 	_check(m.current_clip() == &"walk_right", "a gait flip within GAIT_HOLD is ignored (%s)" % m.current_clip())
@@ -221,6 +238,11 @@ func _run() -> void:
 	_check(has.all(func(h): return h), "mask has shirt, trousers, skin and armband texels %s" % [has])
 
 	# death and respawn
+	m.begin_death(Vector2(1, 0), false)
+	m.set_state(SoldierModel.DEATH, false, 0.0, 0.1)
+	await _step(m, 0.5)
+	_check(m.current_clip() == &"death_front_headshot" and absf(angle_difference(m._rig.rotation.y, PI + PI / 2)) < 0.1,
+			"shot from his left: turns toward it as he falls (yaw %.2f)" % m._rig.rotation.y)
 	m.begin_death(Vector2(0, -1), false)
 	m.set_state(SoldierModel.DEATH, false, 0.0, 0.1)
 	_check(m.current_clip() == &"death_back", "death plays the chosen clip")
@@ -231,7 +253,44 @@ func _run() -> void:
 	ap.speed_scale = 1.0
 	await _step(m, 0.3)
 	_check(_bone(mskel, "mixamorig_Head").y > 1.4, "respawn stands him back up")
+	_check(is_equal_approx(m._rig.rotation.y, PI), "respawn faces him forward again")
 	m.queue_free()
+
+	# --- foot plant: walking at sim speed, a planted toe holds its spot on the ground
+	var mover := Node3D.new()
+	mover.scale = Vector3.ONE * GltfSoldierModel.ACTOR_SCALE    # as SoldierActor carries him
+	root.add_child(mover)
+	var fp := GltfSoldierModel.new()
+	mover.add_child(fp)
+	await process_frame
+	var fskel: Skeleton3D = fp.find_children("*", "Skeleton3D", true, false)[0]
+	var pm: GltfSoldierModel.FootPlant = fp.foot_plant()
+	fp.set_hint({"move": Vector2(0, -1)})
+	fp.set_state(SoldierModel.RUN, false, 2.2, 0.1)
+	var fap: AnimationPlayer = fp.find_children("*", "AnimationPlayer", true, false)[0]
+	fap.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL    # headless frames aren't 1/60 s
+	var slip := {"held": 0, "worst": 0.0}
+	var toe_last := [null, null]
+	var on_update := func() -> void:
+		for i in pm._legs.size():
+			var toe: Vector3 = fskel.global_transform * fskel.get_bone_global_pose(pm._legs[i][3]).origin
+			if pm._locked[i] and toe_last[i] != null and pm.weight >= 1.0:    # steady stride, past the fade-in
+				slip.held += 1
+				slip.worst = maxf(slip.worst, Vector2(toe.x - toe_last[i].x, toe.z - toe_last[i].z).length())
+			toe_last[i] = toe if pm._locked[i] else null
+	fskel.skeleton_updated.connect(on_update)
+	for i in 90:
+		mover.position.z -= 2.2 / 60.0
+		fp.advance(1.0 / 60.0)
+		fap.advance(1.0 / 60.0)
+		await process_frame
+	fskel.skeleton_updated.disconnect(on_update)
+	_check(pm.weight > 0.99 and slip.held > 30 and slip.worst < 0.01, "a planted foot stays put while he walks (%d frames held, worst slip %.3f m)" % [slip.held, slip.worst])
+	fap.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
+	fp.set_state(SoldierModel.IDLE, false, 0.0, 0.1)
+	await _step(fp, 0.5)
+	_check(pm.weight == 0.0, "foot plant lets go when he stops striding")
+	mover.queue_free()
 
 	# --- standby (menus, line-ups): breathing idle with random fidgets, or rifle_idle armed
 	var sm := GltfSoldierModel.new()

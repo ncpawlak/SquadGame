@@ -210,6 +210,7 @@ static func _material(p: SoldierPart, mesh: ArrayMesh = null, variant := "") -> 
 		sh.set_shader_parameter("mask_tex", mask)
 		sh.set_shader_parameter("mean_lum", mean_luminance(p, mask))
 		sh.set_shader_parameter("detail", TINT[role].detail)
+		sh.set_shader_parameter("strength", TINT[role].strength)
 		mat = sh
 	_materials[key] = mat
 	return mat
@@ -217,10 +218,12 @@ static func _material(p: SoldierPart, mesh: ArrayMesh = null, variant := "") -> 
 
 const BEARD_SHADER := preload("res://scripts/ui/franchise/chars/parts/beard.gdshader")
 const TINT_SHADER := preload("res://scripts/ui/franchise/chars/parts/part_tint.gdshader")
-## Per tint role, how much of the cloth's own light and dark survives under the team colour.
+## Per tint role, how the team colour is dyed in (part_tint.gdshader): `detail` = how hard the cloth's own light and dark
+## is pushed (>1 deepens the folds of a near-flat panel), `strength` = how much of the bake it covers (the camo's specks
+## less, so they stay a camo tone instead of confetti).
 const TINT := {
-	"main": {"detail": 0.75},
-	"base": {"detail": 0.5},
+	"main": {"detail": 1.5, "strength": 0.8},
+	"base": {"detail": 1.0, "strength": 0.6},
 }
 
 

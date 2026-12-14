@@ -42,6 +42,8 @@ const CLIPS := {
 	"death from back headshot": ["death_back_headshot", false],
 	"death crouching headshot front": ["death_crouch_headshot", false],
 }
+# The pack's death names don't match the falls: only "death from front headshot" falls backward; "death from the
+# front" falls forward like the back ones. GltfSoldierModel.death_clip maps by the actual fall.
 const DIRS := ["forward", "forward left", "forward right", "left", "right", "backward", "backward left", "backward right"]
 
 var src := ""
