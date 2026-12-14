@@ -135,6 +135,9 @@ var _reel: Array = []
 var _reel_i := -1
 var _reel_on := false
 var _sun_mask := 0xFFFFF
+## Player mode: the soldier a person drives over the shoulder (set before adding the viewer; -1 = a watched match).
+var pilot_id := -1
+var _pilot: Node = null   # PilotMode, loaded only when piloting (a static reference would make the two scripts cyclic)
 
 var _svc: SubViewportContainer
 var _vp: SubViewport
@@ -220,6 +223,8 @@ func _ready() -> void:
 	_layout()
 	_apply_quality()
 	set_speed(speed)
+	if pilot_id >= 0:
+		_pilot = load("res://scripts/ui/franchise/pilot/pilot_mode.gd").attach(self, pilot_id)
 	_push_all(true)
 	cam.snap()
 	cam.update(0.016, _cam_soldiers())
@@ -822,7 +827,7 @@ func clutch_active() -> bool:
 
 
 func _clutch_start(killer_pos: Vector2, punch: bool = true) -> void:
-	if _rp != Replay.NONE or intro != null or victory != null or _instant_final:
+	if _rp != Replay.NONE or intro != null or victory != null or _instant_final or _pilot != null:
 		return
 	_clutch_t = 0.0
 	_clutch_punch = punch
@@ -864,6 +869,8 @@ func _clutch_tick(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	advance(delta)
+	if _pilot != null:
+		_pilot.frame(delta)
 	for i in 2:
 		if _celebrate[i] > 0.0:
 			_celebrate[i] -= delta
@@ -882,8 +889,8 @@ func _process(delta: float) -> void:
 			intro.set_lineup_anchors(istage.lineup_team, istage.lineup_anchors)
 	elif _vstage_live:
 		vstage.update(delta)
-	elif _rp_stage != null:
-		pass   # the replay director owns the camera
+	elif _rp_stage != null or _pilot != null:
+		pass   # the replay director / the player's shoulder camera owns the camera
 	else:
 		cam.update(delta, _cam_soldiers())
 	_replay_frame(delta)
@@ -1176,7 +1183,7 @@ func _declutter_plates() -> void:
 	var dist := {}
 	for id in ids:
 		var a: SoldierActor = actors[id]
-		a.show_nameplate = true
+		a.show_nameplate = _pilot == null or id != pilot_id   # (not his own, in front of the camera)
 		var wp := a.position + Vector3(0, 2.9, 0)
 		pos[id] = c3.unproject_position(wp) if not c3.is_position_behind(wp) else Vector2(-9999, -9999)
 		dist[id] = c3.global_position.distance_to(wp)

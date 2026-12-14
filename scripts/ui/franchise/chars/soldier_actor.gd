@@ -62,6 +62,11 @@ var callsign := "":
 var team_color := Color.WHITE
 ## Seconds of viewer time per engine tick: 0.5 / viewer speed. Set with set_playback_speed().
 var tick_seconds := ENGINE_TICK
+## Player mode (PilotMode): >= 0 means a person drives him. The controller sets his position every frame; this is his speed
+## (m/s, picks the gait) and drive_move his travel direction (world space, picks the direction-aware gait).
+var drive_speed := -1.0
+var drive_move := Vector3.ZERO
+var _driven_from := Vector3.ZERO
 ## Set true by the viewer for a goal / round / match win; overrides everything but death and hit.
 var celebrating := false
 ## Splash / snow-kick particles at the feet in a weather patch. The viewer turns this off on the Low quality tier.
@@ -382,11 +387,15 @@ func push_snapshot(s: Dictionary) -> void:
 func _process(delta: float) -> void:
 	_elapsed += delta
 	var t := clampf(_elapsed / maxf(tick_seconds, 0.01), 0.0, 1.0)
-	var prev := position
-	position = _from.lerp(_to, t)
+	var prev := _driven_from if drive_speed >= 0.0 else position
+	if drive_speed >= 0.0:   # player mode: the controller placed him this frame
+		_driven_from = position
+		t = 0.0
+	else:
+		position = _from.lerp(_to, t)
 	var moved := position - prev
 	var inst := moved.length() / maxf(delta, 0.0001)
-	_speed = lerpf(_speed, inst if t < 1.0 else 0.0, 1.0 - exp(-14.0 * delta))
+	_speed = drive_speed if drive_speed >= 0.0 else lerpf(_speed, inst if t < 1.0 else 0.0, 1.0 - exp(-14.0 * delta))
 	_hit_left = maxf(_hit_left - delta, 0.0)
 	if _hit_left <= 0.0:
 		_hit_head = false
@@ -531,7 +540,7 @@ func _hint(sight: Variant) -> Dictionary:
 		h["lean_side"] = side
 	else:
 		h["over"] = false
-	var mv := _to - _from
+	var mv := drive_move if drive_speed >= 0.0 else _to - _from
 	if _speed > RUN_SPEED_MIN and mv.length() > 0.01:
 		var l := b.inverse() * mv.normalized()
 		h["move"] = Vector2(l.x, l.z)
