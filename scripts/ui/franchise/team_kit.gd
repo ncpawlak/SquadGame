@@ -22,9 +22,64 @@ const MIN_DELTA_L := 28.0
 ## Rings are tiny on screen, so two rings must be further apart than two kits.
 const RING_MIN_DELTA_E := 45.0
 
+## OUTFIT PICK (the Matchup screen): per team, AUTO (the clash rule above) or a forced main kit: the team's primary,
+## its secondary, black or white. Black and white take whichever team colour stands out more on them as trim.
+## Purely visual: the sim never reads it, so results do not change.
+enum Style { AUTO, PRIMARY, SECONDARY, BLACK, WHITE }
+const STYLE_NAMES := ["Auto", "Primary", "Secondary", "Black", "White"]
+const BLACK_MAIN := Color(0.11, 0.11, 0.12)
+const WHITE_MAIN := Color(0.92, 0.92, 0.94)
+## The picks for the match being launched, team abbrev -> Style; set by the hub just before Watch / Play and cleared
+## when that match ends, so every 3D caller of `outfits` (viewer, first-person match, intro) honours it unchanged.
+static var choice := {}
 
-## [{main: Color, trim: Color}, {main, trim}] for [home, away].
+
+## One team's kit in a forced style (AUTO gives the no-opponent default, as `team_kit`).
+static func kit_for(t: Team, style: int, away := false) -> Dictionary:
+	var p := kit(t.color)
+	var s := kit(t.color2)
+	var main: Color
+	var want: Color
+	match style:
+		Style.PRIMARY:
+			main = p
+			want = s
+		Style.SECONDARY:
+			main = s
+			want = p
+		Style.BLACK, Style.WHITE:
+			main = BLACK_MAIN if style == Style.BLACK else WHITE_MAIN
+			want = p if delta_e(main, p) >= delta_e(main, s) else s
+		_:
+			return team_kit(t, away)
+	return {"main": main, "trim": _trim(main, want), "base": BASE_AWAY if away else BASE_HOME}
+
+
+## True when two kits' main colours fail the clash rule (too alike to tell apart at a glance).
+static func clashes(a: Dictionary, b: Dictionary) -> bool:
+	return not _clear(a["main"], b["main"])
+
+
+## [{main: Color, trim: Color, base: Color}, {...}] for [home, away]: the automatic kits, with any team in `choice`
+## wearing its picked style instead.
 static func outfits(home: Team, away: Team) -> Array:
+	return picked_outfits(home, away, choice)
+
+
+## As `outfits`, with `picks` (team abbrev -> Style) in place of `choice`: what the Matchup screen previews.
+static func picked_outfits(home: Team, away: Team, picks: Dictionary) -> Array:
+	var kits := auto_outfits(home, away)
+	var hs: int = picks.get(home.abbrev, Style.AUTO)
+	var as_: int = picks.get(away.abbrev, Style.AUTO)
+	if hs != Style.AUTO:
+		kits[0] = kit_for(home, hs, false)
+	if as_ != Style.AUTO:
+		kits[1] = kit_for(away, as_, true)
+	return kits
+
+
+## The automatic kits [home, away] by the clash rule, ignoring `choice`.
+static func auto_outfits(home: Team, away: Team) -> Array:
 	var h_main := kit(home.color)
 	var h_trim := _trim(h_main, kit(home.color2))
 	var a_default := kit(away.color2)

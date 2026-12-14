@@ -35,6 +35,7 @@
     "intro_facts_tests":          {"tags": ["fast"]},
     "intro_sequence_tests":       {"tags": ["fast", "ui"]},
     "ledger_tests":               {"tags": ["fast"]},
+    "matchup_outfit_tests":       {"tags": ["fast", "ui"]},
     "nav_audit":                  {"tags": ["fast", "ui"]},
     "parallel_sim_tests":         {"tags": ["slow", "sim"], "timeout_sec": 1800},
     "outfit_lab_tests":           {"tags": ["fast", "ui"]},
