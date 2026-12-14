@@ -29,6 +29,19 @@ var _rays: Node3D
 var _env: Environment
 var _winner_actors: Array = []
 var _kits: Array = []   # [{main, trim}] winner first
+var _field_arena: Arena3D
+var _field_root: Node3D
+var _field_mvp: GltfSoldierModel
+var _field_rig: Dictionary = {}
+var _field_hidden: Array = []
+var _field_sun0 := 1.0
+var _field_amb0 := 1.0
+var _field_sky0 := 1.0
+var _field_fogl0 := 1.0
+var _field_lamps0 := true
+var _field_mates: Array[GltfSoldierModel] = []
+## Where the MVP's team mates stand behind him (he is at the origin facing -Z, the camera on the -Z side).
+const MATE_SPOTS: Array[Vector3] = [Vector3(-1.7, 0, 4.6), Vector3(1.7, 0, 4.6), Vector3(-4.3, 0, 5.6), Vector3(4.3, 0, 5.6)]
 
 
 func _init() -> void:
@@ -333,10 +346,173 @@ func update(delta: float) -> void:
 			cam.fov = 40.0
 			if _rays != null and not reduced:
 				_rays.rotation.y = sin(_t * 0.35) * 0.25
+		&"mvp_field":
+			_field_frame()
 
 
 ## Back to the arena (the viewer is closing, or the screen was skipped past): nothing to restore but particles.
 func end() -> void:
 	_free_confetti()
+	_release_field()
 	if _stage_root != null:
 		_stage_root.visible = false
+
+
+func _exit_tree() -> void:
+	_release_field()
+
+
+# --- MVP on the field (Meshy model) -----------------------------------------------------------------
+
+## True when the MVP can be shown as the Meshy model in the middle of the real field (else the podium stage).
+static func field_mvp_available() -> bool:
+	return IntroLineup.available()
+
+
+## The player of the match in the middle of the field as the Meshy base body in his look and kit, cheering (one
+## celebration after another), under a spotlight with the arena lights down and the crowd up; everyone else and the
+## field props are hidden, confetti in his kit colours. The camera orbits in close. `actors`: every SoldierActor.
+## `mates`: the winning side's other soldiers, who stand applauding further back in the half-light behind him.
+func begin_mvp_field(arena: Arena3D, actors: Array, so: Soldier, mates: Array = []) -> void:
+	_beat = &"mvp_field"
+	_t = 0.0
+	_free_confetti()
+	_field_arena = arena
+	for a: SoldierActor in actors:
+		if is_instance_valid(a) and a.visible:
+			a.celebrating = false
+			a.visible = false
+			_field_hidden.append(a)
+	arena.set_props_visible(false)
+	if arena._venue != null and arena._venue.lamps_node != null:
+		_field_lamps0 = arena._venue.lamps_node.visible
+		arena._venue.lamps_node.visible = false   # lit strips float as stray lines with the lights down
+	arena.set_crowd_mood(1.0, 0.0, 0.9)
+	_field_sun0 = arena.sun.light_energy if arena.sun != null else 1.0
+	var env := _arena_env()
+	if env != null:
+		_field_amb0 = env.ambient_light_energy
+		_field_sky0 = env.background_energy_multiplier
+		_field_fogl0 = env.fog_light_energy
+	var kit: Dictionary = _kits[1]
+	_field_root = Node3D.new()
+	_field_root.name = "FieldMvp"
+	add_child(_field_root)
+	var was := GltfSoldierModel.base_body
+	GltfSoldierModel.base_body = true
+	_field_mvp = GltfSoldierModel.new()
+	GltfSoldierModel.base_body = was
+	if so != null:
+		_field_mvp.set_loadout(SoldierLook3D.loadout_for(so))
+		_field_mvp.set_hair(SoldierLook3D.hair_for(so))
+	_field_mvp.set_outfit(kit["main"], kit["trim"], kit.get("base", Color(0, 0, 0, 0)))
+	_field_mvp.scale = Vector3.ONE * GltfSoldierModel.ACTOR_SCALE
+	_field_root.add_child(_field_mvp)   # faces -Z: the broadcast side
+	_field_mvp.set_standby(GltfSoldierModel.Standby.CHEER)
+	_field_rig = IntroLineup.light_rig(_field_root, Vector3.ZERO, kit["ring"])
+	_add_field_mates(mates, kit)
+	for spec in [[Vector3(4.5, 6.5, -7.0), (kit["main"] as Color).lightened(0.3), 3.0], [Vector3(-4.0, 6.0, 5.0), kit["ring"], 5.0]]:
+		var s := SpotLight3D.new()
+		s.light_color = spec[1]
+		s.light_energy = spec[2]
+		s.spot_range = 24.0
+		s.spot_angle = 30.0
+		s.spot_attenuation = 0.7
+		_field_root.add_child(s)
+		s.position = spec[0]
+		s.look_at(Vector3(0, 1.2, 0), Vector3.UP)
+	cam.environment = null
+	cam.current = true
+	if not reduced:
+		_make_confetti(Vector3(0.0, 10.0, 0.0), kit)
+
+
+## Up to four of the MVP's team mates in a shallow arc behind him (beyond the reach of his spotlight, so they read as
+## silhouettes in the half-light), applauding out of step with each other.
+func _add_field_mates(mates: Array, kit: Dictionary) -> void:
+	_field_mates.clear()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	for i in mini(mates.size(), MATE_SPOTS.size()):
+		var so: Soldier = mates[i]
+		var was := GltfSoldierModel.base_body
+		GltfSoldierModel.base_body = true
+		var m := GltfSoldierModel.new()
+		GltfSoldierModel.base_body = was
+		if so != null:
+			m.set_loadout(SoldierLook3D.loadout_for(so))
+			m.set_hair(SoldierLook3D.hair_for(so))
+		m.set_outfit(kit["main"], kit["trim"], kit.get("base", Color(0, 0, 0, 0)))
+		m.scale = Vector3.ONE * GltfSoldierModel.ACTOR_SCALE
+		m.cheer_clip = &"cheer_clap" if i % 3 != 2 else &""
+		_field_root.add_child(m)
+		m.position = MATE_SPOTS[i]
+		m.rotation.y = atan2(MATE_SPOTS[i].x, MATE_SPOTS[i].z) * 0.25
+		m.set_standby(GltfSoldierModel.Standby.CHEER)
+		var ap := m.animation_player()
+		if ap != null and ap.current_animation != &"":
+			ap.seek(rng.randf() * ap.current_animation_length, true)
+		_field_mates.append(m)
+
+
+## The team mates behind the field MVP (tests, screenshots).
+func field_mates() -> Array[GltfSoldierModel]:
+	return _field_mates
+
+
+## The Meshy MVP on the field (tests, screenshots), or null.
+func field_mvp() -> GltfSoldierModel:
+	return _field_mvp
+
+
+func _arena_env() -> Environment:
+	if _field_arena == null or not is_instance_valid(_field_arena) or _field_arena.world_environment == null:
+		return null
+	return _field_arena.world_environment.environment
+
+
+func _field_frame() -> void:
+	var d := smoothstep(0.0, 0.5, _t) if not reduced else 1.0
+	if _field_arena != null and is_instance_valid(_field_arena):
+		if _field_arena.sun != null:
+			_field_arena.sun.light_energy = _field_sun0 * lerpf(1.0, 0.08, d)
+		var env := _arena_env()
+		if env != null:
+			env.ambient_light_energy = _field_amb0 * lerpf(1.0, 0.25, d)
+			env.background_energy_multiplier = _field_sky0 * lerpf(1.0, 0.3, d)
+			env.fog_light_energy = _field_fogl0 * lerpf(1.0, 0.3, d)
+	var pop := 1.5 * exp(-8.0 * (_t - 0.3)) if _t >= 0.3 and not reduced else 0.0
+	IntroLineup.set_rig(_field_rig, smoothstep(0.2, 0.5, _t) * (1.0 + pop) if not reduced else 1.0, not low_quality)
+	var a := -0.5 + (0.16 * _t if not reduced else 0.0)
+	var r := lerpf(9.5, 5.6, smoothstep(0.0, 1.0, minf(_t / 3.0, 1.0)))
+	var h := 1.75 + 0.2 * sin(_t * 0.5)
+	var pos := Vector3(sin(a) * r, h, -cos(a) * r)
+	var look := Vector3(0.0, 1.35, 0.0)
+	cam.global_transform = Transform3D(Basis.looking_at(look - pos, Vector3.UP), pos)
+	cam.fov = 38.0
+
+
+func _release_field() -> void:
+	if _field_root == null:
+		return
+	if _field_arena != null and is_instance_valid(_field_arena):
+		if _field_arena.sun != null:
+			_field_arena.sun.light_energy = _field_sun0
+		var env := _arena_env()
+		if env != null:
+			env.ambient_light_energy = _field_amb0
+			env.background_energy_multiplier = _field_sky0
+			env.fog_light_energy = _field_fogl0
+		_field_arena.set_props_visible(true)
+		if _field_arena._venue != null and _field_arena._venue.lamps_node != null:
+			_field_arena._venue.lamps_node.visible = _field_lamps0
+		_field_arena.set_crowd_mood(0.0, 0.0)
+	for a in _field_hidden:
+		if is_instance_valid(a):
+			a.visible = true
+	_field_hidden.clear()
+	if is_instance_valid(_field_root):
+		_field_root.queue_free()
+	_field_root = null
+	_field_mvp = null
+	_field_mates.clear()

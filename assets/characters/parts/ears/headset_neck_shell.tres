@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="SoldierPart" format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/characters/parts/ears/headset_neck_shell.res" id="1_c5i2i"]
+[ext_resource type="Texture2D" path="res://assets/characters/parts/ears/headset_neck_shell_albedo.jpg" id="1_dcnix"]
+[ext_resource type="Script" path="res://scripts/ui/franchise/chars/parts/soldier_part.gd" id="2_2pp8f"]
+[ext_resource type="Texture2D" path="res://assets/characters/parts/ears/headset_neck_shell_normal.jpg" id="3_nefmc"]
+
+[resource]
+script = ExtResource("2_2pp8f")
+id = &"headset_neck_shell"
+display_name = "Headset Neck Shell"
+slots = PackedStringArray("ears")
+split_into = PackedStringArray()
+mesh = ExtResource("1_c5i2i")
+albedo = ExtResource("1_dcnix")
+normal = ExtResource("3_nefmc")
+layer = 4
+hides_slots = PackedStringArray()
+tags = PackedStringArray()
+covers = PackedStringArray()
+tri_count = 3380

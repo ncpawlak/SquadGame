@@ -2,6 +2,11 @@
 ## frame time.
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- shots <out dir> [WxH]
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- perf [WxH] [seconds]
+##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- gltfshots <out dir> [WxH] gltf
+##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- anims <out dir> [WxH] [seconds] gltf [basebody parts...]
+## Add `gltf` to any command to swap in the imported Meshy soldier (GltfSoldierModel) on every actor; add `basebody` as
+## well for the undressed base body (GltfSoldierModel.base_body), and any catalogued part ids with it (PartCatalog, e.g.
+## shirt_combat; the old `shirt`, `pants`, `boots`, `helmet` still work) to dress it in that SoldierLoadout.
 ## Needs a real window (not --headless).
 extends SceneTree
 
@@ -9,6 +14,8 @@ var app
 var hub
 var viewer: MatchViewer3D
 var out := "shots/viewer3d"
+## `gltf` anywhere in the user args: every actor gets the imported GltfSoldierModel after the viewer opens.
+var gltf := false
 
 
 func _init() -> void:
@@ -16,10 +23,25 @@ func _init() -> void:
 
 
 func _main() -> void:
-	var args := OS.get_cmdline_user_args()
-	var cmd := args[0] if args.size() > 0 else "shots"
+	var args := Array(OS.get_cmdline_user_args())
+	gltf = args.has("gltf")
+	args.erase("gltf")
+	GltfSoldierModel.base_body = args.has("basebody")
+	args.erase("basebody")
+	var worn := PackedStringArray()
+	const LEGACY := {"shirt": "shirt_combat", "pants": "pants_multicam", "boots": "boots_coyote", "helmet": "helmet_fast"}
+	for a in args.duplicate():
+		var id: String = LEGACY.get(a, a)
+		if PartCatalog.get_part(StringName(id)) != null:
+			worn.append(id)
+			args.erase(a)
+	if not worn.is_empty():
+		GltfSoldierModel.default_loadout = SoldierLoadout.of(worn)
+	if gltf:
+		process_frame.connect(_swap_models)
+	var cmd: String = args[0] if args.size() > 0 else "shots"
 	var size_arg := ""
-	if cmd == "shots" or cmd == "cluster" or cmd == "melee" or cmd == "cues" or cmd == "combat" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes" or cmd == "replay" or cmd == "clutch":
+	if cmd == "shots" or cmd == "gltfshots" or cmd == "anims" or cmd == "cluster" or cmd == "melee" or cmd == "cues" or cmd == "combat" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes" or cmd == "replay" or cmd == "clutch":
 		out = args[1] if args.size() > 1 else out
 		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" and cmd != "victory" and cmd != "vperf" and cmd != "intro" and cmd != "sizes" and cmd != "replay" and cmd != "clutch" else ""
 	else:
@@ -74,6 +96,10 @@ func _main() -> void:
 		await _facing()
 	elif cmd == "perf":
 		await _perf(float(args[2]) if args.size() > 2 else 20.0)
+	elif cmd == "gltfshots":
+		await _gltf_shots()
+	elif cmd == "anims":
+		await _anim_audit(float(args[3]) if args.size() > 3 else 90.0)
 	else:
 		await _shots()
 	quit(0)
@@ -98,6 +124,16 @@ func _watch(games: int, rain: bool, low := false) -> void:
 	viewer = hub.viewer
 	viewer.set_speed(5.0)
 	for i in 10: await process_frame
+
+
+## With the gltf flag, put the imported Meshy soldier on every actor (SoldierActor.set_model frees the default one).
+## Connected to process_frame, so actors the viewer adds later get it too.
+func _swap_models() -> void:
+	if not gltf or not is_instance_valid(viewer):
+		return
+	for a in viewer.actors.values():
+		if not (a.model is GltfSoldierModel):
+			a.set_model(GltfSoldierModel.new())
 
 
 func _finish() -> void:
@@ -365,6 +401,178 @@ func _shots() -> void:
 	await _finish()
 
 
+## Meshy glTF soldier review (run with `gltf`): broadcast and tactical wide shots, a follow close-up and a zoomed crop.
+func _gltf_shots() -> void:
+	await _watch(3, false)
+	await _until(func(): return viewer.engine.clock_s() > 12.0)
+	for i in 20: await process_frame
+	var on_screen := 0
+	for a in viewer.actors.values():
+		var ndc: Vector3 = viewer.cam.to_ndc(a.global_position + Vector3(0, 1.0, 0))
+		if a.visible and absf(ndc.x) < 1.0 and absf(ndc.y) < 1.0:
+			on_screen += 1
+	print("broadcast: %d/%d soldiers in frame" % [on_screen, viewer.actors.size()])
+	await _save("gltf_wide_broadcast")
+	viewer.set_view(MatchViewer3D.View.TACTICAL)
+	for i in 90: await process_frame
+	await _save("gltf_wide_tactical")
+	viewer.set_view(MatchViewer3D.View.BROADCAST)
+	var id = viewer._best_soldier()
+	viewer.select_soldier(id)
+	for i in 150: await process_frame
+	await _save("gltf_closeup_follow")
+	await _save_crop("gltf_closeup_crop", viewer.actors[id], 3.0)
+	# Hero close-up: a temporary camera in the viewer's world, three-quarter front of the followed soldier.
+	viewer.paused = true
+	if not viewer.actors[id]._alive:
+		for k in viewer.actors:
+			if viewer.actors[k]._alive:
+				id = k
+				break
+	var a: SoldierActor = viewer.actors[id]
+	# The subject is parked on the open centre spot (the actor stops driving it) so cover never blocks the camera.
+	a.set_process(false)
+	a.global_position = Vector3(0.0, a.global_position.y, 0.0)
+	var cam := Camera3D.new()
+	cam.fov = 35.0
+	a.get_parent().add_child(cam)
+	var shots := [["closeup_hero_front", SoldierModel.IDLE, false, 0.0, 0.0, 1.25, 4.2],
+			["closeup_hero_34", SoldierModel.AIM, true, 0.0, 0.6, 1.25, 4.2],
+			["closeup_hero_back", SoldierModel.IDLE, false, 0.0, PI + 0.5, 1.25, 4.2],
+			["closeup_arm_L", SoldierModel.IDLE, false, 0.0, -1.1, 1.6, 1.5],
+			["closeup_arm_R", SoldierModel.IDLE, false, 0.0, 1.1, 1.6, 1.5],
+			["pose_run", SoldierModel.RUN, false, 2.4, 1.2, 1.0, 4.6],
+			["pose_crouch_aim", SoldierModel.CROUCH, true, 0.0, 0.7, 0.8, 4.2],
+			["pose_reload", SoldierModel.RELOAD, false, 0.0, 0.7, 1.1, 4.2],
+			["pose_death", SoldierModel.DEATH, false, 0.0, 0.5, 0.4, 5.0]]
+	var times := {"pose_run": 0.3, "pose_crouch_aim": 0.5, "pose_reload": 1.3, "pose_death": 99.0}
+	for s in shots:
+		var m := a.model
+		if s[1] == SoldierModel.DEATH:
+			m.begin_death(Vector2(0, 1), false)
+		m.set_hint({"move": Vector2(0, -1) if s[3] > 0.0 else Vector2.ZERO, "engaged": s[2]})
+		m.set_state(s[1], s[2], s[3], 0.0)
+		if m is GltfSoldierModel:
+			(m as GltfSoldierModel).pose_at(times.get(s[0], 0.4))
+		var focus := a.global_position + Vector3(0, s[5], 0)
+		cam.global_position = focus + (-m.global_basis.z).rotated(Vector3.UP, s[4]) * s[6] + Vector3(0, 0.7, 0)
+		cam.look_at(focus)
+		cam.make_current()
+		for i in 6: await process_frame
+		await _save("gltf_" + s[0])
+	# Skin tones (Look.SKIN, light to dark) on a face close-up, then the camo uniform.
+	m_idle(a)
+	for k in [0, 3, 5, 7]:
+		a.set_skin(Look.SKIN[k])
+		var focus := a.global_position + Vector3(0, 2.05, 0)
+		cam.global_position = focus + (-a.model.global_basis.z).rotated(Vector3.UP, 0.4) * 1.5
+		cam.look_at(focus)
+		for i in 4: await process_frame
+		await _save("gltf_skin_%d" % k)
+	viewer.set_camo(true)
+	var cf := a.global_position + Vector3(0, 1.25, 0)
+	cam.global_position = cf + (-a.model.global_basis.z).rotated(Vector3.UP, 0.4) * 4.2 + Vector3(0, 0.7, 0)
+	cam.look_at(cf)
+	for i in 4: await process_frame
+	await _save("gltf_closeup_camo")
+	a.set_process(true)
+	cam.queue_free()
+	viewer.paused = false
+	viewer.cam.camera.make_current()
+	for i in 30: await process_frame
+	await _save("gltf_wide_broadcast_camo")
+	await _finish()
+
+
+func m_idle(a: SoldierActor) -> void:
+	a.model.set_hint({"move": Vector2.ZERO, "engaged": false})
+	a.model.set_state(SoldierModel.IDLE, false, 0.0, 0.0)
+	if a.model is GltfSoldierModel:
+		(a.model as GltfSoldierModel).pose_at(0.4)
+
+
+## Live-match animation audit for GltfSoldierModel (run with `gltf`): every frame, every soldier's actor state against
+## the clip the model chose and the one the AnimationPlayer plays. Prints the state -> clip table, mismatches, clip
+## flicker (a clip replaced within 0.15 s, hits and deaths aside), gait foot slide (ground speed vs the clip's stride at
+## its playback rate) and whether worn parts stay skinned to the skeleton; saves one crop per state seen.
+func _anim_audit(secs: float) -> void:
+	await _watch(3, false)
+	viewer.set_speed(2.0)
+	var table := {}       # state -> {clip: frames}
+	var shot := {}
+	var frames := 0
+	var mismatch := 0
+	var mismatch_ex := []
+	var flicker := 0
+	var flick_pairs := {}
+	var switches := 0
+	var gait_frames := 0
+	var slide_frames := 0
+	var unbound := 0
+	var since := {}       # actor id -> seconds on the current clip
+	var last := {}
+	var t_end := Time.get_ticks_msec() + int(secs * 1000.0)
+	while Time.get_ticks_msec() < t_end and is_instance_valid(viewer):
+		if viewer._hold:
+			viewer.continue_from_card()
+		await process_frame
+		var dt := get_root().get_process_delta_time()
+		for id in viewer.actors:
+			var a: SoldierActor = viewer.actors[id]
+			if not (a.model is GltfSoldierModel):
+				continue
+			var m := a.model as GltfSoldierModel
+			var ap := m.animation_player()
+			var st := String(a.state)
+			var clip := m.current_clip()
+			frames += 1
+			if not table.has(st):
+				table[st] = {}
+			table[st][clip] = int(table[st].get(clip, 0)) + 1
+			var a_clip: Animation = ap.get_animation(clip) if ap.has_animation(clip) else null
+			var playing := ap.current_animation == String(clip) or (a_clip != null and a_clip.loop_mode == Animation.LOOP_NONE and ap.current_animation == "")
+			if a_clip == null or not playing:
+				mismatch += 1
+				if mismatch_ex.size() < 8:
+					mismatch_ex.append("%s:%s/%s" % [st, clip, ap.current_animation])
+			if last.get(id, &"") != clip:
+				var cur := String(last.get(id, ""))
+				if cur != "" and float(since.get(id, 9.0)) < 0.15 and not cur.begins_with("hit_") and not String(clip).begins_with("hit_") and not String(clip).begins_with("death_"):
+					flicker += 1
+					var pair := "%s>%s" % [cur, clip]
+					flick_pairs[pair] = int(flick_pairs.get(pair, 0)) + 1
+				if cur != "":
+					switches += 1
+				last[id] = clip
+				since[id] = 0.0
+			else:
+				since[id] = float(since.get(id, 0.0)) + dt
+			if a_clip != null and GltfSoldierModel._is_gait(clip) and a._speed > 0.3:
+				gait_frames += 1
+				var stride: float = a_clip.get_meta("speed", 0.0) * GltfSoldierModel.ACTOR_SCALE * ap.speed_scale
+				if stride > 0.0 and absf(a._speed / stride - 1.0) > 0.25:
+					slide_frames += 1
+			for mi in m.worn_instances():
+				if mi.skeleton.is_empty() or mi.get_node_or_null(mi.skeleton) != m.skeleton():
+					unbound += 1
+			if not shot.has(st) and a.model.is_visible_in_tree():
+				shot[st] = true
+				viewer.select_soldier(id)
+				await _save_crop("anim_%s_%s" % [st.to_lower(), clip], a, 3.0)
+	print("ANIM frames %d (soldier-frames), clip switches %d, mismatches %d %s, flicker %d, gait slide >25%%: %d / %d, unbound worn parts %d" % [
+		frames, switches, mismatch, mismatch_ex, flicker, slide_frames, gait_frames, unbound])
+	var fp := flick_pairs.keys()
+	fp.sort_custom(func(x, y): return flick_pairs[x] > flick_pairs[y])
+	print("ANIM flicker pairs: ", fp.slice(0, 12).map(func(k): return "%s %d" % [k, flick_pairs[k]]))
+	for st in table:
+		var row: Dictionary = table[st]
+		var parts := []
+		for c in row:
+			parts.append("%s %d" % [c, row[c]])
+		print("ANIM %-10s %s" % [st, ", ".join(parts)])
+	await _finish()
+
+
 func _perf(secs: float) -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	Engine.max_fps = 0
@@ -372,6 +580,7 @@ func _perf(secs: float) -> void:
 		await _watch(3, true, low)
 		var times: Array = []
 		var draw_calls := 0
+		var prims := 0
 		var last := Time.get_ticks_usec()
 		var t_end := Time.get_ticks_msec() + int(secs * 1000.0)
 		while Time.get_ticks_msec() < t_end:
@@ -382,14 +591,15 @@ func _perf(secs: float) -> void:
 			times.append((now - last) / 1000.0)
 			last = now
 			draw_calls = maxi(draw_calls, int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
+			prims = maxi(prims, int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)))
 		times = times.slice(30)
 		times.sort()
 		var sum := 0.0
 		for t in times:
 			sum += t
-		print("PERF %s 5x rain: frames %d avg %.2f ms (%.0f fps) p95 %.2f ms max %.2f ms draw_calls %d process %.2f ms" % [
+		print("PERF %s 5x rain: frames %d avg %.2f ms (%.0f fps) p95 %.2f ms max %.2f ms draw_calls %d prims %d process %.2f ms" % [
 			"LOW" if low else "HIGH", times.size(), sum / times.size(), 1000.0 * times.size() / sum,
-			times[int(times.size() * 0.95)], times[-1], draw_calls, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0])
+			times[int(times.size() * 0.95)], times[-1], draw_calls, prims, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0])
 		await _finish()
 
 
@@ -877,16 +1087,19 @@ func _intro_shots(only: String) -> void:
 		for cd in it._cards:
 			kinds.append(cd["kind"])
 		print("INTRO %s: %s at %s, cards %s, length %.1f s" % [c[0], m.away.abbrev, m.home.abbrev, kinds, it.duration()])
-		var shots: Array = [["1_open", 1.9], ["2_matchup", ba[1] + 2.0], ["3_fives", ba[2] + 2.8]]
+		var B := BroadcastIntro.Beat
+		var shots: Array = [["1_open", 1.9], ["2_clash", ba[B.CLASH] + 0.85], ["2_clash_names", ba[B.CLASH] + 2.4], ["2_matchup", ba[B.MATCHUP] + 2.0],
+			["3_home_lineup_a", ba[B.HOME] + 1.2], ["3_home_lineup_b", ba[B.HOME] + 3.6], ["3_away_lineup", ba[B.AWAY] + 3.6]]
 		for k in it.star_count():
-			shots.append(["3s_star%d_a" % k, it.star_start(k) + 0.9])   # the beam just on
+			shots.append(["3s_star%d_a" % k, it.star_start(k) + 0.9])   # the push-in
 			shots.append(["3s_star%d_b" % k, it.star_start(k) + 2.8])   # all the lines in
 		for k in ncards:
 			shots.append(["4_card%d" % k, it.card_start(k) + 1.2])
-		shots.append(["5_clash", ba[BroadcastIntro.Beat.FINISH] + 0.85])
-		shots.append(["5_game1", ba[BroadcastIntro.Beat.FINISH] + 1.2])
+		shots.append(["5_game1", ba[B.FINISH] + 1.2])
 		for sh in shots:
 			it.seek(sh[1])
+			if viewer.istage != null:
+				viewer.istage.seek(sh[1])
 			for i in 5: await process_frame
 			await _save("intro_%s_%s" % [c[0], sh[0]])
 		viewer.queue_free()
@@ -971,8 +1184,11 @@ func _size_shots(only: String) -> void:
 		for i in 6: await process_frame
 		var it: BroadcastIntro = viewer.intro
 		var ba: Array = it._beat_at
-		for sh in [["intro_open", ba[0] + 2.15], ["intro_matchup", ba[1] + 3.0], ["intro_fives", ba[2] + 3.0], ["intro_star", it.star_start(it.star_count() - 1) + 2.8], ["intro_card", it.card_start(0) + 1.2], ["intro_finish", ba[BroadcastIntro.Beat.FINISH] + 1.2]]:
+		var B := BroadcastIntro.Beat
+		for sh in [["intro_open", ba[B.OPEN] + 2.15], ["intro_clash", ba[B.CLASH] + 2.4], ["intro_matchup", ba[B.MATCHUP] + 3.0], ["intro_lineup", ba[B.HOME] + 3.6], ["intro_star", it.star_start(it.star_count() - 1) + 2.8], ["intro_card", it.card_start(0) + 1.2], ["intro_finish", ba[B.FINISH] + 1.2]]:
 			it.seek(sh[1])
+			if viewer.istage != null:
+				viewer.istage.seek(sh[1])
 			for i in 5: await process_frame
 			await _canvas_save(sv, "%s_%s" % [tag, sh[0]])
 		it.seek(ba[-1] - 0.05)

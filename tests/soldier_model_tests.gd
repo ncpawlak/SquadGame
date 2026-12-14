@@ -175,9 +175,9 @@ func _suite() -> void:
 
 	# --- through the actor: low tier picks the cheap meshes, nameplate height unchanged
 	var a := SoldierActor.new()
-	if _kind != "v2":
-		a.set_model(PlaceholderSoldierModel.new())   # the fallback model
-		await process_frame   # let the replaced model's queue_free run before the test ends
+	# the procedural model under test (the match default is the glTF soldier, covered by gltf_soldier_tests)
+	a.set_model(PlaceholderSoldierModel.new() if _kind != "v2" else SoldierV2Model.create(SoldierV2Parts.GAME))
+	await process_frame   # let the replaced model's queue_free run before the test ends
 	root.add_child(a)
 	var pm: PlaceholderSoldierModel = a.model
 	a.ground_fx = false

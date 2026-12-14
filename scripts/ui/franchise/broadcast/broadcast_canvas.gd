@@ -31,6 +31,13 @@ func bleed_rect(r: Rect2, color: Color) -> void:
 		ci.draw_rect(r, color)
 
 
+## A full-bleed backdrop fading horizontally from `left` to `right` (one vertex-coloured quad: no banding seams).
+func bleed_hgrad(r: Rect2, left: Color, right: Color) -> void:
+	if not record_only:
+		ci.draw_polygon(PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]),
+				PackedColorArray([left, right, right, left]))
+
+
 func poly(points: PackedVector2Array, color: Color) -> void:
 	if color.a > 0.03 and points.size() > 0:
 		var lo := points[0]

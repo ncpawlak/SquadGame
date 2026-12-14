@@ -535,8 +535,14 @@ func _draw_mvp(vw: float) -> void:
 	var won := mvp_team == winner
 	var chip_col := AMBER if won else Color("#c3cbd8")
 	var vig := _ramp(tb, 0.0, 0.5)
-	_c.bleed_rect(Rect2(_full().position.x, _full().position.y, 540.0 - _full().position.x, _full().size.y), Color(NAVY, 0.5 * vig))
-	_c.bleed_rect(Rect2(vw - 620.0, _full().position.y, _full().end.x - (vw - 620.0), _full().size.y), Color(NAVY, 0.5 * vig))
+	# soft side scrims behind the read-outs, feathered out towards the MVP in the middle (no hard-edged centre column)
+	var fy := _full().position.y
+	var fh := _full().size.y
+	_c.bleed_rect(Rect2(_full().position.x, fy, 420.0 - _full().position.x, fh), Color(NAVY, 0.55 * vig))
+	_c.bleed_rect(Rect2(vw - 540.0, fy, _full().end.x - (vw - 540.0), fh), Color(NAVY, 0.55 * vig))
+	var clear := Color(NAVY, 0.0)
+	_c.bleed_hgrad(Rect2(420.0, fy, 280.0, fh), Color(NAVY, 0.55 * vig), clear)
+	_c.bleed_hgrad(Rect2(vw - 700.0, fy, 160.0, fh), clear, Color(NAVY, 0.55 * vig))
 	var h := _ease_out(_ramp(tb, 0.15, 0.55))
 	var cw := 640.0 * h
 	_c.poly(_para(vw * 0.5 - 320.0, vw * 0.5 - 320.0 + cw, 46.0, 118.0), chip_col)

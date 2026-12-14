@@ -14,7 +14,7 @@ func _run() -> void:
 	var dirs := {"+x": Vector2(1, 0), "-x": Vector2(-1, 0), "+z": Vector2(0, 1), "-z": Vector2(0, -1), "diag": Vector2(1, 1).normalized()}
 	for name in dirs:
 		var d: Vector2 = dirs[name]
-		var a := SoldierActor.new()
+		var a := _v2_actor()
 		root.add_child(a)
 		a.snap_to(Vector2.ZERO)
 		for tick in 6:  # keep running for a few engine ticks
@@ -27,7 +27,7 @@ func _run() -> void:
 		_check(Vector2(muzzle.x, muzzle.z).normalized().dot(d) > 0.9, "running %s: muzzle is in front (%s)" % [name, muzzle])
 		a.queue_free()
 		# standing and firing at a target
-		var b := SoldierActor.new()
+		var b := _v2_actor()
 		root.add_child(b)
 		b.snap_to(Vector2.ZERO)
 		b.push_snapshot({"pos": Vector2.ZERO, "prev_pos": Vector2.ZERO, "firing": true, "target_pos": d * 20.0, "posture": &"point"})
@@ -37,7 +37,7 @@ func _run() -> void:
 	# Slow runner at a high frame rate (1 m per 0.5 s tick, 240 fps): per-frame steps are only 4 mm.
 	for name in dirs:
 		var d2: Vector2 = dirs[name]
-		var c := SoldierActor.new()
+		var c := _v2_actor()
 		root.add_child(c)
 		c.snap_to(Vector2.ZERO)
 		for tick in 4:
@@ -123,7 +123,7 @@ func _aim_checks() -> void:
 		"diag back-right": Vector2(1, 1).normalized(), "diag fwd-left": Vector2(-1, -1).normalized()}
 	for name in travels:
 		var d: Vector2 = travels[name]
-		var a := SoldierActor.new()
+		var a := _v2_actor()
 		root.add_child(a)
 		a.snap_to(Vector2.ZERO)
 		var worst := 0.0
@@ -155,7 +155,7 @@ func _aim_checks() -> void:
 	# engaged but not firing between bursts: he keeps facing the enemy, no flipping back to his travel
 	for name in ["toward", "away", "left", "right"]:
 		var d2: Vector2 = travels[name]
-		var b := SoldierActor.new()
+		var b := _v2_actor()
 		root.add_child(b)
 		b.snap_to(Vector2.ZERO)
 		var flips := 0
@@ -173,7 +173,7 @@ func _aim_checks() -> void:
 		_check(flips == 0, "moving %s between bursts (engaged, not firing): keeps facing the enemy (last %.1f degrees off)" % [name, last])
 		b.queue_free()
 	# running away fast with nothing to shoot: turns and runs; firing again turns him back round
-	var c := SoldierActor.new()
+	var c := _v2_actor()
 	root.add_child(c)
 	c.snap_to(Vector2.ZERO)
 	for tick in 6:
@@ -189,7 +189,7 @@ func _aim_checks() -> void:
 	_check(c.state == SoldierModel.RUN or c.state == SoldierModel.WALK, "backpedalling with the rifle up (%s)" % c.state)
 	c.queue_free()
 	# not engaged: faces his travel, sprint stays lowered (as before)
-	var e := SoldierActor.new()
+	var e := _v2_actor()
 	root.add_child(e)
 	e.snap_to(Vector2.ZERO)
 	for tick in 5:
@@ -199,7 +199,7 @@ func _aim_checks() -> void:
 	_check((-e.global_transform.basis.z).x > 0.95 and e.state == SoldierModel.SPRINT, "not engaged: he faces his travel and sprints")
 	e.queue_free()
 	# retargeting swings smoothly, the head first
-	var g := SoldierActor.new()
+	var g := _v2_actor()
 	root.add_child(g)
 	g.snap_to(Vector2.ZERO)
 	g.push_snapshot({"pos": Vector2.ZERO, "prev_pos": Vector2.ZERO, "posture": &"point", "target_pos": Vector2(0, -20), "aim_pos": Vector2(0, -20), "firing": true})
@@ -216,3 +216,11 @@ func _aim_checks() -> void:
 		g._process(1.0 / 60.0)
 	_check((-g.global_transform.basis.z).x > 0.98, "and he is on the new enemy a second later")
 	g.queue_free()
+
+
+## An actor on the procedural v2 soldier these checks were written for (its rifle and head are posed in _process; the
+## match default, the glTF soldier, is covered by gltf_soldier_tests).
+func _v2_actor() -> SoldierActor:
+	var a := SoldierActor.new()
+	a.set_model(SoldierV2Model.create(SoldierV2Parts.GAME))
+	return a

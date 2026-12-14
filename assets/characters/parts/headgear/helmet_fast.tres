@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="SoldierPart" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/characters/parts/headgear/helmet_fast_albedo.jpg" id="1_h01qc"]
+[ext_resource type="ArrayMesh" path="res://assets/characters/parts/headgear/helmet_fast.res" id="2_ikm0w"]
+[ext_resource type="Texture2D" path="res://assets/characters/parts/headgear/helmet_fast_normal.jpg" id="3_amsd4"]
+[ext_resource type="Script" path="res://scripts/ui/franchise/chars/parts/soldier_part.gd" id="4_q6ra8"]
+
+[resource]
+script = ExtResource("4_q6ra8")
+id = &"helmet_fast"
+display_name = "FAST helmet"
+slots = PackedStringArray("headgear")
+mesh = ExtResource("2_ikm0w")
+albedo = ExtResource("1_h01qc")
+normal = ExtResource("3_amsd4")
+layer = 2
+hides_slots = PackedStringArray()
+tags = PackedStringArray()
+covers = PackedStringArray("head")
+tri_count = 29054

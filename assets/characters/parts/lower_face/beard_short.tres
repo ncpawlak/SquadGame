@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="SoldierPart" format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/characters/parts/lower_face/beard_short.res" id="1_nr0eg"]
+[ext_resource type="Script" path="res://scripts/ui/franchise/chars/parts/soldier_part.gd" id="2_ojw66"]
+
+[resource]
+script = ExtResource("2_ojw66")
+id = &"beard_short"
+display_name = "Short beard"
+slots = PackedStringArray("lower_face")
+split_into = PackedStringArray()
+mesh = ExtResource("1_nr0eg")
+layer = 0
+hides_slots = PackedStringArray()
+requires = {
+"face": "head"
+}
+tags = PackedStringArray("beard")
+covers = PackedStringArray()
+tri_count = 3561
+tint = "none"

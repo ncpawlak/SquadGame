@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="SoldierPart" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/characters/parts/wrist/wristband_black_R_albedo.jpg" id="1_ek7jj"]
+[ext_resource type="ArrayMesh" path="res://assets/characters/parts/wrist/wristband_black_R.res" id="1_q3gce"]
+[ext_resource type="Script" path="res://scripts/ui/franchise/chars/parts/soldier_part.gd" id="2_exy34"]
+[ext_resource type="Texture2D" path="res://assets/characters/parts/wrist/wristband_black_R_normal.jpg" id="3_eb0ad"]
+
+[resource]
+script = ExtResource("2_exy34")
+id = &"wristband_black_R"
+display_name = "Wristband Black R"
+slots = PackedStringArray("wrist_R")
+split_into = PackedStringArray()
+mesh = ExtResource("1_q3gce")
+albedo = ExtResource("1_ek7jj")
+normal = ExtResource("3_eb0ad")
+hides_slots = PackedStringArray()
+tags = PackedStringArray()
+covers = PackedStringArray("wrist_R")
+tri_count = 32738

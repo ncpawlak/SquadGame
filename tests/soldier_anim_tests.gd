@@ -25,6 +25,7 @@ func _frames(a: SoldierActor, n: int, dt := 1.0 / 60.0) -> void:
 
 func _actor() -> SoldierActor:
 	var a := SoldierActor.new()
+	a.set_model(SoldierV2Model.create(SoldierV2Parts.GAME))    # the procedural model these checks were written for
 	root.add_child(a)
 	a.snap_to(Vector2.ZERO)
 	return a

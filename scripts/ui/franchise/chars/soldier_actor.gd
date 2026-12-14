@@ -46,6 +46,9 @@ const LOW_BACK := 80.0
 ## placeholder model, which stays in the repo (or call set_model() with it for one actor). A constant on purpose: a static
 ## variable here crashed the engine at exit.
 const USE_V2 := true          # cover up to this high is peeked over
+## Every actor starts with the imported Meshy glTF soldier (GltfSoldierModel) on the base body, wearing his player's 3D
+## look (set_look_soldier). Takes precedence over USE_V2; set false to go back to the procedural soldier.
+const USE_GLTF := true
 ## Soldiers are drawn this much bigger than life so teams read at broadcast distance. The model, its muzzle (tracer
 ## and flash origin), the nameplate height and the shot target height all scale together.
 const BODY_SCALE := 1.25
@@ -97,6 +100,7 @@ var show_nameplate := true:
 var model: SoldierModel
 var _trim_color := Color.WHITE
 var _base_color := Color(0, 0, 0, 0)   # base layer; alpha 0 = none given (the model derives one from the main colour)
+var _skin := Color(0, 0, 0, 0)         # skin tone; alpha 0 = none given (the model keeps its own)
 var fx := ShotFx.new()
 var state: StringName = SoldierModel.IDLE   # current animation state (read-only for callers)
 
@@ -106,6 +110,7 @@ var _elapsed := 0.0
 var _snap: Dictionary = {}
 var _alive := true
 var _hit_left := 0.0
+var _hit_head := false
 var _was_suppressed := false
 var _mark: MeshInstance3D
 var _mark_mat: StandardMaterial3D
@@ -154,7 +159,13 @@ func _init() -> void:
 	add_child(fx)
 	_build_nameplate()
 	_build_ring()
-	set_model(SoldierV2Model.create(SoldierV2Parts.GAME) if USE_V2 else PlaceholderSoldierModel.new())
+	if USE_GLTF:
+		var was := GltfSoldierModel.base_body
+		GltfSoldierModel.base_body = true
+		set_model(GltfSoldierModel.new())
+		GltfSoldierModel.base_body = was
+	else:
+		set_model(SoldierV2Model.create(SoldierV2Parts.GAME) if USE_V2 else PlaceholderSoldierModel.new())
 
 func set_playback_speed(speed: float) -> void:
 	tick_seconds = ENGINE_TICK / maxf(speed, 0.1)
@@ -190,7 +201,10 @@ func set_model(m: SoldierModel) -> void:
 	add_child(model)
 	model.set_outfit(team_color, _trim_color, _base_color)
 	model.set_camo(camo)
+	if _skin.a > 0.0:
+		model.set_skin(_skin)
 	model.set_base_detail(_lod)
+	_apply_look3d()
 	if _plate:
 		_plate.position.y = model.head_height() * BODY_SCALE + 0.45
 
@@ -198,6 +212,33 @@ func set_camo(on: bool) -> void:
 	camo = on
 	if model:
 		model.set_camo(on)
+
+## The player's skin tone (Look.SKIN), for models that show skin.
+func set_skin(c: Color) -> void:
+	_skin = c
+	if model:
+		model.set_skin(c)
+
+
+## The player whose 3D look (SoldierLook3D: outfit, head, facial hair) a base-body GltfSoldierModel wears.
+func set_look_soldier(s: Soldier) -> void:
+	_look_soldier = s
+	_apply_look3d()
+
+
+var _look_soldier: Soldier
+## Standby for the pregame line-up and postgame (GltfSoldierModel.set_standby): while he stands idle a GltfSoldierModel
+## breathes and fidgets with empty hands (UNARMED) or holds rifle_idle (ARMED) instead of the match idle or aim; moving,
+## firing or any other state hands him back to the match clips. Other models ignore it.
+var standby := GltfSoldierModel.Standby.OFF
+
+
+func _apply_look3d() -> void:
+	var g := model as GltfSoldierModel
+	if g == null or not g.is_base_body() or _look_soldier == null:
+		return
+	g.set_loadout(SoldierLook3D.loadout_for(_look_soldier))
+	g.set_hair(SoldierLook3D.hair_for(_look_soldier))
 
 
 ## Picks the model's detail level from the camera: HERO within HERO_NEAR (out to HERO_FAR once there, and for the followed
@@ -227,6 +268,15 @@ func update_lod(cam_pos: Vector3, force := -1) -> void:
 func notify_kill(killer_pos: Vector2, headshot := false) -> void:
 	_kill_from = killer_pos
 	_kill_head = headshot
+
+
+## A non-lethal headshot (the sim's "shot" event with result HEADSHOT): flinch now, and models with a head-hit
+## reaction play it (the "head_hit" hint) for the rest of this HIT.
+func notify_headshot() -> void:
+	if not _alive:
+		return
+	_hit_left = HIT_TIME
+	_hit_head = true
 
 
 ## Teleport (spawn, round reset) without interpolating.
@@ -297,6 +347,8 @@ func _process(delta: float) -> void:
 	var inst := moved.length() / maxf(delta, 0.0001)
 	_speed = lerpf(_speed, inst if t < 1.0 else 0.0, 1.0 - exp(-14.0 * delta))
 	_hit_left = maxf(_hit_left - delta, 0.0)
+	if _hit_left <= 0.0:
+		_hit_head = false
 	_update_ground()
 	_update_ring(delta)
 	_update_mark(delta)
@@ -314,7 +366,12 @@ func _process(delta: float) -> void:
 		_kill_from = Vector2.INF
 		_kill_head = false
 	model.set_hint(_hint(sight))
-	model.set_state(state, firing, _speed, blend)
+	var g := model as GltfSoldierModel
+	if g != null and standby != GltfSoldierModel.Standby.OFF and state in [SoldierModel.IDLE, SoldierModel.AIM] and not firing:
+		if g.standby() != standby:
+			g.set_standby(standby)
+	else:
+		model.set_state(state, firing, _speed, blend)
 	model.advance(delta)
 	var pop := 1.0
 	if _spawn_left > 0.0:
@@ -432,6 +489,7 @@ func _hint(sight: Variant) -> Dictionary:
 		var l := b.inverse() * mv.normalized()
 		h["move"] = Vector2(l.x, l.z)
 	h["engaged"] = _aiming
+	h["head_hit"] = _hit_head and _hit_left > 0.0
 	if sight != null and _aiming:
 		var chest := Vector3((sight as Vector3).x, CHEST, (sight as Vector3).z) - (position + Vector3(0, CHEST * 0.9, 0))
 		h["aim"] = b.inverse() * chest

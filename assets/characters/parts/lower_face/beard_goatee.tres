@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="SoldierPart" format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/characters/parts/lower_face/beard_goatee.res" id="1_34535"]
+[ext_resource type="Script" path="res://scripts/ui/franchise/chars/parts/soldier_part.gd" id="2_sho3q"]
+
+[resource]
+script = ExtResource("2_sho3q")
+id = &"beard_goatee"
+display_name = "Goatee"
+slots = PackedStringArray("lower_face")
+split_into = PackedStringArray()
+mesh = ExtResource("1_34535")
+layer = 0
+hides_slots = PackedStringArray()
+requires = {
+"face": "head"
+}
+tags = PackedStringArray("beard")
+covers = PackedStringArray()
+tri_count = 1252
+tint = "none"

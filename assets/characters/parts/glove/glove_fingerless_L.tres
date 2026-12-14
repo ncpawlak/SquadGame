@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="SoldierPart" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/characters/parts/glove/glove_fingerless_L_albedo.jpg" id="1_bi76m"]
+[ext_resource type="ArrayMesh" path="res://assets/characters/parts/glove/glove_fingerless_L.res" id="1_ewlbh"]
+[ext_resource type="Script" path="res://scripts/ui/franchise/chars/parts/soldier_part.gd" id="2_7x26m"]
+[ext_resource type="Texture2D" path="res://assets/characters/parts/glove/glove_fingerless_L_normal.jpg" id="3_mty72"]
+
+[resource]
+script = ExtResource("2_7x26m")
+id = &"glove_fingerless_L"
+display_name = "Glove Fingerless L"
+slots = PackedStringArray("glove_L")
+split_into = PackedStringArray()
+mesh = ExtResource("1_ewlbh")
+albedo = ExtResource("1_bi76m")
+normal = ExtResource("3_mty72")
+layer = 2
+hides_slots = PackedStringArray()
+tags = PackedStringArray("fingerless")
+covers = PackedStringArray("hand_L")
+tri_count = 37196

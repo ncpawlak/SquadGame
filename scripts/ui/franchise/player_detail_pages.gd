@@ -209,65 +209,28 @@ func _wrapped(l: Label, min_width := 150) -> Label:
 	return l
 
 
-## A boxed panel used by the Overview's right column.
-func _side_panel() -> PanelContainer:
-	var p := PanelContainer.new()
-	var sb := UiKit.flat(Color(UiKit.PANEL, 0.85), 4, 1, Color(1, 1, 1, 0.08))
-	sb.border_width_top = 3
-	sb.border_color = UiKit.TRIM
-	sb.content_margin_left = 20
-	sb.content_margin_right = 20
-	sb.content_margin_top = 14
-	sb.content_margin_bottom = 16
-	p.add_theme_stylebox_override("panel", sb)
-	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	p.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	return p
-
-
-## Overview right column: his four abilities as emblems with names (descriptions are on the Ratings tab),
-## then his OVR at each position.
-func _player_snapshot(s: Soldier, team: Team) -> Control:
-	var col := pages._vbox(8)
-	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var p := _side_panel()
-	var v := pages._vbox(2)
-	p.add_child(v)
-	v.add_child(UiKit.heading("Abilities", 20))
-	for i in Abilities.MAX_SLOTS:
-		v.add_child(_ability_medal(s.abilities[i] if i < s.abilities.size() else {}))
-	var more := UiKit.button("Ability details", func(): _player_refresh(s, 1), 14)
-	more.size_flags_horizontal = Control.SIZE_SHRINK_END
-	v.add_child(more)
-	col.add_child(p)
-	col.add_child(_position_panel(s, team))
-	return col
-
-
-func _position_panel(s: Soldier, team: Team) -> Control:
-	var p := _side_panel()
-	var v := pages._vbox(6)
-	p.add_child(v)
+## His OVR at each position (current one highlighted), on the Ratings tab.
+func _position_tiles(s: Soldier, team: Team) -> Control:
 	var cur_role := pages._row_role(team, s)
-	var ovrs := pages._row(8)
+	var ovrs := pages._row(10)
 	for r in Scheme.ROLE_NAMES:
 		var o := s.ovr_at_role(r)
 		var tile := PanelContainer.new()
 		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var psb := UiKit.flat(UiKit.ACCENT.darkened(0.6) if r == cur_role else UiKit.PANEL_HI, 6, 2 if r == cur_role else 0, UiKit.TRIM)
+		# Only the current role gets a plate; the rest are plain read-outs (not buttons).
+		var psb := UiKit.flat(UiKit.ACCENT.darkened(0.6) if r == cur_role else Color(0, 0, 0, 0), 6, 2 if r == cur_role else 0, UiKit.TRIM)
 		psb.skew = Vector2(UiKit.SKEW, 0)
 		psb.content_margin_left = 16
 		tile.add_theme_stylebox_override("panel", psb)
 		var box := pages._vbox(0)
-		box.add_child(UiKit.label(Scheme.ROLE_NAMES[r].to_upper(), 13, UiKit.MUTED))
+		box.add_child(UiKit.label(Scheme.ROLE_NAMES[r].to_upper() + ("  ·  CURRENT" if r == cur_role else ""), 13, UiKit.TEXT if r == cur_role else UiKit.MUTED))
 		var rt := UiKit.rich("[font_size=24][color=%s]%d[/color][/font_size]%s" % [UiKit.hex(UiKit.ovr_color(o)), o, pages.delta_bb(s.morale_ovr_delta(r), 16)], 16)
 		rt.autowrap_mode = TextServer.AUTOWRAP_OFF
 		rt.custom_minimum_size.x = 100
 		box.add_child(rt)
 		tile.add_child(box)
 		ovrs.add_child(tile)
-	v.add_child(ovrs)
-	return p
+	return ovrs
 
 
 ## One rating-group chip: its name, rating and a bar. The stats behind it are on the Ratings tab.
@@ -299,26 +262,33 @@ func _player_overview(s: Soldier, team: Team) -> Control:
 	# Left action rail.
 	var rail := pages._vbox(4)
 	rail.custom_minimum_size.x = 210
-	var add_action := func(text: String, cb: Callable, enabled := true):
+	var add_action := func(text: String, cb: Callable, enabled := true, why := ""):
 		var b := UiKit.button(text, cb, 16)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.custom_minimum_size.y = 38
 		b.disabled = not enabled
+		# Readable when unavailable, with the reason on hover.
+		b.add_theme_color_override("font_disabled_color", UiKit.MUTED)
+		if not enabled and why != "":
+			b.tooltip_text = why
 		rail.add_child(b)
 	if editable:
 		var season := pages._season()
 		var back := func(): _player_refresh(s, 0)
 		if team.green_team.has(s):
 			var cerr := GreenTeam.call_up_error(season, team, s)
-			add_action.call("Call Up to Roster", func(): pages.confirm_call_up(s, back), cerr == "")
+			add_action.call("Call Up to Roster", func(): pages.confirm_call_up(s, back), cerr == "", cerr)
 		else:
 			add_action.call("View in Lineup", func(): pages.hub.open("Lineup", pages.lineup))
 			if s.injury_cover_for != 0:
-				add_action.call("Keep Up for Good", func(): pages.confirm_convert(s, back), GreenTeam.convert_error(season, team, s) == "")
+				var kerr := GreenTeam.convert_error(season, team, s)
+				add_action.call("Keep Up for Good", func(): pages.confirm_convert(s, back), kerr == "", kerr)
 			else:
-				add_action.call("Send Down", func(): pages.confirm_send_down(s, back),
-					GreenTeam.send_down_error(season, team, s) == "")
-		add_action.call("Upgrade Ratings (%d SP)" % s.skill_points, func(): _player_refresh(s, 1))
+				var derr := GreenTeam.send_down_error(season, team, s)
+				add_action.call("Send Down", func(): pages.confirm_send_down(s, back), derr == "", derr)
+		add_action.call("Upgrade Ratings (%d SP)" % s.skill_points, func():
+			pages._prog_sel_id = s.id
+			pages.hub.open("Player Progression", pages.progression), Progression.can_level_up(s), "No skill points to spend.")
 		var tr := pages._season().trades
 		add_action.call("★ On the Block" if tr.block.has(s.id) else "Put on Trade Block", func():
 			if tr.block.has(s.id):
@@ -329,7 +299,8 @@ func _player_overview(s: Soldier, team: Team) -> Control:
 		add_action.call("Shop in Trade Center", func(): pages.open_trade(null, {}, Trades.player_asset(s)), Trades.tradeable(s))
 	elif team == null and s.retired_year == 0:
 		add_action.call("Make Offer", func(): pages.open_offer(s))
-		add_action.call("Sign to Green Team", func(): pages.confirm_green_sign(s, func(): _player_refresh(s, 0)), GreenTeam.sign_error(pages._season(), pages._season().user_team(), s) == "")
+		add_action.call("Sign to Green Team", func(): pages.confirm_green_sign(s, func(): _player_refresh(s, 0)), GreenTeam.sign_error(pages._season(), pages._season().user_team(), s) == "",
+			GreenTeam.sign_error(pages._season(), pages._season().user_team(), s))
 	else:
 		if team != null and s.retired_year == 0:
 			add_action.call("Trade for Him", func(): pages.open_trade(team, Trades.player_asset(s)), Trades.tradeable(s))
@@ -350,7 +321,7 @@ func _player_overview(s: Soldier, team: Team) -> Control:
 	var factors := pages._vbox(4)
 	factors.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	factors.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	factors.add_child(UiKit.label("MORALE FACTORS", 12, UiKit.MUTED))
+	factors.add_child(UiKit.label("MORALE FACTORS", 13, UiKit.TEXT.darkened(0.2)))
 	var reasons := Morale.factors(s, team)
 	if reasons.is_empty():
 		reasons.append("Nothing in particular")
@@ -358,7 +329,7 @@ func _player_overview(s: Soldier, team: Team) -> Control:
 		factors.add_child(_wrapped(UiKit.label(r, 15, UiKit.GOOD if r.ends_with("(+)") else (UiKit.BAD if r.ends_with("(-)") else UiKit.TEXT))))
 	var steps := s.morale_steps()
 	factors.add_child(_wrapped(UiKit.label("Morale effect: %s" % ("none (75-85 is neutral)" if steps == 0 else "%d stat%s %s" % [absi(steps), "" if absi(steps) == 1 else "s",
-		"boosted" if steps > 0 else "lowered"]), 14, UiKit.MUTED)))
+		"boosted" if steps > 0 else "lowered"]), 15, UiKit.TEXT.darkened(0.15))))
 	gauges.add_child(factors)
 	body.add_child(gauges)
 
@@ -370,23 +341,8 @@ func _player_overview(s: Soldier, team: Team) -> Control:
 		chips.add_child(_group_chip(s, g))
 	body.add_child(chips)
 	h.add_child(body)
-	h.add_child(_player_snapshot(s, team))
-	return h
-
-
-## One compact row: a round tier emblem and the ability's name ({} = an open slot).
-func _ability_medal(e: Dictionary) -> Control:
-	var h := pages._row(14)
-	h.custom_minimum_size.y = 40
-	var tier := int(e.get("tier", 0))
-	h.add_child(AbilityEmblem.new(tier, 34.0, e.is_empty()))
-	var name_label: Label
-	if e.is_empty():
-		name_label = UiKit.display("OPEN SLOT", 20, UiKit.MUTED)
-	else:
-		name_label = UiKit.display(Abilities.ability_name(e["id"]).to_upper(), 22, Color.WHITE if tier > 0 else UiKit.MUTED)
-	name_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	h.add_child(name_label)
+	# He stands to the right of his ratings, breathing and fidgeting (abilities and position OVRs live on the Ratings tab).
+	h.add_child(SoldierStage.make(s, team, Vector2(420, 600)))
 	return h
 
 
@@ -411,7 +367,8 @@ func _ability_card(s: Soldier, e: Dictionary) -> Control:
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p.custom_minimum_size.x = 100
 	p.tooltip_text = String(d["blurb"])
-	var sb := UiKit.flat(UiKit.PANEL_HI if tier > 0 else UiKit.PANEL, 8, 0)
+	# No plate: these aren't clickable. The tier stripe stays.
+	var sb := UiKit.flat(Color(0, 0, 0, 0), 8, 0)
 	sb.border_width_left = 5
 	sb.border_color = col
 	sb.content_margin_left = 10
@@ -458,7 +415,7 @@ func _ability_empty() -> Control:
 	var p := PanelContainer.new()
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p.custom_minimum_size.x = 100
-	var sb := UiKit.flat(Color(0, 0, 0, 0), 8, 2, UiKit.LINE)
+	var sb := UiKit.flat(Color(0, 0, 0, 0), 8, 0)
 	sb.content_margin_left = 10
 	sb.content_margin_top = 5
 	sb.content_margin_bottom = 5
@@ -483,7 +440,6 @@ func _bar_style(c: Color) -> StyleBoxFlat:
 
 
 func _player_ratings(s: Soldier, team: Team) -> Control:
-	var editable := team != null and team.user_controlled
 	var role := pages._row_role(team, s)
 	var v := pages._vbox(8)
 	var bars := pages._row(24)
@@ -493,6 +449,8 @@ func _player_ratings(s: Soldier, team: Team) -> Control:
 	bars.add_child(UiKit.label("%d skill points   -   Training: %s" % [s.skill_points, Training.label(s.intensity)], 15, UiKit.INFO))
 	v.add_child(bars)
 	v.add_child(_abilities_section(s))
+	v.add_child(pages._section("OVR BY POSITION"))
+	v.add_child(_position_tiles(s, team))
 	v.add_child(pages._section("RATINGS BY GROUP"))
 	var weights: Dictionary = Scheme.ROLE_WEIGHTS[role]
 	var grid := GridContainer.new()
@@ -514,18 +472,6 @@ func _player_ratings(s: Soldier, team: Team) -> Control:
 		if not pages._stat_fx.is_empty() and pages._stat_fx["group"] == g and int(pages._stat_fx["sid"]) == s.id and int(pages._stat_fx["old_rating"]) < gr:
 			Fx.rise_text(title, "+%d" % (gr - int(pages._stat_fx["old_rating"])), UiKit.GOOD, 22, Vector2(-40, -4), 0.1, 30.0, true)
 			Fx.flash(title, 0.6, 0.6)
-		if editable and upgradable:
-			var group := g
-			var up := UiKit.button("+1 (%d SP)" % Progression.upgrade_cost(s, g), func():
-				var snap := {"sid": s.id, "group": group, "before": s.stats.duplicate(), "old_rating": s.group_rating(group)}
-				Progression.upgrade_group(s, group)
-				pages._stat_fx = snap
-				_player_refresh(s), 13)
-			up.custom_minimum_size.x = 96
-			up.disabled = not Progression.can_upgrade(s, g)
-			if Progression.is_capped(s, g):
-				up.text = "CAPPED"
-			head_row.add_child(up)
 		box.add_child(head_row)
 		for st in Stats.group_stats(g):
 			box.add_child(_stat_row(s, st, weights.has(st)))

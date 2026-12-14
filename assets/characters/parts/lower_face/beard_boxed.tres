@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="SoldierPart" format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/characters/parts/lower_face/beard_boxed.res" id="1_dllo6"]
+[ext_resource type="Script" path="res://scripts/ui/franchise/chars/parts/soldier_part.gd" id="2_dnwdo"]
+
+[resource]
+script = ExtResource("2_dnwdo")
+id = &"beard_boxed"
+display_name = "Boxed beard"
+slots = PackedStringArray("lower_face")
+split_into = PackedStringArray()
+mesh = ExtResource("1_dllo6")
+layer = 0
+hides_slots = PackedStringArray()
+requires = {
+"face": "head"
+}
+tags = PackedStringArray("beard")
+covers = PackedStringArray()
+tri_count = 2506
+tint = "none"

@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="SoldierPart" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/characters/parts/face/head_h4_albedo.jpg" id="1_8a07m"]
+[ext_resource type="ArrayMesh" path="res://assets/characters/parts/face/head_h4.res" id="1_esfyk"]
+[ext_resource type="Script" path="res://scripts/ui/franchise/chars/parts/soldier_part.gd" id="2_c4h64"]
+[ext_resource type="Texture2D" path="res://assets/characters/parts/face/head_h4_normal.jpg" id="3_gh36m"]
+
+[resource]
+script = ExtResource("2_c4h64")
+id = &"head_h4"
+display_name = "Head H 4"
+slots = PackedStringArray("face")
+split_into = PackedStringArray()
+mesh = ExtResource("1_esfyk")
+albedo = ExtResource("1_8a07m")
+normal = ExtResource("3_gh36m")
+layer = 0
+hides_slots = PackedStringArray()
+tags = PackedStringArray("head")
+covers = PackedStringArray("head", "face", "neck")
+tri_count = 13090
