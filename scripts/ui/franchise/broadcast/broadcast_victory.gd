@@ -14,6 +14,8 @@ extends Control
 signal beat_started(beat: int)
 signal cue(name: StringName)
 signal continued
+## WATCH HIGHLIGHTS was pressed (only offered when `has_highlights` is set before `setup`).
+signal highlights_requested
 
 enum Beat { FINAL, CELEBRATION, MVP, LEADERS }
 
@@ -59,6 +61,8 @@ var _leaders: Array = [[], []]   # per team index: rows {id, tag, k, d, a, dmg, 
 var _portrait: Portrait
 var _mini: Array = []        # [{node, team, idx}]
 var _button: Button
+var has_highlights := false  # the viewer has a highlight reel: the leaders slide offers WATCH HIGHLIGHTS beside Continue
+var _hl_button: Button
 var _ticks := 0
 var _cue_fired := {}
 
@@ -96,6 +100,10 @@ func setup(r: MatchResult, engine: MatchEngine, hud_colors: Array, known: Dictio
 	_button = UiKit.primary_button("Continue to Results", func(): _continue(), 22)
 	_button.visible = false
 	add_child(_button)
+	if has_highlights:
+		_hl_button = UiKit.button("Watch Highlights", func(): highlights_requested.emit(), 22)
+		_hl_button.visible = false
+		add_child(_hl_button)
 	for i in 2:
 		var rows: Array = _leaders[i]
 		for k in rows.size():
@@ -188,6 +196,23 @@ func _advance() -> void:
 func _continue() -> void:
 	_emit_cue(&"continue")
 	continued.emit()
+
+
+## Hide and freeze while the highlight reel plays (`pause_for_highlights`), then back on the leaders slide, buttons up.
+func pause_for_highlights() -> void:
+	visible = false
+	process_mode = Node.PROCESS_MODE_DISABLED
+
+
+func resume_from_highlights() -> void:
+	visible = true
+	process_mode = Node.PROCESS_MODE_INHERIT
+	_t = maxf(_t, BEAT_AT[Beat.LEADERS] + 1.5)
+	while _beat + 1 <= Beat.LEADERS and _t >= BEAT_AT[_beat + 1]:
+		_enter_beat(_beat + 1)
+	_layout_nodes()
+	if _button != null:
+		_button.grab_focus()
 
 
 # --- data -----------------------------------------------------------------------------------------
@@ -402,9 +427,15 @@ func _layout_nodes() -> void:
 			_button.visible = true
 			_button.grab_focus()
 		var a2 := _ease_back(_ramp(_t - BEAT_AT[3] - 1.0, 0.0, 0.45))
+		var bx := vw * 0.5 - 170.0 if _hl_button == null else vw * 0.5 + 10.0
 		_button.size = Vector2(340.0, 60.0) * _u
-		_button.position = _px(Vector2(vw * 0.5 - 170.0, 800.0 + (1.0 - a2) * 60.0))
+		_button.position = _px(Vector2(bx, 800.0 + (1.0 - a2) * 60.0))
 		_button.modulate.a = clampf(a2, 0.0, 1.0)
+		if _hl_button != null:
+			_hl_button.visible = show_btn
+			_hl_button.size = Vector2(340.0, 60.0) * _u
+			_hl_button.position = _px(Vector2(vw * 0.5 - 350.0, 800.0 + (1.0 - a2) * 60.0))
+			_hl_button.modulate.a = clampf(a2, 0.0, 1.0)
 
 
 # --- drawing ---------------------------------------------------------------------------------------

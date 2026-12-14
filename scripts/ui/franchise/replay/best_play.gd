@@ -168,6 +168,11 @@ static func _alive_counts(snaps: Array) -> Array:
 	return c
 
 
+## The plan (as `find` returns it) for one of `candidates`' plays, over `ticks` with `ctx` (as for `find`).
+static func plan_for(cand: Dictionary, ctx: Dictionary, ticks: Array) -> Dictionary:
+	return _plan(cand, ctx, ctx.get("scope", "game"), int(cand["end_n"]), ticks)
+
+
 static func _plan(best: Dictionary, ctx: Dictionary, scope: String, end_n: int, ticks: Array) -> Dictionary:
 	var group: Array = best["group"]
 	var key: Dictionary = best["key"]
@@ -179,6 +184,12 @@ static func _plan(best: Dictionary, ctx: Dictionary, scope: String, end_n: int, 
 	var start_n := maxi(maxi(first_n - LEAD_TICKS, key_n - MAX_LEAD), floor_n)
 	var last_tick: int = ticks[ticks.size() - 1]["n"]
 	var stop_n := mini(maxi(last_n, key_n) + TAIL_TICKS, last_tick)
+	# never run on into the next round's respawn: the replay stage holds the round's last frame for the tail instead
+	for tk: Dictionary in ticks:
+		var tn: int = tk["n"]
+		if tn >= maxi(last_n, key_n) and tn < stop_n and (tk["events"] as Array).any(func(e): return e["t"] == "round_end" or e["t"] == "game_end"):
+			stop_n = tn
+			break
 	var names: Dictionary = ctx.get("names", {})
 	var killer := -1
 	var victim := -1

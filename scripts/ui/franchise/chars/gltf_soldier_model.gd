@@ -19,7 +19,7 @@ extends SoldierModel
 ##          its last frame (deterministic: no randomness, the sim is deterministic)
 ##   On the move, reload / peek / celebrate / hit_standing keep their upper body over the gait's hips and legs (LegLayer).
 ## The clips are in place (loop root drift removed by the build tool), so the actor's interpolated positions move him.
-## The M4 is placed every frame by RifleRig (a SkeletonModifier3D, after the clip): the clips were retargeted onto this
+## The M4 is placed every frame by RifleRig (GltfRifleRig in gltf_rifle_rig.gd, a SkeletonModifier3D, after the clip): the clips were retargeted onto this
 ## body, so their hands no longer sit where a rifle would. The rig takes the rifle's direction and cant from the clip
 ## (right palm to left palm), puts the stock in the right shoulder pocket while aiming, and two-bone-IKs both arms onto
 ## the pistol grip and the vertical foregrip (left palm facing right, index curled round it). Reload, victory and deaths carry the rifle in the right hand only.
@@ -171,8 +171,6 @@ static var _right_in_rifle := Transform3D()
 static var _left_in_rifle := Transform3D()
 static var _rifle_solved := false
 static var _solved_base := false
-## stride_speed per body and clip ("<animation id>:<leg length>" -> model m/s): measured once, shared by every soldier.
-static var _strides := {}
 
 var _rig: Node3D
 var _skel: Skeleton3D
@@ -188,7 +186,7 @@ var _tinted := false
 var loadout: SoldierLoadout
 var _kit := ShaderMaterial.new()
 var _rifle_mat := StandardMaterial3D.new()
-var _rig_mod := RifleRig.new()
+var _rig_mod := GltfRifleRig.new()
 var _rifle := Node3D.new()
 var _muzzle := Marker3D.new()
 
@@ -205,14 +203,15 @@ var _gait := "walk"
 var _death_clip := &"death_front_headshot"
 var _death_turn := 0.0   # extra yaw toward a shot from his left (death_turn), eased in by advance() while he dies
 var _kick := 0.0
+var _driven := false
 ## The leg layer: gait clip under the upper-body clip, its stride phase (0..1), playback rate and weight.
 var _legs_clip := &""
 var _legs_phase := 0.0
 var _legs_rate := 1.0
 var _legs_w := 0.0
 var _legs_on := false
-var _legs_mod := LegLayer.new()
-var _plant_mod := FootPlant.new()
+var _legs_mod := GltfLegLayer.new()
+var _plant_mod := GltfFootPlant.new()
 var _since_gait := 9.0
 var _standby := Standby.OFF
 var _standby_wait := 0.0
@@ -732,79 +731,12 @@ func _natural(clip: StringName) -> float:
 ## legs are shaped differently, so the same clip strides about half as fast on it, and a rate from the meta made its
 ## feet slide. Sampled from the tracks by forward kinematics (the live player is not disturbed), cached per body.
 static func stride_speed(anim: Animation, skel: Skeleton3D) -> float:
-	return _stride(anim, skel).x
+	return GltfFootPlant.stride(anim, skel).x
 
 
 ## The planted toe's height (skeleton space) while `anim` plays: the ground FootPlant pins feet to.
 static func stride_ground(anim: Animation, skel: Skeleton3D) -> float:
-	return _stride(anim, skel).y
-
-
-## [stride speed, planted toe height] of `anim` on `skel`, measured once per body and clip.
-static func _stride(anim: Animation, skel: Skeleton3D) -> Vector2:
-	if anim == null:
-		return Vector2.ZERO
-	var feet := []
-	for side in ["Left", "Right"]:
-		var b := skel.find_bone("mixamorig_%sToeBase" % side)
-		if b < 0:
-			return Vector2(anim.get_meta("speed", 0.0), 0.0)
-		feet.append(b)
-	var leg := skel.get_bone_global_rest(feet[0]).origin.distance_to(skel.get_bone_global_rest(0).origin)
-	var key := "%d:%.4f" % [anim.get_instance_id(), leg]
-	if _strides.has(key):
-		return _strides[key]
-	var tracks := {}    # bone -> [position track, rotation track, scale track]
-	for t in anim.get_track_count():
-		var b := skel.find_bone(anim.track_get_path(t).get_concatenated_subnames())
-		if b < 0:
-			continue
-		if not tracks.has(b):
-			tracks[b] = [-1, -1, -1]
-		match anim.track_get_type(t):
-			Animation.TYPE_POSITION_3D: tracks[b][0] = t
-			Animation.TYPE_ROTATION_3D: tracks[b][1] = t
-			Animation.TYPE_SCALE_3D: tracks[b][2] = t
-	var n := 120
-	var dt := anim.length / n
-	var rows := []    # per sample: [left toe, right toe] in skeleton space
-	for i in n + 1:
-		var t := dt * i
-		var row := []
-		for f in feet:
-			var xf := Transform3D()
-			var b: int = f
-			while b >= 0:
-				xf = _bone_pose(anim, skel, tracks, b, t) * xf
-				b = skel.get_bone_parent(b)
-			row.append(xf.origin)
-		rows.append(row)
-	var low := INF
-	for r in rows:
-		low = minf(low, minf(r[0].y, r[1].y))
-	var travel := Vector2.ZERO
-	var time := 0.0
-	for i in n:
-		var k := 0 if rows[i][0].y <= rows[i][1].y else 1
-		var a: Vector3 = rows[i][k]
-		var c: Vector3 = rows[i + 1][k]
-		if a.y < low + 0.03 and c.y < low + 0.03:
-			travel += Vector2(c.x - a.x, c.z - a.z)
-			time += dt
-	var speed: float = travel.length() / time if time > 0.0 else float(anim.get_meta("speed", 0.0))
-	_strides[key] = Vector2(speed, low)
-	return _strides[key]
-
-
-static func _bone_pose(anim: Animation, skel: Skeleton3D, tracks: Dictionary, b: int, t: float) -> Transform3D:
-	var rest := skel.get_bone_rest(b)
-	if not tracks.has(b):
-		return rest
-	var tr: Array = tracks[b]
-	var pos := anim.position_track_interpolate(tr[0], t) if tr[0] >= 0 else rest.origin
-	var rot := anim.rotation_track_interpolate(tr[1], t) if tr[1] >= 0 else rest.basis.get_rotation_quaternion()
-	var scl := anim.scale_track_interpolate(tr[2], t) if tr[2] >= 0 else rest.basis.get_scale()
-	return Transform3D(Basis(rot).scaled(scl), pos)
+	return GltfFootPlant.stride(anim, skel).y
 
 
 ## A head hit snaps the head back (hit_headshot, a standing clip: the leg layer keeps a moving soldier striding),
@@ -963,7 +895,29 @@ func begin_death(shot_local: Vector2, headshot: bool, _ragdoll := false) -> void
 	_death_turn = death_turn(shot_local)
 
 
+## Driven (the replay): the clips advance only in advance(), on the replay's scaled clock, so a slow-motion kill
+## plays its hit and death clips in slow motion too.
+func set_driven(on: bool) -> void:
+	_driven = on
+	_anim.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL if on else AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
+
+
+func is_driven() -> bool:
+	return _driven
+
+
+func settle_death() -> void:
+	if _clip != _death_clip or not _anim.has_animation(_clip):
+		return
+	_anim.play(_clip, 0.0)
+	_anim.seek(_anim.get_animation(_clip).length, true)
+	_rig.rotation.y = PI + _death_turn
+	_rig_mod.snap()
+
+
 func advance(delta: float) -> void:
+	if _driven:
+		_anim.advance(delta)
 	if _state == DEATH:
 		_rig.rotation.y = lerp_angle(_rig.rotation.y, PI + _death_turn, 1.0 - exp(-DEATH_TURN_RATE * delta))
 	else:
@@ -990,318 +944,3 @@ func kick_offset() -> float:
 ## The leg layer's weight now (0 = the upper-body clip's own legs) and its gait clip; for tests and tools.
 func leg_layer() -> Array:
 	return [_legs_w, _legs_clip]
-
-
-## Poses the hips and legs from the leg layer's gait clip (see LEG_LAYER_CLIPS), before RifleRig.
-class LegLayer extends SkeletonModifier3D:
-	var model: GltfSoldierModel
-	var _bones := {}             # bone name -> index
-	var _tracks := {}            # clip -> {bone name: [rotation track, position track]}
-
-	func setup(m: GltfSoldierModel) -> void:
-		model = m
-		for b in LEG_BONES:
-			_bones[b] = m._skel.find_bone("mixamorig_" + b)
-
-	func _clip_tracks(clip: StringName) -> Dictionary:
-		if not _tracks.has(clip):
-			var a := model._anim.get_animation(clip)
-			var d := {}
-			for i in a.get_track_count():
-				var bone := String(a.track_get_path(i).get_concatenated_subnames()).trim_prefix("mixamorig_")
-				if not bone in LEG_BONES:
-					continue
-				if not d.has(bone):
-					d[bone] = [-1, -1]
-				if a.track_get_type(i) == Animation.TYPE_ROTATION_3D:
-					d[bone][0] = i
-				elif a.track_get_type(i) == Animation.TYPE_POSITION_3D:
-					d[bone][1] = i
-			_tracks[clip] = d
-		return _tracks[clip]
-
-	func _process_modification_with_delta(_delta: float) -> void:
-		var w := model._legs_w
-		if w <= 0.0 or model._legs_clip == &"":
-			return
-		var sk := get_skeleton()
-		var a := model._anim.get_animation(model._legs_clip)
-		var t := model._legs_phase * a.length
-		var tr := _clip_tracks(model._legs_clip)
-		for b in tr:
-			var i: int = _bones[b]
-			if i < 0:
-				continue
-			if tr[b][0] >= 0:
-				sk.set_bone_pose_rotation(i, sk.get_bone_pose_rotation(i).slerp(a.rotation_track_interpolate(tr[b][0], t), w))
-			if tr[b][1] >= 0:
-				sk.set_bone_pose_position(i, sk.get_bone_pose_position(i).lerp(a.position_track_interpolate(tr[b][1], t), w))
-
-
-## Pins planted feet to the ground while he walks (see PLANT_HEIGHT), after LegLayer and before RifleRig.
-class FootPlant extends SkeletonModifier3D:
-	var model: GltfSoldierModel
-	var weight := 0.0
-	var _legs := []     # per foot: [up leg, leg, foot, toe] bone indices
-	var _locked := []   # per foot: planted now
-	var _pin := []      # per foot: where the planted toe is held, world space
-	var _off := []      # per foot: the correction applied last frame (skeleton space), faded once the foot lifts
-
-	func setup(m: GltfSoldierModel) -> void:
-		model = m
-		for side in ["Left", "Right"]:
-			var leg := []
-			for b in ["UpLeg", "Leg", "Foot", "ToeBase"]:
-				leg.append(m._skel.find_bone("mixamorig_%s%s" % [side, b]))
-			if leg.has(-1):
-				continue
-			_legs.append(leg)
-			_locked.append(false)
-			_pin.append(Vector3.ZERO)
-			_off.append(Vector3.ZERO)
-
-	## The gait clip driving the feet now (the leg layer's under an upper-body clip), or &"" when none is.
-	func _gait_clip() -> StringName:
-		if model._legs_w > 0.0 and model._legs_clip != &"":
-			return model._legs_clip
-		return model._clip if GltfSoldierModel._is_gait(model._clip) else &""
-
-	func _process_modification_with_delta(delta: float) -> void:
-		var clip := _gait_clip()
-		weight = move_toward(weight, 1.0 if clip != &"" else 0.0, delta * PLANT_RATE)
-		var sk := get_skeleton()
-		var ground := GltfSoldierModel.stride_ground(model._anim.get_animation(clip), sk) if clip != &"" else -INF
-		var to_world := sk.global_transform
-		var to_skel := to_world.affine_inverse()
-		for i in _legs.size():
-			var leg: Array = _legs[i]
-			var toe := sk.get_bone_global_pose(leg[3]).origin
-			var low: bool = toe.y < ground + PLANT_HEIGHT
-			if weight <= 0.0 or not low:
-				_locked[i] = false
-				_off[i] = _off[i].move_toward(Vector3.ZERO, delta * PLANT_REACH / PLANT_FADE)
-			else:
-				if not _locked[i]:
-					_locked[i] = true
-					_pin[i] = to_world * (toe + _off[i])    # lands where the faded correction has it: no pop
-				var want: Vector3 = to_skel * _pin[i] - toe
-				want.y = 0.0
-				if want.length() > PLANT_REACH:
-					_pin[i] = to_world * (toe + _off[i])
-					want = _off[i]
-				_off[i] = want
-			if _off[i].length_squared() > 1e-8:
-				_shift(sk, leg, _off[i] * weight)
-
-	## Moves the foot by `off` (skeleton space), keeping its animated orientation, by bending the hip and knee.
-	func _shift(sk: Skeleton3D, leg: Array, off: Vector3) -> void:
-		var gu := sk.get_bone_global_pose(leg[0])
-		var gl := sk.get_bone_global_pose(leg[1])
-		var gf := sk.get_bone_global_pose(leg[2])
-		var a := gu.origin
-		var b := gl.origin
-		var c := gf.origin
-		var l1 := a.distance_to(b)
-		var l2 := b.distance_to(c)
-		var to := c + off - a
-		var d := clampf(to.length(), absf(l1 - l2) + 0.001, l1 + l2 - 0.001)
-		var dir := to.normalized()
-		var pole := (b - a) - dir * (b - a).dot(dir)
-		if pole.length_squared() < 1e-10:
-			pole = gu.basis.z.normalized()
-		pole = pole.normalized()
-		var cos_a := clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -1.0, 1.0)
-		var knee := a + dir * (l1 * cos_a) + pole * (l1 * sqrt(1.0 - cos_a * cos_a))
-		var ankle := a + dir * d
-		var swing_u := Quaternion((b - a).normalized(), (knee - a).normalized())
-		sk.set_bone_global_pose(leg[0], Transform3D(Basis(swing_u) * gu.basis, a))
-		var lower := Basis(swing_u) * gl.basis
-		var swing_l := Quaternion((Basis(swing_u) * (c - b)).normalized(), (ankle - knee).normalized())
-		sk.set_bone_global_pose(leg[1], Transform3D(Basis(swing_l) * lower, knee))
-		sk.set_bone_global_pose(leg[2], Transform3D(gf.basis, ankle))
-
-
-## Places the rifle each frame after the clip and IKs the arms onto it (see the header).
-class RifleRig extends SkeletonModifier3D:
-	var model: GltfSoldierModel
-	var weights := Vector2(-1, -1)    # (two-hand, shoulder); negative until the first frame snaps them
-	var _bones := {}
-	var _full_hands := false
-	var _rest_rel := {}
-	var _upper_rel := {}
-	var _fore_dir := {}
-
-	func setup(m: GltfSoldierModel) -> void:
-		model = m
-		var sk := m._skel
-		for b in ["RightArm", "RightForeArm", "RightHand", "LeftArm", "LeftForeArm", "LeftHand", "Spine2", "Neck",
-				"LeftHandIndex1", "LeftHandIndex2", "LeftHandIndex3"]:
-			_bones[b] = sk.find_bone("mixamorig_" + b)
-		for side in ["Left", "Right"]:
-			var ur := sk.get_bone_global_rest(_bones[side + "Arm"]).basis.orthonormalized()
-			var frt := sk.get_bone_global_rest(_bones[side + "ForeArm"])
-			var fr := frt.basis.orthonormalized()
-			var hrt := sk.get_bone_global_rest(_bones[side + "Hand"])
-			var hr := hrt.basis.orthonormalized()
-			_rest_rel[side] = fr.inverse() * hr
-			_upper_rel[side] = ur.inverse() * fr
-			_fore_dir[side] = (fr.inverse() * (hrt.origin - frt.origin)).normalized()
-		_full_hands = sk.find_bone("mixamorig_LeftHandPinky1") >= 0 and sk.find_bone("mixamorig_RightHandPinky1") >= 0
-		if _full_hands:
-			for side in ["Left", "Right"]:
-				for f in FINGERS + ["Thumb"]:
-					for i in 3:
-						var b: String = "%sHand%s%d" % [side, f, i + 1]
-						_bones[b] = sk.find_bone("mixamorig_" + b)
-
-	func snap() -> void:
-		weights = Vector2(-1, -1)
-
-	func _process_modification_with_delta(delta: float) -> void:
-		var sk := get_skeleton()
-		var target := model.rig_targets()
-		if weights.x < 0.0:
-			weights = target
-		else:
-			weights = weights.move_toward(target, delta * RIG_RATE)
-		var g := func(b: String) -> Transform3D: return sk.get_bone_global_pose(_bones[b])
-		var rh: Transform3D = g.call("RightHand")
-		var lh: Transform3D = g.call("LeftHand")
-		var in_hand := rh * GltfSoldierModel._rifle_in_hand
-		var rifle := in_hand
-		if weights.x > 0.0:
-			var rp := model._palm("Right")
-			var two := GltfSoldierModel.two_hand_rifle(rp, model._palm("Left"), in_hand.basis.y)
-			if weights.y > 0.0:
-				two.origin += (_pocket(g) - two * (RIFLE_BUTT * RIFLE_SCALE)) * weights.y
-			rifle = in_hand.interpolate_with(two, weights.x)
-		rifle = rifle.translated_local(Vector3(model.kick_offset(), 0, 0))
-		model._rifle.transform = rifle
-		_reach("Right", rifle * GltfSoldierModel._right_in_rifle)
-		if _full_hands:
-			_fist("Right", RIGHT_CURL, 1.0)
-		if weights.x > 0.0:
-			_reach("Left", lh.interpolate_with(rifle * GltfSoldierModel._left_in_rifle, weights.x))
-			if _full_hands:
-				_fist("Left", LEFT_CURL_FULL, weights.x)
-			else:
-				_curl(rifle.basis * Vector3.DOWN, weights.x)
-
-	## Closes every finger of a full hand toward its palm by `curl` per joint (scaled by `w`), and the thumb across
-	## it. The palm normal comes from the knuckle line and finger direction, so it follows whatever the IK did.
-	func _fist(side: String, curl: Array, w: float) -> void:
-		var palm: Vector3 = model._hand_frame(side)[2]
-		for f in FINGERS:
-			_bend(side + "Hand" + f, palm, curl, w)
-		_bend(side + "HandThumb", palm, THUMB_CURL, w)
-
-	## Turns each joint of a finger chain about (its direction x palm normal), which swings it toward the palm.
-	func _bend(chain: String, palm: Vector3, curl: Array, w: float) -> void:
-		var sk := get_skeleton()
-		for i in 3:
-			var b: int = _bones["%s%d" % [chain, i + 1]]
-			if b < 0:
-				continue
-			var g := sk.get_bone_global_pose(b)
-			var child: int = _bones["%s%d" % [chain, i + 2]] if i < 2 else -1
-			var tip := sk.get_bone_global_pose(child).origin if child >= 0 else g.origin + g.basis.y.normalized()
-			var axis := (tip - g.origin).cross(palm)
-			if axis.length_squared() < 1e-10:
-				continue
-			sk.set_bone_global_pose(b, Transform3D(Basis(axis.normalized(), curl[i] * w) * g.basis, g.origin))
-
-	## Wraps the left fingers round the foregrip: each index joint (the other fingers are skinned to it) turns about
-	## `axis` (fingers forward, palm right: the rifle's down) by its LEFT_CURL angle, compounding like a real fist.
-	func _curl(axis: Vector3, w: float) -> void:
-		var sk := get_skeleton()
-		for i in 3:
-			var b: int = _bones["LeftHandIndex%d" % (i + 1)]
-			var g := sk.get_bone_global_pose(b)
-			sk.set_bone_global_pose(b, Transform3D(Basis(axis, LEFT_CURL[i] * w) * g.basis, g.origin))
-
-	## The right shoulder pocket from the chest's current axes.
-	func _pocket(g: Callable) -> Vector3:
-		var ra: Vector3 = g.call("RightArm").origin
-		var la: Vector3 = g.call("LeftArm").origin
-		var up: Vector3 = (g.call("Neck").origin - g.call("Spine2").origin).normalized()
-		var right := ra - la
-		right = (right - up * right.dot(up)).normalized()
-		var fwd := up.cross(right)
-		return ra + right * POCKET.x + up * POCKET.y + fwd * POCKET.z
-
-	## The elbow direction (round its circle about the shoulder-wrist line) nearest `pole` that keeps the elbow out of
-	## the chest (an ellipse round Spine2 in the chest's right / forward plane) and no higher than the shoulder.
-	func _clear_elbow(a: Vector3, dir: Vector3, cos_a: float, l1: float, pole: Vector3) -> Vector3:
-		var sk := get_skeleton()
-		var c := sk.get_bone_global_pose(_bones["Spine2"]).origin
-		var up := (sk.get_bone_global_pose(_bones["Neck"]).origin - c).normalized()
-		var right := sk.get_bone_global_pose(_bones["RightArm"]).origin - sk.get_bone_global_pose(_bones["LeftArm"]).origin
-		right = (right - up * right.dot(up)).normalized()
-		var fwd := up.cross(right)
-		var centre := a + dir * (l1 * cos_a)
-		var radius := l1 * sqrt(1.0 - cos_a * cos_a)
-		for i in 37:
-			var p := pole if i == 0 else Basis(dir, deg_to_rad(5.0 * ceili(i / 2.0) * (1 - 2 * (i % 2)))) * pole
-			var rel := centre + p * radius - c
-			var x := rel.dot(right) / TORSO_HALF.x
-			var z := (rel.dot(fwd) - TORSO_HALF.z) / TORSO_HALF.y
-			if x * x + z * z >= 1.0 and (centre + p * radius - a).dot(up) <= 0.0:
-				return p
-		return pole
-
-	## Two-bone IK: bends the arm (keeping its elbow's side) so the hand bone lands on `target`.
-	func _reach(side: String, target: Transform3D) -> void:
-		var sk := get_skeleton()
-		var upper: int = _bones[side + "Arm"]
-		var lower: int = _bones[side + "ForeArm"]
-		var end: int = _bones[side + "Hand"]
-		var gu := sk.get_bone_global_pose(upper)
-		var gl := sk.get_bone_global_pose(lower)
-		var a := gu.origin
-		var b := gl.origin
-		var c := sk.get_bone_global_pose(end).origin
-		var l1 := a.distance_to(b)
-		var l2 := b.distance_to(c)
-		var to := target.origin - a
-		var d := clampf(to.length(), absf(l1 - l2) + 0.001, l1 + l2 - 0.001)
-		var dir := to.normalized()
-		var pole := (b - a) - dir * (b - a).dot(dir)
-		if pole.length_squared() < 1e-8:
-			return
-		pole = pole.normalized()
-		var cos_a := clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -1.0, 1.0)
-		var wrist := a + dir * d
-		# Swing the elbow round its circle toward where the forearm would point straight along the hand (no wrist
-		# bend), from the clip's elbow by ELBOW_FOLLOW, never lifting it above the shoulder's level.
-		var rest: Basis = _rest_rel[side]
-		var hand_rot := target.basis.orthonormalized()
-		var along := hand_rot * (rest.inverse() * Vector3.UP)
-		var ideal := -(along - dir * along.dot(dir))
-		if ideal.length_squared() > 1e-6:
-			pole = pole.slerp(ideal.normalized(), ELBOW_FOLLOW[side])
-		pole = _clear_elbow(a, dir, cos_a, l1, pole)
-		var elbow := a + dir * (l1 * cos_a) + pole * (l1 * sqrt(1.0 - cos_a * cos_a))
-		var ud := (elbow - a).normalized()
-		var n := ud.cross((wrist - elbow).normalized())
-		var up_b: Basis
-		if n.length_squared() > 1e-6:
-			# Roll the upper arm so its elbow hinge axis (as the clips bend it) is normal to the arm's bend plane;
-			# otherwise the elbow bends sideways and the biceps folds into the chest.
-			var h: Vector3 = HINGE_LOCAL[side]
-			var want := Basis(ud, n.normalized(), ud.cross(n.normalized()))
-			var have := Basis(Vector3.UP, h, Vector3.UP.cross(h))
-			up_b = (want * have.inverse()) * Basis.from_scale(gu.basis.get_scale())
-		else:
-			up_b = Basis(Quaternion((b - a).normalized(), ud)) * gu.basis
-		sk.set_bone_global_pose(upper, Transform3D(up_b, a))
-		# The elbow is a hinge: the forearm keeps its rest roll relative to the upper arm, just bent onto the new
-		# forearm line. The hand's twist about that line (pronation) is then split between the forearm and the wrist,
-		# as the rig has no forearm twist bones and either joint alone would collapse (candy-wrapper).
-		var axis := (wrist - elbow).normalized()
-		var hinge: Basis = up_b.orthonormalized() * _upper_rel[side]
-		hinge = Basis(Quaternion((hinge * _fore_dir[side]).normalized(), axis)) * hinge
-		var w := Quaternion(hand_rot * (hinge * rest).inverse())
-		var twist := wrapf(2.0 * atan2(Vector3(w.x, w.y, w.z).dot(axis), w.w), -PI, PI)
-		var fore := Basis(axis, twist * WRIST_TWIST_SHARE) * hinge
-		sk.set_bone_global_pose(lower, Transform3D(fore * Basis.from_scale(gl.basis.get_scale()), elbow))
-		sk.set_bone_global_pose(end, Transform3D(target.basis, wrist))

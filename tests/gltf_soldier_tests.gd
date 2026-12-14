@@ -254,6 +254,31 @@ func _run() -> void:
 	await _step(m, 0.3)
 	_check(_bone(mskel, "mixamorig_Head").y > 1.4, "respawn stands him back up")
 	_check(is_equal_approx(m._rig.rotation.y, PI), "respawn faces him forward again")
+
+	# driven (the replay): the clips only move on the caller's clock, at the player's speed scale
+	m.set_driven(true)
+	m.set_state(SoldierModel.AIM, true, 0.0, 0.1)
+	m.advance(0.1)
+	var p0 := ap.current_animation_position
+	for i in 10:
+		await process_frame
+	var still := is_equal_approx(ap.current_animation_position, p0)
+	ap.speed_scale = 0.25
+	m.advance(0.4)
+	var stepped := ap.current_animation_position - p0
+	if stepped < 0.0:
+		stepped += ap.get_animation(ap.current_animation).length
+	_check(m.is_driven() and still and absf(stepped - 0.1) < 0.01, "driven: frozen between steps, 0.4 s at 0.25x moves the clip 0.1 s (moved %.3f)" % stepped)
+	# a restored death lies in its final pose at once, no fall
+	m.begin_death(Vector2(0, 1), true)
+	m.set_state(SoldierModel.DEATH, false, 0.0, 0.1)
+	m.settle_death()
+	m.advance(1.0 / 60.0)
+	await process_frame
+	_check(m.current_clip() == &"death_front_headshot" and _bone(mskel, "mixamorig_Head").y < 0.6,
+		"settle_death: the death clip's last frame straight away (%s, head y %.2f)" % [m.current_clip(), _bone(mskel, "mixamorig_Head").y])
+	m.set_driven(false)
+	ap.speed_scale = 1.0
 	m.queue_free()
 
 	# --- foot plant: walking at sim speed, a planted toe holds its spot on the ground
@@ -264,7 +289,7 @@ func _run() -> void:
 	mover.add_child(fp)
 	await process_frame
 	var fskel: Skeleton3D = fp.find_children("*", "Skeleton3D", true, false)[0]
-	var pm: GltfSoldierModel.FootPlant = fp.foot_plant()
+	var pm: GltfFootPlant = fp.foot_plant()
 	fp.set_hint({"move": Vector2(0, -1)})
 	fp.set_state(SoldierModel.RUN, false, 2.2, 0.1)
 	var fap: AnimationPlayer = fp.find_children("*", "AnimationPlayer", true, false)[0]

@@ -2,6 +2,7 @@
 ## frame time.
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- shots <out dir> [WxH]
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- perf [WxH] [seconds]
+##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- killcam <out dir>   (kill cam + highlight reel, High and Low)
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- gltfshots <out dir> [WxH] gltf
 ##   godot --path . --windowed --script res://tools/shot_viewer3d.gd -- anims <out dir> [WxH] [seconds] gltf [basebody parts...]
 ## Add `gltf` to any command to swap in the imported Meshy soldier (GltfSoldierModel) on every actor; add `basebody` as
@@ -41,9 +42,9 @@ func _main() -> void:
 		process_frame.connect(_swap_models)
 	var cmd: String = args[0] if args.size() > 0 else "shots"
 	var size_arg := ""
-	if cmd == "shots" or cmd == "gltfshots" or cmd == "anims" or cmd == "cluster" or cmd == "melee" or cmd == "cues" or cmd == "combat" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes" or cmd == "replay" or cmd == "clutch":
+	if cmd == "shots" or cmd == "gltfshots" or cmd == "anims" or cmd == "cluster" or cmd == "melee" or cmd == "cues" or cmd == "combat" or cmd == "facing" or cmd == "side" or cmd == "weather" or cmd == "kits" or cmd == "rings" or cmd == "victory" or cmd == "vperf" or cmd == "intro" or cmd == "sizes" or cmd == "replay" or cmd == "killcam" or cmd == "clutch":
 		out = args[1] if args.size() > 1 else out
-		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" and cmd != "victory" and cmd != "vperf" and cmd != "intro" and cmd != "sizes" and cmd != "replay" and cmd != "clutch" else ""
+		size_arg = args[2] if args.size() > 2 and cmd != "weather" and cmd != "kits" and cmd != "rings" and cmd != "victory" and cmd != "vperf" and cmd != "intro" and cmd != "sizes" and cmd != "replay" and cmd != "killcam" and cmd != "clutch" else ""
 	else:
 		size_arg = args[1] if args.size() > 1 else ""
 	DirAccess.make_dir_recursive_absolute(out)
@@ -62,6 +63,8 @@ func _main() -> void:
 		await _clutch_shots()
 	elif cmd == "replay":
 		await _replay_shots(args[2] if args.size() > 2 else "")
+	elif cmd == "killcam":
+		await _killcam_shots()
 	elif cmd == "rperf":
 		await _replay_perf()
 	elif cmd == "sizes":
@@ -1279,9 +1282,9 @@ func _story(tag: String) -> void:
 	print("REPLAY %s: %s | %s | %s" % [tag, viewer.last_plan.get("title"), viewer.last_plan.get("headline"), viewer.last_plan.get("desc")])
 	await _waitf(func(): return viewer._rp_ui != null and viewer._rp_ui.enter_p > 0.3)
 	await _save("rp_%s_1_enter" % st)
-	await _waitf(func(): return viewer._rp_stage != null and viewer._rp_stage.shot == &"track" and viewer._rp_ui.play_t > 1.0)
+	await _waitf(func(): return viewer._rp_stage != null and viewer._rp_stage.shot in [&"track", &"ots"] and viewer._rp_ui.play_t > 1.0)
 	await _save("rp_%s_2_track" % st)
-	await _waitf(func(): return viewer._rp_stage != null and viewer._rp_stage.shot == &"push" and viewer._rp_stage.rate < 0.4 and viewer._rp_stage.shake_age > 5.0)
+	await _waitf(func(): return viewer._rp_stage != null and viewer._rp_stage.shot in [&"push", &"victim"] and viewer._rp_stage.rate < 0.4 and viewer._rp_stage.shake_age > 5.0)
 	await _save("rp_%s_3_slowmo" % st)
 	await _waitf(func(): return viewer._rp_stage != null and viewer._rp_stage.shake_age < 0.2)
 	await _save("rp_%s_4_shake" % st)
@@ -1323,10 +1326,51 @@ func _replay_shots(only: String) -> void:
 			await _story(tag)
 		else:
 			await _waitf(func(): return viewer._rp == MatchViewer3D.Replay.NONE, 20000)
-		if n >= 8:
-			break
 	viewer.queue_free()
 	await process_frame
+
+
+## The kill cam and the postgame highlight reel, High then Low: the first kill replay's over-the-shoulder and victim
+## close-up, the victory's WATCH HIGHLIGHTS button, and a reel play's opening and kill cam: `-- killcam <out dir>`.
+func _killcam_shots() -> void:
+	for low in [false, true]:
+		var q := "low" if low else "high"
+		await _replay_viewer(low)
+		var done := false
+		while not done:
+			if not await _to_next_replay():
+				break
+			if int(viewer.last_plan.get("victim", -1)) < 0:
+				viewer.skip_replay()
+				continue
+			print("KILLCAM %s: %s" % [q, viewer.last_plan.get("headline")])
+			if await _waitf(func(): return viewer._rp_stage != null and viewer._rp_stage.shot == &"ots" and viewer._rp_stage.rt > viewer._rp_stage.key_time - 0.6):
+				await _save("kc_%s_1_ots" % q)
+			if await _waitf(func(): return viewer._rp_stage != null and viewer._rp_stage.shot == &"victim" and viewer._rp_stage.rt > viewer._rp_stage.key_time + 1.0):
+				await _save("kc_%s_2_victim" % q)
+				done = true
+			await _waitf(func(): return viewer._rp == MatchViewer3D.Replay.NONE, 20000)
+		# to the end of the match, skipping the replays
+		for i in 600000:
+			if viewer.victory != null:
+				break
+			if viewer._rp != MatchViewer3D.Replay.NONE:
+				viewer.skip_replay()
+			elif viewer.hud.card.visible and viewer.hud._card_kind == "intermission":
+				viewer.continue_from_card()
+			await process_frame
+		viewer.victory.seek(BroadcastVictory.BEAT_AT[3] + 2.0)
+		for i in 30: await process_frame
+		await _save("kc_%s_3_leaders_button" % q)
+		viewer.play_highlights()
+		await _waitf(func(): return viewer._rp_ui != null and viewer._rp_ui.enter_p >= 1.0 and viewer._rp_ui.play_t > 1.2)
+		await _save("kc_%s_4_reel_open" % q)
+		if await _waitf(func(): return viewer._rp_stage != null and viewer._rp_stage.shot in [&"ots", &"victim"] and viewer._rp_stage.rate < 0.5, 20000):
+			await _save("kc_%s_5_reel_killcam" % q)
+		viewer.end_highlights()
+		for i in 10: await process_frame
+		viewer.queue_free()
+		await process_frame
 
 
 ## Frame time while a replay plays (the whole PLAY phase, High and Low).

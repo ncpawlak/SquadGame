@@ -73,6 +73,16 @@ func kick() -> void:
 func begin_death(_shot_local: Vector2, _headshot: bool, _ragdoll := false) -> void:
 	pass
 
+## Driven playback (the replay): every clock the model runs on (animation players included) advances only through
+## advance(), so slow motion slows the clips too. Off: back to the scene tree's clock. Optional: the default does nothing.
+func set_driven(_on: bool) -> void:
+	pass
+
+## Jumps a death already begun (begin_death + set_state(DEATH)) to its final pose: a soldier who was already dead when
+## the scene was restored lies where he fell instead of falling again. Optional: the default does nothing.
+func settle_death() -> void:
+	pass
+
 ## Uniform style: camouflage (true) or solid kit (false). Optional: the default does nothing.
 func set_camo(_on: bool) -> void:
 	pass

@@ -165,6 +165,15 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   When a watched match ends, a ~10 s **victory screen** plays (`broadcast/broadcast_victory.gd` + `victory_stage.gd`): FINAL slam,
   winner celebration with confetti, PLAYER OF THE MATCH on a podium with a stat count-up, then the match leaders and
   Continue to Results. Space / Enter / click skips; Sim to End goes straight to the plain final card.
+  **Replays and kill cam** (`scripts/ui/franchise/replay/`, Settings → Round Replay): the viewer keeps the round's sim
+  snapshots (view-only, the sim is untouched) and after a round `BestPlay` picks its best play (multi-kills, clutches) and
+  `ReplayStage` re-runs it on the real Mixamo soldiers, driven tick by tick from the snapshots. A kill play becomes a
+  **kill cam**: an over-the-shoulder shot behind the shooter (`ReplayShots`, cleared of walls), then a slow-motion close-up
+  of the victim playing his death clip. In TDM a wiped team respawns in the kill's own tick, so `ReplayStage.pin_respawned`
+  keeps such victims dead for the rest of the clip; clips stop at the round's end. `HighlightBank` keeps each round's
+  best play, and the victory screen offers **Watch Highlights**: the match's top 5 plays as a reel, each as a kill cam.
+    `ViewerReplay` runs the viewer's replay / reel flow.
+  Works at Low quality. Screenshots: `tools/shot_viewer3d.gd killcam <dir>`.
   Headless guard: `godot --headless --path . --script res://tests/viewer3d_tests.gd` (a match played through the 3D
   viewer equals `MatchEngine.simulate`); screenshots / frame time: `tools/shot_viewer3d.gd` (see its header).
   **Pregame intro** (`broadcast/broadcast_intro.gd`, 3D side `broadcast/intro_lineup.gd`): OPEN → logo CLASH → MATCHUP →
@@ -182,7 +191,7 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   in place; also writes the team mask and `assets/weapons/m4/`). `chars/gltf_soldier_model.gd` (`GltfSoldierModel`) plays
   it in the broadcast viewer: 8-direction walk / run / sprint / crouch-walk clips picked from the move hint, the gait
   (walk / run / sprint) chosen by ground speed so the clip plays near 1x and the feet don't slide, idle / aim / crouch-aim / reload / victory, hit reactions by the state he was hit in, and a deterministic
-  death clip by the killing shot's direction.   The M4 is placed each frame by a `RifleRig` skeleton modifier: along the line between the palms, with the stock pinned in the
+  death clip by the killing shot's direction.   The M4 is placed each frame by a `RifleRig` skeleton modifier (`chars/gltf_rifle_rig.gd`; the leg layer and foot plant modifiers are `gltf_leg_layer.gd` and `gltf_foot_plant.gd`): along the line between the palms, with the stock pinned in the
   right shoulder for the aim clips and both arms IK'd onto the pistol grip and vertical foregrip (left palm facing in, fingers curled round it; one-handed for reload, victory and
   deaths). Its muzzle is at `get_muzzle()`. `chars/gltf_soldier_kit.gdshader` paints the kit through an RGBA mask
   (R shirt, G trousers, B skin, A armband): the shirt takes the team's main colour, the trousers the base colour (solid, or the

@@ -150,7 +150,7 @@ func _draw_tag(v: float) -> void:
 	_c.poly(PackedVector2Array([Vector2(x + 34.0, 38.0), Vector2(x + 34.0, 62.0), Vector2(x + 54.0, 50.0)]), Color(1, 1, 1, a))
 	_text("REPLAY", Vector2(x + 66.0, 62.0), 34, Color(1, 1, 1, a), UiKit.font_heavy)
 	var hint := _ease_out(_ramp(play_t, 1.5, 0.4)) * v
-	_text("SPACE / CLICK  skip", Vector2(1070.0, 56.0), 20, Color(1, 1, 1, 0.5 * hint), UiKit.font_bold, HORIZONTAL_ALIGNMENT_RIGHT, 520.0)
+	_text(String(info.get("hint", "SPACE / CLICK  skip")), Vector2(1070.0, 56.0), 20, Color(1, 1, 1, 0.5 * hint), UiKit.font_bold, HORIZONTAL_ALIGNMENT_RIGHT, 520.0)
 
 
 func _draw_lower_third() -> void:

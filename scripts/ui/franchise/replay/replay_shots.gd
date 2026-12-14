@@ -76,11 +76,16 @@ static func blocked(solids_: Array, a: Vector3, b: Vector3) -> bool:
 
 
 ## False when the camera at `p` would sit inside, or within CAM_MARGIN of, a prop.
-static func camera_clear(solids_: Array, p: Vector3) -> bool:
+static func camera_clear(solids_: Array, p: Vector3, margin := CAM_MARGIN) -> bool:
 	for s: Dictionary in solids_:
-		if p.y < float(s["h"]) + 0.5 and (s["rect"] as Rect2).grow(CAM_MARGIN).has_point(Vector2(p.x, p.z)):
+		if p.y < float(s["h"]) + 0.5 and (s["rect"] as Rect2).grow(margin).has_point(Vector2(p.x, p.z)):
 			return false
 	return true
+
+
+## True when a kill-cam camera at `p` stays on the field, inside the ad hoardings.
+static func in_field(p: Vector3) -> bool:
+	return absf(p.x) <= ArenaMap.HALF.x - 0.5 and absf(p.z) <= ArenaMap.HALF.y - 0.5
 
 
 ## How far outside the middle `keep` of the frame the points land (0 = all inside). Camera at `pos` looking at `aim`.
@@ -195,3 +200,96 @@ static func _score(solids_: Array, k: Vector3, v: Vector3, pts: Array, anchor: S
 	if sep < 5.0:
 		s -= (5.0 - sep) * 6.0
 	return s
+
+
+# --- kill cam ------------------------------------------------------------------------------------------------------
+# The kill cam is two close shots on the kill itself: over the shooter's shoulder down his line of fire (the victim in the
+# middle of the frame, the shooter's shoulder and rifle at the edge), then a slow-motion close-up of the victim as he
+# goes down. Both are placed here and checked against the props like the arc shots above.
+
+const OTS_HEIGHT := 2.35
+const OTS_SIDE := 0.9
+const OTS_BACKS := [2.6, 3.4, 1.9]
+## Wider clearance than CAM_MARGIN: the long lens makes a wall beside the camera fill the edge of the frame.
+const OTS_MARGIN := 1.6
+const VICTIM_ANGLES := [40.0, 70.0, 15.0, 100.0]
+const VICTIM_RADII := [5.0, 6.5]
+const VICTIM_MIN_R := 4.5
+const VICTIM_HEIGHT := 1.8
+const VICTIM_FOV := 38.0
+
+
+## Unit ground direction from `k` to `v` (+Z when they stand on top of each other).
+static func line_dir(k: Vector3, v: Vector3) -> Vector3:
+	var d := Vector3(v.x - k.x, 0.0, v.z - k.z)
+	return d.normalized() if d.length() > 0.3 else Vector3(0, 0, 1)
+
+
+## Over-the-shoulder camera: `back` metres behind the shooter `k` on his line to `v`, `side` (+1 right, -1 left) of it.
+static func over_shoulder(k: Vector3, v: Vector3, side: int, back: float) -> Vector3:
+	var d := line_dir(k, v)
+	var right := d.cross(Vector3.UP).normalized()
+	var p := k - d * back + right * float(side) * OTS_SIDE
+	return Vector3(p.x, OTS_HEIGHT, p.z)
+
+
+## What the over-the-shoulder camera looks at: the victim's chest.
+static func ots_look(v: Vector3) -> Vector3:
+	return v + Vector3(0, 1.3, 0)
+
+
+## Over-the-shoulder field of view: tighter for a long shot so the victim still reads; `u` (0..1) narrows it a little more
+## as the shot lands.
+static func fov_ots(dist: float, u := 0.0) -> float:
+	return clampf(55.0 - 0.7 * dist, 30.0, 50.0) - 6.0 * u
+
+
+## Valid when the camera is clear of props, sees the shooter's back and sees the victim's chest or, for a kill over
+## cover, at least his head.
+static func _ots_valid(solids_: Array, k: Vector3, v: Vector3, p: Vector3) -> bool:
+	if not in_field(p) or not camera_clear(solids_, p, OTS_MARGIN) or blocked(solids_, p, k + Vector3(0, CHEST, 0)):
+		return false
+	return not blocked(solids_, p, ots_look(v)) or not blocked(solids_, p, v + Vector3(0, 1.75, 0))
+
+
+## The over-the-shoulder position for shooter `k` and victim `v`: {side, back, pos, ok}. Tries the right shoulder first,
+## then the left, each at a few distances back; `prefer_side` (when not 0) is tried first. `ok` is false when every
+## candidate sits in a prop or loses the victim behind one.
+static func choose_ots(solids_: Array, k: Vector3, v: Vector3, prefer_side := 0) -> Dictionary:
+	var sides := [1, -1] if prefer_side >= 0 else [-1, 1]
+	for side in sides:
+		for back in OTS_BACKS:
+			var p := over_shoulder(k, v, side, back)
+			if _ots_valid(solids_, k, v, p):
+				return {"side": side, "back": back, "pos": p, "ok": true}
+	return {"side": sides[0], "back": OTS_BACKS[0], "pos": over_shoulder(k, v, sides[0], OTS_BACKS[0]), "ok": false}
+
+
+## True while the over-the-shoulder shot `ots` (choose_ots) still sees the victim from where the shooter now is.
+static func ots_still_valid(solids_: Array, k: Vector3, v: Vector3, ots: Dictionary) -> bool:
+	return _ots_valid(solids_, k, v, over_shoulder(k, v, int(ots["side"]), float(ots["back"])))
+
+
+## Victim close-up camera: `r` metres from the victim `v`, `ang` degrees round from the shooter's side of him toward `side`.
+static func victim_close(k: Vector3, v: Vector3, side: int, ang: float, r: float) -> Vector3:
+	var to_k := -line_dir(k, v)
+	var dir := to_k.rotated(Vector3.UP, float(side) * deg_to_rad(ang))
+	var p := v + dir * r
+	return Vector3(p.x, VICTIM_HEIGHT, p.z)
+
+
+static func victim_look(v: Vector3) -> Vector3:
+	return v + Vector3(0, 0.9, 0)
+
+
+## The victim close-up position: {side, ang, r, pos, ok}; the side the over-the-shoulder shot used is tried first so the
+## cut keeps screen direction. `ok` is false when every candidate is inside a prop or blocked from the victim.
+static func choose_victim(solids_: Array, k: Vector3, v: Vector3, prefer_side := 1) -> Dictionary:
+	var sides := [1, -1] if prefer_side >= 0 else [-1, 1]
+	for ang in VICTIM_ANGLES:
+		for r in VICTIM_RADII:
+			for side in sides:
+				var p := victim_close(k, v, side, ang, r)
+				if in_field(p) and camera_clear(solids_, p) and not blocked(solids_, p, victim_look(v)) and not blocked(solids_, p, v + Vector3(0, 0.3, 0)):
+					return {"side": side, "ang": ang, "r": r, "pos": p, "ok": true}
+	return {"side": sides[0], "ang": VICTIM_ANGLES[0], "r": VICTIM_RADII[0], "pos": victim_close(k, v, sides[0], VICTIM_ANGLES[0], VICTIM_RADII[0]), "ok": false}
