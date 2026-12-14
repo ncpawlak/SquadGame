@@ -140,7 +140,14 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   (DIV / WC) for the current playoff picture. League → Playoffs shows the projected logo bracket in-season and the live
   bracket in the playoffs. Ties: match W/L, then head-to-head, then game differential (games won − lost across the best-of-3
   matches), then TDM point differential.
-- **Match day**: Play Week opens a matchup screen (both starting fives, OVRs; click a soldier for his player card) with **Watch** and **Sim**.
+- **Match day**: Play Week opens a matchup screen (`match_pages.gd` `matchup()`, rows from `chars/lineup_stage.gd`): the away
+  starting five on top and the home five below, split by an **@**. Each row stands live 3D soldiers in a V over the team's
+  zoomed logo, with a spotlight on each man and a callsign + OVR pill (click a pill for his player card). On web or with
+  the 3D viewer off, the rows show portraits instead. Each row has an **Outfit** dropdown (Auto / Primary / Secondary /
+  Black / White, from `TeamKit.Style`) that re-dresses that five at once. A red **CLASH** chip on the seam warns when
+  both mains are too close. The picks are cosmetic only: they are worn in the watched or played match (`TeamKit.choice`),
+  never saved, never touch the sim, and reset after the match. Per-game comparison stats sit on the right, and
+  **MATCH OPTIONS** (Play / **Watch** / **Sim**) sit below. Page headers are just Back plus the title (no breadcrumb).
   Sim plays the week behind the loading screen. Watch opens the live viewer (`scripts/ui/franchise/match_viewer.gd`): a top-down
   tactical map with walls (block movement and sight), crates (low cover) and the hill; soldiers are circles in team
   colours with their callsign, moving and fighting in real time. Shots draw a tracer + muzzle flash and a pop-up
@@ -690,6 +697,7 @@ godot --headless --path . --script res://tests/save_tests.gd    # save/load roun
 godot --headless --path . --script res://tests/save_format_tests.gd  # save format: committed v1 fixture loads, version gate, migrations (fast)
 godot --headless --path . --script res://tests/code_lint_tests.gd  # guardrails: long functions/files, unseeded sim randomness, upward deps (fast; -- --update-baseline)
 godot --headless --path . --script res://tests/ledger_tests.gd  # stat ledger: phase split, once-only recording, saves (fast; ONLY=test_a,test_b)
+godot --headless --path . --script res://tests/matchup_outfit_tests.gd  # Matchup outfit picks, clash chip, picks worn then cleared, no breadcrumb
 godot --headless --path . --script res://tests/ability_tests.gd  # player abilities: tiers, slots, locking, saves (fast; ONLY=test_a,test_b)
 godot --headless --path . --script res://tools/ability_distribution.gd  # dev tool: how many players qualify for each ability at candidate cut-offs
 godot --headless --path . --script res://tests/player_mode_tests.gd  # player mode 1: archetypes, created soldier, saves

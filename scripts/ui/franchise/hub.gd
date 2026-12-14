@@ -505,6 +505,10 @@ func user_match_this_week() -> ScheduledMatch:
 	return null
 
 
+## Matchup-screen outfit picks (abbrev -> TeamKit.Style), never saved; worn via TeamKit.choice while the match runs.
+var outfit_picks := {}
+
+
 func _on_matchup_page() -> bool:
 	return not page_stack.is_empty() and page_stack[-1].get("kind", "") == "matchup"
 
@@ -527,6 +531,7 @@ func watch_match(m: ScheduledMatch) -> void:
 		season.settings.viewer_auto_quality = false)   # picking by hand turns Auto off
 	v3.uniform_changed.connect(func(on: bool): season.settings.viewer_camo = on)
 	viewer = v3
+	TeamKit.choice = outfit_picks.duplicate()
 	viewer.setup(m)
 	viewer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	viewer.finished.connect(_on_viewer_finished.bind(m))
@@ -587,6 +592,7 @@ func play_match(m: ScheduledMatch) -> void:
 		return
 	_root.visible = false
 	_bg.visible = false  # the team-gradient backdrop would cover the 3D scene
+	TeamKit.choice = outfit_picks.duplicate()
 	play_runner = FpsMatchRunner.launch(self, m, _on_play_finished.bind(m), season.player, play_options())
 
 
@@ -685,6 +691,8 @@ func _play_recap(m: ScheduledMatch) -> void:
 func sim_week() -> void:
 	if simming or _roster_blocked():
 		return
+	TeamKit.choice = {}   # a finished (or skipped) match drops its outfit picks
+	outfit_picks = {}
 	var label := season.week_label(season.week)
 	var mine := user_match_this_week() if season.player_mode else null
 	var ls := _begin_loading(label)
@@ -1078,26 +1086,15 @@ func _settle_focus(view: Control, focus_index: int, scroll_pos: int) -> void:
 func _page_frame(title: String, body: Control) -> Control:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 4)
-	# One slim row: Back, the title, and the breadcrumb (a hover tooltip) instead of the old three-line header.
+	# One slim row: Back and the title.
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 14)
 	v.add_child(head)
 	if not page_stack[-1].get("no_back", false):
 		head.add_child(UiKit.back_button(go_back))
-	var crumbs := "%s  /  " % tab_label(tab_index).to_upper()
-	for i in page_stack.size() - 1:
-		crumbs += "%s  /  " % page_stack[i]["title"]
 	var tl := UiKit.display(title.to_upper(), 30, Color.WHITE, true)
 	tl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	tl.mouse_filter = Control.MOUSE_FILTER_PASS
-	tl.tooltip_text = crumbs.to_upper() + title.to_upper()
 	head.add_child(tl)
-	var crumb_l := UiKit.label(crumbs.to_upper(), 13, UiKit.MUTED)
-	crumb_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	crumb_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	crumb_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	crumb_l.clip_text = true
-	head.add_child(crumb_l)
 	_scroll = _make_scroll()
 	v.add_child(_scroll)
 	# A page's nav footer (Continue / Confirm, bottom-right) is pinned under the scroll area, so it never moves.
