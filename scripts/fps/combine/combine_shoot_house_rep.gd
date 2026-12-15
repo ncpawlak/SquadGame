@@ -7,11 +7,13 @@ extends RefCounted
 ##   R3      Lit colour: 3 rounds; one of the four wall signs lights, 6-8 colour-placarded pop-ups appear behind cover;
 ##           only the lit colour may be shot. Round 3 switches colour mid-wave. Right hits before the first wrong one
 ##           (the buddy scorer's order credit) and light-to-first-hit reaction.
-##   R4      Composure: 6 pop-ups under strobes while the instructors fire sim rounds; scored against the R1-R2 baseline.
+##   R4      Composure: 12 pop-ups in pairs (two cycles of the six spots) that drop after R4_EXPOSE if not shot, under
+##           strobes while the instructors fire sim rounds and near-miss bursts; scored against the R1-R2 baseline.
 ##   R5      Shoot / no-shoot: 2 waves of 4-5 targets stand edge-on, then turn showing a gun, a phone or empty hands.
 ##           A hit on an unarmed (or unturned) target costs NO_SHOOT_SECS and counts as a no-shoot.
 ## Events (dicts with "type"): room_start {room}, radio {text}, light {colour (&"" = off)}, round {round},
 ## pop {room, slot, colour, kind, behind, edge}, turn {room, slot, kind}, drop {room, slot}, fire {instructor},
+## burst {rounds},
 ## good / wrong / no_shoot {room, slot}, room_clear {room}, done.
 
 enum Phase { WAIT, LIVE, CLEAR, DONE }
@@ -37,10 +39,16 @@ const R3_ROUND_LIMIT := 8.0
 ## Round 3 switches colour after this many right hits, or this long after the pop-ups.
 const R3_SWITCH_HITS := 2
 const R3_SWITCH_SECS := 2.5
-const R4_TARGETS := 6
+## R4: pairs pop together; a target stays up R4_EXPOSE seconds, then drops as a miss.
+const R4_CYCLES := 2
+const R4_PAIR := 2
 const R4_FIRST := 0.8
-const R4_GAP := Vector2(0.6, 1.4)
-const R4_FIRE_GAP := Vector2(0.9, 1.8)
+const R4_GAP := Vector2(1.0, 1.5)
+const R4_EXPOSE := 1.7
+const R4_FIRE_GAP := Vector2(0.7, 1.4)
+## Near-miss bursts: rounds cracking past him every few seconds, each one more suppression.
+const R4_BURST_GAP := Vector2(2.0, 3.2)
+const R4_BURST_ROUNDS := 3
 const R4_LIMIT := 20.0
 const R5_WAVES := 2
 const R5_PER_WAVE := Vector2i(4, 5)
@@ -80,6 +88,7 @@ var _round_tokens: Array = []
 var _round_reaction := -1.0
 var _switch_to := &""
 var _next_fire := 0.0
+var _next_burst := 0.0
 var _wave_secs := 0.0
 
 
@@ -151,6 +160,10 @@ func advance(dt: float) -> Array[Dictionary]:
 			_advance_colour(dt, out)
 		3:
 			_pop_due(out)
+			_expire(out)
+			if now >= _next_burst:
+				out.append({"type": "burst", "rounds": R4_BURST_ROUNDS})
+				_next_burst = now + _rng.randf_range(R4_BURST_GAP.x, R4_BURST_GAP.y)
 			if now >= _next_fire:
 				out.append({"type": "fire", "instructor": fire_count % 2})
 				fire_count += 1
@@ -277,13 +290,29 @@ func _plan_awareness(i: int) -> void:
 	results[i]["targets"] = live.size()
 
 
+## Two cycles of the six spots, popping in pairs. A cycle starts once the last one's targets have dropped, so a spot is
+## never up twice at once.
 func _plan_pressure() -> void:
 	var at := R4_FIRST
-	for s in _shuffled(SPOTS[3]).slice(0, R4_TARGETS):
-		live.append(_target(int(s), at))
-		at += _rng.randf_range(R4_GAP.x, R4_GAP.y)
+	for c in R4_CYCLES:
+		var order := _shuffled(SPOTS[3])
+		for p in range(0, order.size(), R4_PAIR):
+			for s in order.slice(p, p + R4_PAIR):
+				live.append(_target(int(s), at))
+			at += _rng.randf_range(R4_GAP.x, R4_GAP.y)
+		at = maxf(at, float(live.back()["at"]) + R4_EXPOSE + 0.2)
 	results[3]["targets"] = live.size()
 	_next_fire = 0.5
+	_next_burst = 1.2
+
+
+## R4 targets left standing R4_EXPOSE after they popped drop as misses.
+func _expire(out: Array[Dictionary]) -> void:
+	for t in live:
+		if t["up"] and now >= float(t["at"]) + R4_EXPOSE:
+			t["up"] = false
+			t["down"] = true
+			out.append({"type": "drop", "room": room, "slot": t["slot"]})
 
 
 func _pop_due(out: Array[Dictionary]) -> void:

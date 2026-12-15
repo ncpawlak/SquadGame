@@ -399,7 +399,7 @@ static func _shoot_house() -> Dictionary:
 	var anchors := {
 		"entry_gate": Vector2(-12, 20), "exit_gate": Vector2(12, 20),
 		"arms_rack": Vector2(-17.6, 23), "return_rack": Vector2(17.6, 23),
-		"start_mark": Vector2(-12, 23.5), "coach": Vector2(-9, 22),
+		"start_mark": Vector2(-12, 23.5), "coach": Vector2(-14.5, 21),
 		"room_1": Vector2(-12, 29), "room_2": Vector2(-12, 47), "room_3": Vector2(0, 47), "room_4": Vector2(12, 47),
 		"room_5": Vector2(12, 29), "buddy": Vector2(-4.8, 44.5), "catwalk": Vector3(0, 3.25, 29),
 	}
@@ -411,7 +411,7 @@ static func _shoot_house() -> Dictionary:
 		_box(Vector3(8.5, 0.5, 26), Vector3(1.2, 1.0, 2.0), C_PLY),
 	]
 	# Pop-up spots (R1-R2 awareness, R5 shoot/no-shoot): the drill picks a seeded subset; "_back" spots sit behind the
-	# player as he steps in. R4 has the instructors' barricade and two strobes.
+	# player as he steps in. R4 has two strobes.
 	var spots := {
 		"r1_spot_0": Vector2(-16.5, 36.5), "r1_spot_1": Vector2(-8.5, 34.3), "r1_spot_2": Vector2(-7.2, 27),
 		"r1_spot_3": Vector2(-17, 28), "r1_spot_back": Vector2(-7.5, 21.5),
@@ -419,7 +419,9 @@ static func _shoot_house() -> Dictionary:
 		"r2_spot_3": Vector2(-17, 44), "r2_spot_back": Vector2(-16.5, 39.5),
 		"r5_spot_0": Vector2(7.5, 22), "r5_spot_1": Vector2(16.5, 22), "r5_spot_2": Vector2(8.5, 24.7),
 		"r5_spot_3": Vector2(16.5, 30), "r5_spot_4": Vector2(7.5, 32),
-		"r4_instructor_0": Vector2(9.5, 55), "r4_instructor_1": Vector2(14.5, 55),
+		# Staff stand at fixed spots out of every firing lane (tests check it) and only turn to watch: R4's two
+		# instructors flank its entry door, behind him once he steps in.
+		"r4_instructor_0": Vector2(6.8, 44.2), "r4_instructor_1": Vector2(6.8, 49.8),
 		"r4_strobe_0": Vector3(12, 2.8, 55.7), "r4_strobe_1": Vector3(17.7, 2.8, 41),
 		"r4_spot_0": Vector2(16.8, 39.8), "r4_spot_1": Vector2(9, 40.5), "r4_spot_2": Vector2(16.5, 51), "r4_spot_3": Vector2(8.2, 52),
 		"r4_spot_4": Vector2(14.5, 44.5), "r4_spot_5": Vector2(17.2, 46.5),
@@ -446,7 +448,6 @@ static func _shoot_house() -> Dictionary:
 		_box(Vector3(4.6, 0.45, 39.6), Vector3(1.6, 0.9, 0.8), C_STEEL),          # barrel stack
 		_box(Vector3(4.6, 1.25, 39.6), Vector3(0.8, 0.7, 0.8), C_STEEL),
 	])
-	boxes.append(_box(Vector3(12, 0.6, 53.8), Vector3(7.0, 1.2, 0.4), C_PLY))           # R4 instructors' barricade
 	for k in ["r4_strobe_0", "r4_strobe_1"]:
 		boxes.append(_box(anchors[k], Vector3(0.3, 0.2, 0.3), C_WHITE, false, true))
 	for r in [[Vector3(0, 3.8, 19.6), Vector3(13, 1.0, 0.06)], [Vector3(0, 3.8, 38.4), Vector3(13, 1.0, 0.06)],
@@ -455,11 +456,11 @@ static func _shoot_house() -> Dictionary:
 	var npc: Array = [
 		_npc(Vector2(-3, 26), ROLE_STANDING_SCOUT, Vector2(-12, 29), {"station": "shoot_house", "y": 3.25}),
 		_npc(Vector2(3, 33), ROLE_STANDING_SCOUT, Vector2(12, 29), {"station": "shoot_house", "y": 3.25}),
-		# The coach at the entry, the R3 instructor by the door and R4's two instructors behind the barricade.
+		# The coach beside the entry gate, the R3 instructor by its door and R4's two instructors flanking its door.
 		_npc(anchors["coach"], ROLE_RANGE_OFFICER, Vector2(-12, 26), {"station": "shoot_house"}),
 		_npc(anchors["buddy"], ROLE_RANGE_OFFICER, Vector2(0, 47), {"station": "shoot_house"}),
-		_npc(anchors["r4_instructor_0"], ROLE_RANGE_OFFICER, Vector2(9, 45), {"station": "shoot_house"}),
-		_npc(anchors["r4_instructor_1"], ROLE_RANGE_OFFICER, Vector2(13, 45), {"station": "shoot_house"}),
+		_npc(anchors["r4_instructor_0"], ROLE_RANGE_OFFICER, Vector2(12, 47), {"station": "shoot_house"}),
+		_npc(anchors["r4_instructor_1"], ROLE_RANGE_OFFICER, Vector2(12, 47), {"station": "shoot_house"}),
 	]
 	return {
 		"id": &"shoot_house", "number": 5, "title": "SHOOT HOUSE", "group": &"awareness", "rifle": true,

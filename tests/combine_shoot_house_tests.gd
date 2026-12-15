@@ -374,3 +374,125 @@ func test_chevrons_point_at_targets_behind() -> void:
 	s.tick(DT)
 	check(s.house_hud.visible_chevrons() >= 1, "a chevron points at the target behind him")
 	s.free()
+
+
+## Plays rooms clean until room `room` is live and he has stood in it `secs` without firing. Returns the mean crosshair
+## gap (px) and display spread (deg) over the last second.
+func _gap_in(s: CombineShootHouseSlice, room: int, secs: float) -> Vector2:
+	var guard := 0
+	while not (s.rep.room == room and s.rep.is_live()) and guard < 20000:
+		guard += 1
+		if s.rep.next_room() >= 0:
+			s.teleport(s.anchor2("room_%d" % (s.rep.next_room() + 1)))
+		s.tick(DT)
+		if s.rep.is_live() and s.rep.room != room:
+			for slot in s.props.targets[s.rep.room].size():
+				var t := s.props.target(s.rep.room, slot)
+				if t.up and _wanted(s.rep, slot):
+					t.take_damage(10.0, {"position": t.global_position + FpsDrillTarget.BULLSEYE})
+	_tick(s, secs - 1.0)
+	var sum := Vector2.ZERO
+	var n := int(1.0 / DT)
+	for i in n:
+		s.tick(DT)
+		sum += Vector2(s.hud.crosshair.gap(), CombineCrosshair.display_spread(s.body.weapon))
+	return sum / float(n)
+
+
+func test_r4_pressure_opens_the_crosshair() -> void:
+	var out := {}
+	for composure in [20, 85]:
+		var s := _slice()
+		s.set_composure(composure)
+		_enter(s)
+		_arm(s)
+		s.start_rep(false)
+		var calm := _gap_in(s, 0, 1.2)
+		var press := _gap_in(s, 3, 3.0)
+		check(s.pressure > 0.9, "R4 pressure is on: %.2f" % s.pressure)
+		check(s.body.weapon.suppression > 0.8, "his rifle is suppressed: %.2f" % s.body.weapon.suppression)
+		check(press.x > calm.x * 2.0, "composure %d: R4 gap %.0f px vs calm %.0f px" % [composure, press.x, calm.x])
+		out[composure] = [calm, press]
+		while s.rep.is_live() and s.rep.room == 3:
+			s.tick(DT)
+		_tick(s, 2.0)
+		check(s.pressure < 0.05 and s.body.weapon.sway_mult == 1.0, "pressure lifts after room 4")
+		s.free()
+	var low: Array = out[20]
+	var high: Array = out[85]
+	check(low[1].y > high[1].y * 1.8, "low composure opens far wider: %.2f vs %.2f deg" % [low[1].y, high[1].y])
+	check(low[1].x > high[1].x, "and the crosshair shows it: %.0f vs %.0f px" % [low[1].x, high[1].x])
+	check(absf(low[0].y - high[0].y) < 0.05, "calm, composure changes nothing: %.2f vs %.2f" % [low[0].y, high[0].y])
+
+
+func test_r4_targets_expire_in_pairs() -> void:
+	var r := CombineShootHouseRep.new(9)
+	r.start()
+	for i in 3:
+		while r.is_live():
+			r.advance(DT)
+			for t in r.live.duplicate():
+				if t["up"]:
+					r.hit(int(t["slot"]))
+		r.enter_room(r.next_room())
+	var ev: Array[Dictionary] = []
+	var max_up := 0
+	while r.is_live():
+		ev.append_array(r.advance(DT))
+		max_up = maxi(max_up, r.live.filter(func(t): return t["up"]).size())
+	check(r.room == 3 and int(r.results[3]["targets"]) == 12, "twelve R4 targets: %d" % int(r.results[3]["targets"]))
+	check(max_up >= 2, "they come in pairs")
+	check(int(r.results[3]["hits"]) == 0 and _types(ev, "drop").size() == 12, "unshot targets drop as misses")
+	check(_types(ev, "burst").size() >= 2, "near-miss bursts: %d" % _types(ev, "burst").size())
+	check(r.now < CombineShootHouseRep.R4_LIMIT, "the room clears once they have all dropped")
+	var st := CombineScoring.strobe(r.raws()[&"strobe"])
+	check(float(st["score"]) < 0.3, "freezing in R4 tanks composure: %.2f" % float(st["score"]))
+
+
+## Each room's lanes: from just inside its door and from its centre mark to every target spot, carried LANE_PAST beyond.
+const LANE_CLEAR := 1.0
+const LANE_PAST := 4.0
+
+
+static func _lane_distance(p: Vector2, from: Vector2, to: Vector2) -> float:
+	var d := to - from
+	var u := d.normalized()
+	var v := p - from
+	var along := v.dot(u)
+	if along < 0.6 or along > d.length() + LANE_PAST:
+		return INF
+	return absf(v.cross(u))
+
+
+func test_instructors_stand_clear_of_every_firing_lane() -> void:
+	var st := CombineStations.find(STATION)
+	var anchors: Dictionary = st["anchors"]
+	var staff := 0
+	for n in st["npc"]:
+		var p: Vector2 = n["pos"]
+		var room := CombineShootHouseProps.room_at(p, 0.0)
+		if room < 0 or float(n["extra"].get("y", 0.0)) > 1.0:
+			continue
+		staff += 1
+		var shooters: Array = [CombineShootHouseProps.FACE[room], anchors["room_%d" % (room + 1)]]
+		for from: Vector2 in shooters:
+			for k in CombineShootHouseProps.SPOT_NAMES[room]:
+				var to: Vector2 = anchors[k]
+				var dist := _lane_distance(p, from, to)
+				check(dist >= LANE_CLEAR, "%s at %s stands in room %d's lane %s -> %s (%.2f m)" % [n["role"], p, room + 1,
+					from, k, dist])
+	check(staff >= 4, "the coach and three instructors are inside the house: %d" % staff)
+
+
+func test_npcs_never_take_a_round() -> void:
+	var s := CombineShootHouseSlice.new()
+	s.manual = true
+	root.add_child(s)
+	var npcs := s.get_tree().get_nodes_in_group(CombineFacility.NPC_GROUP)
+	check(npcs.size() > 0, "the facility has its NPCs")
+	var solid := 0
+	for n: Node in npcs:
+		solid += n.find_children("*", "CollisionObject3D", true, false).size()
+		check(not n.has_method("take_damage"), "%s cannot be damaged" % n.name)
+	check(solid == 0, "no NPC has a collider a round could stop on: %d" % solid)
+	s.free()

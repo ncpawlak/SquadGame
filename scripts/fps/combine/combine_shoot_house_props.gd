@@ -339,7 +339,7 @@ func _build_r4() -> void:
 		var a := anchor3("r4_instructor_%d" % i)
 		var f := Node3D.new()
 		f.name = "MuzzleFlash%d" % i
-		f.position = a + Vector3(0.2, 1.4, -0.75)
+		f.position = a + Vector3(0.6, 1.4, 0.0)
 		var mi := MeshInstance3D.new()
 		var sm := SphereMesh.new()
 		sm.radius = 0.12

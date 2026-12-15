@@ -81,7 +81,7 @@ func _main() -> void:
 	await _room(1, "house_04_room2_awareness", func() -> bool: return _up(1) >= 3)
 	await _room(2, "house_05_room3_lit_colour", func() -> bool: return slice.props.lit != &"" and _up(2) >= 5)
 	await _room(3, "house_06_room4_composure", func() -> bool:
-		return _up(3) >= 3 and slice.props.strobe_on() and slice.rep.now > 3.0 and slice._shake_t > 0.1)
+		return _up(3) >= 2 and slice.props.strobe_on() and slice.pressure > 0.8 and slice.rep.now > 3.0 and slice._shake_t > 0.1)
 	await _room(4, "house_07_room5_shoot_no_shoot", func() -> bool: return _turned() >= 3)
 	while slice.mode == CombineShootHouseSlice.Mode.REP:
 		_advance(true)

@@ -56,6 +56,14 @@ const SHAKE_AMP := 0.06
 const FLASH_SECS := 0.07
 const STROBE_HZ := 5.0
 const STROBE_ALPHA := 0.22
+## R4 pressure (0..1, ramps in over PRESSURE_RAMP while the room is live): steady suppression on his rifle, a spread and
+## sway multiplier, all scaled by FpsRatings.flinch_scale (1.5x at composure 0, 0.4x at 99), so the crosshair opens and
+## wanders far more for a nervy recruit. Near-miss bursts add BURST_SUPPRESS per round on top.
+const PRESSURE_RAMP := 1.2
+const PRESSURE_SUPPRESS := 1.0
+const PRESSURE_SPREAD := 1.2
+const PRESSURE_SWAY := 2.5
+const BURST_SUPPRESS := 0.35
 const RADIO_SECS := 4.0
 
 @export var spawn_npcs := true
@@ -79,6 +87,8 @@ var paused := false
 var visit_try := 0
 ## Sim rounds fired at him in the current rep (R4).
 var rounds_taken := 0
+## R4 pressure, 0..1 (see PRESSURE_RAMP).
+var pressure := 0.0
 var _beat_t := 0.0
 var _e_down := false
 var _e_hold := 0.0
@@ -179,7 +189,7 @@ func _build_body() -> void:
 	body.name = "Player"
 	body.self_driven = not manual
 	body.capture_mouse = not manual and not DisplayServer.get_name().begins_with("headless")
-	body.setup_stats(FpsDrill.standard_stats())
+	set_composure(int(soldier.effective_stats().get(Stats.COMPOSURE, 50)) if soldier != null else 50)
 	add_child(body)
 	CombineKit.dress(body, soldier)
 	body.set_weapon_overrides({"semi_only": true, "infinite_mag": true})
@@ -191,6 +201,11 @@ func _build_body() -> void:
 			rep.shot())
 	if facility != null and facility.npc_crowd() != null:
 		facility.npc_crowd().player = body
+
+
+## Standard (50) ratings except his own COMPOSURE: the house measures his shooting, but how hard R4 rattles him is his.
+func set_composure(value: int) -> void:
+	body.setup_stats(FpsDrill.standard_stats({Stats.COMPOSURE: value}))
 
 
 func pos2() -> Vector2:
@@ -532,6 +547,8 @@ func _handle(events: Array[Dictionary]) -> void:
 				props.drop(int(e["room"]), int(e["slot"]))
 			"fire":
 				instructor_fire(int(e["instructor"]))
+			"burst":
+				near_miss(int(e["rounds"]))
 			"room_clear":
 				_room_clear(int(e["room"]))
 			"done":
@@ -579,6 +596,30 @@ func instructor_fire(i: int) -> void:
 	_shake_t = SHAKE_SECS
 
 
+## R4 near-miss burst: `rounds` crack past him (no hit): suppression on the rifle and a shorter shake.
+func near_miss(rounds: int) -> void:
+	body.weapon.suppress(BURST_SUPPRESS * rounds)
+	_shake_t = maxf(_shake_t, SHAKE_SECS * 0.6)
+	house_hud.pop_text("INCOMING", CombineShootHouseHud.RED, 0.4)
+
+
+## FpsWeapon.spread_mult_hook: R4 pressure opens his cone (and so the crosshair), less for high composure.
+func _pressure_spread(_distance: float, _target: Node) -> float:
+	return 1.0 + PRESSURE_SPREAD * pressure * FpsRatings.flinch_scale(body.weapon.stats)
+
+
+func _apply_pressure(delta: float, live: bool) -> void:
+	pressure = move_toward(pressure, 1.0 if live else 0.0, delta / PRESSURE_RAMP)
+	var w := body.weapon
+	if w == null:
+		return
+	if not w.spread_mult_hook.is_valid():
+		w.spread_mult_hook = _pressure_spread
+	if pressure > 0.0:
+		w.suppress(PRESSURE_SUPPRESS * pressure * delta)
+	w.sway_mult = 1.0 + PRESSURE_SWAY * pressure * FpsRatings.flinch_scale(w.stats)
+
+
 func _effects(delta: float) -> void:
 	for i in _flash_t.size():
 		if _flash_t[i] > 0.0:
@@ -589,6 +630,7 @@ func _effects(delta: float) -> void:
 	if strobing:
 		_strobe_phase = fmod(_strobe_phase + delta * STROBE_HZ, 1.0)
 	props.set_strobe(strobing, _strobe_phase)
+	_apply_pressure(delta, strobing)
 	house_hud.set_strobe(STROBE_ALPHA if strobing and props.strobe_on() else 0.0)
 	if body.camera != null:
 		if _shake_t > 0.0:
@@ -604,6 +646,10 @@ func _effects(delta: float) -> void:
 
 func _reset_effects() -> void:
 	_shake_t = 0.0
+	pressure = 0.0
+	if body != null and body.weapon != null:
+		body.weapon.sway_mult = 1.0
+		body.weapon.suppression = 0.0
 	_flash_t = [0.0, 0.0]
 	_radio = ""
 	props.set_strobe(false, 0.0)
