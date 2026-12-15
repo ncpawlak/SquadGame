@@ -22,8 +22,14 @@ const HIT_FAR := 0.12
 const HIT_FAR_M := 45.0
 ## Seconds from seeing the recruit to the first round.
 const REACTION := 0.55
-const BURST := 3
-const BURST_GAP := 0.22
+## Full-auto: a peek empties a burst of BURST rounds at 600 rpm; each later round climbs off (BURST_CLIMB per round).
+const BURST := 6
+const BURST_GAP := 0.1
+const BURST_CLIMB := 0.85
+## An attacker bounding between covers fires on the move when he can see the recruit (suppressing his advance):
+## one round every MOVE_FIRE_GAP at MOVE_HIT_MULT his standing hit chance.
+const MOVE_FIRE_GAP := 0.3
+const MOVE_HIT_MULT := 0.5
 const PEEK_SECS := Vector2(1.2, 2.0)
 const HIDE_SECS := Vector2(1.4, 2.6)
 const RUN_SPEED := 3.2
@@ -56,6 +62,7 @@ var _timer := 0.0
 var _seen := 0.0
 var _burst_left := 0
 var _burst_t := 0.0
+var _move_fire_t := 0.0
 var _peeks := 0
 var _goal := Vector2.INF
 
@@ -138,6 +145,12 @@ func tick(dt: float, player_eye: Vector3, sight: Callable, player_alive := true)
 	var p2 := Vector2(player_eye.x, player_eye.z)
 	match state:
 		State.MOVE:
+			if kind == Kind.ATTACK and player_alive:
+				_move_fire_t -= dt
+				if _move_fire_t <= 0.0:
+					_move_fire_t = MOVE_FIRE_GAP
+					if bool(sight.call(eye(), player_eye)):
+						ev.append(_round(p2, MOVE_HIT_MULT))
 			var step := RUN_SPEED * dt
 			if pos.distance_to(_goal) <= step:
 				pos = _goal
@@ -174,13 +187,18 @@ func tick(dt: float, player_eye: Vector3, sight: Callable, player_alive := true)
 				_burst_t -= dt
 				if _burst_t <= 0.0:
 					_burst_t = BURST_GAP
+					ev.append(_round(p2, pow(BURST_CLIMB, BURST - _burst_left)))
 					_burst_left -= 1
-					var d := Vector2(eye().x, eye().z).distance_to(p2)
-					var hit := rng.randf() < hit_chance(d)
-					ev.append({"type": "fire", "opfor": id, "hit": hit, "damage": DAMAGE if hit else 0.0, "from": eye()})
 			if _timer <= 0.0:
 				_hide()
 	return ev
+
+
+## One round at the recruit at p2, mult times the 50-rated hit chance at that range.
+func _round(p2: Vector2, mult: float) -> Dictionary:
+	var d := Vector2(eye().x, eye().z).distance_to(p2)
+	var hit := rng.randf() < hit_chance(d) * mult
+	return {"type": "fire", "opfor": id, "hit": hit, "damage": DAMAGE if hit else 0.0, "from": eye()}
 
 
 func _hide() -> void:

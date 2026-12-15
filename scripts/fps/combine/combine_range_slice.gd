@@ -177,7 +177,7 @@ func _build_body() -> void:
 	body.setup_stats(FpsDrill.standard_stats())
 	add_child(body)
 	CombineKit.dress(body, soldier)
-	body.set_weapon_overrides({"semi_only": true, "infinite_mag": true})
+	CombineKit.arm(body, true)
 	body.fire_gate = func() -> bool: return rep != null and rep.is_live()
 	body.set_armed(false)
 	body.armed_changed.connect(func(a: bool) -> void: armed_changed.emit(a))
@@ -259,7 +259,7 @@ func start_rack(arming: bool) -> void:
 	body.play_override(RACK_CLIP, false, RACK_RATE if arming else -RACK_RATE)
 	body.at_override_time(RACK_SWAP * RACK_CLIP_LEN, _swap_rack_rifle)
 	body.move_to(_rack_to, 0.0 if rack.y < stand.y else PI, RACK_STEP)   # square on to the rack face
-	toast("Rifle issued: standard 50 loadout, semi-auto." if arming else "Rifle returned. Back to the concourse.")
+	toast("Rifle issued: standard 50 loadout, full-auto." if arming else "Rifle returned. Back to the concourse.")
 
 
 ## Where he stands to reach the low rack at `rack` (racks run along x): square on to its face on his side, within its

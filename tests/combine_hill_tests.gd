@@ -149,7 +149,7 @@ func test_full_rep_captures_all() -> void:
 				rep.damage_opfor(o.id, 200.0)
 	check(rep.phase == CombineHillRep.Phase.RADIO, "radio after the hold")
 	var an: Dictionary = rep.raws()["anchor"]
-	check(an["kills"] == 5 and float(an["held"]) > 59.0 and not an["downed"], "anchor raw %s" % an)
+	check(an["kills"] == an["attackers"] and an["kills"] > CombineHillRep.ANCHOR_MAX_ALIVE and float(an["held"]) > 59.0 and not an["downed"], "continuous waves, all put down: anchor raw %s" % an)
 	_run_for(rep, CombineHillRep.RADIO_SECS + 0.1, CombineHillRep.ring_a())
 	check(rep.phase == CombineHillRep.Phase.RETAKE and rep.opfor.size() == CombineHillRep.B_DEFENDERS, "retake vs 2")
 	# Walk the trench to B.
@@ -332,4 +332,112 @@ func test_slice_abort() -> void:
 	check(s.mode == CombineHillSlice.Mode.ROAM and s.rep == null and s.figures.is_empty(), "back out")
 	check(s.objectives.active == &"" and not s.body.armed, "rifle racked, station closed")
 	check(s.in_concourse(), "in the concourse")
+	s.queue_free()
+
+## The real rifle (PilotBody trigger, FpsWeapon ray, full-auto) on an assault defender: rounds land and put him down,
+## including while he's ducked (his capsule stays solid; only the plywood stops rounds).
+func test_slice_rifle_kills_defender() -> void:
+	var s := _slice()
+	_to_assault(s)
+	await physics_frame
+	check(s.body.weapon.fire_mode == &"auto" and s.body.reload_enabled, "Combine rifle is full-auto with reloads")
+	var fig := s.live_figures()[0] as CombineOpforFigure
+	var o := s.rep.find_opfor(fig.id)
+	var hits := [0, 0]   # shots, hits on him
+	s.body.shot_fired.connect(func(r: Dictionary) -> void:
+		hits[0] += 1
+		if r.get("collider") == fig.target:
+			hits[1] += 1)
+	var hidden_solid := true
+	var guard := 0
+	while o.alive and guard < 180:
+		guard += 1
+		s.body.health = s.body.max_health
+		var c := fig.target.global_position
+		var c2 := Vector2(c.x, c.z)
+		if s.pos2().distance_to(c2) > 7.0:
+			s.teleport(c2 + (s.pos2() - c2).normalized() * 6.0)
+		if o.state == CombineOpfor.State.HIDE and fig._cs.disabled:
+			hidden_solid = false
+		s.body.look_at_point(c + Vector3(0, 0.2, 0))
+		s.body.script_input = {"fire": true}
+		s.tick(DT)
+		await physics_frame
+	s.body.script_input = {}
+	check(hidden_solid, "a ducked defender keeps his hit capsule")
+	check(hits[1] >= 1, "rounds hit the defender (%d/%d)" % [hits[1], hits[0]])
+	check(not o.alive and s.rep.b_kills >= 1, "defender down within 3 s of full-auto (hp %s)" % o.hp)
+	s.queue_free()
+
+
+## The hold never lets up: ANCHOR_FIRST at the bell (one per lane), more keep coming up to ANCHOR_MAX_ALIVE, and
+## they fire at the recruit on the move as well as from cover.
+func test_hold_waves_keep_coming_and_fire() -> void:
+	var rep := CombineHillRep.new(5)
+	rep.start()
+	_kill_all(rep)
+	_run_for(rep, 3.2, CombineHillRep.ring_a())
+	var a := CombineHillRep.ring_a()
+	var feet := Vector3(a.x, CombineStations.ground_height(a.x, a.y), a.y)
+	var fired_moving := 0
+	var max_alive := 0
+	var spawned_late := 0
+	var hp := 100.0
+	while rep.phase in [CombineHillRep.Phase.CALL, CombineHillRep.Phase.ANCHOR]:
+		var moving := {}
+		for o in rep.opfor:
+			moving[o.id] = o.is_moving()
+		for e in rep.advance(DT, feet, hp):
+			if e["type"] == "fire" and moving.get(e["opfor"], false):
+				fired_moving += 1
+			if e["type"] == "spawn" and rep.phase == CombineHillRep.Phase.ANCHOR and rep.t > 20.0:
+				spawned_late += 1
+		if rep.phase == CombineHillRep.Phase.ANCHOR and rep.t < 0.1 and rep.a_spawned > 0:
+			check(rep.alive_opfor() == CombineHillRep.ANCHOR_FIRST, "three attackers at the bell")
+		max_alive = maxi(max_alive, rep.alive_opfor())
+	check(max_alive == CombineHillRep.ANCHOR_MAX_ALIVE, "they build to %d up at once (%d)" % [CombineHillRep.ANCHOR_MAX_ALIVE, max_alive])
+	check(fired_moving > 0, "attackers fire on the move (%d rounds)" % fired_moving)
+	check(rep.a_spawned >= CombineHillRep.ANCHOR_MAX_ALIVE, "waves spawned %d" % rep.a_spawned)
+	# Put them down as they come and fresh ones keep arriving deep into the hold.
+	var rep2 := CombineHillRep.new(5)
+	rep2.start()
+	_kill_all(rep2)
+	_run_for(rep2, 3.2, CombineHillRep.ring_a())
+	while rep2.phase in [CombineHillRep.Phase.CALL, CombineHillRep.Phase.ANCHOR]:
+		for e in rep2.advance(DT, feet, hp):
+			if e["type"] == "spawn" and rep2.phase == CombineHillRep.Phase.ANCHOR and rep2.t > 20.0:
+				spawned_late += 1
+		for o in rep2.opfor:
+			if o.alive and rep2.t > 0.0 and fmod(rep2.t, 2.0) < DT:
+				rep2.damage_opfor(o.id, 200.0)
+	check(spawned_late >= 5, "fresh attackers keep coming after 20 s (%d)" % spawned_late)
+
+
+## A finite mag: holding the trigger empties it, it doesn't reload itself, and R reloads it (the crosshair ring and the
+## rifle card show it).
+func test_slice_rifle_mag_and_reload() -> void:
+	var s := _slice()
+	_to_assault(s)
+	await physics_frame
+	var w := s.body.weapon
+	check(w.ammo == 30, "a full 30-round mag")
+	s.teleport(s.pos2(), PI * 0.5)
+	s.body.pitch = 0.6
+	var guard := 0
+	while w.ammo > 0 and guard < 300:
+		guard += 1
+		s.body.health = s.body.max_health
+		s.body.script_input = {"fire": true}
+		s.tick(DT)
+		await physics_frame
+	check(w.ammo == 0, "full-auto empties the mag (%d left)" % w.ammo)
+	_tick(s, 1.0)
+	check(w.ammo == 0 and not w.reloading, "no auto-reload: he has to reload")
+	check(CombineHillHudState.hill_state(s)["ammo"]["mag"] == 0, "the rifle card shows it empty")
+	s.body.script_input = {"reload": true}
+	s.tick(DT)
+	s.body.script_input = {}
+	check(w.reloading and CombineHillHudState.hill_state(s)["ammo"]["reloading"], "R starts the reload")
+	_tick(s, float(w.def["reload_time"]) + 0.3)
+	check(w.ammo == 30 and not w.reloading, "reloaded (%d)" % w.ammo)
 	s.queue_free()

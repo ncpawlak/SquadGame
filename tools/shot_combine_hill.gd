@@ -4,6 +4,7 @@
 ##   hill_05 ring A capturing   hill_06 the hold (lane card, hit arcs)   hill_07 downed
 ##   hill_08 the radio call (route card)   hill_09 the retake in the trench   hill_10 the scout card
 ##   hill_11 the hill from above   hill_12 the pause menu
+##   hill_13 an assault kill with the full-auto rifle   hill_14 the hold under fire (waves)   hill_15 a reload
 ##   godot --path . --windowed --script res://tools/shot_combine_hill.gd -- <out dir> [WxH] [nonpcs]
 ## Needs a real window (not --headless). Output: <out dir>/hill_*.png
 extends SceneTree
@@ -99,6 +100,21 @@ func _main() -> void:
 	free.current = false
 	cam.current = true
 
+	# 13. An assault kill: the real rifle, full-auto, from the slope; he goes down.
+	var kp := o.pos + toward * 9.0
+	slice.teleport(kp)
+	_run(STEP)
+	var gun := 0
+	while o.alive and gun < 240:
+		gun += 1
+		b.look_at_point(f.target.global_position + Vector3(0, 0.2, 0))
+		b.script_input = {"fire": true}
+		_run(STEP)
+		await physics_frame
+	b.script_input = {}
+	_run(0.2)
+	await _save("hill_13_assault_kill", 110)
+
 	# 5. All down, standing in ring A: the capture dial fills.
 	_kill_all()
 	_run(0.5)
@@ -118,6 +134,30 @@ func _main() -> void:
 	slice.hill_hud.hit_from(PI * 0.1)
 	_run(0.25)
 	await _save("hill_06_hold", 150)
+
+	# 14. Deeper into the hold: the waves keep coming and firing; hit arcs from their real rounds.
+	_run(8.0)
+	var near: CombineOpfor = null
+	for q in slice.rep.opfor:
+		if q.alive and (near == null or q.pos.distance_to(a) < near.pos.distance_to(a)):
+			near = q
+	if near != null:
+		_look(near.pos, 1.2)
+	b.script_input = {"fire": true}
+	for k in 6:
+		_run(STEP)
+		await physics_frame
+	await _save("hill_14_hold_under_fire", 20)
+
+	# 15. Dry: R, the reload (the crosshair ring and the rifle card).
+	while b.weapon.ammo > 0:
+		_run(STEP)
+		await physics_frame
+	b.script_input = {"reload": true}
+	_run(STEP)
+	b.script_input = {}
+	_run(b.weapon.reload_total * 0.45)
+	await _save("hill_15_reload", 30)
 
 	# 7. Downed: the hold ends early.
 	invuln = false

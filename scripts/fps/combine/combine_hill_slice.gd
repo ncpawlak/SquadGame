@@ -40,6 +40,8 @@ const CALL_TEXT := "Counter-attack coming up three lanes! Get in the ring and ho
 const RADIO_TEXT := "\"B is falling, flank left! You've got 30 seconds. Pick your way in: the open lane is quick, the " + \
 	"trench keeps your head down, the flank is long but they won't see you coming.\""
 const GOOD_REP := 60.0
+## Dead OPFOR left lying on the hill before the oldest are cleared (the hold's waves keep coming).
+const MAX_BODIES := 8
 const BOARD_PROGRESS := 1.0 / 6.0
 const MARK_COLOR := Color(1.0, 0.7, 0.1)
 
@@ -160,7 +162,7 @@ func _build_body() -> void:
 	body.setup_stats(FpsDrill.standard_stats())
 	add_child(body)
 	CombineKit.dress(body, soldier)
-	body.set_weapon_overrides({"semi_only": true, "infinite_mag": true})
+	CombineKit.arm(body)
 	body.fire_gate = func() -> bool: return fighting()
 	body.set_armed(false)
 	body.interact_pressed.connect(_on_interact)
@@ -259,7 +261,7 @@ func start_rack(arming: bool) -> void:
 		CombineRangeSlice.RACK_RATE if arming else -CombineRangeSlice.RACK_RATE)
 	body.at_override_time(CombineRangeSlice.RACK_SWAP * CombineRangeSlice.RACK_CLIP_LEN, _swap_rack_rifle)
 	body.move_to(_rack_to, 0.0 if rack.y < stand.y else PI, CombineRangeSlice.RACK_STEP)
-	toast("Rifle issued: standard 50 loadout, semi-auto." if arming else "Rifle returned. Back to the concourse.")
+	toast("Rifle issued: standard 50 loadout, full-auto. R to reload." if arming else "Rifle returned. Back to the concourse.")
 
 
 func _rack(delta: float) -> void:
@@ -644,6 +646,13 @@ func _sync_figures(dt: float) -> void:
 		if f.alive_shown():
 			f.queue_free()
 			figures.erase(id)
+	# The hold's waves keep coming: past MAX_BODIES the oldest dead are cleared away.
+	var dead: Array = figures.keys().filter(func(id: int) -> bool: return not figures[id].alive_shown())
+	dead.sort()
+	while dead.size() > MAX_BODIES:
+		var id: int = dead.pop_front()
+		(figures[id] as Node).queue_free()
+		figures.erase(id)
 
 
 func clear_figures() -> void:

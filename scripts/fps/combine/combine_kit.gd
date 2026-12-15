@@ -43,3 +43,16 @@ static func dress(body: PilotBody, s: Soldier, main := Color(0.25, 0.3, 0.22), t
 	var body_mat := g.body_instance().material_override as ShaderMaterial if g.body_instance() != null else null
 	if head != "" and body_mat != null:
 		body_mat.set_shader_parameter("skin_ratio", CombineRecruitLook.skin_ratio_for(head))
+
+## The Combine rifle every station hands out: full-auto (hold the trigger) is the standard. A finite 30-round mag he
+## reloads himself with R (no auto-reload; spare mags never run out), unless `infinite_mag` (a drill that scores
+## only the shooting) keeps the mag topped up and reloads off.
+static func arm(body: PilotBody, infinite_mag := false) -> void:
+	body.weapon.equip(&"rifle")
+	body.weapon.fire_mode = &"auto"
+	body.weapon.infinite_reserve = true
+	body.weapon.auto_reload = false
+	body.weapon.mag_limit = -1
+	body.reload_enabled = true
+	if infinite_mag:
+		body.set_weapon_overrides({"infinite_mag": true})

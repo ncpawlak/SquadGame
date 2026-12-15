@@ -88,6 +88,9 @@ static func hill_state(sl: CombineHillSlice) -> Dictionary:
 	s["hp"] = sl.body.health / maxf(sl.body.max_health, 1.0)
 	if not sl.downed_info.is_empty():
 		s["downed"] = sl.downed_info
+	var w := sl.body.weapon
+	if sl.body.armed and w != null:
+		s["ammo"] = {"mag": w.ammo, "size": w.mag_size(), "reloading": w.reloading}
 	var ph := sl.rep.phase
 	match ph:
 		CombineHillRep.Phase.BREACH:

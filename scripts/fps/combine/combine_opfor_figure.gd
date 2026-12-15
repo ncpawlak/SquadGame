@@ -90,8 +90,9 @@ func sync(o: CombineOpfor, player: Vector3, dt: float) -> void:
 	_hit_t = maxf(_hit_t - dt, 0.0)
 	var low := o.crouched()
 	_set_capsule(o.pos, low)
-	# Ducked fully behind the plywood he can't be hit; peeking or moving he can.
-	_cs.disabled = not o.alive or o.state == CombineOpfor.State.HIDE
+	# Always solid while he lives: ducked, the crouched capsule sits behind the plywood (its bullet stop takes the
+	# rounds); flanked or seen from above he's exposed and takes them. (Switching it off in HIDE made him a ghost.)
+	_cs.disabled = not o.alive
 	if o.alive != _was_alive and not o.alive:
 		actor.notify_kill(Vector2(player.x, player.z))
 	if _snap_t > 0.0 and o.alive == _was_alive:

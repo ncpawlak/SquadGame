@@ -7,7 +7,8 @@ extends RefCounted
 ##   BREACH   5 defenders hold A. Put them all down, then stand in ring A for CAPTURE_SECS. Out of time or downed ends it
 ##            uncaptured.
 ##   CALL     the coach calls the counter-attack (CALL_SECS)
-##   ANCHOR   a fresh team of 5 comes up the 3 lanes; hold for ANCHOR_SECS, scored on seconds in ring A and kills.
+##   ANCHOR   the counter-attack never lets up: ANCHOR_FIRST come up the 3 lanes at the bell, then a fresh one every
+##            ANCHOR_EVERY s while fewer than ANCHOR_MAX_ALIVE are up; hold for ANCHOR_SECS, scored on seconds in ring A and kills.
 ##            Downed ends it early.
 ##   RADIO    "B is falling, flank left!" (RADIO_SECS)
 ##   RETAKE   B's 2 defenders; pick a route (open lane, trench, long flank), arrive before B's clock, contest from cover,
@@ -27,8 +28,12 @@ const CAPTURE_SECS := 3.0
 const CALL_SECS := 2.5
 const RADIO_SECS := 3.0
 const DOWNED_SECS := 3.0
-## Counter-attackers' spawn times into the hold (seconds); each takes a seeded lane.
-const ANCHOR_SPAWNS: Array[float] = [0.0, 3.0, 6.0, 12.0, 18.0]
+## The hold's continuous waves: ANCHOR_FIRST at the bell (one per lane), then one every ANCHOR_EVERY s (seeded lane)
+## while fewer than ANCHOR_MAX_ALIVE are up, until ANCHOR_LAST_SPAWN s before the end.
+const ANCHOR_FIRST := 3
+const ANCHOR_EVERY := 3.5
+const ANCHOR_MAX_ALIVE := 5
+const ANCHOR_LAST_SPAWN := 6.0
 const B_DEFENDERS := 2
 const B_CLOCK := 30.0
 ## Within this of B the recruit has arrived: exposure stops and contesting (from cover or not) starts.
@@ -64,6 +69,7 @@ var a_held := 0.0
 var a_kills := 0
 var a_downed := false
 var a_spawned := 0
+var _a_next := 0.0
 # retake
 var route: StringName = &""
 var arrive_secs := -1.0
@@ -241,8 +247,14 @@ func advance(dt: float, feet: Vector3, hp := 100.0, low := false) -> Array[Dicti
 			if t >= CALL_SECS:
 				_enter(Phase.ANCHOR, ev)
 		Phase.ANCHOR:
-			while a_spawned < ANCHOR_SPAWNS.size() and ANCHOR_SPAWNS[a_spawned] <= t:
-				_spawn_attacker(ev)
+			if a_spawned == 0:
+				for i in ANCHOR_FIRST:
+					_spawn_attacker(ev, i)
+				_a_next = ANCHOR_EVERY
+			elif t >= _a_next and time_left() > ANCHOR_LAST_SPAWN:
+				_a_next = t + ANCHOR_EVERY
+				if alive_opfor() < ANCHOR_MAX_ALIVE:
+					_spawn_attacker(ev)
 			if in_ring_a():
 				a_held += dt
 			if time_left() <= 0.0:
@@ -267,7 +279,7 @@ func raws() -> Dictionary:
 			"par": CombineScoring.BREACH_PAR, "secs": b_secs, "health": b_health, "captured": b_captured}
 	if _ended.has(&"anchor"):
 		out[&"anchor"] = {"hold_secs": CombineScoring.ANCHOR_SECS, "held": a_held, "kills": a_kills,
-			"attackers": ANCHOR_SPAWNS.size(), "downed": a_downed, "downs": 1 if a_downed else 0}
+			"attackers": a_spawned, "downed": a_downed, "downs": 1 if a_downed else 0}
 	if _ended.has(&"retake"):
 		out[&"retake"] = {"clock": B_CLOCK, "arrive_secs": arrive_secs if arrive_secs >= 0.0 else B_CLOCK * 2.0,
 			"exposure": exposure, "cover_share": cover_share(), "retaken": retaken,
@@ -332,9 +344,9 @@ func _end_breach() -> void:
 	b_health = player_hp
 
 
-func _spawn_attacker(ev: Array[Dictionary]) -> void:
+func _spawn_attacker(ev: Array[Dictionary], lane_i := -1) -> void:
 	var lanes: Array = CombineStations.HILL_LANES
-	var lane: Array = lanes[_rng.randi_range(0, lanes.size() - 1)]
+	var lane: Array = lanes[lane_i if lane_i >= 0 else _rng.randi_range(0, lanes.size() - 1)]
 	_add(CombineOpfor.new(_next_id, CombineOpfor.Kind.ATTACK, lane.duplicate(), 0, ring_a(), seed_value), ev)
 	a_spawned += 1
 

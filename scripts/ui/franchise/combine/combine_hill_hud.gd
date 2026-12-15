@@ -11,6 +11,7 @@ extends Control
 ##   cover:   "IN COVER" / "EXPOSED" / ""
 ##   arrows:  [screen angle (radians, 0 = right, clockwise)]
 ##   downed:  {title, lines: [String]}                              (empty: not down)
+##   ammo:    {mag, size, reloading}                                (absent: no rifle card)
 
 const AMBER := CombineHudKit.AMBER
 const CARD_BG := CombineHudKit.CARD_BG
@@ -62,6 +63,9 @@ func _draw() -> void:
 	var hp := float(state.get("hp", -1.0))
 	if hp >= 0.0:
 		_draw_health(vs, hp)
+	var ammo: Dictionary = state.get("ammo", {})
+	if not ammo.is_empty():
+		_draw_ammo(vs, ammo)
 	var lanes: Array = state.get("lanes", [])
 	if not lanes.is_empty():
 		_draw_lanes(vs, lanes)
@@ -112,6 +116,28 @@ func _draw_health(vs: Vector2, hp: float) -> void:
 	var bar := Rect2(r.position + Vector2(12, 32), Vector2(r.size.x - 24, 8))
 	draw_rect(bar, Color(1, 1, 1, 0.12))
 	draw_rect(Rect2(bar.position, Vector2(bar.size.x * clampf(hp, 0.0, 1.0), bar.size.y)), c)
+
+
+## The rifle card right of the health bar: rounds in the mag over its size, a pip per round, and the reload call
+## (R RELOAD when it runs dry, RELOADING while he does; the crosshair ring shows the progress).
+func _draw_ammo(vs: Vector2, d: Dictionary) -> void:
+	var mag := int(d.get("mag", 0))
+	var size_n := maxi(int(d.get("size", 30)), 1)
+	var r := Rect2(vs.x * 0.5 + 196, vs.y - 98, 170, 52)
+	var low := mag <= size_n / 5
+	_card(r, RED if mag == 0 else Color(1, 1, 1, 0.1))
+	var c := RED if low else Color.WHITE
+	_text(r.position + Vector2(12, 20), "RIFLE · AUTO", 13, GREY)
+	_text(r.position + Vector2(r.size.x - 70, 22), "%d" % mag, 18, c, HORIZONTAL_ALIGNMENT_RIGHT, 40)
+	_text(r.position + Vector2(r.size.x - 28, 22), "/%d" % size_n, 12, GREY)
+	var call := "RELOADING" if d.get("reloading", false) else ("R  RELOAD" if low else "")
+	if call != "":
+		_text(r.position + Vector2(12, 44), call, 13, AMBER if d.get("reloading", false) else RED)
+	else:
+		var pip := (r.size.x - 24) / float(size_n)
+		for i in size_n:
+			draw_rect(Rect2(r.position + Vector2(12 + i * pip, 34), Vector2(maxf(pip - 1.5, 1.0), 9)),
+				AMBER if i < mag else Color(1, 1, 1, 0.12))
 
 
 ## Hold: the counter-attack's three lanes, a red pip per attacker still on it (grey once it's clear).
