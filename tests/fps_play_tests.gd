@@ -320,3 +320,164 @@ func test_runner_intro_then_play() -> void:
 	check(done.size() == 1, "finished")
 	parent.queue_free()
 	m.result = null
+
+
+# --- career PLAY: the 3D viewer piloted on his soldier (PilotMode) ---------------------------------------------------
+
+## Career player mode on `who` ("starter" / "bench"); returns the soldier, or null when the team has no fit bench player.
+func _career(who: String) -> Soldier:
+	var s: Season = _hub.season
+	var ut := s.user_team()
+	var pick: Soldier = ut.starters()[0]
+	if who == "bench":
+		pick = null
+		for so in ut.roster:
+			if not (so in ut.starters()) and not so.is_injured():
+				pick = so
+				break
+	s.player_team = ut
+	s.player = pick
+	s.player_mode = pick != null
+	return pick
+
+
+func _close_viewer() -> void:
+	if _hub.viewer != null:
+		_hub.viewer.queue_free()
+		_hub.viewer = null
+	_hub._root.visible = true
+	_hub.season.player_mode = false
+	_hub.season.player = null
+	_hub.season.player_team = null
+	await process_frame
+
+
+func test_play_pilots_his_soldier_in_the_viewer() -> void:
+	var m := _fixture()
+	var me := _career("starter")
+	_hub.season.settings.pad_sensitivity = 1.5
+	_hub.season.settings.invert_look = true
+	_hub.play_match(m)
+	await process_frame
+	var v := _hub.viewer as MatchViewer3D
+	check(v != null, "PLAY opens the 3D match viewer")
+	if v != null:
+		check(v.pilot_id == me.id, "the viewer pilots the career soldier")
+		check(v._pilot != null and (v._pilot as PilotMode).pilot.soldier_id == me.id, "a starter is piloted from the first frame")
+		check(v.engine.get("pilot") != null, "the engine skips the AI for him")
+		check(v.engine.team_sub_mode.find(MatchEngine.SUBS_MANUAL) < 0, "the coach makes the subs in PLAY")
+		check(not v._return_btn.visible, "no Sim-to-my-return while he plays")
+	check(is_equal_approx(PilotInput.pad_sens, 1.5) and PilotInput.invert_y, "PLAY pushes the look settings into PilotInput")
+	_hub.season.settings.pad_sensitivity = 1.0
+	_hub.season.settings.invert_look = false
+	PilotInput.apply(_hub.season.settings)
+	await _close_viewer()
+
+
+func test_play_from_the_bench_watches_until_he_is_back() -> void:
+	var m := _fixture()
+	var me := _career("bench")
+	if me == null:
+		return
+	_hub.play_match(m)
+	await process_frame
+	var v := _hub.viewer as MatchViewer3D
+	check(v != null and v.pilot_id == me.id, "PLAY opens the viewer on the bench player")
+	if v == null:
+		await _close_viewer()
+		return
+	check(v._pilot == null, "benched: not piloted")
+	check(v.find_child("CoachCard", true, false) != null, "benched: the coach's card says so")
+	check(v._return_btn.visible, "benched: Sim to my return is offered")
+	v.sim_to_return()
+	await process_frame
+	if v._user_on_floor():
+		check(v._pilot != null and (v._pilot as PilotMode).pilot.soldier_id == me.id, "back on: piloted again")
+		check(not v._return_btn.visible, "back on: Sim to my return hidden")
+	else:
+		check(v.engine.finished, "never brought on: the match ran to its end")
+	await _close_viewer()
+
+
+## The seat follows the lineup at a game break: on -> piloted (coach card), pulled -> watching again. Manual subs stand in for
+## the coach so the swap is certain; the first break always comes (a match is at least two games).
+func test_play_seat_on_at_a_break() -> void:
+	var me := _career("bench")
+	if me == null:
+		return
+	var v := await _play_to_first_break(me, true)
+	check(v._pilot != null and (v._pilot as PilotMode).pilot.soldier_id == me.id, "on at a break: piloted")
+	check(not v._return_btn.visible, "on: Sim to my return hidden")
+	check(v.find_child("CoachCard", true, false) != null, "on: the coach's card")
+	await _close_viewer()
+
+
+func test_play_seat_pulled_at_a_break() -> void:
+	var me := _career("starter")
+	var v := await _play_to_first_break(me, false)
+	check(v._pilot == null and v.pilot_id == me.id, "pulled: watching, still his match to play")
+	check(v._return_btn.visible, "pulled: Sim to my return offered")
+	check(v.engine.get("pilot") == null, "pulled: the engine runs everyone")
+	check(v.find_child("CoachCard", true, false) != null, "pulled: the coach's card")
+	await _close_viewer()
+
+
+## PLAY with the user team on manual subs, run to the first break, swap `me` on (or off), and on to the next game's start.
+func _play_to_first_break(me: Soldier, bring_on: bool) -> MatchViewer3D:
+	_hub.play_match(_fixture())
+	await process_frame
+	var v := _hub.viewer as MatchViewer3D
+	v.engine.team_sub_mode[v._user_index()] = MatchEngine.SUBS_MANUAL
+	if v.intro != null:
+		v._end_intro()   # a bench start keeps the broadcast intro
+	v.set_speed(5.0)
+	var swapped := false
+	var guard := 0
+	while guard < 200000 and not v.engine.finished:
+		guard += 1
+		if guard % 50 == 0:
+			await process_frame   # timers (the intermission card) need real frames
+		v.advance(1.0 / 30.0)
+		if v.subs != null:
+			var slot: StringName = v.subs.info["floor"][0]["slot"]
+			for row: Dictionary in v.subs.info["floor"]:
+				if row["soldier"] == me:
+					slot = row["slot"]
+			v.subs.pick_starter(slot)
+			v.subs.pick_bench(me if bring_on else v.subs.info["bench"][0]["soldier"])
+			v.subs.confirm()
+			swapped = true
+		elif v._hold and v.hud.card.visible:
+			v.continue_from_card()
+		elif swapped and not v._hold and not v._needs_sync():
+			break
+	check(swapped and v._user_on_floor() == bring_on, "the swap at the first break took (guard %d)" % guard)
+	return v
+
+## Last (it sims the week): the piloted match's result is the fixture's result.
+func test_play_result_reaches_the_fixture() -> void:
+	var m := _fixture()
+	_career("starter")
+	_hub.play_match(m)
+	await process_frame
+	var v := _hub.viewer as MatchViewer3D
+	check(v != null, "viewer open")
+	if v == null:
+		return
+	(v._pilot as PilotMode).release()
+	v.sim_to_end()
+	var guard := 0
+	while _hub.viewer != null and guard < 3000:
+		guard += 1
+		await process_frame
+		if not is_instance_valid(v):
+			break
+		if v.victory != null:
+			v.victory._advance()
+		elif v._hold and v.hud.card.visible:
+			v.continue_from_card()
+	check(_hub.viewer == null, "the viewer closes after the match")
+	check(m.is_played() and m.result != null, "set_live_result stored the piloted match's result")
+	_hub.season.player_mode = false
+	_hub.season.player = null
+	_hub.season.player_team = null

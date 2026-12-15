@@ -1,4 +1,5 @@
-## Plays a career match through the real hub path (hub.play_match) and saves screenshots: the intro flyover, first person on the
+## Plays a career match on the old real-time first-person engine (FpsMatchRunner; career PLAY now pilots the 3D viewer, see
+## tools/shot_pilot.gd) and saves screenshots: the intro flyover, first person on the
 ## franchise Arena3D with the broadcast scorebug / feed, a rainy field, and the victory screen after SIM THE REST.
 ##   godot --path . --windowed --script res://tools/shot_fps_match.gd -- <out dir> [WxH] [low]
 ## Needs a real window (not --headless).
@@ -38,11 +39,11 @@ func _main() -> void:
 	s.player_team = ut
 	s.player = ut.starters()[0]
 	s.player_mode = true
+	var opts := {"arena3d": true, "quality": Arena3D.default_quality, "season": s, "intro": true, "victory": true}
 	if args.size() > 2 and args[2] == "low":
-		s.settings.viewer_low_quality = true
-		s.settings.viewer_auto_quality = false
-	hub.play_match(m)
-	var r: FpsMatchRunner = hub.play_runner
+		opts.quality = Arena3D.Quality.LOW
+	hub.visible = false
+	var r: FpsMatchRunner = FpsMatchRunner.launch(hub, m, func(_r: MatchResult): pass, s.player, opts)
 	for i in 20: await process_frame
 	await _shot("1_intro_flyover")
 	for i in 240: await process_frame

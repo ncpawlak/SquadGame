@@ -49,6 +49,8 @@ const PITCH_MAX := deg_to_rad(60.0)
 const UNARMED_TURN := 10.0
 const LAYER_WORLD := 1
 const LAYER_SOLDIERS := 2
+## How far the crosshair's world point is looked for (metres); past it, the point on the camera line this far out.
+const AIM_REACH := 120.0
 
 var camera: Camera3D
 var weapon: FpsWeapon
@@ -91,6 +93,10 @@ var script_input := {}
 var pace_hook := Callable()
 ## Optional Callable() -> bool: false holds his fire (between rounds).
 var fire_gate := Callable()
+## The gamepad (PilotInput): its state folds into input_state, its right stick turns him in step().
+var pad := PilotInput.new()
+## Optional Callable() -> bool: the crosshair is on an enemy (pad aim assist slows the look there).
+var aim_on_target := Callable()
 var _shot_at := -1.0
 var _shot_end := Vector3.INF
 var _stamina_locked := false
@@ -135,12 +141,7 @@ func _init() -> void:
 
 
 func _ready() -> void:
-	FpsPlayer.ensure_input_actions()
-	if not InputMap.has_action(&"fps_interact"):
-		InputMap.add_action(&"fps_interact")
-		var ev := InputEventKey.new()
-		ev.physical_keycode = KEY_E
-		InputMap.action_add_event(&"fps_interact", ev)
+	PilotInput.ensure_actions()
 	if self_driven:
 		camera.current = true
 		if capture_mouse:
@@ -311,6 +312,18 @@ func muzzle_origin() -> Vector3:
 	return m.global_position if m != null and m.is_inside_tree() else global_position + Vector3(0, _eye(), 0)
 
 
+## The world point under the crosshair (the camera line, no recoil): the first wall or soldier on it, else AIM_REACH out.
+## His model faces it and lines its rifle up on it, so the barrel points where his tracers go.
+func crosshair_point() -> Vector3:
+	var src := _aim_source()
+	var end := src.origin - src.basis.z * AIM_REACH
+	if not is_inside_tree() or not camera.is_inside_tree():
+		return end
+	var q := PhysicsRayQueryParameters3D.create(src.origin, end, LAYER_WORLD | LAYER_SOLDIERS, [get_rid()])
+	var h := get_world_3d().direct_space_state.intersect_ray(q)
+	return end if h.is_empty() else h["position"]
+
+
 # ---------------------------------------------------------------- input
 
 func _input(event: InputEvent) -> void:
@@ -318,7 +331,7 @@ func _input(event: InputEvent) -> void:
 		look((event as InputEventMouseMotion).relative)
 
 
-## Esc frees the mouse, a click takes it back, Q swaps the shoulder.
+## Esc frees the mouse, a click takes it back, Q (pad RB) swaps the shoulder.
 func _unhandled_input(event: InputEvent) -> void:
 	if not controls_enabled:
 		return
@@ -333,12 +346,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_Q:
 				shoulder = -shoulder
 				get_viewport().set_input_as_handled()
+	elif PilotInput.pressed(event, &"pad_shoulder"):
+		shoulder = -shoulder
+		get_viewport().set_input_as_handled()
 
 
 func look(relative: Vector2) -> void:
-	var sens := MOUSE_SENS * lerpf(1.0, 0.6, ads)
+	var sens := MOUSE_SENS * PilotInput.mouse_sens * lerpf(1.0, 0.6, ads)
 	yaw -= relative.x * sens
-	pitch = clampf(pitch - relative.y * sens, PITCH_MIN, PITCH_MAX)
+	pitch = clampf(pitch - relative.y * sens * (-1.0 if PilotInput.invert_y else 1.0), PITCH_MIN, PITCH_MAX)
 
 
 ## Points the crosshair at world point `at` (tools / tests). The camera sits off his shoulder, so it settles twice.
@@ -357,11 +373,11 @@ func input_state() -> Dictionary:
 	if not script_input.is_empty():
 		return script_input
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
-	return {"move": Input.get_vector("fps_left", "fps_right", "fps_forward", "fps_back"),
+	return pad.merge({"move": Input.get_vector("fps_left", "fps_right", "fps_forward", "fps_back"),
 		"sprint": Input.is_action_pressed("fps_sprint"), "fire": captured and Input.is_action_pressed("fps_fire"),
 		"ads": captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT), "reload": Input.is_action_just_pressed("fps_reload"),
 		"kneel": Input.is_action_pressed("fps_crouch"), "breath": Input.is_action_pressed("fps_sprint") or (captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)),
-		"interact": InputMap.has_action(&"fps_interact") and Input.is_action_just_pressed(&"fps_interact")}
+		"interact": InputMap.has_action(&"fps_interact") and Input.is_action_just_pressed(&"fps_interact")})
 
 
 # ---------------------------------------------------------------- simulation
@@ -379,6 +395,10 @@ func step(delta: float, can_move := true) -> void:
 	_clock += delta
 	var input := input_state() if controls_enabled else {}
 	var live := controls_enabled and not is_downed
+	if live and script_input.is_empty():
+		var turn := pad.look_delta(delta, ads, aim_on_target)
+		yaw += turn.x
+		pitch = clampf(pitch + turn.y, PITCH_MIN, PITCH_MAX)
 	var hands := live and armed and _override == &""   # free to aim, shoot and reload
 	ads = move_toward(ads, 1.0 if (hands and input.get("ads", false)) else 0.0, delta * 6.0)
 	kneeling = is_downed or (live and armed and (hold_kneel or bool(input.get("kneel", false))) and _override == &"")
@@ -567,10 +587,14 @@ func drive_actor(extra := {}) -> void:
 	var firing := alive and _clock - _shot_at < 0.12
 	var aim := alive and armed and not sprinting and _override == &""
 	var heading := aim or (alive and _override != &"")   # a clip override keeps his model on his heading
+	var at := crosshair_point() if aim else Vector3.INF
+	var aim_pos := Vector2(at.x, at.z) if aim and Vector2(at.x, at.z).distance_to(p) > 2.0 \
+		else (p + fwd * 20.0 if heading else Vector2.INF)
 	var s := {"pos": p, "prev_pos": p, "hp": health, "max_hp": max_health, "alive": alive,
 		"posture": &"ducked" if kneeling else MatchEngine.POSTURE_ADVANCE, "reload_ticks": 1 if weapon.reloading else 0,
-		"ammo": weapon.ammo, "firing": firing, "aim_pos": p + fwd * 20.0 if heading else Vector2.INF,
-		"target_pos": Vector2(_shot_end.x, _shot_end.z) if firing else Vector2.INF, "hit_recently": _hit and alive,
+		"ammo": weapon.ammo, "firing": firing, "aim_pos": aim_pos, "aim_point": at,
+		"target_pos": Vector2(_shot_end.x, _shot_end.z) if firing else Vector2.INF,
+		"target_point": _shot_end if firing else Vector3.INF, "hit_recently": _hit and alive,
 		"aim_pitch": pitch if aim else 0.0}
 	s.merge(extra, true)
 	actor.push_snapshot(s)

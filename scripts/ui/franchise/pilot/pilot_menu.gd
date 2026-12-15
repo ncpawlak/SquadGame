@@ -1,11 +1,13 @@
 class_name PilotMenu
 extends Control
-## Player mode's Esc menu: pauses the match and frees the mouse. Resume (or Esc again) goes back in; Hand over to AI lets
-## the match AI play him and goes back to watching; Sim to End does that and finishes the match at once. Lists his controls.
+## Player mode's Esc / Start menu: pauses the match and frees the mouse. Resume (or Esc / Start / B again) goes back in; Hand
+## over to AI lets the match AI play him and goes back to watching; Sim to End does that and finishes the match at once. Lists
+## his controls, keyboard and gamepad.
 
 const CONTROLS := [
-	["WASD", "Move"], ["Shift", "Sprint  ·  hold breath while aiming"], ["Ctrl", "Kneel"], ["RMB", "Aim down sights"],
-	["LMB", "Fire"], ["R", "Reload"], ["Q", "Swap shoulder"], ["LMB / RMB", "Switch teammate while down"], ["Esc", "This menu"],
+	["WASD", "L stick", "Move"], ["Mouse", "R stick", "Look"], ["Shift", "L3", "Sprint  ·  hold breath while aiming"],
+	["Ctrl", "B", "Kneel"], ["RMB", "LT", "Aim down sights"], ["LMB", "RT", "Fire"], ["R", "X", "Reload"],
+	["Q", "RB", "Swap shoulder"], ["LMB / RMB", "RB / LB", "Switch teammate while down"], ["Esc", "Start", "This menu"],
 ]
 
 var mode: PilotMode
@@ -45,13 +47,14 @@ func _ready() -> void:
 	col.add_child(_gap(10))
 	col.add_child(UiKit.display("CONTROLS", 15, UiKit.MUTED))
 	var grid := GridContainer.new()
-	grid.columns = 2
+	grid.columns = 3
 	grid.add_theme_constant_override("h_separation", 18)
 	grid.add_theme_constant_override("v_separation", 4)
 	col.add_child(grid)
 	for row: Array in CONTROLS:
 		grid.add_child(UiKit.display(row[0], 15, UiKit.GOLD))
-		grid.add_child(UiKit.label(row[1], 14, UiKit.TEXT))
+		grid.add_child(UiKit.display(row[1], 15, UiKit.ACCENT))
+		grid.add_child(UiKit.label(row[2], 14, UiKit.TEXT))
 	_resume.grab_focus.call_deferred()
 
 
@@ -73,8 +76,9 @@ static func open(m: PilotMode) -> PilotMenu:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo \
-			and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
+	if (event is InputEventKey and event.pressed and not event.echo \
+			and (event as InputEventKey).physical_keycode == KEY_ESCAPE) or PilotInput.pressed(event, &"pad_menu") \
+			or PilotInput.pressed(event, &"pad_kneel"):
 		close()
 	get_viewport().set_input_as_handled()   # nothing reaches the match or the body while it is open
 

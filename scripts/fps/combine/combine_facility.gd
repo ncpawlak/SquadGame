@@ -125,11 +125,29 @@ func populate_npcs() -> CombineNpcCrowd:
 	_crowd = CombineNpcCrowd.new()
 	_crowd.name = "NpcCrowd"
 	add_child(_crowd)
+	_crowd.obstacles = solid_boxes()
 	_crowd.populate(npc_anchors())
 	_crowd.set_lab_drill(true)
 	_pins_root.visible = false
 	return _crowd
 
+
+## Every enabled box collider of the facility (walls, booths, tables, racks; not the doors), as boxes in the facility's
+## space: what the NPCs' clips must keep clear of.
+func solid_boxes() -> Array[AABB]:
+	var out: Array[AABB] = []
+	for n in find_children("*", "CollisionShape3D", true, false):
+		var cs := n as CollisionShape3D
+		var box := cs.shape as BoxShape3D
+		if box == null or cs.disabled or String(cs.get_parent().name).begins_with("Door"):
+			continue
+		var xf := Transform3D.IDENTITY
+		var k: Node = cs
+		while k != self and k is Node3D:
+			xf = (k as Node3D).transform * xf
+			k = k.get_parent()
+		out.append(xf * AABB(-box.size * 0.5, box.size))
+	return out
 
 ## The NPC crowd, or null when NPCs were not spawned.
 func npc_crowd() -> CombineNpcCrowd:

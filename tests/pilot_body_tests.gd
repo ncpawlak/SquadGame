@@ -202,6 +202,25 @@ func test_drill_hooks() -> void:
 	b.queue_free()
 
 
+## Issue #191: the camera sits off his shoulder, so a barrel along his body's facing points beside the crosshair. Aiming
+## (hip and ADS, level and pitched), the M4's barrel lines up on the crosshair's world point, where the tracers go.
+func test_rifle_lines_up_on_crosshair() -> void:
+	var b := _body()
+	var g := b.actor.model as GltfSoldierModel
+	for c in [[Vector3(2, 1.6, -25), false], [Vector3(-4, 4.0, -18), true], [Vector3(6, 0.4, -12), false]]:
+		b.script_input = {"ads": c[1]}
+		var t0 := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - t0 < 1000:
+			b.look_at_point(c[0])
+			await process_frame
+		var at := b.crosshair_point()
+		var m := g.get_muzzle()
+		var barrel := -m.global_basis.z.normalized()
+		var off := rad_to_deg(barrel.angle_to(at - m.global_position))
+		check(off < 0.75, "barrel within 0.75 deg of the crosshair line (%.2f deg, ads %s)" % [off, c[1]])
+	b.queue_free()
+
+
 func test_dress_with_look() -> void:
 	var b := _body()
 	var s := Soldier.new()
@@ -212,3 +231,68 @@ func test_dress_with_look() -> void:
 	check(g.is_base_body() and g.loadout != null, "base body wearing his own outfit")
 	check(g._hair_col == Color(0.9, 0.1, 0.1), "hair colour applied")
 	b.queue_free()
+
+
+func test_pad_look_curve_invert_and_aim_slowdown() -> void:
+	PilotInput.pad_sens = 1.0
+	PilotInput.invert_y = false
+	var full := PilotInput.stick_to_look(Vector2(1, 0), 0.1, 0.0, false)
+	check(is_equal_approx(full.x, -PilotInput.PAD_LOOK_RAD * 0.1), "full right stick turns right at PAD_LOOK_RAD")
+	var slowed := PilotInput.stick_to_look(Vector2(1, 0), 0.1, 0.0, true)
+	check(is_equal_approx(slowed.x, full.x * PilotInput.AIM_SLOW), "aim assist only slows the turn")
+	var ads := PilotInput.stick_to_look(Vector2(1, 0), 0.1, 1.0, false)
+	check(absf(ads.x) < absf(full.x), "ADS turns slower")
+	var up := PilotInput.stick_to_look(Vector2(0, -1), 0.1, 0.0, false)
+	check(up.y > 0.0, "stick up looks up")
+	PilotInput.invert_y = true
+	check(PilotInput.stick_to_look(Vector2(0, -1), 0.1, 0.0, false).y < 0.0, "inverted: stick up looks down")
+	PilotInput.invert_y = false
+	PilotInput.pad_sens = 2.0
+	check(is_equal_approx(PilotInput.stick_to_look(Vector2(1, 0), 0.1, 0.0, false).x, full.x * 2.0), "sensitivity scales the turn")
+	PilotInput.pad_sens = 1.0
+	check(PilotInput.stick_to_look(Vector2.ZERO, 0.1, 0.0, true) == Vector2.ZERO, "no stick, no turn")
+
+
+func test_pad_sprint_and_kneel_latch() -> void:
+	PilotInput.ensure_actions()
+	var p := PilotInput.new()
+	var fwd := {"move": Vector2(0, -1)}
+	Input.action_press(&"pad_sprint")
+	check(bool(p.merge(fwd.duplicate())["sprint"]), "L3 starts a sprint")
+	Input.action_release(&"pad_sprint")
+	await _frames(2)
+	check(bool(p.merge(fwd.duplicate())["sprint"]), "the sprint stays on after L3 is let go")
+	check(not bool(p.merge({"move": Vector2.ZERO})["sprint"]), "letting go of the stick ends it")
+	Input.action_press(&"pad_kneel")
+	var st := p.merge(fwd.duplicate())
+	check(bool(st["kneel"]) and not bool(st["sprint"]), "B kneels")
+	Input.action_release(&"pad_kneel")
+	await _frames(2)
+	Input.action_press(&"pad_kneel")
+	check(not bool(p.merge(fwd.duplicate())["kneel"]), "B again stands up")
+	Input.action_release(&"pad_kneel")
+	Input.action_press(&"pad_fire")
+	Input.action_press(&"pad_ads")
+	st = p.merge({})
+	check(bool(st["fire"]) and bool(st["ads"]) and bool(st["breath"]), "RT fires, LT aims (and holds breath)")
+	Input.action_release(&"pad_fire")
+	Input.action_release(&"pad_ads")
+	var n := InputMap.action_get_events(&"fps_forward").size()
+	PilotInput.ensure_actions()
+	check(InputMap.action_get_events(&"fps_forward").size() == n, "ensure_actions never adds an event twice")
+
+
+func test_look_settings_round_trip_and_apply() -> void:
+	var s := FranchiseSettings.new()
+	check(s.aim_assist and not s.invert_look and s.look_sensitivity == 1.0, "defaults: aim assist on, not inverted, 1x")
+	s.look_sensitivity = 1.25
+	s.pad_sensitivity = 0.75
+	s.invert_look = true
+	s.aim_assist = false
+	var back := FranchiseSettings.from_dict(s.to_dict())
+	check(back.look_sensitivity == 1.25 and back.pad_sensitivity == 0.75 and back.invert_look and not back.aim_assist, "saved and loaded")
+	check(FranchiseSettings.from_dict({"pad_sensitivity": 50.0}).pad_sensitivity <= 3.0, "a bad save is clamped")
+	PilotInput.apply(back)
+	check(PilotInput.mouse_sens == 1.25 and PilotInput.pad_sens == 0.75 and PilotInput.invert_y and not PilotInput.aim_assist, "apply() reads them")
+	PilotInput.apply(FranchiseSettings.new())
+	check(PilotInput.next_sens(1.0) == 1.25 and PilotInput.next_sens(2.0) == 0.5, "the sensitivity row cycles and wraps")
