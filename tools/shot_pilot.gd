@@ -1,7 +1,8 @@
 ## Player mode spike screenshots: opens a real franchise fixture in the 3D viewer with one of the user team's starters driven
 ## by PilotMode (a scripted "person": walks / sprints at the nearest enemy, aims at the one it can see, hip-fires or ADS),
 ## saves frames at the interesting moments and prints the piloted soldier's box score.
-##   godot --path . --windowed --script res://tools/shot_pilot.gd -- [out dir] [WxH] [seconds]
+##   godot --path . --windowed --script res://tools/shot_pilot.gd -- [out dir] [WxH] [seconds] [die]
+## "die": from 8 s on he walks at them with 5 HP and holds fire, to capture the death camera, spectating and his respawn.
 ## Needs a real window (not --headless).
 extends SceneTree
 
@@ -12,6 +13,7 @@ var viewer: MatchViewer3D
 var mode: PilotMode
 var _saved := {}
 var _t := 0.0
+var _die := false
 
 
 func _init() -> void:
@@ -23,6 +25,7 @@ func _main() -> void:
 	out = args[0] if args.size() > 0 else out
 	var wh: PackedStringArray = str(args[1] if args.size() > 1 else "1600x900").split("x")
 	var secs := float(args[2]) if args.size() > 2 else 75.0
+	_die = args.size() > 3 and args[3] == "die"
 	DirAccess.make_dir_recursive_absolute(out)
 	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
 	DisplayServer.window_set_size(Vector2i(int(wh[0]), int(wh[1])))
@@ -89,6 +92,8 @@ func _drive(secs: float) -> void:
 			mode.look_at_point(near.position + Vector3(0, 1.6, 0))
 			inp["move"] = Vector2(0, -1)
 			inp["sprint"] = _t > 3.0 and _t < 8.0
+		if _die:
+			_dying(c, inp)
 		mode.script_input = inp
 		if _t > 1.5:
 			_shot("01_spawn")
@@ -119,6 +124,35 @@ func _drive(secs: float) -> void:
 			mode.shoulder = 1.0
 		if mode.weapon.reloading and not _saved.has("09_reload"):
 			_shot_later("09_reload", 0.4)
+
+
+var _down_t := -1.0
+var _was_dead := false
+
+
+func _dying(c: MatchEngine.Combatant, inp: Dictionary) -> void:
+	if _t > 8.0 and c.alive and not _was_dead:
+		c.hp = minf(c.hp, 5.0)
+		inp["fire"] = false
+		var near := _nearest_enemy(c)
+		if near != null:
+			mode.look_at_point(near.position + Vector3(0, 1.6, 0))
+		inp["move"] = Vector2(0, -1)
+	if not c.alive and not _was_dead:
+		_was_dead = true
+		_down_t = mode._clock
+	if _was_dead and _down_t > 0.0:
+		var s := mode._clock - _down_t
+		if s > 0.4: _shot("10_down_pull")
+		if s > 1.6: _shot("11_down_body")
+		if s > 3.2: _shot("12_down_hold")
+		if s > 5.0: _shot("13_spectate")
+		if s > 6.0 and not _saved.has("14_switch"):
+			mode.spectate.cycle(1)
+			_shot_later("14_switch", 1.0)
+		if c.alive:
+			_shot_later("15_respawn", 1.0)
+			_down_t = -1.0
 
 
 func _visible_enemy(c: MatchEngine.Combatant) -> SoldierActor:

@@ -985,6 +985,8 @@ func _consume_events() -> void:
 					(actors[v.soldier.id] as SoldierActor).notify_kill(killer.pos, bool(e.get("headshot", false)))
 				cam.notify_event(&"kill", v.pos)
 				_burst(Vector3(v.pos.x, 1.4, v.pos.y), Color(1.0, 0.3, 0.2), 7, 3.0)
+				if _pilot != null:
+					_pilot.on_kill(e)
 			"hill":
 				cam.notify_event(&"capture", ArenaMap.HILL.get_center())
 			"game_start":
@@ -1114,6 +1116,7 @@ func _update_rings() -> void:
 	for id in actors:
 		var a: SoldierActor = actors[id]
 		a.ring_scale = sc
+		a.show_ring = _pilot == null or id != _pilot.camera_subject()
 		a.emphasised = (_view == View.FOLLOW and id == _selected) or id == _replay_focus
 
 
@@ -1183,7 +1186,7 @@ func _declutter_plates() -> void:
 	var dist := {}
 	for id in ids:
 		var a: SoldierActor = actors[id]
-		a.show_nameplate = _pilot == null or id != pilot_id   # (not his own, in front of the camera)
+		a.show_nameplate = _pilot == null or id != _pilot.camera_subject()   # (not the one in front of the camera)
 		var wp := a.position + Vector3(0, 2.9, 0)
 		pos[id] = c3.unproject_position(wp) if not c3.is_position_behind(wp) else Vector2(-9999, -9999)
 		dist[id] = c3.global_position.distance_to(wp)

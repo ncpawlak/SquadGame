@@ -7,6 +7,8 @@ var mode: PilotMode
 var _marker := 0.0
 var _marker_col := Color.WHITE
 var _info: Label
+var _banner: Label
+var _sub: Label
 
 
 func _ready() -> void:
@@ -21,6 +23,21 @@ func _ready() -> void:
 	_info.offset_right = -36
 	_info.offset_bottom = -96
 	add_child(_info)
+	_banner = _centred(UiKit.label("", 54, Color(1.0, 0.3, 0.25)), -230)
+	_sub = _centred(UiKit.label("", 24, Color.WHITE), -165)
+
+
+func _centred(l: Label, top: float) -> Label:
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	l.add_theme_constant_override("outline_size", 8)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	l.offset_left = -500
+	l.offset_right = 500
+	l.offset_top = top
+	l.offset_bottom = top + 64
+	add_child(l)
+	return l
 
 
 func hit_marker(head: bool, kill: bool) -> void:
@@ -34,7 +51,28 @@ func _process(delta: float) -> void:
 	if c != null:
 		var w := mode.weapon
 		_info.text = "HP %d     %s %d / %d" % [roundi(c.hp), "RELOADING" if w.reloading else "AMMO", w.ammo, w.mag_size()]
+	_info.visible = c != null and c.alive
+	_down_text()
 	queue_redraw()
+
+
+## While he is down: who got him, then whom the camera follows and when he is back in.
+func _down_text() -> void:
+	var s := mode.spectate
+	_banner.visible = s.dead and not s.spectating()
+	_sub.visible = s.dead
+	if not s.dead:
+		return
+	if not s.spectating():
+		_banner.text = "ELIMINATED"
+		var k: MatchEngine.Combatant = mode.viewer._by_id.get(s.killer_id)
+		_sub.text = ("by %s%s" % [k.soldier.tag(), "  ·  HEADSHOT" if s.headshot else ""]) if k != null else ""
+		return
+	var t: MatchEngine.Combatant = mode.viewer._by_id.get(s.subject)
+	var back := "Back in next round" if mode.viewer.engine.mode() == MatchEngine.MODE_SUDDEN_DEATH \
+		else "Back in when your squad respawns"
+	_sub.text = "SPECTATING  %s  ·  HP %d\n%s   ·   LMB / RMB switch" % [t.soldier.tag() if t else "?",
+		roundi(t.hp) if t else 0, back]
 
 
 func _draw() -> void:

@@ -154,6 +154,8 @@ const RING_DRAIN := 0.9         # trailing HP drain, fraction of full HP per sec
 ## Ground ring (see ground_ring.gdshader): the viewer sets the screen-up direction, a distance-based scale and the
 ## followed soldier's emphasis.
 var ring_scale := 1.0
+## Off for the soldier a player-mode camera sits behind (his ring would fill the bottom of the screen).
+var show_ring := true
 var emphasised := false
 var _ring: MeshInstance3D
 var _ring_mat: ShaderMaterial
@@ -692,7 +694,7 @@ func _update_ring(delta: float) -> void:
 	_hp_trail = maxf(_hp, _hp_trail - delta * RING_DRAIN) if _hp_trail > _hp else _hp
 	var want := 1.0 if _alive else 0.0
 	_ring_alpha = move_toward(_ring_alpha, want, delta * (6.0 if _alive else 4.0))
-	_ring.visible = _ring_alpha > 0.01
+	_ring.visible = show_ring and _ring_alpha > 0.01
 	if not _ring.visible:
 		return
 	var pop := 1.0 + (0.3 * sin(PI * _spawn_left / SPAWN_TIME) if _spawn_left > 0.0 else 0.0)

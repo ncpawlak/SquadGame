@@ -7,9 +7,10 @@ extends Node
 ##
 ## Here: his CharacterBody3D (moved every frame against the map's colliders, FpsArena colliders_only), the shoulder camera,
 ## his rifle (FpsWeapon, aim from his ratings), a hitbox following each other soldier's actor, and a small HUD. His actor is
-## driven every frame (SoldierActor.drive_speed), so the gaits, reloads, hits and deaths are the same animations.
+## driven every frame (SoldierActor.drive_speed), so the gaits, reloads, hits and deaths are the same animations. When he
+## dies, PilotSpectate holds the camera on his body and then follows his teammates until he is back in.
 ##
-## Spike: crouch, jump, cover, aim pitch on the rig, gamepad and the spectate camera come in the Foundation phase.
+## Spike: crouch, jump, cover, aim pitch on the rig and gamepad come in the Foundation phase.
 
 const MOUSE_SENS := 0.0025
 const SCALE := SoldierActor.BODY_SCALE
@@ -37,6 +38,7 @@ var camera: Camera3D
 var weapon: FpsWeapon
 var colliders: FpsArena
 var hud: PilotHud
+var spectate: PilotSpectate
 var shoulder := 1.0
 var _root: Node3D
 var _yaw := 0.0
@@ -92,6 +94,7 @@ func _ready() -> void:
 	camera.near = 0.08
 	_root.add_child(camera)
 	camera.current = true
+	spectate = PilotSpectate.new(self)
 	var c := pilot.combatant()
 	var soldier: Soldier = c.soldier if c != null else null
 	var stats: Dictionary = soldier.effective_stats() if soldier != null else {}
@@ -132,9 +135,18 @@ func _input(event: InputEvent) -> void:
 		look((event as InputEventMouseMotion).relative)
 
 
-## Every key is his while he plays (the watch keys - speed, views, pause - do not apply); Esc frees the mouse.
+## Every key is his while he plays (the watch keys - speed, views, pause - do not apply); Esc frees the mouse. While he is
+## down, left / right click switch the teammate followed.
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and _fighting():
+	if event is InputEventMouseButton and event.pressed and spectate.spectating() \
+			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		match (event as InputEventMouseButton).button_index:
+			MOUSE_BUTTON_LEFT:
+				spectate.cycle(1)
+			MOUSE_BUTTON_RIGHT:
+				spectate.cycle(-1)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and _fighting():
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.pressed and not event.echo:
@@ -154,6 +166,8 @@ func look(relative: Vector2) -> void:
 
 ## Point the crosshair at world point `at` (tools / tests). The camera sits off his shoulder, so settle it twice.
 func look_at_point(at: Vector3) -> void:
+	if spectate != null and spectate.dead:
+		return
 	for i in 2:
 		var d := at - camera.global_position if camera.is_inside_tree() else at - (body.position + Vector3(0, EYE, 0))
 		_yaw = atan2(-d.x, -d.z)
@@ -211,7 +225,16 @@ func frame(delta: float) -> void:
 	pilot.reloading = weapon.reloading
 	pilot.mag = weapon.ammo
 	_drive_actor(c, speed)
-	_place_camera()
+	if c != null and not c.alive and not spectate.dead:
+		spectate.begin(_clock)
+	elif alive and spectate.dead:
+		spectate.end()
+		_yaw = atan2(-c.facing.x, -c.facing.y)
+		_pitch = -0.08
+	if spectate.dead:
+		spectate.update(_clock, delta)
+	else:
+		_place_camera()
 
 
 ## One frame of movement: Vector2(speed m/s, sprinting 0/1). Pace is the sim's own (his Speed, fatigue and the weather,
@@ -268,13 +291,27 @@ func _place_camera() -> void:
 	var basis := Basis(Vector3.UP, _yaw) * Basis(Vector3.RIGHT, _pitch)
 	var back := lerpf(CAM_BACK, ADS_BACK, _ads)
 	var want := pivot + basis * Vector3(CAM_RIGHT * shoulder, CAM_UP, back)
-	var space := body.get_world_3d().direct_space_state
-	var q := PhysicsRayQueryParameters3D.create(pivot, want, LAYER_WORLD, [body.get_rid()])
-	var h := space.intersect_ray(q)
-	if not h.is_empty():
-		want = pivot + (h["position"] - pivot) * 0.9
-	camera.global_transform = Transform3D(basis, want)
+	camera.global_transform = Transform3D(basis, clear_view(pivot, want))
 	camera.fov = lerpf(FOV, ADS_FOV, _ads)
+
+
+## A camera spot `want` looking at `pivot`, pulled in front of any wall between them.
+func clear_view(pivot: Vector3, want: Vector3) -> Vector3:
+	var q := PhysicsRayQueryParameters3D.create(pivot, want, LAYER_WORLD, [body.get_rid()])
+	var h := body.get_world_3d().direct_space_state.intersect_ray(q)
+	return want if h.is_empty() else pivot + (h["position"] - pivot) * 0.9
+
+
+## The soldier the camera is on: him, or the teammate followed while he is down (the viewer hides that one's nameplate).
+func camera_subject() -> int:
+	return spectate.subject if spectate.spectating() else pilot.soldier_id
+
+
+## A kill event from the engine (called by the viewer as it reads them): remembers who put him down.
+func on_kill(e: Dictionary) -> void:
+	if int(e["victim"]) == pilot.soldier_id:
+		spectate.killer_id = int(e["killer"])
+		spectate.headshot = bool(e.get("headshot", false))
 
 
 ## Shots leave from the camera line but start level with him, so nothing between the camera and his shoulder is hit.
