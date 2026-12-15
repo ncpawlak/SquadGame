@@ -1,5 +1,5 @@
 ## Combine 2.0 Range vertical slice screenshots (CombineRangeSlice), played on a fixed clock:
-##   range_01 walking the concourse unarmed       range_02 the rifle pickup at the IN 1 arms rack
+##   range_01 walking the concourse unarmed       range_02 armed at the IN 1 arms rack, range_02a..e the pickup from the side
 ##   range_03..05 in the booth with the 10 / 25 / 50 m row hot   range_06 the scout card after the rep
 ##   range_07 the jumbotron with his score         range_08 the station boards   range_09 the firing line from behind
 ##   range_10 the return rack at OUT 1
@@ -57,11 +57,34 @@ func _main() -> void:
 	# 2. Through the gate: the arms rack issues the rifle.
 	slice.teleport(slice.anchor2("arms_rack") + Vector2(0.6, 2.6), 0.0)
 	_run(STEP)
-	b.yaw = deg_to_rad(20.0)
 	b.pitch = -0.28
-	_run(CombineRangeSlice.RACK_SECS * 0.62)
-	await _save("range_02_rifle_pickup")
+	# The pickup as a frame sequence from the side (clip seconds: standing, bent, hands low on the rifle, rising, upright).
+	var side := Camera3D.new()
+	side.fov = 50.0
+	slice.add_child(side)
+	var rack2 := slice.anchor2("arms_rack")
+	var st2 := CombineRangeSlice.rack_stand_point(rack2, slice.pos2())
+	var stand := Vector3(st2.x, b.global_position.y, st2.y)
+	side.position = stand + Vector3(-3.2, 1.2, 0.3)
+	side.look_at(Vector3(stand.x, 0.85, (rack2.y + st2.y) * 0.5))
+	side.current = true
+	var done := 0.0
+	for t in [0.5, 1.0, 2.0, 3.0, 4.0]:
+		var at: float = t / CombineRangeSlice.RACK_RATE
+		_run(at - done)
+		done = at
+		# The model's AnimationPlayer runs on real frames, not slice.tick: pin the clip to the exact second for the still.
+		var ap := (b.actor.model as GltfSoldierModel).animation_player()
+		ap.play(CombineRangeSlice.RACK_CLIP, 0.0)
+		ap.speed_scale = 0.0
+		ap.seek(t, true)
+		side.current = true
+		await _save("range_02%s_pickup_%.1fs" % ["abcde"[[0.5, 1.0, 2.0, 3.0, 4.0].find(t)], t])
+	(b.actor.model as GltfSoldierModel).animation_player().speed_scale = 1.0
+	side.current = false
+	cam.current = true
 	_run(CombineRangeSlice.RACK_SECS)
+	await _save("range_02_rifle_pickup")
 
 	# 3-5. The booth: each row hot in turn, shooting on the way.
 	slice.teleport(slice.anchor2("start_mark"))
@@ -124,7 +147,6 @@ func _main() -> void:
 	slice.leave_booth()
 	slice.teleport(slice.anchor2("return_rack") + Vector2(0.6, -2.2), 0.0)
 	_run(STEP)
-	b.yaw = PI - deg_to_rad(20.0)
 	b.pitch = -0.28
 	_run(CombineRangeSlice.RACK_SECS * 0.4)
 	await _save("range_10_return_rack")

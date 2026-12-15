@@ -177,7 +177,20 @@ func test_racks_arm_and_disarm() -> void:
 	s.tick(DT)
 	check(s.mode == CombineRangeSlice.Mode.RACK, "passing the arms rack starts the pickup")
 	check(s.body.lock_movement, "he stands still for the pickup")
-	_tick(s, CombineRangeSlice.RACK_SECS + 0.1)
+	# The low-rack clip: he steps up to the rack face and the rifle changes hands at the hands-low moment (2.0 s of 4.1).
+	check(is_equal_approx(CombineRangeSlice.RACK_SECS * CombineRangeSlice.RACK_SWAP * CombineRangeSlice.RACK_RATE, 2.0),
+		"the swap is 2.0 s into the clip")
+	_tick(s, CombineRangeSlice.RACK_SECS * CombineRangeSlice.RACK_SWAP - 0.1)
+	check(not s.body.armed, "still unarmed while bending down")
+	check(absf(s.pos2().distance_to(s.anchor2("arms_rack")) - CombineRangeSlice.RACK_STAND) < 0.05,
+		"stepped up to the rack")
+	check(s.rack_rifles[0].filter(func(r): return r.visible).size() == CombineRangeSlice.RACK_RIFLES,
+		"the arms rack is full until the hands-low moment")
+	_tick(s, 0.2)
+	check(s.body.armed, "armed once his hands reach the rack")
+	check(s.rack_rifles[0].filter(func(r): return r.visible).size() == CombineRangeSlice.RACK_RIFLES - 1,
+		"he took a rifle off the rack")
+	_tick(s, CombineRangeSlice.RACK_SECS)
 	check(s.body.armed and s.mode == CombineRangeSlice.Mode.ROAM, "armed after the pickup")
 	check(not s.body.lock_movement, "free to walk again")
 	s.teleport(s.anchor2("return_rack") + Vector2(0, -2.0))
@@ -185,6 +198,7 @@ func test_racks_arm_and_disarm() -> void:
 	check(s.mode == CombineRangeSlice.Mode.RACK, "the return rack takes the rifle")
 	_tick(s, CombineRangeSlice.RACK_SECS + 0.1)
 	check(not s.body.armed, "unarmed after the return rack")
+	check(s.rack_rifles[1].filter(func(r): return r.visible).size() == 1, "his rifle lies on the return rack")
 	# A rifle never leaves the range: walking into the concourse armed checks it back in.
 	s.teleport(s.anchor2("arms_rack") + Vector2(0, 2.4))
 	_tick(s, CombineRangeSlice.RACK_SECS + 0.2)

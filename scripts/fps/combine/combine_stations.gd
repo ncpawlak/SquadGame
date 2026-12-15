@@ -20,6 +20,8 @@ const CONCOURSE_HALF := 20.0
 const GATE_WIDTH := 3.0
 const DOOR_WIDTH := 1.8
 const WALL_H := 3.0
+## Arms/return racks are low tables: the rack_pickup clip lifts the rifle from about knee height.
+const RACK_H := 0.55
 const CONCOURSE_WALL_H := 3.5
 
 const ROLE_WARMUP := &"warmup_prospect"
@@ -522,8 +524,8 @@ static func _label(pos: Vector3, text: String, size: int, billboard := false, co
 
 ## An arms or return rack against a wall; `along_x` = the rack runs along x (its wall is to the north or south).
 static func _rack(p: Vector2, along_x: bool) -> Dictionary:
-	var size := Vector3(2.0, 1.6, 0.5) if along_x else Vector3(0.5, 1.6, 2.0)
-	return _box(Vector3(p.x, 0.8, p.y), size, C_RACK)
+	var size := Vector3(2.0, RACK_H, 0.5) if along_x else Vector3(0.5, RACK_H, 2.0)
+	return _box(Vector3(p.x, RACK_H * 0.5, p.y), size, C_RACK)
 
 
 static func _cone(p: Vector2) -> Dictionary:

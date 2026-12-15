@@ -19,10 +19,19 @@ const STATION := &"range"
 const PLAYER_BOOTH := 2
 const RACK_REACH := 3.2
 const MARK_REACH := 1.2
-const RACK_SECS := 1.3
-## Point of the rack clip where the rifle changes hands.
-const RACK_SWAP := 0.55
 const RACK_CLIP := &"rack_pickup"
+## rack_pickup (Mixamo "Picking Up") is 4.1 s: bent over by 1.0 s, hands lowest at the low rack ~1.8-2.2 s, upright
+## holding at chest height by 4.0 s. Played at RACK_RATE; the return rack plays it backwards.
+const RACK_CLIP_LEN := 4.1
+const RACK_RATE := 1.5
+const RACK_SECS := RACK_CLIP_LEN / RACK_RATE
+## Point of the rack clip (0..1) where the rifle changes hands: the hands-low moment, 2.0 s in (either direction).
+const RACK_SWAP := 2.0 / RACK_CLIP_LEN
+## He steps up to stand this far from the rack's centre line (its face is 0.25 m out), over RACK_STEP seconds.
+const RACK_STAND := 0.75
+const RACK_STEP := 0.3
+## Rifles lying on top of the low racks: the arms rack starts full, the return rack empty.
+const RACK_RIFLES := 4
 ## Pop-up slots across the player's lane (x), each a little in front of the row line.
 const SLOT_X: Array[float] = [-49.6, -48.0, -46.4]
 const TARGET_Y := 0.8
@@ -65,6 +74,10 @@ var _toast_t := 0.0
 var _rack_t := 0.0
 var _rack_arming := false
 var _rack_swapped := false
+var _rack_from := Vector3.ZERO
+var _rack_to := Vector3.ZERO
+## [arms rack props, return rack props]: rifle props lying on the racks, shown while racked.
+var rack_rifles: Array = [[], []]
 var _mark: MeshInstance3D
 var _clock := 0.0
 
@@ -81,6 +94,7 @@ func _ready() -> void:
 	_build_targets()
 	_build_lights()
 	_build_mark()
+	_build_rack_rifles()
 	_build_body()
 	_build_hud()
 	var j := facility.attach_jumbotron()
@@ -110,7 +124,8 @@ func tick(delta: float) -> void:
 	_clock += delta
 	if body != null and not body.self_driven:
 		body.step(delta)
-		body.drive_actor()
+		# At a rack PilotBody sends no aim point, so his (top_level) model would keep its old heading: face the rack.
+		body.drive_actor({"aim_pos": pos2() + Vector2(-sin(body.rotation.y), -cos(body.rotation.y)) * 20.0} if mode == Mode.RACK else {})
 		body.place_camera()
 	match mode:
 		Mode.ROAM:
@@ -206,29 +221,60 @@ func start_rack(arming: bool) -> void:
 	_rack_swapped = false
 	body.lock_movement = true
 	body.velocity = Vector3.ZERO
-	var to := anchor2("arms_rack" if arming else "return_rack") - pos2()
-	if to.length() > 0.1:
-		body.rotation.y = atan2(-to.x, -to.y)
+	var rack := anchor2("arms_rack" if arming else "return_rack")
+	var stand := rack_stand_point(rack, pos2())
+	_rack_from = body.global_position
+	_rack_to = Vector3(stand.x, _rack_from.y, stand.y)
+	# Square on to the rack face (yaw too: once armed his body follows yaw).
+	body.face(0.0 if rack.y < stand.y else PI)
 	body.play_override(RACK_CLIP)
 	var g := body.actor.model as GltfSoldierModel if body.actor != null else null
-	if g != null and not arming and g.animation_player().has_animation(RACK_CLIP):
-		g.direct_clip(RACK_CLIP, 0.15, -1.0)
+	if g != null and g.animation_player().has_animation(RACK_CLIP):
+		g.direct_clip(RACK_CLIP, 0.15, RACK_RATE if arming else -RACK_RATE)
 	toast("Rifle issued: standard 50 loadout, semi-auto." if arming else "Rifle returned. Back to the concourse.")
+
+
+## Where he stands to reach the low rack at `rack` (racks run along x): square on to its face on his side, within its
+## length.
+static func rack_stand_point(rack: Vector2, from: Vector2) -> Vector2:
+	var side := 1.0 if from.y >= rack.y else -1.0
+	return Vector2(rack.x + clampf(from.x - rack.x, -0.6, 0.6), rack.y + side * RACK_STAND)
 
 
 func _rack(delta: float) -> void:
 	_rack_t += delta
+	body.global_position = _rack_from.lerp(_rack_to, clampf(_rack_t / RACK_STEP, 0.0, 1.0))
 	if not _rack_swapped and _rack_t >= RACK_SECS * RACK_SWAP:
-		_rack_swapped = true
-		_set_armed(_rack_arming)
+		_swap_rack_rifle()
 	if _rack_t >= RACK_SECS:
 		finish_rack()
 
 
+func _swap_rack_rifle() -> void:
+	_rack_swapped = true
+	_set_armed(_rack_arming)
+	# The pickup takes the arms rack's nearest rifle; the return lays one on the return rack.
+	var props: Array = rack_rifles[0 if _rack_arming else 1]
+	var shown := props.filter(func(r: Node3D) -> bool: return r.visible)
+	if _rack_arming and shown.is_empty():
+		for r: Node3D in props:
+			r.visible = true   # the range officer has restocked the arms rack
+		shown = props.duplicate()
+	if _rack_arming and not shown.is_empty():
+		shown.reduce(func(a: Node3D, b: Node3D) -> Node3D:
+			return a if a.global_position.distance_to(_rack_to) <= b.global_position.distance_to(_rack_to) else b).visible = false
+	elif not _rack_arming:
+		for r: Node3D in props:
+			if not r.visible:
+				r.visible = true
+				break
+
+
+
 func finish_rack() -> void:
 	if not _rack_swapped:
-		_set_armed(_rack_arming)
-	_rack_swapped = true
+		_swap_rack_rifle()
+	body.global_position = _rack_to
 	body.end_override()
 	body.lock_movement = false
 	mode = Mode.ROAM
@@ -440,6 +486,32 @@ func active_row() -> int:
 		if ((lane_lamps[k].mesh as BoxMesh).material as StandardMaterial3D).emission_energy_multiplier > 0.0:
 			return k
 	return -1
+
+
+## Rifle props lying across the tops of the Range's two low racks (dark receivers with a magazine).
+func _build_rack_rifles() -> void:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.09, 0.09, 0.1)
+	mat.roughness = 0.5
+	for i in 2:
+		var rack := anchor2("arms_rack" if i == 0 else "return_rack")
+		for k in RACK_RIFLES:
+			var r := Node3D.new()
+			r.name = "RackRifle%d_%d" % [i, k]
+			r.position = Vector3(rack.x - 0.75 + k * 0.5, CombineStations.RACK_H + 0.035, rack.y)
+			r.rotation = Vector3(0, PI * 0.5, PI * 0.5)   # lying on its side across the rack
+			for part in [[Vector3(0.06, 0.07, 0.9), Vector3.ZERO], [Vector3(0.05, 0.05, 0.18), Vector3(0, 0, -0.55)],
+					[Vector3(0.04, 0.16, 0.06), Vector3(0, -0.02, 0.08)]]:
+				var mi := MeshInstance3D.new()
+				var bm := BoxMesh.new()
+				bm.size = part[0]
+				mi.mesh = bm
+				mi.position = part[1]
+				mi.material_override = mat
+				r.add_child(mi)
+			r.visible = i == 0
+			add_child(r)
+			rack_rifles[i].append(r)
 
 
 func _build_mark() -> void:
