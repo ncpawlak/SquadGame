@@ -244,6 +244,10 @@ func _build_station(s: Dictionary) -> Node3D:
 	var sled = s["anchors"].get("sled")
 	if sled is Vector3:
 		_sleds[id] = CombineGauntletProps.build_sled(node, sled)
+	for sp in s.get("spare_sleds", []):
+		CombineGauntletProps.build_sled(node, sp)
+	for pth in s.get("paths", []):
+		CombineGauntletProps.build_path(node, pth["points"], pth["width"], pth.get("smooth", false), pth.get("alpha", 1.0))
 	return node
 
 

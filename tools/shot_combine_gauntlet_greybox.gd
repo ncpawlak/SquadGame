@@ -35,10 +35,13 @@ func _main() -> void:
 	print("cones ", cones.size(), " sled ", f.sled(&"gauntlet") != null)
 
 	await _shot("gb_overview", Vector3(14, 30, 6), Vector3(58, 0, -38))
+	await _shot("gb_course", Vector3(72, 11, -67), Vector3(83, 0, -42))
 	CombineGauntletProps.tip_cone(cones[4], Vector3(78, 0, -44))
 	await _wait(0.5)
 	await _shot("gb_cones", Vector3(87, 2.6, -63), Vector3(82, 0, -40))
-	await _shot("gb_sled", Vector3(71, 2.2, -9.5), Vector3(66.5, 0.5, -12))
+	cam.fov = 45.0
+	await _shot("gb_sled", Vector3(69.4, 1.5, -10.3), Vector3(67, 0.5, -12))
+	await _shot("gb_sled_side", Vector3(66.6, 1.1, -9.4), Vector3(67, 0.45, -12))
 	quit(0)
 
 
