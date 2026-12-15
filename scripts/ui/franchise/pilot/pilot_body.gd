@@ -527,8 +527,8 @@ func suppress(amount: float) -> void:
 # ---------------------------------------------------------------- his model
 
 ## Plays `clip` on his model in place of the locomotion (a sled push, a stance, a rack pickup), looping it when `loop`, at
-## `rate` (negative: backwards from its end, e.g. putting a rifle back with the pickup clip).
-func play_override(clip: StringName, loop := false, rate := 1.0) -> void:
+## `rate` (negative: backwards from its end, e.g. putting a rifle back with the pickup clip), cross-faded in over `blend` s.
+func play_override(clip: StringName, loop := false, rate := 1.0, blend := 0.0) -> void:
 	_override = clip
 	_override_loop = loop
 	_override_rate = rate if rate != 0.0 else 1.0
@@ -537,7 +537,7 @@ func play_override(clip: StringName, loop := false, rate := 1.0) -> void:
 	if actor != null:
 		actor.held_clip = clip
 	if g != null and g.animation_player().has_animation(clip):
-		g.play_clip(clip, _override_rate)
+		g.play_clip(clip, _override_rate, blend)
 
 
 ## Calls `cb` once when the playing override reaches `clip_time` s into the clip (going backwards: once it is back to

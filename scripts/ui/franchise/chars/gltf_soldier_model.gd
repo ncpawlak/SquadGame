@@ -112,8 +112,8 @@ const PALM_DROP := 0.025
 ## The shoulder pocket the butt sits in while aiming, from the right shoulder joint along the chest's
 ## (right, up, forward) axes, in metres.
 const POCKET := Vector3(-0.05, -0.02, 0.09)
-## Clips that hold the rifle with both hands (the rest carry it in the right hand), and those that shoulder it.
-const ONE_HAND_CLIPS := [&"reload", &"victory"]
+## Clips that carry the rifle in the right hand only, the arms left to the clip (the rest hold it with both), and those that shoulder it.
+const ONE_HAND_CLIPS := [&"reload", &"victory", &"rack_pickup"]
 const AIM_CLIPS := [&"idle_aiming", &"crouch_aiming"]
 ## Clips with empty hands (the rifle is not drawn while they play in tools/outfit_lab.gd).
 const UNARMED_CLIPS := [&"breathing_idle", &"standby_dwarf", &"standby_neck_stretch", &"standby_shoulder_rub",
@@ -844,13 +844,13 @@ func current_clip() -> StringName:
 	return _clip
 
 
-## Plays `clip` at `rate` (negative: backwards from its end), bypassing set_state. For outfit_lab and PilotBody.
-func play_clip(clip: StringName, rate := 1.0) -> void:
-	_play(clip, 0.0, true)
+## Plays `clip` at `rate` (negative: backwards), bypassing set_state, cross-faded over `blend` (0: cut). For PilotBody.
+func play_clip(clip: StringName, rate := 1.0, blend := 0.0) -> void:
+	_play(clip, blend, true)
 	_anim.speed_scale = rate
 	if rate < 0.0 and _anim.has_animation(clip):
 		_anim.seek(maxf(_anim.get_animation(clip).length - 0.001, 0.0), true)   # the full length wraps a loop to 0
-	_rig_mod.snap()
+	if blend <= 0.0: _rig_mod.snap()
 
 
 ## Hands the clips to an outside director (CombineNpcDirector): no standby fidgets; the rifle drawn only when `armed`.

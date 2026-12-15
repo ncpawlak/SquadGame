@@ -195,6 +195,9 @@ func test_racks_arm_and_disarm() -> void:
 		"the arms rack is full until the hands-low moment")
 	_tick(s, 0.1 + CombineRangeSlice.RACK_SWAP_SLACK + 0.05)
 	check(s.body.armed, "armed once his hands reach the rack")
+	var g := s.body.actor.model as GltfSoldierModel
+	check(g != null and g.current_clip() == CombineRangeSlice.RACK_CLIP and g.rig_targets().x == 0.0,
+		"the rack clip carries the rifle in the right hand: no two-hand IK fighting the clip's arms")
 	check(s.rack_rifles[0].filter(func(r): return r.visible).size() == CombineRangeSlice.RACK_RIFLES - 1,
 		"he took a rifle off the rack")
 	_tick(s, CombineRangeSlice.RACK_SECS)

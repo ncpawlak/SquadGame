@@ -55,6 +55,8 @@ const RACK_CLIP := &"rack_pickup"
 const RACK_CLIP_LEN := 4.1
 const RACK_RATE := 1.5
 const RACK_SECS := RACK_CLIP_LEN / RACK_RATE
+## Cross-fade into the rack clip (the gait or the rifle hold easing into the bend, the arm IK with it).
+const RACK_BLEND := 0.25
 ## Point of the rack clip (0..1) where the rifle changes hands: the hands-low moment, 2.0 s in (either direction).
 const RACK_SWAP := 2.0 / RACK_CLIP_LEN
 ## The timed fallback swap waits this long past the mark, so the clip's own mark wins whenever the clip is playing.
@@ -333,7 +335,7 @@ func start_rack(arming: bool) -> void:
 	var rack := anchor2("arms_rack" if arming else "return_rack")
 	var stand := rack_stand_point(rack, pos2())
 	_rack_to = Vector3(stand.x, body.global_position.y, stand.y)
-	body.play_override(RACK_CLIP, false, RACK_RATE if arming else -RACK_RATE)
+	body.play_override(RACK_CLIP, false, RACK_RATE if arming else -RACK_RATE, RACK_BLEND)
 	body.at_override_time(RACK_SWAP * RACK_CLIP_LEN, _swap_rack_rifle)
 	body.move_to(_rack_to, 0.0 if rack.y < stand.y else PI, RACK_STEP)   # square on to the rack face
 	toast("Rifle issued: standard 50 loadout, semi-auto." if arming else "Rifle returned. Back to the concourse.")
