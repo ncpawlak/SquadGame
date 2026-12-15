@@ -720,6 +720,7 @@ godot --headless --path . --script res://tests/wear_tests.gd  # career Wear regr
 godot --headless --path . --script res://tests/career_growth_tests.gd  # cap raise, gear, sponsors, stories, trade requests, warm-up
 godot --headless --path . --script res://tests/fps_core_tests.gd  # first-person core: player, weapon, damage (ONLY=test_a,test_b)
 godot --headless --path . --script res://tests/pilot_body_tests.gd  # over-the-shoulder PilotBody on its own: pin, damage/downed, reload hooks, unarmed, clip overrides (ONLY=test_a,test_b)
+godot --headless --path . --script res://tests/match_pilot_tests.gd  # player mode in a live match: his state on the AI's dice, cone from target evasion + abilities, box/usage/suppression, rifle abilities, hits land once
 godot --headless --path . --script res://tests/fps_drill_tests.gd  # 3D combine drills (also fps_drill_shooting/movement/objective_tests)
 godot --headless --path . --script res://tests/fps_match_tests.gd  # first-person hill match rules and bots (also fps_arena/bot_role/match_game/play_tests)
 godot --headless --path . --script res://tests/fantasy_draft_ui.gd  # fantasy draft room and Set Roster tile
