@@ -279,8 +279,8 @@ func test_npc_crowd() -> void:
 				return "head" in PartCatalog.get_part(StringName(w.name)).tags)
 			check(heads.size() == 1, "%s wears a 3D head" % m.get_parent().name)
 			var worn := m.worn_instances().map(func(w: Node) -> String: return String(w.name))
-			check(CombineRecruitLook.BOTTOMS.all(func(p: String) -> bool: return p in worn),
-					"%s wears the kit pants and boots" % m.get_parent().name)
+			check((CombineRecruitLook.BOTTOMS + CombineRecruitLook.HEADGEAR).all(func(p: String) -> bool: return p in worn),
+					"%s wears the kit pants, boots, helmet and headset" % m.get_parent().name)
 	var cam := Camera3D.new()
 	root.add_child(cam)
 	crowd.camera = cam

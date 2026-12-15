@@ -1,12 +1,14 @@
 class_name CombineRecruitLook
 extends RefCounted
-## A Combine recruit's look: the base body's own tank top (GltfSoldierModel.base_body) over the kit's pants and boots, with a random 3D
+## A Combine recruit's look: the base body's own tank top (GltfSoldierModel.base_body) over the kit's pants and boots, the kit's helmet and headset, with a random 3D
 ## head, facial hair (or none), and scalp hair (a buzz cut or a crop, or bald) in a random natural hair colour that the
 ## facial hair shares. Rolled from a seed, so a facility's recruits always look the same.
 
 const HEADS := ["head_h1", "head_h2", "head_h3", "head_h4", "head_h5", "head_h6", "head_h7", "head_h8"]
 ## The kit's combat pants and boots under the base body's tank top.
 const BOTTOMS := ["pants_multicam", "boots_coyote"]
+## The kit's fitted helmet and range headset (the player's pairing, CombineKit.PARTS); every recruit wears both.
+const HEADGEAR := ["helmet_shell", "headset_shell"]
 ## "" = clean shaven (listed twice: most recruits are young).
 const BEARDS := ["", "", "beard_stubble", "beard_short", "beard_goatee", "beard_mustache", "beard_boxed", "beard_full"]
 ## Scalp hair density: 0 = shaved bald; buzz cuts show the scalp through, crops cover it.
@@ -36,7 +38,7 @@ static func dress(m: GltfSoldierModel, seed_value: int) -> Dictionary:
 		"scalp": SCALP[rng.randi() % SCALP.size()] as float,
 	}
 	var l := SoldierLoadout.new()
-	for p in BOTTOMS:
+	for p in BOTTOMS + HEADGEAR:
 		l.equip(p)
 	l.equip(look["head"])
 	if look["beard"] != "":

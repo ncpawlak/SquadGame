@@ -38,6 +38,7 @@ func _run() -> void:
 	_test_events()
 	_test_opfor()
 	_test_director()
+	_test_recruit_headgear()
 	print("combine_npc_tests: %s" % ("PASS" if _fail == 0 else "%d FAIL" % _fail))
 	quit(1 if _fail > 0 else 0)
 
@@ -267,3 +268,36 @@ func _test_director() -> void:
 	for k in 10:
 		od.step(0.1)
 	_check(od.current_clip() == &"limp_walk" and o.position.z < z0 - 1.0, "OPFOR limps forward at about 1.25 m/s")
+
+
+## Every crowd recruit, in every prospect role (concourse idles, station loops, the armed reload table and booths), wears
+## the kit's helmet and headset; the other roles keep the baked kit (helmet included).
+func _test_recruit_headgear() -> void:
+	var anchors: Array[Marker3D] = []
+	var i := 0
+	for role_id in CombineNpcSchedule.ROLE_IDS:
+		for armed in [false, true]:
+			var mk := Marker3D.new()
+			mk.name = "A%d" % i
+			i += 1
+			mk.set_meta("role", String(role_id))
+			if armed:
+				mk.set_meta("armed", true)
+			root.add_child(mk)
+			anchors.append(mk)
+	var crowd := CombineNpcCrowd.new()
+	root.add_child(crowd)
+	_check(crowd.populate(anchors) == anchors.size(), "headgear: one NPC per anchor (%d)" % anchors.size())
+	var bare := []
+	for m in crowd.models():
+		var role: StringName = m.get_parent().get_meta("role")
+		if role in CombineNpcCrowd.RECRUIT_ROLES:
+			var worn := m.worn_instances().map(func(w: Node) -> String: return String(w.name))
+			if not (m.is_base_body() and "helmet_shell" in worn and "headset_shell" in worn):
+				bare.append("%s/%s" % [m.get_parent().name, role])
+		elif m.is_base_body():
+			bare.append("%s/%s (base body)" % [m.get_parent().name, role])
+	_check(bare.is_empty(), "headgear: every recruit wears helmet_shell + headset_shell %s" % [bare])
+	crowd.free()
+	for mk in anchors:
+		mk.free()
