@@ -1,8 +1,9 @@
 class_name CombineLabHud
 extends Control
 ## The Weapons Lab call-outs (signed-off mockups lab 1-3), over the facility HUD:
-## - ReloadCard: the active-reload bar, bottom centre, while a reload runs. The bar sweeps with the reload clip, the green
-##   window sits on the mag-seat frames; pips show each reload (green perfect, red fumble, grey no tap).
+## - ReloadCard: the active-reload bar, bottom centre, while a reload runs. The bar sweeps with the reload clip; three
+##   numbered green marks sit at random spots (the next one brightest), each turns solid green (clean), amber (close) or
+##   red (missed) when pressed; pips show each reload (green 3/3, amber some, red none).
 ## - GroupCard: the paper the trolley brought up, its holes and extreme spread, the grade and "E send it back".
 ## - SwayRing + BreathCard: the hold ring round the crosshair (green in, grey out) and the breath / steady card.
 ## The lab controller (CombineLabStation) feeds it; nothing here knows the rules.
@@ -17,8 +18,7 @@ const SPREAD_C := Color("#f5a524")
 ## Paper drawing scale: the outer ring (r 170 px) is 0.25 m.
 const PX_PER_M := 680.0
 const BAR_W := 486.0
-## Reload clip marks as fractions of the reload: mag out, new mag, mag seat, charge.
-const TICKS := [[0.08, "mag out"], [0.30, "new mag"], [0.625, "MAG SEAT"], [0.92, "charge"]]
+const AMBER := Color("#f5a524")
 
 var reload_card: PanelContainer
 var reload_bar: Control
@@ -40,7 +40,8 @@ var steady_text: Label
 var steady_bar: Control
 
 var _progress := 0.0
-var _window := Vector2(0.55, 0.70)
+var _marks: Array = []
+var _taps: Array = []
 var _pips: Array = []
 var _perfect_t := 0.0
 var _holes: Array = []
@@ -75,7 +76,7 @@ func _build_reload() -> void:
 	var v := _vbox(reload_card, 6)
 	var head := HBoxContainer.new()
 	v.add_child(head)
-	var t := _rich("Reloading · [b]tap R as the mag seats[/b]")
+	var t := _rich("Reloading · [b]tap R on all three marks[/b]")
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(t)
 	reload_secs = UiKit.label("", 13, MUTED)
@@ -90,7 +91,7 @@ func _build_reload() -> void:
 	foot.add_theme_constant_override("separation", 6)
 	v.add_child(foot)
 	foot.add_child(CombineHudKit.key_cap("R"))
-	var ft := UiKit.label("tap in the green = instant reload  ·  miss = fumble", 13, TEXT)
+	var ft := UiKit.label("one tap a mark, in order  ·  all three = instant reload", 13, TEXT)
 	ft.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	foot.add_child(ft)
 	reload_pips = HBoxContainer.new()
@@ -111,25 +112,27 @@ func _build_reload() -> void:
 	add_child(perfect_label)
 
 
-## Shows or hides the reload card. `progress` 0..1 through the reload, `secs` its length, `window` the green span.
-func show_reload(on: bool, progress := 0.0, secs := 0.0, window := Vector2(0.55, 0.70)) -> void:
+## Shows or hides the reload card. `progress` 0..1 through the reload, `secs` its length, `marks` the green marks (Vector2
+## fractions of the reload), `taps` each mark's result so far (-1 open, 1 clean, less close / missed).
+func show_reload(on: bool, progress := 0.0, secs := 0.0, marks: Array = [], taps: Array = []) -> void:
 	reload_card.visible = on
 	if not on:
 		return
 	_progress = progress
-	_window = window
+	_marks = marks.duplicate()
+	_taps = taps.duplicate()
 	reload_secs.text = "%.1f s" % secs
 	reload_bar.queue_redraw()
 	_place(reload_card, 598)
 
 
-## The pip row: one entry per reload so far, "perfect", "fumble" or "none".
+## The pip row: one entry per reload so far, "perfect" (all marks), "partial" or "fumble" (none).
 func set_pips(results: Array) -> void:
 	_pips = results.duplicate()
 	for i in reload_pips.get_child_count():
 		var c := Color(1, 1, 1, 0.12)
 		if i < results.size():
-			c = GREEN if results[i] == "perfect" else RED if results[i] == "fumble" else GREY
+			c = GREEN if results[i] == "perfect" else AMBER if results[i] == "partial" else RED
 		(reload_pips.get_child(i) as Panel).add_theme_stylebox_override("panel", UiKit.flat(c, 2))
 
 
@@ -146,18 +149,23 @@ func _draw_reload_bar() -> void:
 	var bar := Rect2(0, 0, w, 22)
 	reload_bar.draw_rect(bar, Color(1, 1, 1, 0.08))
 	reload_bar.draw_rect(Rect2(0, 0, w * _progress, 22), Color(0.85, 0.9, 1.0, 0.28))
-	var win := Rect2(w * _window.x, 0, w * (_window.y - _window.x), 22)
-	reload_bar.draw_rect(win, Color(GREEN, 0.75))
-	reload_bar.draw_rect(win, GREEN, false, 2.0)
+	var font := get_theme_default_font()
+	var next := _taps.find(-1.0)
+	for i in _marks.size():
+		var m: Vector2 = _marks[i]
+		var win := Rect2(w * m.x, 0, w * (m.y - m.x), 22)
+		var q := float(_taps[i]) if i < _taps.size() else -1.0
+		var col := GREEN if q >= 1.0 else AMBER if q >= 0.25 else RED if q >= 0.0 else GREEN
+		var fill := 0.85 if q >= 0.0 else 0.55 if i == next else 0.22
+		reload_bar.draw_rect(win, Color(col, fill))
+		reload_bar.draw_rect(win, col, false, 2.0 if i == next or q >= 0.0 else 1.0)
+		var label := str(i + 1)
+		var sw := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+		reload_bar.draw_string(font, Vector2(win.get_center().x - sw * 0.5, 37), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12,
+			col if q >= 0.0 or i == next else MUTED)
 	reload_bar.draw_rect(bar, Color(1, 1, 1, 0.16), false, 1.0)
 	var x := w * _progress
 	reload_bar.draw_rect(Rect2(x - 1.5, -4, 3, 30), Color.WHITE)
-	var font := get_theme_default_font()
-	for t in TICKS:
-		var tx: float = w * float(t[0])
-		var col := GREEN if t[1] == "MAG SEAT" else MUTED
-		var sw := font.get_string_size(t[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
-		reload_bar.draw_string(font, Vector2(tx - sw * 0.5, 37), t[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
 
 
 # --- 2) Group reveal -----------------------------------------------------------------------------------------------

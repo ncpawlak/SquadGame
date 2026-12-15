@@ -203,12 +203,24 @@ func tick(delta: float) -> void:
 
 # --- Player ------------------------------------------------------------------------------------------------
 
+## The GROUPING a prospect carries into the Combine (the rest of his ratings sit at 50): the 50 m lane and the lab's
+## paper are hard at the match's 50.
+const COMBINE_GROUPING := 65
+
+
+## The Combine's cone multiplier for a shooter with `stats` (Combine only; the match never sees it): rating-driven, so a
+## better grouper still shoots tighter. About 0.49 at COMBINE_GROUPING, 0.30 at 99.
+static func cone_mult(stats: Dictionary) -> float:
+	return lerpf(0.85, 0.30, clampf(float(stats.get(Stats.GROUPING, 50)) / 99.0, 0.0, 1.0))
+
+
 func _build_body() -> void:
 	body = PilotBody.new()
 	body.name = "Player"
 	body.self_driven = not manual
 	body.capture_mouse = not manual and not DisplayServer.get_name().begins_with("headless")
-	body.setup_stats(FpsDrill.standard_stats())
+	body.setup_stats(FpsDrill.standard_stats({Stats.GROUPING: COMBINE_GROUPING}))
+	body.weapon.spread_mult_hook = func(_d: float, _t: Node) -> float: return cone_mult(body.stats)
 	add_child(body)
 	CombineKit.dress(body, soldier)
 	body.set_weapon_overrides({"semi_only": true, "infinite_mag": true})

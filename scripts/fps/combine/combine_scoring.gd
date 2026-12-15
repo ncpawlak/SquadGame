@@ -10,7 +10,7 @@ extends RefCounted
 ## Raw keys per task (any missing key takes the default noted; String or StringName keys both work):
 ##   range_10/25/50  hits: Array of {reaction (s after pop), closeness (0..1 to bullseye)}, targets (10), life (s)
 ##   reload          presses: Array of bar progress at the tap (-1 = no tap), window (Vector2), reloads (5),
-##                   hits, rounds (15)
+##                   hits, rounds (15); or taps: Array (one per reload) of Array of mark qualities 0..1 (the lab)
 ##   grouping        groups: Array (one per paper target) of Array[Vector2] hit points (m), fired, ref_spread
 ##   sway            plates: Array of {on_target, held, shot_dist (-1 = no shot)} or those keys flat, ring (m)
 ##   dash            secs (40 m; < 0 = not finished)
@@ -227,11 +227,14 @@ static func range_string(raw: Dictionary, life: float) -> Dictionary:
 
 # ---- 2 Weapons Lab --------------------------------------------------------------------------------------------------
 
-## Active reload: each press's quality in the green window (FpsReloadDrill rules), plus a small share for hits.
+## Active reload: each press's quality in the green window (FpsReloadDrill rules), plus a small share for hits. With `taps`
+## (the lab's three marks a reload: one Array of mark qualities per reload) a reload's quality is the mean of its marks.
 static func reload(raw: Dictionary) -> Dictionary:
+	var reloads := maxi(_i(raw, "reloads", FpsReloadDrill.RELOADS), 1)
+	if raw.has("taps"):
+		return _reload_marks(raw, reloads)
 	var win: Variant = _v(raw, "window", FpsReloadDrill.SWEET)
 	var w: Vector2 = win if win is Vector2 else FpsReloadDrill.SWEET
-	var reloads := maxi(_i(raw, "reloads", FpsReloadDrill.RELOADS), 1)
 	var quals: Array = []
 	var perfect := 0
 	var fumbles := 0
@@ -244,6 +247,25 @@ static func reload(raw: Dictionary) -> Dictionary:
 			fumbles += 1
 	var score := FpsReloadDrill.reload_score(quals, _i(raw, "hits"), _i(raw, "rounds", RELOAD_ROUNDS), reloads)
 	return {"score": score, "detail": "%d / %d perfect - %d fumble%s" % [perfect, reloads, fumbles, "" if fumbles == 1 else "s"]}
+
+
+static func _reload_marks(raw: Dictionary, reloads: int) -> Dictionary:
+	var quals: Array = []
+	var clean := 0
+	var marks := 0
+	var perfect := 0
+	for t in _a(raw, "taps").slice(0, reloads):
+		var qs: Array = t if t is Array else []
+		var sum := 0.0
+		for q in qs:
+			sum += clampf(float(q), 0.0, 1.0)
+			clean += 1 if float(q) >= 1.0 else 0
+		marks += qs.size()
+		perfect += 1 if not qs.is_empty() and qs.all(func(q): return float(q) >= 1.0) else 0
+		quals.append(sum / float(maxi(qs.size(), 1)))
+	var all_marks := maxi(marks, reloads * CombineLabRep.TAPS)
+	var score := FpsReloadDrill.reload_score(quals, _i(raw, "hits"), _i(raw, "rounds", RELOAD_ROUNDS), reloads)
+	return {"score": score, "detail": "%d / %d marks - %d perfect reload%s" % [clean, all_marks, perfect, "" if perfect == 1 else "s"]}
 
 
 ## Bench grouping: tightness of each paper target's group wherever it sits (FpsDrill.group_ring_score).

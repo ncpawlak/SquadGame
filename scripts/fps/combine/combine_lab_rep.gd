@@ -4,7 +4,7 @@ extends RefCounted
 ## (CombineScoring reload / grouping / sway). Pure logic with no nodes, seeded, so the same seed, steps and inputs give
 ## the same rep.
 ##   RELOAD    on the reload-bay mark: pop-ups across the bay, three rounds a magazine; each reload is an active reload
-##             (reload_start / reload_tap / reload_done, FpsReloadDrill's rules). Ends after RELOADS reloads.
+##             with three seeded marks (reload_start / reload_tap / reload_done). Ends after RELOADS reloads.
 ##   GROUPING  on the bench: GROUPS strings of GROUP_SHOTS at the 15 m paper (group_shot). After each string the trolley
 ##             brings the paper in (TROLLEY_SECS), the group is shown until send_back() (or REVEAL_CAP), then it goes out.
 ##   SWAY      kneeling at the barricade: PLATES plates at 25 m. Hold the aim in the ring (set_aim_error) for HOLD seconds,
@@ -30,6 +30,16 @@ const RELOAD_LIFE := 3.0
 const RELOAD_FIRST := 1.0
 const RELOAD_GAP := Vector2(0.9, 1.2)
 const RELOAD_CAP := 60.0
+## Active reload: TAPS marks a reload, each TAP_WIDTH s wide, placed at random (seeded per reload) after the first
+## TAP_AFTER s, at least TAP_GAP apart and ending TAP_TAIL before the reload does. R on each in turn; a press TAP_FALLOFF
+## or more outside its mark earns nothing. Lab reloads last at least MIN_RELOAD so the three always fit.
+const TAPS := 3
+const TAP_AFTER := 1.0
+const TAP_WIDTH := 0.2
+const TAP_GAP := 0.15
+const TAP_TAIL := 0.15
+const TAP_FALLOFF := 0.2
+const MIN_RELOAD := 2.5
 
 ## Bench: three five-shot groups at 15 m.
 const GROUPS := 3
@@ -54,13 +64,17 @@ var task_index := 0
 var now := 0.0
 
 # Reload
-var presses: Array = []
+## One Array of TAPS mark qualities (0..1) per finished reload.
+var reload_taps: Array = []
 var reload_hits := 0
 var rounds_fired := 0
 var reloading := false
+## Reloads with all three marks clean.
 var perfect := 0
-var _tapped := false
-var _press := -1.0
+## The running reload's marks (seconds into it, x..y) and each mark's quality so far (-1 = still open).
+var marks: Array[Vector2] = []
+var taps: Array = []
+var reload_secs := 0.0
 var _schedule: Array = []
 var _next := 0
 var _up := {}
@@ -128,7 +142,7 @@ func popped() -> int:
 
 
 func reloads_done() -> int:
-	return presses.size()
+	return reload_taps.size()
 
 
 func advance(dt: float) -> Array[Dictionary]:
@@ -170,34 +184,80 @@ func advance(dt: float) -> Array[Dictionary]:
 
 # --- Reload bay ----------------------------------------------------------------------------------------------------
 
-## A reload began (the magazine ran dry).
-func reload_start() -> void:
+## A reload of `secs` (at least MIN_RELOAD) began: its three marks are drawn. Returns them (seconds into the reload).
+func reload_start(secs := MIN_RELOAD) -> Array[Vector2]:
 	if phase != Phase.LIVE or task() != &"reload" or reloading:
-		return
+		return []
 	reloading = true
-	_tapped = false
-	_press = -1.0
+	reload_secs = maxf(secs, MIN_RELOAD)
+	marks = make_marks(seed_value * 977 + reload_taps.size() * 131 + 7, reload_secs)
+	taps = []
+	for i in TAPS:
+		taps.append(-1.0)
+	return marks
 
 
-## R again during the reload at `progress` (0..1): its quality (1 = perfect: finish the reload now; less = fumble), or
-## -1 when it does not count (no reload running, or he already tapped this one).
-func reload_tap(progress: float) -> float:
-	if not reloading or _tapped:
-		return -1.0
-	_tapped = true
-	_press = progress
-	var q := FpsReloadDrill.tap_quality(progress, FpsReloadDrill.SWEET.x, FpsReloadDrill.SWEET.y)
-	if q >= 1.0:
-		perfect += 1
-	return q
+## TAPS marks for a reload of `secs`: the slack after TAP_AFTER is split at random before, between and after them.
+static func make_marks(rng_seed: int, secs: float) -> Array[Vector2]:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = rng_seed
+	var free := maxf(0.0, secs - TAP_TAIL - TAP_AFTER - TAPS * TAP_WIDTH - (TAPS - 1) * TAP_GAP)
+	var cuts: Array[float] = []
+	var sum := 0.0
+	for i in TAPS + 1:
+		cuts.append(rng.randf_range(0.1, 1.0))
+		sum += cuts[i]
+	var out: Array[Vector2] = []
+	var t := TAP_AFTER + free * cuts[0] / sum
+	for i in TAPS:
+		out.append(Vector2(t, t + TAP_WIDTH))
+		t += TAP_WIDTH + TAP_GAP + free * cuts[i + 1] / sum
+	return out
 
 
-## The magazine is seated: one reload counted (with its press, or -1 for none).
+## One mark's quality for a press `at` seconds: 1 inside, falling to 0 over TAP_FALLOFF outside, never above 0.5 outside.
+static func mark_quality(at: float, m: Vector2) -> float:
+	if at >= m.x and at <= m.y:
+		return 1.0
+	var dist := m.x - at if at < m.x else at - m.y
+	return 0.5 * FpsDrill.clamp01(1.0 - dist / TAP_FALLOFF)
+
+
+## R during the reload, `at` seconds into it: scored on the next open mark. A mark he is already past (beyond its falloff)
+## is a miss and the press moves on to the next. {index, quality}, or {} when nothing is left to press.
+func reload_tap(at: float) -> Dictionary:
+	if not reloading:
+		return {}
+	for i in taps.size():
+		if float(taps[i]) >= 0.0:
+			continue
+		if at > marks[i].y + TAP_FALLOFF and i < taps.size() - 1:
+			taps[i] = 0.0
+			continue
+		taps[i] = mark_quality(at, marks[i])
+		return {"index": i, "quality": taps[i]}
+	return {}
+
+
+## Marks hit cleanly in the running reload.
+func clean_taps() -> int:
+	return taps.filter(func(q): return float(q) >= 1.0).size()
+
+
+## Every mark of the running reload has been pressed.
+func taps_done() -> bool:
+	return not taps.is_empty() and taps.all(func(q): return float(q) >= 0.0)
+
+
+## The magazine is seated: one reload counted (marks never pressed count 0).
 func reload_done() -> void:
 	if not reloading:
 		return
 	reloading = false
-	presses.append(_press)
+	var qs: Array = taps.map(func(q): return maxf(float(q), 0.0))
+	if qs.all(func(q): return q >= 1.0):
+		perfect += 1
+	reload_taps.append(qs)
 
 
 ## A round fired in the reload bay.
@@ -228,7 +288,7 @@ func _live_reload(ev: Array[Dictionary]) -> void:
 		_next += 1
 		ev.append({"type": "pop", "slot": slot})
 	var out := _next >= _schedule.size() and _up.is_empty()
-	if (presses.size() >= FpsReloadDrill.RELOADS and not reloading) or now >= RELOAD_CAP or out:
+	if (reload_taps.size() >= FpsReloadDrill.RELOADS and not reloading) or now >= RELOAD_CAP or out:
 		for slot in _up.keys():
 			ev.append({"type": "drop", "slot": slot})
 		_up.clear()
@@ -430,8 +490,7 @@ func raws() -> Dictionary:
 	var out := {}
 	var finished := TASKS.size() if phase == Phase.DONE else task_index
 	if finished > 0:
-		out[&"reload"] = {"presses": presses.duplicate(), "window": FpsReloadDrill.SWEET, "reloads": FpsReloadDrill.RELOADS,
-			"hits": reload_hits, "rounds": CombineScoring.RELOAD_ROUNDS}
+		out[&"reload"] = {"taps": reload_taps.duplicate(true), "reloads": FpsReloadDrill.RELOADS, "hits": reload_hits, "rounds": CombineScoring.RELOAD_ROUNDS}
 	if finished > 1:
 		out[&"grouping"] = {"groups": groups.duplicate(true), "fired": fired, "ref_spread": FpsGroupingDrill.REF_SPREAD}
 	if finished > 2:

@@ -156,8 +156,9 @@ func _play_until(stop: Callable, tap := true) -> void:
 				if r.is_live() and not w.reloading and r.reloads_done() < FpsReloadDrill.RELOADS:
 					w.ammo = 0
 					lab._on_shot({})
-				var p := w.reload_progress()
-				if tap and w.reloading and p > FpsReloadDrill.SWEET.x + 0.02 and p < FpsReloadDrill.SWEET.y - 0.02:
+				var at := w.reload_progress() * w.reload_total
+				var nx := r.taps.find(-1.0) if w.reloading else -1
+				if tap and nx >= 0 and at > r.marks[nx].x + 0.03 and at < r.marks[nx].y - 0.03:
 					w.reload_tap()
 			&"grouping":
 				if r.is_live() and r.group_fired < CombineLabRep.GROUP_SHOTS and _rng.randf() < 0.1:

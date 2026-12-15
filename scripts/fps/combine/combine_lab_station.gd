@@ -3,8 +3,8 @@ extends Node3D
 ## Station 2, the Weapons Lab, run inside CombineRangeSlice (the slice owns the doors, racks, briefing, pause, card and
 ## board; this node owns the rep). One rep is three tasks back to back (CombineLabRep):
 ##   RELOAD    pinned on the reload-bay mark facing the pop-ups: three rounds a magazine, the mag runs dry and the reload
-##             starts; R again in the green window (the clip's mag seat, its rate synced to the reload) is a perfect
-##             active reload. Five reloads.
+##             starts with three green marks on the bar at random spots after its first second; R on each mark in turn
+##             (a miss never blocks the next), all three clean is an instant reload. Five reloads.
 ##   GROUPING  he walks round the U to the bench: three strings of five at the 15 m paper. After each string the trolley
 ##             runs up the rail, the camera holds on the paper and the group card shows; E sends it back.
 ##   SWAY      he walks to the barricade and kneels: three 25 m steel plates. Hold the ring (Shift / RMB holds his
@@ -23,7 +23,7 @@ const REVEAL_EYE := Vector3(0.0, 0.1, -1.05)
 const PLATE_SWING := 0.6
 const HOLE_R := 0.008
 const CALLS := {
-	&"reload": "Coach: Reload bay. Three rounds a mag - tap R again on the seat for a fast reload. Five reloads.",
+	&"reload": "Coach: Reload bay. Three rounds a mag - on the reload, tap R on all three green marks. Five reloads.",
 	&"grouping": "Coach: Bench. Five rounds a string at the paper, as tight as you can. Three strings.",
 	&"sway": "Coach: Get down behind the barricade. Hold the plate, breathe on Shift, one shot on the call.",
 }
@@ -37,7 +37,7 @@ var rep: CombineLabRep
 var popups: Array[FpsDrillTarget] = []
 var props: Node3D
 var prospects_out := false
-## The reload results so far for the pips ("perfect", "fumble", "none").
+## The reload results so far for the pips ("perfect" all three marks, "partial", "fumble" none).
 var pips: Array = []
 
 var _trolley_to := 0.0
@@ -46,7 +46,6 @@ var _trolley_speed := 1.0
 var _swing := 0.0
 var _swing_t := 0.0
 var _holes: Array[MeshInstance3D] = []
-var _reload_tap := ""
 var _plate_centre := Vector2.ZERO
 var _plate_z := 0.0
 
@@ -165,7 +164,7 @@ func tick(dt: float) -> void:
 		slice.hud.lab.show_sway(true, rep.aim_error <= FpsSwayDrill.RING, rep.breath, rep.winded,
 			held and not rep.winded and rep.breath > 0.0, rep.on_target)
 	if rep.task() == &"reload" and b.weapon.reloading:
-		slice.hud.lab.show_reload(true, b.weapon.reload_progress(), b.weapon.reload_total, FpsReloadDrill.SWEET)
+		slice.hud.lab.show_reload(true, b.weapon.reload_progress(), b.weapon.reload_total, reload_marks(), rep.taps)
 	if rep.is_revealing() or rep.reveal_stage() == 0:
 		_hold_reveal_camera()
 	_handle(rep.advance(dt))
@@ -328,34 +327,33 @@ func _on_popup_hit(_headshot: bool, slot: int) -> void:
 func _on_reload_started(_dur: float) -> void:
 	if rep == null or rep.task() != &"reload" or not rep.is_live():
 		return
-	rep.reload_start()
-	_reload_tap = "none"
-	slice.body.weapon.sweet_spot = FpsReloadDrill.SWEET
+	var w := slice.body.weapon
+	if w.reload_total < CombineLabRep.MIN_RELOAD:
+		w.extend_reload(CombineLabRep.MIN_RELOAD - w.reload_total)   # room for the three marks
+	rep.reload_start(w.reload_total)
 	_sync_clip()
 
 
+## R during the reload: scored on the next open mark. All three clean is an instant reload.
 func _on_reload_tapped(progress: float) -> void:
-	if rep == null:
-		return
-	var q := rep.reload_tap(progress)
-	if q < 0.0:
+	if rep == null or not rep.reloading:
 		return
 	var w := slice.body.weapon
-	if q >= 1.0:
-		_reload_tap = "perfect"
+	var hit := rep.reload_tap(progress * w.reload_total)
+	if hit.is_empty():
+		return
+	if rep.taps_done() and rep.clean_taps() == CombineLabRep.TAPS:
 		slice.hud.lab.pop_perfect()
 		w.finish_reload_early()
-	else:
-		_reload_tap = "fumble"
-		w.extend_reload(FpsReloadDrill.FUMBLE_SECS)
-		_sync_clip()
 
 
 func _on_reloaded() -> void:
 	if rep == null or not rep.reloading:
 		return
 	rep.reload_done()
-	pips.append(_reload_tap)
+	var last: Array = rep.reload_taps[-1]
+	var clean := last.filter(func(q): return float(q) >= 1.0).size()
+	pips.append("perfect" if clean == CombineLabRep.TAPS else "partial" if clean > 0 else "fumble")
 	slice.hud.lab.set_pips(pips)
 	slice.hud.lab.show_reload(false)
 	var model := slice.body.actor.model as GltfSoldierModel if slice.body.actor != null else null
@@ -363,7 +361,13 @@ func _on_reloaded() -> void:
 		model.set_meta(&"reload_rate", 1.0)
 
 
-## The reload clip plays over the whole reload, so its mag seat lands in the green window (the bar's MAG SEAT tick).
+## The reload's marks as fractions of it, for the bar.
+func reload_marks() -> Array:
+	var secs := maxf(rep.reload_secs, 0.001) if rep != null else 1.0
+	return rep.marks.map(func(m: Vector2): return m / secs) if rep != null else []
+
+
+## The reload clip plays over the whole reload, so the mag seats as the bar fills.
 func _sync_clip() -> void:
 	var b := slice.body
 	var model := b.actor.model as GltfSoldierModel if b.actor != null else null

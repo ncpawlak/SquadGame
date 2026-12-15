@@ -62,9 +62,10 @@ func _run_rep(r: CombineLabRep, good: bool) -> Array[Dictionary]:
 		match r.task():
 			&"reload":
 				if r.reloads_done() < FpsReloadDrill.RELOADS and fmod(r.now, 1.0) < DT:
-					r.reload_start()
+					r.reload_start(CombineLabRep.MIN_RELOAD)
 					if good:
-						r.reload_tap((FpsReloadDrill.SWEET.x + FpsReloadDrill.SWEET.y) * 0.5)
+						for m in r.marks:
+							r.reload_tap((m.x + m.y) * 0.5)
 					r.reload_done()
 			&"grouping":
 				var k := r.group_fired
@@ -105,6 +106,55 @@ func test_good_rep_outscores_a_poor_one() -> void:
 	for i in 3:
 		check(float(g[i]["score"]) > float(p[i]["score"]),
 			"%s: good %.1f beats poor %.1f" % [g[i]["stat"], float(g[i]["score"]), float(p[i]["score"])])
+
+
+func test_reload_marks_are_seeded_late_apart_and_in_the_reload() -> void:
+	for sd in [1, 7, 42, 999, 31337]:
+		for secs in [CombineLabRep.MIN_RELOAD, 3.2]:
+			var a := CombineLabRep.make_marks(sd, secs)
+			check(a == CombineLabRep.make_marks(sd, secs), "seeded: the same seed draws the same marks")
+			check(a.size() == CombineLabRep.TAPS, "three marks")
+			check(a[0].x >= CombineLabRep.TAP_AFTER, "the first mark is after 1 s: %.2f" % a[0].x)
+			for i in range(1, a.size()):
+				check(a[i].x - a[i - 1].y >= CombineLabRep.TAP_GAP - 0.001, "marks kept apart: %s" % [a])
+			check(a[-1].y <= secs - CombineLabRep.TAP_TAIL + 0.001, "all before the reload ends: %s / %.1f" % [a, secs])
+	check(CombineLabRep.make_marks(1, 3.2) != CombineLabRep.make_marks(2, 3.2), "a different seed moves them")
+
+
+func test_a_missed_mark_does_not_block_the_next() -> void:
+	var r := CombineLabRep.new(5)
+	r.start()
+	var guard := 0
+	while not (r.is_live() and r.task() == &"reload") and guard < 5000:
+		guard += 1
+		r.advance(DT)
+	var m := r.reload_start(CombineLabRep.MIN_RELOAD)
+	check(m.size() == 3, "three marks drawn")
+	r.marks.assign([Vector2(1.0, 1.2), Vector2(1.6, 1.8), Vector2(2.1, 2.3)])
+	var late := r.reload_tap(1.7)
+	check(r.taps[0] == 0.0, "skipping mark 1 is a miss")
+	check(int(late["index"]) == 1 and float(late["quality"]) == 1.0, "the press scores on mark 2")
+	r.reload_tap(2.2)
+	check(r.taps[2] == 1.0 and r.taps_done(), "mark 3 still scores clean")
+	r.reload_done()
+	check(r.perfect == 0 and r.reload_taps[0][0] == 0.0, "not a perfect reload")
+	var s := CombineScoring.score_task(&"reload", {"taps": [[1.0, 1.0, 1.0]], "reloads": 1, "hits": 0})
+	var p := CombineScoring.score_task(&"reload", {"taps": [[0.0, 1.0, 1.0]], "reloads": 1, "hits": 0})
+	check(float(s["score"]) > float(p["score"]), "all three clean outscores two")
+	check(str(s["detail"]).begins_with("3 / 3 marks"), "the scout card counts marks: %s" % s["detail"])
+
+
+func test_combine_grouping_lift_is_rating_driven() -> void:
+	var mid := FpsDrill.standard_stats({Stats.GROUPING: CombineRangeSlice.COMBINE_GROUPING})
+	check(CombineRangeSlice.cone_mult(mid) < 0.55, "a mid prospect's cone is about halved: %.2f" % CombineRangeSlice.cone_mult(mid))
+	check(CombineRangeSlice.cone_mult({Stats.GROUPING: 99}) < CombineRangeSlice.cone_mult(mid), "99 grouping is tighter still")
+	check(CombineRangeSlice.cone_mult({Stats.GROUPING: 30}) > CombineRangeSlice.cone_mult(mid), "a poor grouper is wider")
+	var s := _slice()
+	var w := s.body.weapon
+	var base := FpsWeapon.compute_spread(w.def, s.body.stats, 50.0, 0.0, 0.0, false, false)
+	check(w.current_spread(50.0) < base * 0.6, "the player's 50 m cone is tighter: %.4f vs %.4f" % [w.current_spread(50.0), base])
+	check(int(s.body.stats[Stats.GROUPING]) == CombineRangeSlice.COMBINE_GROUPING, "he carries the Combine grouping")
+	s.free()
 
 
 func test_rep_is_seeded() -> void:
@@ -217,8 +267,10 @@ func _play_lab(s: CombineRangeSlice) -> Dictionary:
 					lab._on_shot({})
 				if w.reloading:
 					seen["reload_bar"] = seen["reload_bar"] or s.hud.lab.visible
-					var p := w.reload_progress()
-					if p > FpsReloadDrill.SWEET.x + 0.02 and p < FpsReloadDrill.SWEET.y - 0.02:
+					seen["marks_drawn"] = seen.get("marks_drawn", false) or lab.reload_marks().size() == CombineLabRep.TAPS
+					var at := w.reload_progress() * w.reload_total
+					var nx := r.taps.find(-1.0)
+					if nx >= 0 and at > r.marks[nx].x + 0.03 and at < r.marks[nx].y - 0.03:
 						w.reload_tap()
 						seen["perfect_pips"] = lab.pips.count("perfect")
 			&"grouping":
@@ -257,7 +309,8 @@ func test_lab_rep_runs_the_u_and_records_a_try() -> void:
 	check(s.body.lock_movement and not s.body.fire_gate.call(), "pinned on the bay, no firing during the call")
 	var seen := _play_lab(s)
 	check(seen["steps"] == [&"reload", &"grouping", &"sway", &"return"], "the steps tick off live: %s" % [seen["steps"]])
-	check(seen["reload_bar"] and seen["perfect_pips"] == FpsReloadDrill.RELOADS, "the active-reload bar, five perfects")
+	check(seen["reload_bar"] and seen.get("marks_drawn", false) and seen["perfect_pips"] == FpsReloadDrill.RELOADS,
+		"the active-reload bar with three marks, five perfects")
 	check(seen["reveal_held"] and seen["group_shown"], "the camera holds on the paper and the group card shows")
 	check(seen["kneel"], "he kneels at the barricade")
 	check(float(seen.get("aim", 99.0)) < FpsSwayDrill.RING, "aimed at the plate, the ring is in: %.2f" % float(seen.get("aim", 99.0)))
