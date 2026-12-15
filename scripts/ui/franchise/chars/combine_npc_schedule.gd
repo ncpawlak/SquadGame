@@ -25,7 +25,7 @@ const MIN_HOLD := 1.5    # a beat never cuts a hold with less than this left
 const FALLBACK := &"breathing_idle"
 
 const ROLE_IDS: Array[StringName] = [&"warmup_prospect", &"waiting_prospect", &"standing_scout", &"seated_scout",
-		&"range_officer", &"opfor_out", &"booth_shooter", &"mingling_prospect", &"seated_prospect"]
+		&"range_officer", &"opfor_out", &"booth_shooter", &"mingling_prospect", &"seated_prospect", &"house_instructor"]
 const EVENTS: Array[StringName] = [&"player_good_rep", &"player_bad_rep", &"player_at_table", &"table_laugh"]
 
 const ROLES := {
@@ -166,6 +166,20 @@ const ROLES := {
 		],
 		"events": {
 			&"table_laugh": [{"w": 1.0, "chain": [{"c": "sit_laugh"}]}],
+		},
+	},
+	# A Shoot House instructor: stands on his spot out of the firing lanes and only gestures. Never the RO's directing
+	# clips, which carry him up to 3 m forward (into a room's lanes).
+	&"house_instructor": {
+		"activities": [{"w": 1.0, "chain": [{"c": "breathing_idle", "hold": [8.0, 20.0], "beats": true}]}],
+		"beats": [
+			{"w": 2.0, "chain": [{"c": "explain"}]},
+			{"w": 1.0, "chain": [{"c": "point"}]},
+			{"w": 1.0, "chain": [{"c": "nod"}]},
+		],
+		"events": {
+			&"player_good_rep": [{"w": 1.0, "chain": [{"c": "nod"}]}],
+			&"player_bad_rep": [{"w": 1.0, "chain": [{"c": "explain"}]}],
 		},
 	},
 }

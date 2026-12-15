@@ -1,7 +1,8 @@
 ## Combine 2.0 Shoot House screenshots (CombineShootHouseSlice + its HUD), played on a fixed clock:
 ##   house_01 the approach card at the entry   house_02 inside: the coach's briefing, the arms rack and its marker
 ##   house_03 / 04 rooms 1-2 (AWARENESS) live, a chevron toward the one behind him
-##   house_05 room 3 (TEAMWORK): a sign lit, placard targets behind cover, the radio card with the LIT chip
+##   house_05 room 3 (TEAMWORK) from the door: a sign lit, placard targets in front of the cover, the LIT chip
+##   house_05b room 3 from the doorway at eye height, all eight colour targets up
 ##   house_06 room 4 (COMPOSURE): strobes, the alarm card, a sim round's red flash
 ##   house_07 room 5 (shoot / no-shoot): targets turned, gun vs phone   house_08 the scout card
 ##   house_09 the return rack by the exit   house_10 the house from above (rooms ring the catwalk)
@@ -80,6 +81,7 @@ func _main() -> void:
 	await _room(0, "house_03_room1_awareness", func() -> bool: return _up(0) >= 2 and _behind_up())
 	await _room(1, "house_04_room2_awareness", func() -> bool: return _up(1) >= 3)
 	await _room(2, "house_05_room3_lit_colour", func() -> bool: return slice.props.lit != &"" and _up(2) >= 5)
+	await _door_view()
 	await _room(3, "house_06_room4_composure", func() -> bool:
 		return _up(3) >= 2 and slice.props.strobe_on() and slice.pressure > 0.8 and slice.rep.now > 3.0 and slice._shake_t > 0.1)
 	await _room(4, "house_07_room5_shoot_no_shoot", func() -> bool: return _turned() >= 3)
@@ -113,13 +115,41 @@ func _main() -> void:
 	quit(0)
 
 
+## house_05b: room 3 as he sees it from the doorway (eye height, wide lens) with all eight colour targets up.
+func _door_view() -> void:
+	var colours := [&"blue", &"green", &"red", &"yellow"]
+	for slot in slice.props.targets[2].size():
+		slice.props.pop(2, slot, slice.rep.now, colours[slot % 4])
+	var cam := Camera3D.new()
+	cam.fov = 100.0
+	cam.far = 600.0
+	slice.add_child(cam)
+	var d: Vector2 = CombineShootHouseProps.FACE[2] + Vector2(-1.0, 0)
+	cam.position = Vector3(d.x, 1.6, d.y)
+	cam.look_at(Vector3(4, 1.1, 47))
+	cam.current = true
+	slice.hud.visible = false
+	slice.body.visible = false
+	await _save("house_05b_room3_from_door")
+	slice.body.visible = true
+	slice.hud.visible = true
+	slice.body.camera.current = true
+	cam.queue_free()
+	for slot in slice.props.targets[2].size():
+		var st := slice.rep.standing(slot)
+		if st.is_empty():
+			slice.props.drop(2, slot)
+		else:
+			slice.props.pop(2, slot, slice.rep.now, st["colour"])
+
+
 ## Walks into room `i` once it opens, plays until `ready` (shooting slowly), aims at a standing target and saves.
 func _room(i: int, file: String, ready: Callable) -> void:
 	var guard := 0
 	while (slice.rep.room != i or not slice.rep.is_live()) and guard < 3000:
 		guard += 1
 		if slice.rep.next_room() == i:
-			slice.teleport(slice.anchor2("room_%d" % (i + 1)))
+			slice.teleport(CombineShootHouseProps.FACE[2] if i == 2 else slice.anchor2("room_%d" % (i + 1)))
 		_advance(true)
 	guard = 0
 	while not ready.call() and slice.rep.is_live() and guard < 1200:

@@ -484,6 +484,38 @@ func test_instructors_stand_clear_of_every_firing_lane() -> void:
 	check(staff >= 4, "the coach and three instructors are inside the house: %d" % staff)
 
 
+## The lane test holds only while the staff's bodies stay on their anchors: no clip of their role may carry the hips
+## more than STAFF_DRIFT from the spot (the RO's directing clips walk him ~3 m forward, into the lanes).
+const STAFF_DRIFT := 0.3
+
+
+func test_instructors_hold_their_spots() -> void:
+	var st := CombineStations.find(STATION)
+	var roles := {}
+	for n in st["npc"]:
+		if CombineShootHouseProps.room_at(n["pos"], 0.0) >= 0 and float(n["extra"].get("y", 0.0)) <= 1.0:
+			roles[n["role"]] = true
+	check(roles.keys() == [CombineStations.ROLE_HOUSE_INSTRUCTOR], "house staff are house instructors: %s" % roles.keys())
+	var m := GltfSoldierModel.new()
+	root.add_child(m)
+	var ap := m.animation_player()
+	var sk: Skeleton3D = m.find_children("*", "Skeleton3D", true, false)[0]
+	var hips := sk.find_bone("mixamorig_Hips")
+	check(hips >= 0, "the rig has its hips")
+	for c in CombineNpcSchedule.clips_of(CombineStations.ROLE_HOUSE_INSTRUCTOR):
+		var a := ap.get_animation(c)
+		var worst := 0.0
+		var t := 0.0
+		while t <= a.length:
+			ap.play(c)
+			ap.seek(t, true)
+			var p := sk.get_bone_global_pose(hips).origin * SoldierActor.BODY_SCALE
+			worst = maxf(worst, Vector2(p.x, p.z).length())
+			t += 0.1
+		check(worst <= STAFF_DRIFT, "%s keeps him on his spot (%.2f m)" % [c, worst])
+	m.free()
+
+
 func test_npcs_never_take_a_round() -> void:
 	var s := CombineShootHouseSlice.new()
 	s.manual = true
@@ -496,3 +528,73 @@ func test_npcs_never_take_a_round() -> void:
 		check(not n.has_method("take_damage"), "%s cannot be damaged" % n.name)
 	check(solid == 0, "no NPC has a collider a round could stop on: %d" % solid)
 	s.free()
+
+
+## Where he first sees room 3 from: in the doorway and one step in, at eye height.
+const R3_EYES: Array[Vector2] = [Vector2(-5.5, 47), Vector2(-4.5, 47)]
+const EYE_Y := 1.6
+
+
+## Whether segment a -> b passes through the axis-aligned box (centre c, size s).
+static func _seg_hits_box(a: Vector3, b: Vector3, c: Vector3, s: Vector3) -> bool:
+	var lo := c - s * 0.5
+	var hi := c + s * 0.5
+	var t0 := 0.0
+	var t1 := 1.0
+	var d := b - a
+	for k in 3:
+		if absf(d[k]) < 1e-6:
+			if a[k] < lo[k] or a[k] > hi[k]:
+				return false
+			continue
+		var u := (lo[k] - a[k]) / d[k]
+		var v := (hi[k] - a[k]) / d[k]
+		t0 = maxf(t0, minf(u, v))
+		t1 = minf(t1, maxf(u, v))
+		if t0 > t1:
+			return false
+	return true
+
+
+## The colour face's centre and corners for room 3 target `k`, turned to the room's FACE point as the props build it.
+static func _placard_points(p: Vector2) -> Array[Vector3]:
+	var d := CombineShootHouseProps.FACE[2] - p
+	var basis := Basis(Vector3.UP, atan2(d.x, d.y))
+	var o := Vector3(p.x, CombineShootHouseProps.TARGET_Y, p.y)
+	var pts: Array[Vector3] = []
+	for c in [Vector2.ZERO, Vector2(-0.22, -0.22), Vector2(0.22, -0.22), Vector2(-0.22, 0.22), Vector2(0.22, 0.22)]:
+		pts.append(o + basis * Vector3(c.x, 0.62 + c.y, 0.08))
+	return pts
+
+
+func test_r3_colours_are_readable_from_the_door() -> void:
+	var st := CombineStations.find(STATION)
+	var anchors: Dictionary = st["anchors"]
+	var rect: Rect2 = CombineShootHouseProps.ROOM_RECTS[2]
+	var props: Array = (st["boxes"] as Array).filter(func(b): return rect.has_point(Vector2(b["pos"].x, b["pos"].z)))
+	check(props.size() >= 5, "room 3 still has its cover: %d" % props.size())
+	for k in CombineShootHouseProps.SPOT_NAMES[2]:
+		var p: Vector2 = anchors[k]
+		# Every other colour target can be up at once: their boards (and heads) count as blockers too.
+		var blockers: Array = props.map(func(b): return [b["pos"], b["size"], "box %s" % b["pos"]])
+		for n in st["npc"]:
+			var np: Vector2 = n["pos"]
+			if rect.has_point(np) and float(n["extra"].get("y", 0.0)) < 1.0:
+				blockers.append([Vector3(np.x, 0.9, np.y), Vector3(0.6, 1.8, 0.6), "%s at %s" % [n["role"], np]])
+		for o in CombineShootHouseProps.SPOT_NAMES[2]:
+			if o != k:
+				var q: Vector2 = anchors[o]
+				blockers.append([Vector3(q.x, 1.05, q.y), Vector3(0.5, 1.3, 0.5), o])
+		for e in R3_EYES:
+			var eye := Vector3(e.x, EYE_Y, e.y)
+			for pt in _placard_points(p):
+				for b in blockers:
+					if _seg_hits_box(eye, pt, b[0], b[1]):
+						check(false, "%s's colour is hidden from %s by %s" % [k, e, b[2]])
+	for sign in ["blue", "green", "red", "yellow"]:
+		var sp: Vector3 = anchors["r3_sign_" + sign]
+		for k in CombineShootHouseProps.SPOT_NAMES[2]:
+			var q: Vector2 = anchors[k]
+			for e in R3_EYES:
+				check(not _seg_hits_box(Vector3(e.x, EYE_Y, e.y), sp, Vector3(q.x, 1.05, q.y), Vector3(0.5, 1.3, 0.5)),
+					"%s stands in front of the %s sign" % [k, sign])

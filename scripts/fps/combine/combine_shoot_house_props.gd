@@ -138,8 +138,8 @@ func _box(parent: Node3D, pos: Vector3, size: Vector3, c: Color, glow := false) 
 
 ## A colour placard over the chest: a coloured board with a white border and the colour's name.
 func _build_placard(t: FpsDrillTarget) -> Dictionary:
-	var board := _box(t, Vector3(0, 0.62, 0.062), Vector3(0.46, 0.46, 0.02), Color.WHITE)
-	var face := _box(t, Vector3(0, 0.62, 0.074), Vector3(0.38, 0.38, 0.01), Color.GRAY, true)
+	var board := _box(t, Vector3(0, 0.62, 0.062), Vector3(0.5, 0.5, 0.02), Color.WHITE)
+	var face := _box(t, Vector3(0, 0.62, 0.074), Vector3(0.44, 0.44, 0.01), Color.GRAY, true)
 	var l := Label3D.new()
 	l.font_size = 40
 	l.pixel_size = 0.003

@@ -597,7 +597,7 @@ func _npc_pin(pos: Vector3, role: StringName) -> void:
 	var base := 0.0
 	if role == CombineStations.ROLE_STANDING_SCOUT or role == CombineStations.ROLE_SEATED_SCOUT:
 		color = Color(0.45, 0.6, 0.3)
-	elif role == CombineStations.ROLE_RANGE_OFFICER:
+	elif role == CombineStations.ROLE_RANGE_OFFICER or role == CombineStations.ROLE_HOUSE_INSTRUCTOR:
 		color = C_OUT
 	elif role == CombineStations.ROLE_OPFOR_OUT:
 		color = Color(0.8, 0.25, 0.25)
