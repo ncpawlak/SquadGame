@@ -45,7 +45,7 @@ const TASK_TITLES := {
 	Stats.SHORT_ACC: "10 m string", Stats.MEDIUM_ACC: "25 m string", Stats.LONG_ACC: "50 m string",
 	Stats.RELOAD: "Reload", Stats.GROUPING: "Grouping", Stats.SWAY: "Sway",
 	Stats.SPEED: "40 m dash", Stats.AGILITY: "Cone course", Stats.STRENGTH: "Sled push", Stats.ENDURANCE: "Ruck lap",
-	Stats.AWARENESS: "Room clear", Stats.TEAMWORK: "Buddy call", Stats.COMPOSURE: "Strobe room",
+	Stats.AWARENESS: "Room clear", Stats.TEAMWORK: "Colour call", Stats.COMPOSURE: "Strobe room",
 	Stats.BREACH: "Assault", Stats.ANCHOR: "Hold", Stats.OBJ_IQ: "Rotate and retake",
 }
 const ORANGE := Color("#f59e0b")

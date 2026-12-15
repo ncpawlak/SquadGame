@@ -1,0 +1,376 @@
+extends SceneTree
+## Combine 2.0 Shoot House (station 5): the seeded five-room rep (CombineShootHouseRep), its scoring through
+## CombineScoring (rooms / colour call / strobe) and the slice (CombineShootHouseSlice): racks, the mark, rooms going
+## live as he walks in, doors opening on a clear, the lit-colour room, the instructors' sim rounds, shoot / no-shoot,
+## the scout card, the try spent at room 1 and Abort rep.
+## Run: godot --headless --path . --script res://tests/combine_shoot_house_tests.gd   (ONLY=test_a,test_b for a subset)
+
+const DT := 1.0 / 30.0
+const STATION := &"shoot_house"
+
+var _failures := 0
+var _passes := 0
+var _current := ""
+
+
+func _init() -> void:
+	_run()
+
+
+func _run() -> void:
+	await process_frame
+	var tests: Array = []
+	for method in get_method_list():
+		if String(method["name"]).begins_with("test_"):
+			tests.append(String(method["name"]))
+	var only := OS.get_environment("ONLY")
+	if only != "":
+		tests = tests.filter(func(x): return only.split(",").has(x))
+	for t in tests:
+		_current = t
+		var before := _failures
+		await call(t)
+		print("  %s  %s" % ["PASS" if _failures == before else "FAIL", t])
+		if _failures == before:
+			_passes += 1
+	print("\n%d passed, %d failed" % [_passes, tests.size() - _passes])
+	quit(0 if _passes == tests.size() else 1)
+
+
+func check(cond: bool, msg: String) -> void:
+	if not cond:
+		_failures += 1
+		print("    [%s] %s" % [_current, msg])
+
+
+## Whether the standing target in `slot` is one he should shoot (lit colour in R3, a turned gun in R5).
+static func _wanted(r: CombineShootHouseRep, slot: int) -> bool:
+	var t := r.standing(slot)
+	if t.is_empty():
+		return false
+	match r.room:
+		2:
+			return t["colour"] == r.lit
+		4:
+			return t["kind"] == CombineShootHouseRep.KIND_GUN and t["turned"]
+	return true
+
+
+## Runs the pure rep through every room. `mode`: "clean" shoots only wanted targets, "spray" shoots everything that
+## stands, "none" shoots nothing. Returns the events in order.
+func _run_rep(r: CombineShootHouseRep, mode: String) -> Array[Dictionary]:
+	var all: Array[Dictionary] = r.start()
+	var guard := 0
+	while not r.is_done() and guard < 20000:
+		guard += 1
+		if r.next_room() >= 0:
+			all.append_array(r.enter_room(r.next_room()))
+		all.append_array(r.advance(DT))
+		if mode == "none" or not r.is_live():
+			continue
+		for t in r.live.duplicate():
+			if t["up"] and (mode == "spray" or _wanted(r, int(t["slot"]))):
+				r.shot()
+				all.append_array(r.hit(int(t["slot"])))
+	return all
+
+
+func _types(ev: Array[Dictionary], type: String) -> Array:
+	return ev.filter(func(e): return e["type"] == type)
+
+
+func test_rep_runs_five_rooms_in_order() -> void:
+	var r := CombineShootHouseRep.new(7)
+	var ev := _run_rep(r, "clean")
+	check(r.is_done(), "the rep finishes")
+	check(_types(ev, "room_start").map(func(e): return e["room"]) == [0, 1, 2, 3, 4], "rooms start in ring order")
+	check(_types(ev, "room_clear").size() == 5 and ev[-1]["type"] == "done", "five clears then done")
+	var behind := _types(ev, "pop").filter(func(e): return e["behind"])
+	check(behind.size() == 2, "one target behind him in each awareness room")
+	check(_types(ev, "fire").size() >= 3, "the R4 instructors fire sim rounds: %d" % _types(ev, "fire").size())
+	check(r.r3_rounds.size() == CombineShootHouseRep.R3_ROUNDS, "three colour rounds")
+	check(_types(ev, "light").any(func(e): return e["switch"]), "the last colour round switches mid-wave")
+	check(_types(ev, "turn").size() > 0, "R5 targets turn")
+	for i in [0, 1, 3]:
+		var raw := r.room_raw(i)
+		check(raw["hits"] == raw["targets"] and raw["targets"] > 0, "room %d cleared: %s" % [i + 1, raw])
+
+
+func test_rep_waits_for_him_to_walk_in() -> void:
+	var r := CombineShootHouseRep.new(3)
+	r.start()
+	check(r.enter_room(2).is_empty(), "rooms cannot be skipped")
+	while r.is_live():
+		r.advance(DT)
+		for t in r.live.duplicate():
+			if t["up"]:
+				r.hit(int(t["slot"]))
+	check(r.next_room() == 1 and not r.is_live(), "room 1 clear: room 2 waits for him")
+	r.advance(5.0)
+	check(not r.is_live() and r.room == 0, "nothing runs until he walks in")
+	check(r.enter_room(1).size() == 1 and r.is_live(), "walking in starts room 2")
+
+
+func test_rep_is_seeded() -> void:
+	var a := _run_rep(CombineShootHouseRep.new(42), "clean")
+	var b := _run_rep(CombineShootHouseRep.new(42), "clean")
+	var c := _run_rep(CombineShootHouseRep.new(43), "clean")
+	check(str(a) == str(b), "same seed, same house")
+	check(str(a) != str(c), "a different seed lays it out differently")
+
+
+func test_wrong_colour_and_no_shoot_are_penalised() -> void:
+	var clean := CombineShootHouseRep.new(11)
+	_run_rep(clean, "clean")
+	var spray := CombineShootHouseRep.new(11)
+	var ev := _run_rep(spray, "spray")
+	check(int(clean.results[2]["wrong"]) == 0 and int(spray.results[2]["wrong"]) > 0, "spraying R3 hits wrong colours")
+	check(_types(ev, "wrong").size() == int(spray.results[2]["wrong"]), "each wrong colour is an event")
+	check(int(clean.room_raw(4)["no_shoot_hits"]) == 0 and int(spray.room_raw(4)["no_shoot_hits"]) > 0,
+		"spraying R5 hits unarmed targets")
+	var cs := CombineScoring.buddy(clean.raws()[&"buddy"])
+	var ss := CombineScoring.buddy(spray.raws()[&"buddy"])
+	check(float(cs["score"]) > float(ss["score"]), "colour call: clean %.1f > spray %.1f" % [cs["score"], ss["score"]])
+	var cr := CombineScoring.rooms(clean.raws()[&"rooms"])
+	var sr := CombineScoring.rooms(spray.raws()[&"rooms"])
+	check(float(cr["score"]) > float(sr["score"]), "rooms: clean %.1f > spray %.1f" % [cr["score"], sr["score"]])
+	for rd in clean.r3_rounds:
+		check(float(rd["reaction"]) >= CombineShootHouseRep.R3_LEAD - 0.01, "reaction is measured from light-on")
+
+
+func test_raws_score_through_combine_scoring() -> void:
+	var good := CombineShootHouseRep.new(5)
+	_run_rep(good, "clean")
+	var idle := CombineShootHouseRep.new(5)
+	_run_rep(idle, "none")
+	for task in [&"rooms", &"buddy", &"strobe"]:
+		check(good.raws().has(task), "raws carry %s" % task)
+	var g := CombineScoring.rooms(good.raws()[&"rooms"])
+	var i := CombineScoring.rooms(idle.raws()[&"rooms"])
+	check(float(g["score"]) > 0.6 and float(g["score"]) > float(i["score"]), "clearing scores: %.1f vs %.1f" % [g["score"], i["score"]])
+	check(float(CombineScoring.buddy(good.raws()[&"buddy"])["score"]) > 0.6, "a clean colour room scores well")
+	var st := CombineScoring.strobe(good.raws()[&"strobe"])
+	check(float(st["score"]) > 0.5, "steady under the strobes keeps retention: %.1f" % st["score"])
+	check(String(CombineScoring.buddy(good.raws()[&"buddy"]).get("detail", "")).contains("react"), "the detail shows reaction")
+
+
+# --- Slice ---------------------------------------------------------------------------------------------------
+
+func _slice() -> CombineShootHouseSlice:
+	var s := CombineShootHouseSlice.new()
+	s.manual = true
+	s.spawn_npcs = false
+	root.add_child(s)
+	return s
+
+
+func _tick(s: CombineShootHouseSlice, secs: float) -> void:
+	for i in int(ceil(secs / DT)):
+		s.tick(DT)
+
+
+func _enter(s: CombineShootHouseSlice, practice := false) -> void:
+	var e := s.anchor2("entry_gate")
+	s.teleport(e + CombineStations.inward(e) * 1.5)
+	s.tick(DT)
+	check(s.approach_station() == STATION, "the approach card shows at the shoot house entry")
+	s.approach_enter(practice)
+	_tick(s, CombineShootHouseSlice.BEAT_SECS + DT)
+
+
+func _arm(s: CombineShootHouseSlice) -> void:
+	s.teleport(s.anchor2("arms_rack") + Vector2(1.5, 0))
+	s.tick(DT)
+	check(s.prompt_text() == "E  Pick up rifle", "the arms rack prompts: %s" % s.prompt_text())
+	s.interact()
+	_tick(s, CombineShootHouseSlice.RACK_SECS + 0.2)
+	check(s.body.armed, "armed at the rack")
+
+
+## Plays the rep from the mark: walks into each room as it opens and shoots (`mode` as in _run_rep) on the bullseye.
+## Returns the rooms he was in when each went live.
+func _play_rep(s: CombineShootHouseSlice, mode: String) -> Array:
+	var seen: Array = []
+	var guard := 0
+	while s.mode == CombineShootHouseSlice.Mode.REP and guard < 20000:
+		guard += 1
+		if s.rep.next_room() >= 0:
+			s.teleport(s.anchor2("room_%d" % (s.rep.next_room() + 1)))
+		s.tick(DT)
+		if s.rep == null or not s.rep.is_live():
+			continue
+		if seen.is_empty() or seen[-1] != s.rep.room:
+			seen.append(s.rep.room)
+		if mode == "none":
+			continue
+		for slot in s.props.targets[s.rep.room].size():
+			var t := s.props.target(s.rep.room, slot)
+			if t.up and (mode == "spray" or _wanted(s.rep, slot)):
+				s.body.shot_fired.emit({})
+				t.take_damage(10.0, {"position": t.global_position + FpsDrillTarget.BULLSEYE})
+	return seen
+
+
+func test_slice_starts_in_the_concourse() -> void:
+	var s := _slice()
+	check(s.in_concourse() and not s.body.armed, "unarmed in the concourse")
+	check(not s.body.fire_gate.call(), "cannot fire")
+	check(s.props.targets.size() == 5, "targets in five rooms")
+	for i in 5:
+		check(s.props.targets[i].size() == CombineShootHouseRep.SPOTS[i], "room %d has its spots" % (i + 1))
+		check(CombineShootHouseProps.room_at(s.anchor2("room_%d" % (i + 1))) == i, "room_%d anchor is in room %d" % [i + 1, i + 1])
+	check(s.props.signs.size() == 4, "four colour signs in room 3")
+	s.free()
+
+
+func test_full_house_end_to_end() -> void:
+	var s := _slice()
+	_enter(s)
+	check(s.facility.door_closed(STATION) and s.hud.briefing.visible, "doors sealed and the coach briefs him")
+	check(s.objectives.current_step() == &"rifle", "first the rifle")
+	_arm(s)
+	s.teleport(s.anchor2("start_mark"))
+	s.tick(DT)
+	check(s.prompt_text().begins_with("E  Start rep 1"), "the mark offers rep 1: %s" % s.prompt_text())
+	check(s.day.tries_left(STATION) == 3, "no try spent before room 1")
+	check(s.interact() and s.mode == CombineShootHouseSlice.Mode.REP, "E on the mark starts the rep")
+	check(s.day.is_live(STATION) and s.day.tries_left(STATION) == 2, "room 1 going live spends the try")
+	check(not s.body.lock_movement, "he moves through the house")
+	check(s.props.door_open.all(func(o): return not o), "inner doors start shut")
+	var lit_seen := {}
+	var flinched := [0]
+	s.body.damaged.connect(func(_a = null, _b = null): flinched[0] += 1)
+	var seen: Array = []
+	var guard := 0
+	var opened_after: Array = []
+	while s.mode == CombineShootHouseSlice.Mode.REP and guard < 20000:
+		guard += 1
+		if s.rep.next_room() >= 0:
+			opened_after.append(s.props.door_open[s.rep.next_room() - 1])
+			s.teleport(s.anchor2("room_%d" % (s.rep.next_room() + 1)))
+		s.tick(DT)
+		if s.rep == null or not s.rep.is_live():
+			continue
+		if seen.is_empty() or seen[-1] != s.rep.room:
+			seen.append(s.rep.room)
+			s.tick(DT)
+			check(s.house_hud.timer_card.visible, "room %d shows the timer card" % (s.rep.room + 1))
+		if s.rep.room == 2 and s.props.lit != &"":
+			lit_seen[s.props.lit] = true
+			check(s.props.sign_lit(s.props.lit) and s.house_hud.lit_chip.visible, "the lit sign and the LIT chip agree")
+		if s.rep.room == 3:
+			check(s.house_hud.timer_title.text.contains("ALARM"), "room 4 timer shows the alarm")
+		for slot in s.props.targets[s.rep.room].size():
+			var t := s.props.target(s.rep.room, slot)
+			if t.up and _wanted(s.rep, slot):
+				s.body.shot_fired.emit({})
+				t.take_damage(10.0, {"position": t.global_position + FpsDrillTarget.BULLSEYE})
+	check(seen == [0, 1, 2, 3, 4], "rooms went live as he walked in: %s" % [seen])
+	check(opened_after.size() >= 4 and opened_after.all(func(o): return o), "each door opened on the clear")
+	check(lit_seen.size() >= 2, "room 3 lit more than one colour: %s" % [lit_seen.keys()])
+	check(s.rounds_taken >= 3 and s.body.health == s.body.max_health, "sim rounds hit him (%d) but cost no health" % s.rounds_taken)
+	check(s.mode == CombineShootHouseSlice.Mode.CARD and s.card != null, "the scout card follows")
+	check(s.last_reps.size() == 3, "three rep rows: rooms, colour call, strobe")
+	for r in s.last_reps:
+		check(float(r["score"]) > 50.0, "a clean house scores (%s %.1f)" % [r["stat"], float(r["score"])])
+	for st in [&"room_1", &"room_2", &"room_3", &"room_4", &"room_5"]:
+		check(s.objectives.is_done(st), "%s ticked" % st)
+	check(s.objectives.current_step() == &"return", "then the return rack")
+	var board := s.facility.jumbotron().board
+	var mine: Array = board.rows.filter(func(r): return r["is_player"])
+	check(mine.size() == 1 and mine[0]["per_station"].has(STATION), "the jumbotron has his shoot house score")
+	s.card.concourse_pressed.emit()
+	check(s.mode == CombineShootHouseSlice.Mode.ROAM and s.body.armed, "card closed, still carrying the rifle")
+	s.teleport(s.anchor2("return_rack") + Vector2(-1.5, 0))
+	s.tick(DT)
+	check(s.prompt_text() == "E  Return rifle", "the return rack prompts: %s" % s.prompt_text())
+	check(s.facility.door_closed(STATION), "doors sealed until the rifle is back")
+	s.interact()
+	_tick(s, CombineShootHouseSlice.RACK_SECS + 0.2)
+	check(not s.body.armed and not s.facility.door_closed(STATION) and s.objectives.active == &"", "racked: the doors open")
+	s.free()
+
+
+func test_return_rack_waits_for_the_house() -> void:
+	var s := _slice()
+	_enter(s)
+	_arm(s)
+	s.teleport(s.anchor2("return_rack") + Vector2(-1.5, 0))
+	s.tick(DT)
+	check(s.prompt_text() == "", "no return prompt before the house is clear")
+	check(s.interact() and s.body.armed and s.mode == CombineShootHouseSlice.Mode.ROAM, "the coach sends him back")
+	s.free()
+
+
+func test_practice_and_again() -> void:
+	var s := _slice()
+	_enter(s)
+	_arm(s)
+	s.start_rep(false)
+	_play_rep(s, "clean")
+	var best := s.day.station_score(STATION)
+	s.card.practice_pressed.emit()
+	check(s.mode == CombineShootHouseSlice.Mode.REP and s.rep.practice, "Practice runs an unscored rep")
+	check(CombineShootHouseProps.room_at(s.pos2()) == 0, "back on the mark in room 1")
+	check(s.props.door_open.all(func(o): return not o), "doors shut again")
+	_play_rep(s, "none")
+	check(s.day.tries_left(STATION) == 2 and s.day.station_score(STATION) == best, "practice keeps tries and best")
+	s.card.again_pressed.emit()
+	check(not s.rep.practice and s.day.tries_left(STATION) == 1, "Again spends try 2")
+	s.free()
+
+
+func test_spraying_costs_points() -> void:
+	var a := _slice()
+	_enter(a)
+	_arm(a)
+	a.start_rep(false)
+	_play_rep(a, "clean")
+	var clean := a.last_reps.duplicate(true)
+	a.free()
+	var b := _slice()
+	_enter(b)
+	_arm(b)
+	b.start_rep(false)
+	_play_rep(b, "spray")
+	check(int(b.rep.results[2]["wrong"]) > 0 and int(b.rep.room_raw(4)["no_shoot_hits"]) > 0, "spraying hit wrong / unarmed")
+	for i in clean.size():
+		if clean[i]["task"] in [&"rooms", &"buddy"]:
+			check(float(clean[i]["score"]) > float(b.last_reps[i]["score"]), "%s: clean beats spray" % clean[i]["task"])
+	b.free()
+
+
+func test_abort_after_room_1_costs_the_try() -> void:
+	var s := _slice()
+	_enter(s)
+	s.set_paused(true)
+	check(s.hud.pause_cost.text.begins_with("Free"), "abort is free before room 1")
+	s.set_paused(false)
+	_arm(s)
+	s.start_rep(false)
+	_tick(s, 1.5)
+	s.set_paused(true)
+	var at := s.rep.now
+	_tick(s, 1.0)
+	check(s.rep.now == at, "frozen while paused")
+	check(s.hud.pause_cost.text.contains("costs try 1"), "the menu says it costs the try: %s" % s.hud.pause_cost.text)
+	s.abort_rep()
+	check(s.day.tries_left(STATION) == 2 and s.day.runs(STATION)[0]["state"] == "forfeit", "try 1 forfeited")
+	check(s.in_concourse() and not s.body.armed and not s.facility.door_closed(STATION), "back out, unarmed, doors open")
+	check(s.props.targets[0].all(func(t): return not t.up), "targets dropped")
+	check(not s.house_hud.timer_card.visible, "the room HUD is gone")
+	s.free()
+
+
+func test_chevrons_point_at_targets_behind() -> void:
+	var s := _slice()
+	_enter(s)
+	_arm(s)
+	s.start_rep(false)
+	var guard := 0
+	while s.rep.live.filter(func(t): return t["up"] and t["behind"]).is_empty() and guard < 600:
+		guard += 1
+		s.tick(DT)
+	s.tick(DT)
+	check(s.house_hud.visible_chevrons() >= 1, "a chevron points at the target behind him")
+	s.free()

@@ -421,6 +421,8 @@ static func _shoot_house() -> Dictionary:
 		"r5_spot_3": Vector2(16.5, 30), "r5_spot_4": Vector2(7.5, 32),
 		"r4_instructor_0": Vector2(9.5, 55), "r4_instructor_1": Vector2(14.5, 55),
 		"r4_strobe_0": Vector3(12, 2.8, 55.7), "r4_strobe_1": Vector3(17.7, 2.8, 41),
+		"r4_spot_0": Vector2(16.8, 39.8), "r4_spot_1": Vector2(9, 40.5), "r4_spot_2": Vector2(16.5, 51), "r4_spot_3": Vector2(8.2, 52),
+		"r4_spot_4": Vector2(14.5, 44.5), "r4_spot_5": Vector2(17.2, 46.5),
 	}
 	anchors.merge(spots)
 	# R3 colour call: four unlit lightbox signs on the far (exit) wall flank the door; the drill lights one per round and
@@ -453,6 +455,11 @@ static func _shoot_house() -> Dictionary:
 	var npc: Array = [
 		_npc(Vector2(-3, 26), ROLE_STANDING_SCOUT, Vector2(-12, 29), {"station": "shoot_house", "y": 3.25}),
 		_npc(Vector2(3, 33), ROLE_STANDING_SCOUT, Vector2(12, 29), {"station": "shoot_house", "y": 3.25}),
+		# The coach at the entry, the R3 instructor by the door and R4's two instructors behind the barricade.
+		_npc(anchors["coach"], ROLE_RANGE_OFFICER, Vector2(-12, 26), {"station": "shoot_house"}),
+		_npc(anchors["buddy"], ROLE_RANGE_OFFICER, Vector2(0, 47), {"station": "shoot_house"}),
+		_npc(anchors["r4_instructor_0"], ROLE_RANGE_OFFICER, Vector2(9, 45), {"station": "shoot_house"}),
+		_npc(anchors["r4_instructor_1"], ROLE_RANGE_OFFICER, Vector2(13, 45), {"station": "shoot_house"}),
 	]
 	return {
 		"id": &"shoot_house", "number": 5, "title": "SHOOT HOUSE", "group": &"awareness", "rifle": true,
