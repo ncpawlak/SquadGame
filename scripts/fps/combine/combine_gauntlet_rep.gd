@@ -29,6 +29,8 @@ var phase := Phase.READY
 ## Clock of the current scored task (s).
 var clock := 0.0
 var dash_secs := -1.0
+## Seconds off the dash for a sharp launch (CombineDashStride's bonus).
+var launch_bonus := 0.0
 var split_secs := -1.0
 var cones_secs := -1.0
 var cones_hit := 0
@@ -165,8 +167,8 @@ func advance(dt: float, pos: Vector2) -> Array[Dictionary]:
 				split_secs = clock
 				ev.append({"type": "split", "secs": clock})
 			if pos.x >= finish_x:
-				dash_secs = clock
-				ev.append(_end_task(&"dash", {"type": "dash_done", "secs": clock}, Phase.TO_CONES))
+				dash_secs = maxf(clock - launch_bonus, 0.0)
+				ev.append(_end_task(&"dash", {"type": "dash_done", "secs": dash_secs}, Phase.TO_CONES))
 			elif clock >= CombineScoring.DASH_LIMIT:
 				ev.append(_end_task(&"dash", {"type": "dash_done", "secs": -1.0}, Phase.TO_CONES))
 		Phase.TO_CONES:

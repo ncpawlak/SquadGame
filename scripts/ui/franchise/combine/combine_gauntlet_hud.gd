@@ -2,11 +2,13 @@ class_name CombineGauntletHud
 extends Control
 ## The Gauntlet's drill HUD (station 3, mockups g1-g3), drawn in one pass over the facility HUD:
 ##   every task   the big clock top centre with "par · best" under it and a call-out line (CONE DOWN, DRIVING...)
-##   dash         the stamina bar and the lane strip: START / 10 m / 40 m lasers, green with their split once broken
+##   dash         (mockup g1b) the A / D (LT / RT) foot pads with the next foot glowing, the cadence bar against the
+##                amber SPEED cap line, the 8-stride rhythm strip, and the START / 10 m / 40 m laser strip
 ##   cones        the course map top right (the weave, cones, next cone amber, him) and the "n / 9 cones · k down" chip
 ##   sled         the force bar against the red resistance line, the 0-20 m track and the SPACE ring that pulses per tap
 ## CombineGauntletSlice calls show_state(s) every frame; s = {} hides it. Keys: task (&"dash" / &"cones" / &"sled"),
-## clock, live, par, best, call {text, color}, stamina (0..1), and per task: dash {frac, split, finish},
+## clock, live, par, best, call {text, color}, stamina (0..1), and per task: dash {frac, split, finish, stride {go,
+## cap, speed, asked, next, rhythm [Mark], flash, pulse [2]}},
 ## cones {gate, total, down, penalty, cones [Vector2], tipped [bool], weave [Vector2], next (Vector2 or null), me},
 ## sled {force, resist, dist, tap (0..1 pulse)}.
 
@@ -90,41 +92,110 @@ func _clock(view: Vector2) -> void:
 
 func _dash(view: Vector2) -> void:
 	var cx := view.x * 0.5
-	# Stamina under the clock area, above the strip.
-	var st := Rect2(cx - 150, view.y - 232, 300, 8)
-	draw_rect(st, Color(1, 1, 1, 0.15))
-	draw_rect(Rect2(st.position, Vector2(st.size.x * clampf(float(state.get("stamina", 1.0)), 0.0, 1.0), 8)), PALE)
-	var panel := Rect2(cx - 280, view.y - 206, 560, 92)
-	_card(panel)
 	var d: Dictionary = state.get("dash", {})
-	var x0 := panel.position.x + 24
-	var w := panel.size.x - 48
-	var y := panel.position.y + 30
-	draw_rect(Rect2(x0, y - 2, w, 4), Color(1, 1, 1, 0.18))
+	var st: Dictionary = d.get("stride", {})
+	var go: bool = st.get("go", false)
+	var cap := maxf(float(st.get("cap", 8.0)), 0.1)
+	var stumbling := float(st.get("flash", 0.0)) > 0.0
+	# Foot pads: the next foot glows amber; a press pulses its pad. Dim until GO.
+	var nxt := int(st.get("next", -1))
+	var pulse: Array = st.get("pulse", [0.0, 0.0])
+	var pads := [["A", "LT", "LEFT FOOT"], ["D", "RT", "RIGHT FOOT"]]
+	for i in 2:
+		var r := Rect2(cx - 75 - 118 if i == 0 else cx + 75, view.y - 340, 118, 96)
+		var hot := go and (nxt == i or nxt == -1) and not stumbling
+		var p := clampf(float(pulse[i]) if i < pulse.size() else 0.0, 0.0, 1.0)
+		var bg := Color(0.06, 0.08, 0.12, 0.82 if go else 0.55)
+		if hot:
+			draw_rect(r.grow(6 + 4 * p), Color(CombineHudKit.AMBER, 0.18))
+		draw_style_box(CombineHudKit.card_style(Color(1, 1, 1, 0.12), 0), r)
+		draw_rect(r, bg)
+		if p > 0.0:
+			draw_rect(r, Color(GREEN, 0.35 * p))
+		var edge := CombineHudKit.AMBER if hot else (RED if stumbling else Color(1, 1, 1, 0.25 if go else 0.15))
+		draw_rect(r, edge, false, 2.0 if hot else 1.0)
+		var a := 1.0 if go else 0.45
+		_text(Vector2(r.position.x, r.position.y + 50), pads[i][0], 38, Color(1, 1, 1, a), HORIZONTAL_ALIGNMENT_CENTER,
+			r.size.x, 0)
+		_text(Vector2(r.position.x, r.position.y + 70), pads[i][1], 14, Color(PALE, a), HORIZONTAL_ALIGNMENT_CENTER,
+			r.size.x, 0)
+		_text(Vector2(r.position.x, r.position.y + 88), pads[i][2], 11, Color(MUTED, a), HORIZONTAL_ALIGNMENT_CENTER,
+			r.size.x, 0)
+	_text(Vector2(cx - 40, view.y - 284), "+", 22, Color(1, 1, 1, 0.35), HORIZONTAL_ALIGNMENT_CENTER, 80, 0)
+	# Cadence card: the bar fills with the pace his strides ask for; past the amber cap line adds nothing.
+	var card := Rect2(cx - 280, view.y - 224, 560, 110)
+	_card(card)
+	var x0 := card.position.x + 20
+	var w := card.size.x - 40
+	var speed := float(st.get("speed", 0.0))
+	_text(Vector2(x0, card.position.y + 24), "CADENCE", 13, CombineHudKit.AMBER, HORIZONTAL_ALIGNMENT_LEFT, -1, 0)
+	_text(Vector2(x0, card.position.y + 24), "%.1f m/s  /  %.1f cap" % [speed, cap], 14, Color.WHITE,
+		HORIZONTAL_ALIGNMENT_RIGHT, w, 0)
+	var bar := Rect2(x0, card.position.y + 34, w, 18)
+	var cap_x := bar.position.x + bar.size.x * 0.78
+	draw_rect(bar, Color(1, 1, 1, 0.08))
+	# Over the cap: hatched, nothing to gain there.
+	var hx := cap_x + 4.0
+	while hx < bar.end.x:
+		var x1 := minf(hx + 6.0, bar.end.x)
+		draw_line(Vector2(hx, bar.end.y), Vector2(x1, bar.position.y), Color(1, 1, 1, 0.12), 2.0)
+		hx += 10.0
+	var asked := float(st.get("asked", 0.0))
+	var fill := clampf(asked / (cap / 0.78), 0.0, 1.0)
+	var fc := RED if stumbling else GREEN.lerp(Color("#4aa3ff"), clampf(1.0 - fill / 0.78, 0.0, 1.0) * 0.6)
+	draw_rect(Rect2(bar.position, Vector2(bar.size.x * fill, bar.size.y)), fc)
+	draw_rect(bar, Color(1, 1, 1, 0.25), false, 1.0)
+	draw_rect(Rect2(cap_x - 1.5, bar.position.y - 6, 3, bar.size.y + 12), CombineHudKit.AMBER)
+	_text(Vector2(cap_x - 60, bar.end.y + 16), "SPEED cap  %.1f m/s" % cap, 12, CombineHudKit.AMBER,
+		HORIZONTAL_ALIGNMENT_CENTER, 120, 0)
+	_text(Vector2(x0, bar.end.y + 16), "STUMBLE  -35%" if stumbling else ("rhythm" if go else "wait for GO"), 12,
+		RED if stumbling else MUTED, HORIZONTAL_ALIGNMENT_LEFT, -1, 0)
+	# Rhythm strip: the last 8 strides, green on beat, amber uneven, red stumble.
+	var marks: Array = st.get("rhythm", [])
+	var sq := 14.0
+	var sx := x0
+	var sy := card.end.y - 26
+	for i in CombineDashStride.HISTORY:
+		var col := Color(1, 1, 1, 0.1)
+		var k := i - (CombineDashStride.HISTORY - marks.size())
+		if k >= 0:
+			match int(marks[k]):
+				CombineDashStride.Mark.ON_BEAT:
+					col = GREEN
+				CombineDashStride.Mark.UNEVEN:
+					col = CombineHudKit.AMBER
+				_:
+					col = RED
+		draw_rect(Rect2(sx + i * (sq + 5), sy, sq, sq), col)
+	# Laser strip: START / 10 m / 40 m on one compact card.
+	var lz := Rect2(cx - 280, view.y - 104, 560, 58)
+	_card(lz)
+	var lx0 := lz.position.x + 24
+	var lw := lz.size.x - 48
+	var y := lz.position.y + 20
+	draw_rect(Rect2(lx0, y - 2, lw, 4), Color(1, 1, 1, 0.18))
 	var frac := clampf(float(d.get("frac", 0.0)), 0.0, 1.0)
-	draw_rect(Rect2(x0, y - 2, w * frac, 4), CombineHudKit.AMBER)
+	draw_rect(Rect2(lx0, y - 2, lw * frac, 4), CombineHudKit.AMBER)
 	var split: float = d.get("split", -1.0)
 	var finish: float = d.get("finish", -1.0)
 	var live: bool = state.get("live", false) or finish >= 0.0
-	var gates := [[0.0, "START", "laser", live], [0.25, secs_text(split), "10 m", split >= 0.0],
-		[1.0, secs_text(finish), "40 m", finish >= 0.0]]
+	var gates := [[0.0, "START", live], [0.25, "10 m  " + secs_text(split), split >= 0.0],
+		[1.0, "40 m  " + secs_text(finish), finish >= 0.0]]
 	for g in gates:
-		var gx: float = x0 + w * float(g[0])
-		var c: Color = GREEN if g[3] else RED
-		draw_rect(Rect2(gx - 2, y - 13, 4, 26), c)
+		var gx: float = lx0 + lw * float(g[0])
+		draw_rect(Rect2(gx - 2, y - 10, 4, 20), GREEN if g[2] else RED)
 		var al := HORIZONTAL_ALIGNMENT_CENTER
-		var lx := gx - 50
+		var tx := gx - 60
 		if float(g[0]) >= 1.0:
 			al = HORIZONTAL_ALIGNMENT_RIGHT
-			lx = gx - 100
+			tx = gx - 120
 		elif float(g[0]) <= 0.0:
 			al = HORIZONTAL_ALIGNMENT_LEFT
-			lx = gx - 4
-		_text(Vector2(lx, y + 32), g[1], 14, Color.WHITE, al, 100, 0)
-		_text(Vector2(lx, y + 48), g[2], 13, MUTED, al, 100, 0)
-	var me := Vector2(x0 + w * frac, y)
-	draw_circle(me, 10, CombineHudKit.AMBER)
-	draw_circle(me, 7, Color.WHITE)
+			tx = gx - 4
+		_text(Vector2(tx, y + 28), g[1], 13, Color.WHITE if g[2] else MUTED, al, 120, 0)
+	var me := Vector2(lx0 + lw * frac, y)
+	draw_circle(me, 8, CombineHudKit.AMBER)
+	draw_circle(me, 5.5, Color.WHITE)
 
 
 func _cones(view: Vector2) -> void:

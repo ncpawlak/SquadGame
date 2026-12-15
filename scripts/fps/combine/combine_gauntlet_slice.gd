@@ -7,12 +7,13 @@ extends Node3D
 ## Run: godot --path . res://scenes/fps/combine/combine_gauntlet_slice.tscn
 ##   You start in the concourse. At the Gauntlet entry the approach card offers E Enter (a scored try) or Hold E
 ##   Practice. The doors seal behind you and the coach briefs you. Prospects run the course until you step onto the
-##   glowing start mark. E there drops you into a three-point stance; W goes, and the clock starts at the first laser
-##   (the try is spent now). Sprint the 40 m, take the cone start, round the cones on the path (the amber ring is the
-##   next one; a clipped cone tips over and costs +0.5 s), then E at the sled's grips and tap Space in rhythm to drive
-##   it 20 m. The exit doors open: through the exit gate ends the try and the scout card follows (Again / Practice /
-##   Concourse). Esc pauses: Abort rep is free before the clock starts and costs the try after.
-##   WASD move  Shift sprint  mouse look  E interact  Space drive the sled  Tab track  Esc pause
+##   glowing start mark. E there drops you into a three-point stance; on the coach's random GO (jumping early is a free
+##   false start) alternate A / D (LT / RT) to stride: cadence and rhythm drive his pace up to his SPEED cap, the same
+##   foot twice stumbles, and a quick first stride earns a launch bonus. The try is spent at GO. Then take the cone
+##   start, round the cones on the path (the amber ring is the next one; a clipped cone tips over and costs +0.5 s),
+##   then E at the sled's grips and tap Space in rhythm to drive it 20 m. The exit doors open: through the exit gate
+##   ends the try and the scout card follows (Again / Practice / Concourse). Esc pauses: Abort rep is free before GO.
+##   WASD move  Shift sprint  mouse look  E interact  A/D or LT/RT dash strides  Space sled  Tab track  Esc pause
 
 signal rep_finished(reps: Array)
 
@@ -26,7 +27,8 @@ const SLED_REACH := 1.6
 const APPROACH_REACH := 3.0
 const HOLD_SECS := 0.6
 const BEAT_SECS := 0.8
-const BRIEFING := "Stay on the dirt. Start mark, E for your stance, W to go: 40 yards flat out, then round every cone " + \
+const BRIEFING := "Stay on the dirt. Start mark, E for your stance, and wait for GO - then alternate A and D (or the " + \
+	"triggers) to drive your feet: 40 yards flat out, then round every cone " + \
 	"on the path - amber ring is the next one, and a cone down costs you. Sled's last: grab the grips and drive it " + \
 	"twenty metres with Space. Out the exit gate stops the clock on the day."
 const STANCE_CLIP := &"ready_stance_a"
@@ -53,8 +55,13 @@ const BOARD_PROGRESS := 3.0 / 6.0
 const CALL_SECS := 1.6
 const PARS := {&"dash": CombineScoring.DASH_PAR, &"cones": CombineScoring.CONE_PAR, &"sled": FpsSledDrill.PAR_TIME}
 const HELP := "WASD move (A/D turn while walking)   Shift sprint   Mouse look   E interact   Space drive the sled   Esc pause"
+const DASH_HELP := "A / D  or  LT / RT  alternate strides   Mouse look locked in the lane   Esc pause"
 ## A/D while moving forward turns his heading (rad/s at full stick), so he steers without the mouse.
 const KEY_TURN := 2.4
+## In the stance the coach calls "Set" and GO comes after a random delay in this range (s).
+const GO_DELAY_MIN := 1.0
+const GO_DELAY_MAX := 2.5
+const LANE_YAW := -PI * 0.5
 
 @export var spawn_npcs := true
 @export var seed_value := 2026
@@ -86,6 +93,15 @@ var _e_down := false
 var _e_hold := 0.0
 var _hud_sig := ""
 var _launch_t := -1.0
+## The interactive dash's stride model (from GO to the 40 m laser).
+var stride: CombineDashStride
+## Seconds to GO while he is set (-1 when no call is coming).
+var go_in := -1.0
+var _rng := RandomNumberGenerator.new()
+## His script_input before the dash drove him down the lane (put back after).
+var _saved_input := {}
+var _driving := false
+var _trig: Array[bool] = [false, false]
 var _sled_t := -1.0
 var _sled_out_t := -1.0
 var _tap_pulse := 0.0
@@ -95,6 +111,7 @@ var _call_t := 0.0
 
 func _ready() -> void:
 	set_process(not manual)
+	_rng.seed = seed_value
 	CombineObjectives.register_steps(STATION, [
 		{"id": &"enter", "text": "Enter the Gauntlet"},
 		{"id": &"dash", "text": "40 m dash"},
@@ -309,6 +326,8 @@ func _input(event: InputEvent) -> void:
 				objectives.cycle()
 		KEY_SPACE:
 			used = tap()
+		KEY_A, KEY_D:
+			used = dash_input_live() and stride_press(0 if key == KEY_A else 1)
 	if used:
 		get_viewport().set_input_as_handled()
 
@@ -427,10 +446,13 @@ func _reset_props() -> void:
 	if s != null:
 		s.position.x = (CombineStations.find(STATION)["anchors"]["sled"] as Vector3).x
 	body.end_override()
+	_end_drive()
 	body.pace_hook = Callable()
 	body.lock_movement = false
 	_set_anim_rate(1.0)
 	_launch_t = -1.0
+	stride = null
+	go_in = -1.0
 	_sled_t = -1.0
 	_sled_out_t = -1.0
 	ring.visible = false
@@ -452,10 +474,11 @@ func take_stance(practice := false) -> void:
 	rep = CombineGauntletRep.new(practice)
 	rep.set_stance()
 	var m := anchor2("start_mark")
-	body.pin(Vector3(m.x - 0.2, 0, m.y), -PI * 0.5)
+	body.pin(Vector3(m.x - 0.2, 0, m.y), LANE_YAW)
 	body.pitch = -0.05
 	body.controls_enabled = true
 	body.play_override(STANCE_CLIP, true)
+	go_in = _rng.randf_range(GO_DELAY_MIN, GO_DELAY_MAX)
 	mode = Mode.REP
 
 
@@ -464,13 +487,14 @@ func stand_up() -> void:
 	if rep == null or rep.phase != CombineGauntletRep.Phase.SET:
 		return
 	rep = null
+	go_in = -1.0
 	body.end_override()
 	_set_anim_rate(1.0)
 	body.unpin()
 	mode = Mode.ROAM
 
 
-## Out of the stance: the clock starts (the try is spent now) and he drives off the line.
+## GO: the clock starts (the try is spent now). He stays down in the stance until his first stride (the launch).
 func go() -> void:
 	if rep == null:
 		return
@@ -479,10 +503,59 @@ func go() -> void:
 		return
 	if not rep.practice:
 		day.begin_rep(STATION)
-	body.play_override(LAUNCH_CLIP, false, LAUNCH_RATE)
-	_launch_t = 0.0
-	body.pace_hook = func(_sprint: bool) -> float: return float(body.move["sprint_speed"])
+	go_in = -1.0
+	stride = CombineDashStride.new(float(body.move["sprint_speed"]))
+	stride.start_go()
+	body.pace_hook = func(_sprint: bool) -> float: return stride.speed if stride != null else 0.0
 	_handle(ev)
+
+
+## A/D and LT/RT drive strides while he is set or on the dash.
+func dash_input_live() -> bool:
+	return not paused and mode == Mode.REP and rep != null \
+		and rep.phase in [CombineGauntletRep.Phase.SET, CombineGauntletRep.Phase.DASH]
+
+
+## One stride press on `foot` (0 left: A / LT, 1 right: D / RT). Before GO it is a false start (reset, no try).
+func stride_press(foot: int) -> bool:
+	if not dash_input_live():
+		return false
+	if rep.phase == CombineGauntletRep.Phase.SET:
+		go_in = _rng.randf_range(GO_DELAY_MIN, GO_DELAY_MAX)
+		call_out("FALSE START", CombineGauntletHud.RED)
+		toast("Coach: Hold it until GO. Reset - that one's free.")
+		return true
+	if stride == null:
+		return false
+	var e := stride.press(foot)
+	match e.get("type", ""):
+		"launch":
+			rep.launch_bonus = float(e["bonus"])
+			var good := rep.launch_bonus > 0.0
+			call_out("%s LAUNCH  -%.2f s" % [String(e["grade"]).to_upper(), rep.launch_bonus] if good
+				else "LATE OFF THE LINE", CombineGauntletHud.GREEN if good else CombineGauntletHud.MUTED)
+			banner("", Color.WHITE)
+			body.play_override(LAUNCH_CLIP, false, LAUNCH_RATE)
+			_launch_t = 0.0
+		"stumble":
+			call_out("STUMBLE", CombineGauntletHud.RED)
+	return not e.is_empty()
+
+
+## Down the lane on his strides: W held for him (yaw locked on the lane), paced by the stride model.
+func _begin_drive() -> void:
+	if _driving:
+		return
+	_driving = true
+	_saved_input = body.script_input
+	body.script_input = {"move": Vector2(0, -1), "sprint": true}
+
+
+func _end_drive() -> void:
+	if _driving:
+		body.script_input = _saved_input
+	_driving = false
+	_saved_input = {}
 
 
 func grab_sled() -> void:
@@ -501,9 +574,6 @@ func grab_sled() -> void:
 ## One Space tap (pad A) on the sled. True when it counted.
 func tap() -> bool:
 	if paused or rep == null or rep.phase != CombineGauntletRep.Phase.SLED:
-		if rep != null and rep.phase == CombineGauntletRep.Phase.SET and not paused:
-			go()
-			return true
 		return false
 	rep.tap()
 	_tap_pulse = 1.0
@@ -516,27 +586,44 @@ func _rep(delta: float) -> void:
 	if rep.phase == CombineGauntletRep.Phase.SET:
 		if not at_mark():
 			stand_up()
-		elif float((body.input_state().get("move", Vector2.ZERO) as Vector2).y) < -0.5:
-			go()
+		elif go_in >= 0.0:
+			go_in -= delta
+			if go_in <= 0.0:
+				go()
 		return
+	if rep.phase == CombineGauntletRep.Phase.DASH and stride != null:
+		_poll_triggers()
+		stride.step(delta)
+		body.yaw = LANE_YAW
 	_step_launch(delta)
 	_step_sled(delta)
 	_handle(rep.advance(delta, pos2()))
 	_place_ring()
 
 
+## LT / RT as stride feet: one stride per pull (edge, not hold).
+func _poll_triggers() -> void:
+	if manual or not InputMap.has_action(&"pad_ads"):
+		return
+	for i in 2:
+		var down := Input.is_action_pressed(&"pad_ads" if i == 0 else &"pad_fire")
+		if down and not _trig[i]:
+			stride_press(i)
+		_trig[i] = down
+
+
 func _step_launch(delta: float) -> void:
 	if _launch_t < 0.0:
 		return
 	_launch_t += delta
-	var k := clampf(_launch_t / LAUNCH_SECS, 0.0, 1.0)
-	body.position.x += LAUNCH_SPEED * k * delta
+	body.position.x += stride.speed * delta if stride != null else 0.0
 	if _launch_t >= LAUNCH_SECS:
 		_launch_t = -1.0
 		body.end_override()
 		_set_anim_rate(1.0)
 		body.unpin()
-		body.velocity = Vector3(LAUNCH_SPEED, 0, 0)
+		body.velocity = Vector3(stride.speed if stride != null else LAUNCH_SPEED, 0, 0)
+		_begin_drive()
 
 
 func _step_sled(delta: float) -> void:
@@ -573,6 +660,12 @@ func _handle(events: Array[Dictionary]) -> void:
 			"dash_done":
 				objectives.tick(&"dash")
 				body.pace_hook = Callable()
+				_end_drive()
+				body.unpin()
+				_launch_t = -1.0
+				if body._override in [STANCE_CLIP, LAUNCH_CLIP]:   # timed out still down in the stance
+					body.end_override()
+					_set_anim_rate(1.0)
 				var secs: float = e["secs"]
 				banner("%.2f s" % secs if secs >= 0.0 else "DASH TIMED OUT", Color.WHITE)
 				_note_best(&"dash", secs)
@@ -789,7 +882,7 @@ func prompt_text() -> String:
 		return ""
 	match rep.phase:
 		CombineGauntletRep.Phase.SET:
-			return "W  Go when ready   ·   E  Stand up"
+			return "Set... strides on GO   ·   E  Stand up"
 		CombineGauntletRep.Phase.TO_SLED:
 			return "E  Grab the sled" if near_sled() else ""
 	return ""
@@ -808,7 +901,9 @@ func drill_state() -> Dictionary:
 		&"dash":
 			var span := maxf(rep.finish_x - rep.line_x, 0.01)
 			s["dash"] = {"frac": clampf((pos2().x - rep.line_x) / span, 0.0, 1.0), "split": rep.split_secs,
-				"finish": rep.dash_secs}
+				"finish": rep.dash_secs, "stride": (stride if stride != null else CombineDashStride.new(float(body.move["sprint_speed"]))).hud_state()}
+			if rep.phase == CombineGauntletRep.Phase.SET and s["call"].is_empty():
+				s["call"] = {"text": "SET...", "color": CombineHudKit.AMBER}
 		&"cones":
 			if rep.phase == CombineGauntletRep.Phase.CONES:
 				s["clock"] = rep.clock + rep.cone_penalty()
@@ -873,10 +968,12 @@ func _update_hud(delta: float) -> void:
 	hud.set_prompt(prompt_text())
 	hud.crosshair.visible = false
 	hud.string_label.text = ""
-	hud.help_label.text = HELP
+	var dashing := mode == Mode.REP and rep != null and rep.phase in [CombineGauntletRep.Phase.SET, CombineGauntletRep.Phase.DASH]
+	hud.help_label.text = DASH_HELP if dashing else HELP
 	drill_hud.show_state(drill_state() if mode == Mode.REP and not paused else {})
 	if hud.prompt.visible and drill_hud.visible:
-		hud.prompt.position.y = hud.get_viewport().get_visible_rect().size.y - 300.0   # above the drill panel
+		# Above the drill panel (and the dash's stride pads).
+		hud.prompt.position.y = hud.get_viewport().get_visible_rect().size.y - (460.0 if dashing else 300.0)
 	var at := approach_station()
 	hud.show_approach(objectives.approach(at) if at != &"" else {}, _e_hold / HOLD_SECS if _e_down else 0.0)
 	hud.markers.set_markers(marker_list())

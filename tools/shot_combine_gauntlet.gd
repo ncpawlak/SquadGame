@@ -79,26 +79,42 @@ func _main() -> void:
 	free.current = false
 	cam.current = true
 
-	# 4. On the mark, down in the stance.
+	# 4. On the mark, down in the stance: SET, the foot pads dimmed until GO.
 	slice.teleport(slice.anchor2("start_mark"), -PI * 0.5)
 	_run(STEP)
 	slice.interact()
+	slice.go_in = 99.0   # hold the GO call for the shot
 	b.yaw = -PI * 0.5 + 0.5
 	b.pitch = -0.15
 	_run(2.0)
 	await _save("gauntlet_04_stance")
 
-	# 5. Go: the dash HUD mid-sprint.
+	# 5. GO: alternate strides (A / D) at ~7 per second, a great launch off the line, the cadence HUD mid-sprint.
 	b.yaw = -PI * 0.5
 	slice.go()
-	b.script_input = {"move": Vector2(0, -1), "sprint": true}
-	while slice.pos2().x < 55.0:
-		_run(STEP)
-		await process_frame
-	await _save("gauntlet_05_dash")
+	_run(STEP)
+	var foot := 0
+	var since := 1.0
+	var shot_launch := false
+	var stumbled := false
 	while slice.rep.phase == CombineGauntletRep.Phase.DASH:
+		if since >= 0.14:
+			slice.stride_press(foot)
+			foot = 1 - foot
+			since = 0.0
 		_run(STEP)
+		since += STEP
 		await process_frame
+		if not shot_launch and slice.pos2().x > slice.anchor2("start_mark").x + 3.0:
+			shot_launch = true
+			await _save("gauntlet_05a_launch")
+		if shot_launch and not stumbled and slice.pos2().x >= 55.0:
+			await _save("gauntlet_05_dash")
+			stumbled = true
+			slice.stride_press(1 - foot)   # same foot twice: a stumble
+			_run(0.1)
+			await process_frame
+			await _save("gauntlet_05b_stumble")
 
 	# 6. The cone course on the dirt weave: steer round the cones, clip one on purpose.
 	await _steer([Vector2(78, -62.5), Vector2(82, -58)], false)

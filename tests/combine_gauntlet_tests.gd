@@ -182,6 +182,68 @@ func test_runners_give_up_the_course_on_hold() -> void:
 
 # --- Slice ---------------------------------------------------------------------------------------------------
 
+func _strides(d: CombineDashStride, rate: float, secs: float, foot0 := 0) -> void:
+	var gap := 1.0 / rate
+	var since := gap
+	var foot := foot0
+	var t := 0.0
+	while t < secs:
+		if since >= gap:
+			d.press(foot)
+			foot = 1 - foot
+			since -= gap
+		d.step(DT)
+		since += DT
+		t += DT
+
+
+func test_stride_cadence_drives_speed_up_to_the_cap() -> void:
+	var fast := CombineDashStride.new(8.0)
+	fast.start_go()
+	_strides(fast, 10.0, 3.0)
+	check(is_equal_approx(fast.speed, 8.0), "mashing at 10/s tops out at his cap (%.2f)" % fast.speed)
+	check(fast.asked() > fast.cap, "and asks past the cap (nothing gained)")
+	var slow := CombineDashStride.new(8.0)
+	slow.start_go()
+	_strides(slow, 3.0, 3.0)
+	check(slow.speed < 5.0 and slow.speed > 2.0, "3 strides/s runs well short (%.2f)" % slow.speed)
+	var v := fast.speed
+	for i in 30:
+		fast.step(DT)
+	check(fast.speed < v - 1.0, "stopping the strides slows him")
+
+
+func test_stride_same_foot_stumbles_and_locks() -> void:
+	var d := CombineDashStride.new(8.0)
+	d.start_go()
+	_strides(d, 7.0, 2.0)
+	var v := d.speed
+	var foot := d.next_foot
+	var e := d.press(1 - foot)
+	check(e.get("type") == "stumble", "the same foot twice stumbles")
+	check(is_equal_approx(d.speed, v * (1.0 - CombineDashStride.STUMBLE_LOSS)), "and costs 35% of his pace")
+	check(d.press(foot).is_empty(), "presses are ignored while he recovers")
+	check(d.rhythm.back() == CombineDashStride.Mark.STUMBLE and d.flash > 0.0, "logged red and flashed")
+	for i in 12:
+		d.step(DT)
+	check(d.press(0).get("type") == "stride", "either foot picks him back up after the lock")
+
+
+func test_stride_launch_grades_and_false_start() -> void:
+	var early := CombineDashStride.new(8.0)
+	check(early.press(0).get("type") == "false_start", "a stride before GO is a false start")
+	var grades := {}
+	for wait in [0.1, 0.4, 0.8]:
+		var d := CombineDashStride.new(8.0)
+		d.start_go()
+		d.step(wait)
+		var e := d.press(1)
+		grades[wait] = [e.get("grade"), e.get("bonus")]
+	check(grades[0.1] == ["great", CombineDashStride.GREAT_BONUS], "inside 0.25 s is great (-0.08): %s" % [grades[0.1]])
+	check(grades[0.4] == ["good", CombineDashStride.GOOD_BONUS], "inside 0.5 s is good (-0.03)")
+	check(grades[0.8] == ["late", 0.0], "later earns nothing")
+
+
 func _slice() -> CombineGauntletSlice:
 	var s := CombineGauntletSlice.new()
 	s.manual = true
@@ -338,4 +400,60 @@ func test_practice_uses_no_try() -> void:
 	s.go()
 	_tick(s, 0.5)
 	check(s.day.tries_used(&"gauntlet") == 0 and s.rep.practice, "practice spends nothing")
+	s.queue_free()
+
+
+func test_dash_waits_for_go_and_runs_on_strides() -> void:
+	var s := _slice()
+	_enter(s)
+	s.teleport(s.anchor2("start_mark"))
+	_tick(s, 0.1)
+	s.interact()
+	check(s.go_in >= CombineGauntletSlice.GO_DELAY_MIN and s.go_in <= CombineGauntletSlice.GO_DELAY_MAX,
+		"the stance arms a random GO (%.2f s)" % s.go_in)
+	check(s.stride_press(0), "a stride before GO is taken...")
+	check(s.rep.phase == CombineGauntletRep.Phase.SET and s.day.tries_used(&"gauntlet") == 0,
+		"...as a false start: still set, no try spent")
+	check(not s.tap() and s.rep.phase == CombineGauntletRep.Phase.SET, "Space does not go any more")
+	var t := 0.0
+	while s.rep.phase == CombineGauntletRep.Phase.SET and t < 3.0:
+		s.tick(DT)
+		t += DT
+	check(s.rep.phase == CombineGauntletRep.Phase.DASH and s.day.tries_used(&"gauntlet") == 1, "GO comes and spends the try")
+	var x0 := s.pos2().x
+	_tick(s, 0.6)
+	check(absf(s.pos2().x - x0) < 0.01, "he stays down in the stance until his first stride")
+	s.body.script_input = {}
+	var foot := 0
+	t = 0.0
+	var since := 1.0
+	while s.rep.phase == CombineGauntletRep.Phase.DASH and t < 12.0:
+		if since >= 0.13:
+			s.stride_press(foot)
+			foot = 1 - foot
+			since = 0.0
+		s.tick(DT)
+		since += DT
+		t += DT
+		if s.rep.phase == CombineGauntletRep.Phase.DASH and absf(s.pos2().y - s.anchor2("start_mark").y) > 0.6:
+			check(false, "the strides keep him in his lane")
+			break
+	check(s.rep.dash_secs > 0.0 and s.rep.dash_secs < CombineScoring.DASH_LIMIT,
+		"alternating strides run the 40 (%.2f s)" % s.rep.dash_secs)
+	check(is_equal_approx(s.rep.launch_bonus, 0.0), "a late first stride (0.6 s) earns no launch bonus")
+	check(s.body.script_input.is_empty() and not s.body.pace_hook.is_valid(), "control is his again after the 40")
+	s.queue_free()
+
+
+func test_dash_great_launch_takes_off_its_bonus() -> void:
+	var s := _slice()
+	_enter(s)
+	s.teleport(s.anchor2("start_mark"))
+	_tick(s, 0.1)
+	s.interact()
+	s.go()
+	s.tick(DT)
+	s.stride_press(1)
+	check(s.rep.launch_bonus == CombineDashStride.GREAT_BONUS, "a stride right on GO is a great launch")
+	check(String(s.drill_state()["call"].get("text", "")).begins_with("GREAT LAUNCH"), "and the call says so")
 	s.queue_free()
