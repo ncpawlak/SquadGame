@@ -185,6 +185,12 @@ var _modes: Array[StringName] = []
 var _last := {}                 # pool key -> index of the chain picked last time (never twice running)
 var _first := true
 var grouped := false         # standing with others: the role's "beats"; alone, its "solo_beats" if it has them
+## func(clip) -> bool: the clip fits where the NPC stands (its floor footprint clear, a wall behind a lean). Chains
+## with a step that doesn't fit are never picked.
+var placement: Callable
+## func(clip) -> bool: an NPC close by is playing the clip already; picked only when nothing else fits.
+var taken: Callable
+var _last_clip := &""
 
 
 ## `clips` maps each clip name to [length in seconds, loops] (CombineNpcDirector.clip_table reads it off a model).
@@ -337,6 +343,7 @@ func _next() -> Dictionary:
 		_queue.append({"clip": FALLBACK, "dur": 2.0, "rate": 1.0, "at": 0.0, "blend": BLEND, "move": 0.0,
 				"beats": false, "beat": false})
 	var c: Dictionary = _queue.pop_front()
+	_last_clip = c["clip"]
 	if _first:
 		_first = false
 		if c["at"] == 0.0:    # desync: a group never starts in step
@@ -367,18 +374,28 @@ func _refill() -> void:
 	_queue.append_array(_expand(_pick(_def["activities"], "activities"), false))
 
 
-## A weighted chain from `pool`, never the one picked last time from the same pool.
+## A weighted chain from `pool`, never the one picked last time from the same pool. Chains with a step `placement`
+## rules out are never picked (none left: an empty chain, so the FALLBACK idle plays); of the rest, ones that would
+## copy a neighbour (`taken`) or repeat the clip just played are only picked when nothing else is left.
 func _pick(pool: Array, key: String) -> Array:
 	var last: int = _last.get(key, -1) if pool.size() > 1 else -1
-	var total := 0.0
+	var fits: Array[int] = []
+	var fresh: Array[int] = []
 	for i in pool.size():
-		if i != last:
-			total += float(pool[i]["w"])
-	var r := _rng.randf() * total
-	var pick := 0
-	for i in pool.size():
-		if i == last:
+		if i == last or not _chain_ok(pool[i]["chain"], false):
 			continue
+		fits.append(i)
+		if _chain_ok(pool[i]["chain"], true):
+			fresh.append(i)
+	var cands := fresh if not fresh.is_empty() else fits
+	if cands.is_empty():
+		return []
+	var total := 0.0
+	for i in cands:
+		total += float(pool[i]["w"])
+	var r := _rng.randf() * total
+	var pick := cands[0]
+	for i in cands:
 		pick = i
 		r -= float(pool[i]["w"])
 		if r < 0.0:
@@ -387,11 +404,44 @@ func _pick(pool: Array, key: String) -> Array:
 	return pool[pick]["chain"]
 
 
+## Every step of `chain` has a clip that fits here (and with `fresh`, one no neighbour plays and, for the first step,
+## not the clip just played).
+func _chain_ok(chain: Array, fresh: bool) -> bool:
+	for k in chain.size():
+		if not _variants(chain[k]).any(func(c: StringName) -> bool: return _fits(c, fresh, k == 0)):
+			return false
+	return true
+
+
+func _fits(clip: StringName, fresh: bool, first: bool) -> bool:
+	if not _clips.has(clip):
+		return not fresh    # missing clips are skipped (with a warning) by _expand
+	if placement.is_valid() and not placement.call(clip):
+		return false
+	if fresh and ((first and clip == _last_clip) or (taken.is_valid() and taken.call(clip))):
+		return false
+	return true
+
+
+func _variants(s: Dictionary) -> Array[StringName]:
+	var out: Array[StringName] = []
+	var c: Variant = s["c"]
+	for v in (c if c is Array else [c]):
+		out.append(StringName(v))
+	return out
+
+
 func _expand(chain: Array, beat: bool) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	for s in chain:
-		var c: Variant = s["c"]
-		var clip := StringName(c[_rng.randi_range(0, c.size() - 1)] if c is Array else c)
+	for k in chain.size():
+		var s: Dictionary = chain[k]
+		var vs := _variants(s)
+		if vs.size() > 1:
+			var ok := vs.filter(func(c: StringName) -> bool: return _fits(c, true, k == 0))
+			if ok.is_empty():
+				ok = vs.filter(func(c: StringName) -> bool: return _fits(c, false, k == 0))
+			vs.assign(ok if not ok.is_empty() else vs)
+		var clip: StringName = vs[_rng.randi_range(0, vs.size() - 1)]
 		if not _clips.has(clip):
 			push_warning("CombineNpcSchedule: no clip %s" % clip)
 			continue
@@ -409,14 +459,13 @@ func _expand(chain: Array, beat: bool) -> Array[Dictionary]:
 			cue["dur"] = n * length / absf(rate)
 			out.append(cue)
 			continue
-		for k in n:
+		for r in n:
 			var e := cue.duplicate()
 			e["dur"] = length / absf(rate)
-			if k > 0:
+			if r > 0:
 				e["blend"] = REPEAT_BLEND
 			out.append(e)
 	return out
-
 
 func _loops(clip: StringName) -> bool:
 	return _clips.has(clip) and bool(_clips[clip][1])
