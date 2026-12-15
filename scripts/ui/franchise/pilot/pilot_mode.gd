@@ -24,6 +24,8 @@ const LAYER_WORLD := PilotBody.LAYER_WORLD
 const LAYER_SOLDIERS := PilotBody.LAYER_SOLDIERS
 ## Body more than this far from his Combatant at a frame: the engine moved him (respawn, new round), follow it.
 const TELEPORT_M := 6.0
+## Sideways speed (m/s) that counts as a strafe for the AI's dice (his Agility dodge).
+const STRAFE_SPEED := 1.2
 
 var viewer: MatchViewer3D
 var pilot: MatchPilot
@@ -32,11 +34,15 @@ var camera: Camera3D
 var weapon: FpsWeapon
 var colliders: FpsArena
 var hud: PilotHud
+var menu: PilotMenu
 var spectate: PilotSpectate
 var _root: Node3D
 var _proxies := {}   # soldier id -> Proxy
 var _prev_hp := 100.0
 var _clock := 0.0
+## The enemy in his crosshair at his last shot, and how far (FpsWeapon asks spread_mult_hook before every shot).
+var _probe: MatchEngine.Combatant = null
+var _probe_dist := 30.0
 
 
 ## Puts a person in control of soldier `soldier_id` in `v` (called from the viewer's _ready).
@@ -70,11 +76,18 @@ func _ready() -> void:
 	body.setup(c.soldier if c != null else null)
 	body.pace_hook = _pace
 	body.fire_gate = _fighting
-	body.shot_fired.connect(func(_hit: Dictionary) -> void: pilot.fired(1))
+	body.shot_fired.connect(func(_hit: Dictionary) -> void: pilot.fired(_probe, _probe_dist, weapon.follow_up))
+	body.reload_started.connect(func(_d: float) -> void: pilot.reload_started())
 	weapon = body.weapon
 	weapon.mag_limit = MatchEngine.mag_size()
 	weapon.ammo = weapon.mag_size()
 	weapon.infinite_reserve = true
+	weapon.spread_mult_hook = _shot_spread
+	var tiers := pilot.ability_tiers()   # his ability knobs on the rifle (the old FpsMatchGame._wire_unit)
+	weapon.reload_mult = FpsAbilityFx.reload_mult(tiers)
+	weapon.headshot_bonus = FpsAbilityFx.headshot_bonus(tiers)
+	weapon.move_cut = FpsAbilityFx.move_cut(tiers)
+	weapon.fatigue_cut = FpsAbilityFx.fatigue_cut(tiers)
 	camera = body.camera
 	if c != null:
 		body.spawn(Vector3(c.pos.x, 0.0, c.pos.y), atan2(-c.facing.x, -c.facing.y))
@@ -96,9 +109,11 @@ func _exit_tree() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
-## Every key is his while he plays (the watch keys - speed, views, pause - do not apply); Esc frees the mouse, Q swaps the
-## shoulder. While he is down, left / right click switch the teammate followed.
+## Every key is his while he plays (the watch keys - speed, views, pause - do not apply); Esc opens the menu (PilotMenu),
+## Q swaps the shoulder. While he is down, left / right click switch the teammate followed.
 func _unhandled_input(event: InputEvent) -> void:
+	if menu != null:
+		return
 	if event is InputEventMouseButton and event.pressed and spectate.spectating() \
 			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		match (event as InputEventMouseButton).button_index:
@@ -113,7 +128,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match (event as InputEventKey).physical_keycode:
 			KEY_ESCAPE:
-				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+				open_menu()
 			KEY_Q:
 				body.shoulder = -body.shoulder
 		get_viewport().set_input_as_handled()
@@ -125,9 +140,39 @@ func look_at_point(at: Vector3) -> void:
 		body.look_at_point(at)
 
 
-## The match is live (not between rounds, at a card or over): he may move and shoot.
+## The match is live (not between rounds, at a card, paused or over): he may move and shoot.
 func _fighting() -> bool:
-	return not viewer.engine.finished and not viewer._hold and viewer._clock >= viewer._hold_until
+	return not viewer.engine.finished and not viewer._hold and not viewer.paused and viewer._clock >= viewer._hold_until
+
+
+## Pauses the match under the Esc menu.
+func open_menu() -> void:
+	if menu == null and not viewer.engine.finished:
+		menu = PilotMenu.open(self)
+
+
+## Hands him back to the match AI and the viewer back to watching (the menu's Hand over / Sim to End). The engine's AI
+## picks him up at its next tick and the viewer animates his actor from snapshots again.
+func release() -> void:
+	if viewer._pilot != self:
+		return
+	viewer._pilot = null
+	viewer._bar.visible = true
+	var a: SoldierActor = viewer.actors.get(pilot.soldier_id)
+	if a != null:
+		a.drive_speed = -1.0
+		a.drive_move = Vector3.ZERO
+		a.held_clip = &""
+		if a.model != null:
+			a.model.visible = true
+	if menu != null:
+		menu.queue_free()
+		menu = null
+	hud.queue_free()
+	_root.queue_free()
+	viewer.cam.camera.current = true
+	viewer.cam.snap()
+	queue_free()   # _exit_tree detaches MatchPilot and frees the mouse
 
 
 ## His pace is the sim's own (his Speed, fatigue and the weather, MatchEngine._step_rate) so he is no faster than the
@@ -148,7 +193,7 @@ func frame(delta: float) -> void:
 	var alive := c != null and c.alive
 	if c != null and Vector2(body.position.x, body.position.z).distance_to(c.pos) > TELEPORT_M:
 		body.spawn(Vector3(c.pos.x, 0.0, c.pos.y), body.yaw)
-	body.controls_enabled = alive
+	body.controls_enabled = alive and menu == null
 	body.fatigue = c.fatigue if c != null else 0.0
 	body.actor = viewer.actors.get(pilot.soldier_id)
 	body.step(delta, _fighting())
@@ -157,6 +202,9 @@ func frame(delta: float) -> void:
 	pilot.sprinting = body.sprinting
 	pilot.reloading = weapon.reloading
 	pilot.mag = weapon.ammo
+	pilot.kneeling = body.kneeling
+	var right := Vector3(cos(body.rotation.y), 0.0, -sin(body.rotation.y))
+	pilot.strafing = absf(body.velocity.dot(right)) > STRAFE_SPEED
 	_drive_actor(c)
 	if c != null and not c.alive and not spectate.dead:
 		spectate.begin(_clock)
@@ -200,6 +248,12 @@ func on_kill(e: Dictionary) -> void:
 		spectate.headshot = bool(e.get("headshot", false))
 
 
+## A shot event from the engine: a burst at him shows where it came from.
+func on_shot(e: Dictionary) -> void:
+	if int(e.get("target", -1)) == pilot.soldier_id and hud != null:
+		hud.incoming(e["from"], int(e.get("hits", 0)) > 0)
+
+
 ## A camera spot `want` looking at `pivot`, pulled in front of any wall between them (PilotSpectate).
 func clear_view(pivot: Vector3, want: Vector3) -> Vector3:
 	return body.clear_view(pivot, want)
@@ -225,6 +279,14 @@ func _sync_proxies() -> void:
 		var on: bool = c != null and c.alive and viewer.engine.squads[c.team].has(c)
 		px.collision_layer = LAYER_SOLDIERS if on else 0
 		px.position = (viewer.actors[id] as SoldierActor).position
+
+
+## FpsWeapon's spread_mult_hook before each of his shots: remembers who is in his crosshair, and the engine's dice for
+## that shot become his cone (1 / MatchPilot.hit_mult).
+func _shot_spread(dist: float, target: Node) -> float:
+	_probe = viewer._by_id.get((target as Proxy).soldier_id) if target is Proxy else null
+	_probe_dist = dist
+	return FpsAbilityFx.spread_mult(pilot.hit_mult(_probe, dist, weapon.is_fresh(), weapon.follow_up))
 
 
 ## A bullet of his hit soldier `id`. Lands in the engine now; a kill is shown at once, where the person saw him fall.
@@ -266,3 +328,15 @@ class Proxy extends StaticBody3D:
 
 	func is_headshot(world_pos: Vector3) -> bool:
 		return world_pos.y - global_position.y >= PilotMode.HEAD_Y
+
+	## His ratings and how fast he moves, for FpsWeapon's graze (a fast mover at a run takes a little less).
+	func rating_stats() -> Dictionary:
+		var c: MatchEngine.Combatant = mode.viewer._by_id.get(soldier_id)
+		return c.soldier.effective_stats() if c != null else {}
+
+	func move_fraction_now() -> float:
+		var c: MatchEngine.Combatant = mode.viewer._by_id.get(soldier_id)
+		if c == null:
+			return 0.0
+		var top := mode.viewer.engine._step_rate(c) * c.sprint
+		return clampf(c.pos.distance_to(c.prev_pos) / maxf(top, 0.01), 0.0, 1.0)
