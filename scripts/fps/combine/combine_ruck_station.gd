@@ -9,6 +9,11 @@ extends Node
 ## 3 tries; the score feeds the Gauntlet's ENDURANCE) -> four corner splits -> the lap ends crossing the line from the
 ## east -> scout card (Ruck again / Practice / Back to concourse) -> the doors open and he walks the back lane out.
 ## Three prospects (pacers) run the loop the whole time so he can pace off them.
+##
+## Second wind (like the reload drill's green zone): a green band at a random spot on the stamina meter, seeded per lap.
+## Interact (E / pad A) while his stamina is inside it: WIND_SECS of sprinting that drains nothing. Out of it: a miss,
+## WIND_COOLDOWN before the next press counts; after a second wind the band is dark for WIND_REARM. Either way it then
+## comes back at a new random spot, where his tank is heading (and a band he has passed and turned away from moves).
 
 const ID := &"ruck"
 const TOE_REACH := 1.0
@@ -18,7 +23,8 @@ const BOARD_PROGRESS := 1.0 / 6.0
 const COACH := "Coach Okafor"
 const SCOUT := "Scout Okafor"
 const BRIEFING := "Out lane to the toe line, E. On GO ruck one lap of the perimeter: 676 m, four corners, finish back " + \
-	"across this line. Sprinting drains stamina; run it dry and you're gassed until it's back to a quarter. Pace it."
+	"across this line. Sprinting drains stamina; run it dry and you're gassed until it's back to a quarter. " + \
+	"Hit E (pad A) while your stamina is in the green: a 3 s second wind, sprinting free. Miss and it moves."
 ## The prospects running the loop: name, steady pace (m/s), lane offset (m, + outside), start distance (m).
 const PACERS := [
 	{"name": "Reyes", "pace": 5.6, "offset": 1.6, "d0": 40.0},
@@ -29,6 +35,15 @@ const PACERS := [
 const PACER_RUN := 38.0
 const PACER_WALK := 7.0
 const PACER_WALK_SPEED := 1.9
+## The second wind: seconds of free sprint, the band's width and the span it is rolled in (stamina fraction), the
+## cooldown after a miss and how long the HUD flashes the result.
+const WIND_SECS := 3.0
+const WIND_WIDTH := 0.14
+const WIND_SPAN := Vector2(0.08, 0.66)
+const WIND_COOLDOWN := 2.0
+const WIND_FLASH := 0.8
+## After a second wind runs out the band is dark this long (so hits can't chain into a whole lap of sprinting).
+const WIND_REARM := 4.0
 
 enum Mode { OFF, BEAT, ROAM, RUN, CARD, OUT }
 
@@ -42,6 +57,18 @@ var visit_try := 0
 ## Fastest finished split time per corner (index 0..3, 4 = finish) over his scored laps, for the steps widget.
 var best_splits := {}
 var pacers: Array[Dictionary] = []
+## The second wind band (stamina fraction lo, hi), the free-sprint and miss-cooldown clocks, this lap's tally.
+var wind := Vector2(0.3, 0.42)
+var wind_t := 0.0
+var wind_cd := 0.0
+var wind_hits := 0
+var wind_misses := 0
+var wind_rng := RandomNumberGenerator.new()
+var wind_rearm := WIND_REARM
+var _wind_hold := 0.0
+var _wind_flash := 0.0
+var _wind_last_hit := false
+var _laps := 0
 var _beat_t := 0.0
 var _t := 0.0
 
@@ -138,6 +165,9 @@ func interact() -> bool:
 	if mode == Mode.ROAM and at_toe():
 		start_lap(s.objectives.practice or s.day.tries_left(ID) <= 0)
 		return true
+	if mode == Mode.RUN and rep != null and rep.is_live():
+		second_wind()
+		return true
 	return false
 
 
@@ -232,6 +262,8 @@ func start_lap(practice := false) -> void:
 	s.body.controls_enabled = true
 	s.body.revive()   # every lap starts on a full tank
 	rep = CombineRuckRep.new(practice)
+	_laps += 1
+	reset_wind(("ruck_wind_%d_%d" % [_laps, s.day.tries_used(ID)]).hash())
 	mode = Mode.RUN
 	_handle(rep.start())
 
@@ -351,6 +383,7 @@ func tick(delta: float) -> void:
 			if s.hud.briefing.visible and Vector2(s.body.velocity.x, s.body.velocity.z).length() > 0.6:
 				s.hud.briefing.visible = false
 		Mode.RUN:
+			_tick_wind(delta)
 			_handle(rep.advance(delta, s.pos2()))
 		Mode.OUT:
 			if s.in_concourse():
@@ -390,7 +423,92 @@ func lap_state() -> Dictionary:
 		"lap": CombineRuckRep.lap_length(), "corners": corners, "stamina": b.stamina_fraction(), "unlock": 0.25,
 		"gassed": b._stamina_locked, "sprinting": b.sprinting, "count": rep.counting() if rep != null else 0,
 		"practice": s.objectives.practice, "you": s.pos2(), "pacers": tags,
+		"wind": wind, "wind_t": wind_t, "wind_secs": WIND_SECS, "wind_cd": wind_cd,
+		"wind_flash": _wind_flash / WIND_FLASH, "wind_hit": _wind_last_hit, "wind_key": "E / A",
 	}
+
+
+# --- Second wind ---------------------------------------------------------------------------------------------------
+
+## A fresh lap: the band's rng is seeded for this lap and the first band rolled.
+func reset_wind(seed_value: int) -> void:
+	wind_rng.seed = seed_value
+	wind_t = 0.0
+	wind_cd = 0.0
+	wind_hits = 0
+	wind_misses = 0
+	_wind_flash = 0.0
+	wind = roll_wind(wind_rng, -1.0)
+
+
+## A random band (lo, hi) inside WIND_SPAN that his tank is heading for from `at` (his stamina; < 0 anywhere): `trend`
+## -1 draining (below him, if there is room), +1 refilling (above him, if there is room), 0 gassed or out of room (low,
+## under the 25% unlock a gassed tank refills to).
+static func roll_wind(rng: RandomNumberGenerator, at: float, trend := -1) -> Vector2:
+	var lo_min := WIND_SPAN.x
+	var lo_max := WIND_SPAN.y - WIND_WIDTH
+	if at >= 0.0 and trend < 0:
+		lo_max = minf(lo_max, at - WIND_WIDTH * 1.25)
+	elif at >= 0.0 and trend > 0:
+		lo_min = maxf(lo_min, at + WIND_WIDTH * 0.25)
+	if at >= 0.0 and (trend == 0 or lo_max < lo_min + 0.02):
+		lo_min = WIND_SPAN.x
+		lo_max = WIND_SPAN.x + 0.04
+	var lo := rng.randf_range(lo_min, lo_max)
+	return Vector2(lo, lo + WIND_WIDTH)
+
+
+## Interact on a live lap: a hit inside the band is WIND_SECS of free sprint; a press outside it is a miss and a
+## WIND_COOLDOWN. Presses during the second wind, the re-arm or the cooldown do nothing. Returns whether it was a hit.
+func second_wind() -> bool:
+	if wind_t > 0.0 or wind_cd > 0.0:
+		return false
+	var f := s.body.stamina_fraction()
+	var hit := f >= wind.x and f <= wind.y
+	if hit:
+		wind_t = WIND_SECS
+		_wind_hold = s.body.stamina
+		_hold_stamina()
+		wind_hits += 1
+	else:
+		wind_cd = WIND_COOLDOWN
+		wind_misses += 1
+	_wind_last_hit = hit
+	_wind_flash = WIND_FLASH
+	return hit
+
+
+## During the second wind his tank stays where he hit it and the gassed lock is off (PilotBody drains a step at a time;
+## this runs after each step).
+func _hold_stamina() -> void:
+	s.body.stamina = maxf(s.body.stamina, _wind_hold)
+	s.body._stamina_locked = false
+
+
+## Where his tank is going: -1 sprinting it down, +1 refilling, 0 gassed.
+func _trend() -> int:
+	if s.body._stamina_locked:
+		return 0
+	return -1 if s.body.sprinting else 1
+
+
+func _tick_wind(delta: float) -> void:
+	if wind_cd > 0.0:
+		wind_cd = maxf(0.0, wind_cd - delta)
+		if wind_cd <= 0.0:
+			wind = roll_wind(wind_rng, s.body.stamina_fraction(), _trend())
+	elif wind_t <= 0.0:
+		# A band he has gone past and is heading away from moves to where he is going.
+		var f := s.body.stamina_fraction()
+		var tr := _trend()
+		if (tr < 0 and f < wind.x) or (tr > 0 and f > wind.y):
+			wind = roll_wind(wind_rng, f, tr)
+	_wind_flash = maxf(0.0, _wind_flash - delta)
+	if wind_t > 0.0:
+		_hold_stamina()
+		wind_t = maxf(0.0, wind_t - delta)
+		if wind_t <= 0.0:
+			wind_cd = wind_rearm
 
 
 # --- Pacers ------------------------------------------------------------------------------------------------------------

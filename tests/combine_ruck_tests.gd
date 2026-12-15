@@ -2,7 +2,8 @@ extends SceneTree
 ## Combine 2.0 station 4, the Ruck Track: the lap logic (CombineRuckRep), its own 3 tries (a CombineDay sub-station of
 ## the Gauntlet: a ruck lap never spends a Gauntlet try, its score still feeds ENDURANCE), the outer perimeter wall, and
 ## the station flow in CombineRangeSlice (approach card, sealed doors, the toe line countdown, GO spends the try, the
-## scripted lap, the scout card, Abort rep, the back lane out) on the real PilotBody stamina, unarmed.
+## scripted lap, the scout card, Abort rep, the back lane out) on the real PilotBody stamina, unarmed, and the second wind
+## (the green band on the stamina meter: a hit is 3 s of free sprint, a miss a cooldown; the band seeded per lap).
 ## Run: godot --headless --path . --script res://tests/combine_ruck_tests.gd   (ONLY=test_a,test_b for a subset)
 
 const DT := 1.0 / 30.0
@@ -224,6 +225,96 @@ func test_lap_flow_spends_try_and_shows_card() -> void:
 	s.teleport(Vector2(0, 0))
 	_tick(s, DT)
 	check(not s.ruck.owns() and s.objectives.active == &"", "out in the concourse: done")
+	s.queue_free()
+
+
+## On the line, through the count, live at the start of the first straight.
+func _live_lap(s: CombineRangeSlice) -> void:
+	_to_ruck_gate(s)
+	_tick(s, DT)
+	s.approach_enter(false)
+	_tick(s, 1.0)
+	s.teleport(s.ruck.toe2(), 0.0)
+	_tick(s, DT)
+	s.interact()
+	_tick(s, 3.6)
+	s.teleport(Vector2(-3, -80), PI * 0.5)
+
+
+func test_band_rolls_where_the_tank_is_heading() -> void:
+	var rng := RandomNumberGenerator.new()
+	for i in 200:
+		rng.seed = i
+		var any := CombineRuckStation.roll_wind(rng, -1.0)
+		check(any.x >= CombineRuckStation.WIND_SPAN.x and any.y <= CombineRuckStation.WIND_SPAN.y + 0.001, "in the span")
+		check(is_equal_approx(any.y - any.x, CombineRuckStation.WIND_WIDTH), "the band's width")
+		check(CombineRuckStation.roll_wind(rng, 0.7, -1).y < 0.7, "draining: below him")
+		check(CombineRuckStation.roll_wind(rng, 0.3, 1).x > 0.3, "refilling: above him")
+		check(CombineRuckStation.roll_wind(rng, 0.05, 0).y <= 0.27, "gassed: by the 25% unlock")
+	var a := RandomNumberGenerator.new()
+	var b := RandomNumberGenerator.new()
+	a.seed = 42
+	b.seed = 42
+	check(CombineRuckStation.roll_wind(a, -1.0) == CombineRuckStation.roll_wind(b, -1.0), "seeded: the same band")
+
+
+func test_second_wind_hit_sprints_free_for_three_seconds() -> void:
+	var s := _slice()
+	_live_lap(s)
+	var r := s.ruck
+	check(r.rep.is_live(), "live")
+	check(r.hud.state.get("wind", Vector2.ZERO) == r.wind and r.hud.state.get("wind_key", "") == "E / A",
+		"the band and its key are on the meter")
+	# Drained into the band and gassed: the hit lifts the lock and holds the tank where it is.
+	r.wind = Vector2(0.1, 0.24)
+	s.body.stamina = s.body.move["stamina_max"] * 0.15
+	s.body._stamina_locked = true
+	var held := s.body.stamina
+	check(s.interact(), "E on a live lap is the second wind")
+	check(r.wind_t == CombineRuckStation.WIND_SECS and r.wind_hits == 1, "a hit: 3 s of second wind")
+	s.body.script_input = {"move": Vector2(0, -1), "sprint": true}
+	_tick(s, 1.0)
+	check(s.body.sprinting and not s.body._stamina_locked, "sprinting, ungassed")
+	check(is_equal_approx(s.body.stamina, held), "the tank doesn't drain (%.1f vs %.1f)" % [s.body.stamina, held])
+	check(s.ruck.hud.state["wind_t"] > 0.0 and s.ruck.hud.state["wind_hit"], "the HUD counts it down")
+	check(not r.second_wind(), "a press during the wind does nothing")
+	check(r.wind_hits == 1 and r.wind_misses == 0, "nor counts")
+	_tick(s, 2.2)
+	check(r.wind_t == 0.0 and r.wind_cd > 0.0, "over after 3 s, then the band re-arms")
+	check(s.body.stamina < held, "draining again")
+	_tick(s, CombineRuckStation.WIND_REARM)
+	check(r.wind_cd == 0.0 and r.wind != Vector2(0.1, 0.24), "back at a new spot")
+	s.body.script_input = {}
+	s.queue_free()
+
+
+func test_second_wind_miss_cools_down_and_moves() -> void:
+	var s := _slice()
+	_live_lap(s)
+	var r := s.ruck
+	r.wind = Vector2(0.3, 0.44)
+	s.body.stamina = s.body.move["stamina_max"] * 0.9
+	check(not r.second_wind(), "out of the band: a miss")
+	check(r.wind_misses == 1 and r.wind_t == 0.0 and r.wind_cd == CombineRuckStation.WIND_COOLDOWN, "the 2 s cooldown")
+	s.body.stamina = s.body.move["stamina_max"] * 0.35
+	check(not r.second_wind() and r.wind_misses == 1, "mashing in the cooldown does nothing, even in the band")
+	_tick(s, CombineRuckStation.WIND_COOLDOWN + 0.1)
+	check(r.wind_cd == 0.0 and r.wind != Vector2(0.3, 0.44), "after the cooldown the band moves")
+	s.queue_free()
+
+
+func test_second_wind_band_seeded_per_lap() -> void:
+	var s := _slice()
+	var r := s.ruck
+	r.reset_wind(("ruck_wind_%d_%d" % [1, 0]).hash())
+	var first := r.wind
+	r.reset_wind(("ruck_wind_%d_%d" % [1, 0]).hash())
+	check(r.wind == first, "the same lap seed: the same band")
+	r.reset_wind(("ruck_wind_%d_%d" % [2, 1]).hash())
+	var other := r.wind
+	r.reset_wind(("ruck_wind_%d_%d" % [3, 2]).hash())
+	check(r.wind != first or other != first, "other laps: other bands")
+	check(r.wind_hits == 0 and r.wind_t == 0.0 and r.wind_cd == 0.0, "a fresh lap starts clean")
 	s.queue_free()
 
 

@@ -7,7 +7,9 @@ extends Control
 ##
 ## state: {clock (s), live (bool), pace, avg, par, elite, top (m/s, the bar's right end), dist, lap (m), corners [m],
 ##   stamina (0..1), unlock (0..1), gassed, sprinting, count (3..1 on the line, 0 after GO), practice,
-##   you (Vector2, XZ), pacers [{name, pos Vector2, ahead (m, + ahead)}]}
+##   you (Vector2, XZ), pacers [{name, pos Vector2, ahead (m, + ahead)}],
+##   wind (Vector2 lo, hi: the second-wind band on the stamina meter), wind_t / wind_secs (free sprint left / full),
+##   wind_cd (miss cooldown, s), wind_flash (1..0 after a press), wind_hit (that press hit), wind_key ("E / A")}
 
 const STRIP := Vector2(660, 172)
 const MAP := Vector2(220, 196)
@@ -131,15 +133,46 @@ func _draw_strip(r: Rect2) -> void:
 	_text(Vector2(x0, y + 98), "%spar %.1f   elite %.1f" % [avg_txt, par, elite], 12, UiKit.MUTED, null,
 		HORIZONTAL_ALIGNMENT_CENTER, w)
 	# Stamina: the 25% tick is where a dry tank unlocks sprinting again.
+	# The second-wind band (green; grey while a miss cools down) and, during a second wind, a green tank and its clock.
 	var st := stamina_state(gassed, state.get("sprinting", false))
+	var wind_t := float(state.get("wind_t", 0.0))
+	var wind_cd := float(state.get("wind_cd", 0.0))
+	if wind_t > 0.0:
+		st = ["SECOND WIND  %.1fs" % wind_t, UiKit.GOOD]
 	_caps(Vector2(x0, y + 122), "STAMINA")
 	_caps(Vector2(x0 + 70, y + 122), st[0], st[1])
 	var sbar := Rect2(x0, y + 130, w, 12)
 	var frac := clampf(float(state.get("stamina", 1.0)), 0.0, 1.0)
 	draw_rect(sbar, Color(1, 1, 1, 0.08))
+	var wb: Vector2 = state.get("wind", Vector2.ZERO)
+	var band_r := Rect2(sbar.position.x + sbar.size.x * wb.x, sbar.position.y - 4, sbar.size.x * (wb.y - wb.x), sbar.size.y + 8)
+	var band_c := Color(GREY, 0.6) if wind_cd > 0.0 else UiKit.GOOD
+	if live and wb != Vector2.ZERO and wind_t <= 0.0:
+		draw_rect(band_r, Color(band_c, 0.28))
 	draw_rect(Rect2(sbar.position, Vector2(sbar.size.x * frac, sbar.size.y)), st[1])
+	if live and wb != Vector2.ZERO and wind_t <= 0.0:
+		draw_rect(band_r, band_c, false, 2.0)
+	if wind_t > 0.0:
+		var left := wind_t / maxf(float(state.get("wind_secs", 3.0)), 0.01)
+		draw_rect(Rect2(sbar.position.x, sbar.end.y + 2, sbar.size.x * left, 3), UiKit.GOOD)
 	var ux := sbar.position.x + sbar.size.x * float(state.get("unlock", 0.25))
 	draw_rect(Rect2(ux - 1, sbar.position.y - 3, 2, sbar.size.y + 6), Color.WHITE)
+	if live:
+		var key := str(state.get("wind_key", "E / A"))
+		var hint := "[%s]  SECOND WIND IN THE GREEN" % key
+		var hint_c := UiKit.GOOD
+		if wind_t > 0.0:
+			hint = "SPRINT - IT'S FREE"
+		elif wind_cd > 0.0:
+			hint = "MISSED  -  %.1fs" % wind_cd
+			hint_c = UiKit.BAD
+		_caps(Vector2(x0, y + 122), hint, hint_c, HORIZONTAL_ALIGNMENT_RIGHT, w)
+	var flash := float(state.get("wind_flash", 0.0))
+	if flash > 0.0:
+		var hit: bool = state.get("wind_hit", false)
+		_text(Vector2(0, r.position.y - 24), "SECOND WIND" if hit else "MISSED", 44,
+			Color(UiKit.GOOD if hit else UiKit.BAD, clampf(flash * 1.5, 0.0, 1.0)), UiKit.font_heavy,
+			HORIZONTAL_ALIGNMENT_CENTER, size.x if size.x > 0.0 else 1600.0)
 	# Lap bar with the corner ticks.
 	var lbar := Rect2(x0, y + 152, w, 6)
 	draw_rect(lbar, Color(1, 1, 1, 0.08))

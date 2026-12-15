@@ -1,7 +1,8 @@
 ## Combine 2.0 Ruck Track screenshots (CombineRuckStation + CombineRuckHud), played on a fixed clock, over the shoulder:
 ##   ruck_01 the approach card at the concourse gate   ruck_02 inside: doors sealed, Coach Okafor's briefing, steps
-##   ruck_03 the 3-2-1 on the toe line   ruck_04 on track mid-lap (pace, stamina, lap map, pacer tags)
-##   ruck_05 gassed (stamina locked under 25%)   ruck_06 the scout card after the lap   ruck_07 the outer wall
+##   ruck_03 the 3-2-1 on the toe line   ruck_04 on track mid-lap (pace, stamina with the second-wind band, lap map, tags)
+##   ruck_05 gassed (stamina locked under 25%)   ruck_08 the second wind hit off the green band   ruck_06 the scout card
+##   after the lap   ruck_07 the outer wall
 ##   godot --path . --windowed --script res://tools/shot_combine_ruck.gd -- <out dir> [WxH] [nonpcs]
 ## Needs a real window (not --headless). Output: <out dir>/ruck_*.png
 extends SceneTree
@@ -84,6 +85,18 @@ func _main() -> void:
 		_drive(ruck.rep.distance() + 2.0, true)
 	_drive(ruck.rep.distance() + 3.0, false)
 	await _save("ruck_05_gassed")
+
+	# 8. The second wind: refilling into the green band, E, sprinting free.
+	var guard := 0
+	while ruck.mode == CombineRuckStation.Mode.RUN and guard < 1200:
+		guard += 1
+		var f := b.stamina_fraction()
+		if ruck.wind_cd <= 0.0 and f >= ruck.wind.x + 0.02 and f <= ruck.wind.y:
+			break
+		_drive(ruck.rep.distance() + 0.1, false)
+	slice.interact()
+	_drive(ruck.rep.distance() + 2.5, true)
+	await _save("ruck_08_second_wind")
 
 	# 6. Home: the rest of the lap and the scout card.
 	while ruck.mode == CombineRuckStation.Mode.RUN:
