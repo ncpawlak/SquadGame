@@ -5,7 +5,7 @@ extends RefCounted
 ##
 ## Every station is one row with a badge (its number, 1-6 in checklist order) and a scoring station (CombineDay /
 ## CombineScoring id). Attempts show as used/TRIES; a row is struck through once a scored try is spent and can still be
-## improved. A station registers its drill steps with register_steps(id, steps); the Range's are built in.
+## improved. A station registers its drill steps with register_steps(id, steps); the Range's and the Lab's are built in.
 ##   var o := CombineObjectives.new(day)
 ##   o.rows()            -> [{id, badge, name, sub, used, tries, best, struck, tracked}]
 ##   o.begin(&"range"); o.tick(&"rifle"); o.step_rows() -> [{id, text, state: "done" / "current" / "todo"}]
@@ -33,6 +33,14 @@ static var _steps := {
 		{"id": &"string_1", "text": "String 1 · 10 m"},
 		{"id": &"string_2", "text": "String 2 · 25 m"},
 		{"id": &"string_3", "text": "String 3 · 50 m"},
+		{"id": &"return", "text": "Return rifle at the exit rack"},
+	],
+	&"lab": [
+		{"id": &"enter", "text": "Enter the lab"},
+		{"id": &"rifle", "text": "Pick up a rifle from the rack"},
+		{"id": &"reload", "text": "Reload bay · 5 reloads"},
+		{"id": &"grouping", "text": "Bench · 15 m groups"},
+		{"id": &"sway", "text": "Kneel · 25 m steel"},
 		{"id": &"return", "text": "Return rifle at the exit rack"},
 	],
 }

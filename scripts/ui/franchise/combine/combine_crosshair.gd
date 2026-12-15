@@ -4,6 +4,8 @@ extends Control
 ## (bloom, movement, his ratings) and with heavy sway, so a tight crosshair means a steady aim. It sits where the shot goes
 ## (the camera line plus recoil, sway and flinch), so those visibly move it, and a ring fills round it while he reloads.
 ## It reads the station's PilotBody: `body`, else the `body` of the node that owns the HUD.
+## Over it, the match hit marker (FpsHitMarker, as PilotHud): every shot of his that lands on something damageable
+## (PilotBody.shot_fired) flashes it; gold for a headshot, red for a kill (the target drops / the enemy dies).
 
 const GAP_MIN := 4.0
 const GAP_MAX := 120.0
@@ -11,7 +13,11 @@ const TICK := 10.0
 ## The distance (m) the spread is read at, as PilotHud does.
 const SPREAD_AT := 30.0
 
-var body: PilotBody
+var body: PilotBody:
+	set(v):
+		body = v
+		_bind(v)
+var marker := FpsHitMarker.new()
 
 
 func _init() -> void:
@@ -20,9 +26,25 @@ func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	marker.tick(delta)
+	_body()
 	if visible:
 		queue_redraw()
+
+
+## Shows the hit marker for a hit the station resolved itself (not through his weapon's shot).
+func hit_marker(head: bool, kill: bool) -> void:
+	marker.show(head, kill)
+
+
+func _on_shot(result: Dictionary) -> void:
+	marker.shot(result)
+
+
+func _bind(b: PilotBody) -> void:
+	if b != null and is_instance_valid(b) and not b.shot_fired.is_connected(_on_shot):
+		b.shot_fired.connect(_on_shot)
 
 
 ## The spread the crosshair shows (degrees): the shot cone plus the sway above his normal idle sway (a drill's sway_mult,
@@ -58,6 +80,7 @@ func _draw() -> void:
 		draw_line(c + d * g, c + d * (g + TICK), col, 2.0)
 	draw_circle(c, 2.4, Color(0, 0, 0, 0.6))
 	draw_circle(c, 1.6, col)
+	marker.draw(self, c)
 	var b := _body()
 	if b != null and b.weapon != null and b.weapon.reloading:
 		draw_arc(c, g + 18.0, 0.0, TAU, 48, Color(0, 0, 0, 0.45), 4.0, true)
