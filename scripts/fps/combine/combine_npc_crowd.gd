@@ -20,7 +20,7 @@ const KIT := {
 
 ## Recruits (the prospect roles) wear the base body's own tank top with a random head, facial hair and hair
 ## (CombineRecruitLook), rolled from the anchor's name so a facility always looks the same.
-const RECRUIT_ROLES := [&"warmup_prospect", &"waiting_prospect"]
+const RECRUIT_ROLES := [&"warmup_prospect", &"waiting_prospect", &"booth_shooter"]
 
 enum Tier { NEAR, MID, FAR }
 

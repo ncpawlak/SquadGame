@@ -24,7 +24,7 @@ const MIN_HOLD := 1.5    # a beat never cuts a hold with less than this left
 const FALLBACK := &"breathing_idle"
 
 const ROLE_IDS: Array[StringName] = [&"warmup_prospect", &"waiting_prospect", &"standing_scout", &"seated_scout",
-		&"range_officer", &"opfor_out"]
+		&"range_officer", &"opfor_out", &"booth_shooter"]
 const EVENTS: Array[StringName] = [&"player_good_rep", &"player_bad_rep", &"player_at_table"]
 
 const ROLES := {
@@ -103,7 +103,19 @@ const ROLES := {
 			{"w": 1.0, "chain": [{"c": "out_idle_b", "hold": [10.0, 20.0], "bl": POSE_BLEND}]},
 		],
 	},
+	# A prospect in a Range booth beside the player: aims downrange, now and then reloads. Armed (is_armed).
+	&"booth_shooter": {
+		"activities": [
+			{"w": 3.0, "chain": [{"c": "idle_aiming", "hold": [6.0, 14.0], "beats": true}]},
+			{"w": 1.0, "chain": [{"c": "rifle_idle", "hold": [3.0, 6.0], "beats": true}]},
+		],
+		"beats": [
+			{"w": 2.0, "chain": [{"c": "reload"}]},
+		],
+	},
 }
+## Roles that carry the rifle (the rest walk with it hidden).
+const ARMED_ROLES: Array[StringName] = [&"booth_shooter"]
 
 var role: StringName
 var _def: Dictionary
@@ -132,9 +144,9 @@ static func is_role(role_id: StringName) -> bool:
 	return ROLES.has(role_id)
 
 
-## Combine NPCs walk the concourse and the stations with the rifle hidden (armed prospects belong to the rifle stations).
-static func is_armed(_role_id: StringName) -> bool:
-	return false
+## Combine NPCs walk the concourse and the stations with the rifle hidden; only the Range booth shooters carry one.
+static func is_armed(role_id: StringName) -> bool:
+	return role_id in ARMED_ROLES
 
 
 ## Every clip `role_id` can play.

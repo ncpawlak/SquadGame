@@ -17,6 +17,10 @@ const C_TASK := Color(0.25, 0.7, 1.0)
 const C_START := Color(0.3, 0.95, 1.0)
 const C_COACH := Color(1.0, 0.85, 0.2)
 const LABEL_PIXEL := 0.03
+## Station boards: 3 x 1.8 m, text at 1 cm per pixel so 4-5 lines fit below the gate signs.
+const BOARD_SIZE := Vector2(3.0, 1.8)
+const BOARD_PIXEL := 0.01
+const GATE_PIXEL := 0.02
 
 ## Draw each station's loop (green out of the hub, blue tasks, orange back) on the floor.
 @export var show_loops := true
@@ -34,6 +38,8 @@ var _station_nodes: Dictionary = {}
 var _anchors: Dictionary = {}
 var _loops_root: Node3D
 var _npc_root: Node3D
+var _board_labels: Dictionary = {}
+var _jumbotron: JumbotronScreen
 
 
 static func create(loops := true, pins := true, npcs := false) -> CombineFacility:
@@ -222,8 +228,10 @@ func _build_station(s: Dictionary) -> Node3D:
 	_disc(node, CombineStations.to_3d(s["anchors"]["start_mark"]), 0.8, C_START)
 	_disc(node, CombineStations.to_3d(s["anchors"]["coach"]), 0.45, C_COACH)
 	if s["rifle"]:
-		_text(node, CombineStations.to_3d(s["anchors"]["arms_rack"]) + Vector3(0, 2.1, 0), "ARMS RACK", 26, true, C_IN)
-		_text(node, CombineStations.to_3d(s["anchors"]["return_rack"]) + Vector3(0, 2.1, 0), "RETURN RACK", 26, true, C_OUT)
+		# Billboards that hide when the over-the-shoulder camera is right on top of them.
+		for r in [["arms_rack", "ARMS RACK", C_IN], ["return_rack", "RETURN RACK", C_OUT]]:
+			var l := _text(node, CombineStations.to_3d(s["anchors"][r[0]]) + Vector3(0, 2.1, 0), r[1], 26, true, r[2])
+			l.visibility_range_begin = 3.5
 	return node
 
 
@@ -340,11 +348,15 @@ func _mark(parent: Node3D, m: Dictionary) -> void:
 	_box(parent, null, Vector3(p.x, CombineStations.ground_height(p.x, p.y) + 0.03, p.y), Vector3(sz.x, 0.01, sz.y), m["color"])
 
 
-func _text(parent: Node3D, pos: Vector3, text: String, size: int, billboard: bool, color: Color, yaw := 0.0) -> Label3D:
+func _text(parent: Node3D, pos: Vector3, text: String, size: int, billboard: bool, color: Color, yaw := 0.0,
+		pixel := LABEL_PIXEL, wrap_m := 0.0) -> Label3D:
 	var l := Label3D.new()
 	l.text = text
 	l.font_size = size
-	l.pixel_size = LABEL_PIXEL
+	l.pixel_size = pixel
+	if wrap_m > 0.0:
+		l.width = wrap_m / pixel
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.outline_size = 10
 	l.modulate = color
 	l.outline_modulate = Color(0, 0, 0, 0.9)
@@ -416,27 +428,81 @@ func _gate(parent: Node3D, s: Dictionary, g: Vector2, is_entry: bool) -> void:
 		var q: Vector2 = g + side * (w * 0.5 - 0.1) * k
 		_box(parent, null, Vector3(q.x, 1.6, q.y), Vector3(0.2, 3.2, 0.2), color, 0.0, true)
 	_box(parent, null, Vector3(g.x, 3.3, g.y), Vector3(0.2, 0.2, w), color, yaw, true)
-	var sign_pos := Vector3(g.x + inn.x * 0.25, 3.8, g.y + inn.y * 0.25)
-	_text(parent, sign_pos, ("IN  " if is_entry else "OUT  ") + str(s["number"]), 40, false, color, atan2(inn.x, inn.y))
+	# One single-sided sign per face, so neither side reads mirrored.
+	for k in [1.0, -1.0]:
+		var sign_pos := Vector3(g.x + inn.x * 0.25 * k, 3.8, g.y + inn.y * 0.25 * k)
+		var sign := _text(parent, sign_pos, ("IN " if is_entry else "OUT ") + str(s["number"]), 40, false, color,
+			atan2(inn.x * k, inn.y * k), GATE_PIXEL)
+		sign.double_sided = false
 	var a := g + inn * 2.5
 	_box(parent, null, Vector3(a.x, 0.04, a.y), Vector3(1.2, 0.01, 5.0), color, atan2(inn.x, inn.y), true)
 
 
-## The 3D station board on the concourse wall between the gates (name, tries, best).
+## The 3D station board on the concourse wall between the gates (name, tries, best). The text wraps inside the board
+## and stays below the gate signs; set_board rewrites it live.
 func _board(parent: Node3D, s: Dictionary) -> void:
 	var e: Vector2 = s["entry"]
 	var x: Vector2 = s["exit"]
 	var inn := CombineStations.inward(e)
 	var mid := (e + x) * 0.5 + inn * 0.35
 	var yaw := atan2(inn.x, inn.y)
-	var pos := Vector3(mid.x, 2.5, mid.y)
-	_box(parent, null, pos, Vector3(2.0, 1.4, 0.1), Color(0.06, 0.08, 0.12), yaw)
+	var pos := Vector3(mid.x, BOARD_SIZE.y * 0.5 + 1.2, mid.y)
+	_box(parent, null, pos, Vector3(BOARD_SIZE.x, BOARD_SIZE.y, 0.1), Color(0.06, 0.08, 0.12), yaw)
 	var face := pos + Vector3(inn.x, 0, inn.y) * 0.07
-	var txt := "%d  %s\nTRIES 3/3\nBEST  --" % [s["number"], s["title"]]
+	var l := _text(parent, face, board_text(s, Combine.TRIES, -1.0), 26, false, CombineStations.C_TITLE, yaw,
+		BOARD_PIXEL, BOARD_SIZE.x - 0.3)
+	l.name = "BoardText"
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_board_labels[s["id"]] = l
+	_add_anchor(parent.get_node("Anchors"), s["id"], "board", pos, yaw)
+
+
+## The board text of station `s`: number and title, tries left, best score (0..100, < 0 = none yet).
+static func board_text(s: Dictionary, tries_left: int, best: float) -> String:
+	var txt := "%d  %s\nTRIES %d/%d\nBEST  %s" % [s["number"], s["title"], tries_left, Combine.TRIES,
+		"--" if best < 0.0 else "%d" % roundi(best)]
 	if s["rifle"]:
 		txt += "\nRIFLE ISSUED AT GATE"
-	_text(parent, face, txt, 18, false, CombineStations.C_TITLE, yaw)
-	_add_anchor(parent.get_node("Anchors"), s["id"], "board", pos, yaw)
+	return txt
+
+
+## The board's Label3D for station `id`.
+func board_label(id: StringName) -> Label3D:
+	return _board_labels.get(id)
+
+
+## Rewrites station `id`'s board with its tries left and best score (0..100, < 0 = none yet).
+func set_board(id: StringName, tries_left: int, best: float) -> void:
+	var l := board_label(id)
+	if l != null:
+		l.text = board_text(CombineStations.find(id), tries_left, best)
+
+
+## Puts a live JumbotronScreen on the concourse jumbotron (replacing the placeholder text). Returns the screen.
+func attach_jumbotron() -> JumbotronScreen:
+	if _jumbotron != null:
+		return _jumbotron
+	var con := get_node_or_null("Concourse")
+	var mesh: MeshInstance3D = null
+	for n in con.find_children("*", "MeshInstance3D", true, false):
+		var bm := (n as MeshInstance3D).mesh as BoxMesh
+		if bm != null and bm.size.x >= 12.0 and bm.size.y >= 5.0 and bm.size.z < 1.0:
+			mesh = n
+			break
+	if mesh == null:
+		return null
+	var half := (mesh.mesh as BoxMesh).size * 0.5
+	for l in con.find_children("*", "Label3D", true, false):
+		var d: Vector3 = (l as Label3D).position - mesh.position
+		if absf(d.x) < half.x and absf(d.y) < half.y and absf(d.z) < 1.0:
+			l.visible = false
+	_jumbotron = JumbotronScreen.attach(mesh)
+	return _jumbotron
+
+
+## The live jumbotron screen, or null before attach_jumbotron.
+func jumbotron() -> JumbotronScreen:
+	return _jumbotron
 
 
 func _add_npcs(list: Array, station: StringName) -> void:

@@ -702,6 +702,18 @@ A 3D first-person layer built on Godot's 3D renderer, used for the combine drill
   `godot --path . --windowed --script res://tools/shot_combine_facility.gd -- <out dir> [WxH] [noloops] [npcs]` (a top-down plan
   plus per-station shots; with `npcs`, the live NPCs: top-down, concourse, range firing line, range officer, Hill dead zone and
   4 recruit close-ups).
+- **Combine 2.0 Range vertical slice** (`fps/combine/combine_range_slice.gd`, scene `scenes/fps/combine/combine_range_slice.tscn`):
+  the Range station played end to end in the Combine Center as the player's own soldier over the shoulder (`PilotBody`, standard 50
+  loadout with accuracy at 99 like the old range drill, semi-auto, endless magazine). He wears the Combine kit (`CombineKit`: base body
+  tank top, his pants, coyote boots, helmet shell and headset, his own head, facial hair and hair colour) and walks the concourse
+  unarmed. The IN 1 arms rack issues the rifle (`rack_pickup` clip), and the OUT 1 return rack takes it back (the same clip backwards).
+  A rifle carried into the concourse is checked back in. On the glowing mark in booth 3, E starts a rep (`CombineRangeRep`): the RO
+  calls the range hot, and the lane lamps and the row bar light the 10 m row, then 25 m, then 50 m. Each string is 10 pop-ups across
+  three slots and scores SHORT / MEDIUM / LONG accuracy (speed plus bullseye). The rep goes to `CombineDay.record_rep(&"range", ...)`.
+  The scout card offers Again (N left), Practice (scored, uses no try) and Back to concourse; the station board and the jumbotron
+  (`CombineFacility.attach_jumbotron`, `CombineDay.leaderboard`) update live, and the NPCs hear `player_good_rep` / `player_bad_rep`.
+  Prospects shoot in the booths beside him (`booth_shooter` role, armed). The old first-person range drills are unchanged.
+  Screenshots: `godot --path . --windowed --script res://tools/shot_combine_range.gd -- <out dir> [WxH] [nonpcs]`.
 
 ## Tests
 
@@ -762,6 +774,7 @@ godot --headless --path . --script res://tests/player_mode_tests.gd  # player mo
 godot --headless --path . --script res://tests/combine_tests.gd  # player mode 2: combine tasks, bands, cap, talent roll
 godot --headless --path . --script res://tests/combine_scoring_tests.gd  # Combine 2.0: station scorers, bands per rep, draft round, NPC field, leaderboard
 godot --headless --path . --script res://tests/combine_board_tests.gd  # combine scout card, live board, 3D screen texture
+godot --headless --path . --script res://tests/combine_range_tests.gd  # Combine Range slice: 10/25/50 strings, racks arm/disarm, rep -> CombineDay try, practice, boards
 godot --headless --path . --script res://tests/player_draft_tests.gd  # player mode 3: report, draft night, undrafted path
 godot --headless --path . --script res://tests/player_career_tests.gd  # player mode 4: grades, coach, AI-run club, growth caps
 godot --headless --path . --script res://tests/player_legacy_tests.gd  # player mode 5: Hall path, milestones, retirement

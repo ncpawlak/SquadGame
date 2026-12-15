@@ -59,12 +59,14 @@ func _test_clips_exist() -> void:
 			for c in CombineNpcSchedule.clips_of(r):
 				if not anim.has_animation(c):
 					missing.append(c)
-				elif not (c in GltfSoldierModel.UNARMED_CLIPS or anim.get_animation(c).get_meta("unarmed", false)):
+				elif not CombineNpcSchedule.is_armed(r) and not (c in GltfSoldierModel.UNARMED_CLIPS or anim.get_animation(c).get_meta("unarmed", false)):
 					armed.append(c)
 			_check(missing.is_empty(), "%s: every %s clip exists in %s %s" % [r, r, path.get_file(), missing])
 			_check(armed.is_empty(), "%s: every clip is empty-handed %s" % [r, armed])
 		anim.get_parent().queue_free()
-	_check(CombineNpcSchedule.ROLE_IDS.size() == 6 and CombineNpcSchedule.ROLES.size() == 6, "six roles")
+	_check(CombineNpcSchedule.ROLE_IDS.size() == 7 and CombineNpcSchedule.ROLES.size() == 7, "seven roles")
+	_check(CombineNpcSchedule.is_armed(&"booth_shooter") and not CombineNpcSchedule.is_armed(&"waiting_prospect"),
+			"only booth shooters carry the rifle")
 
 
 func _test_chains() -> void:

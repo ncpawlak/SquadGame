@@ -29,7 +29,10 @@ const ROLE_SEATED_SCOUT := &"seated_scout"
 const ROLE_RANGE_OFFICER := &"range_officer"
 ## OPFOR "killed" on the Hill: walks forward (-Z) 5-7 m into the dead zone after the wave.
 const ROLE_OPFOR_OUT := &"opfor_out"
-const NPC_ROLES := [ROLE_WARMUP, ROLE_WAITING, ROLE_STANDING_SCOUT, ROLE_SEATED_SCOUT, ROLE_RANGE_OFFICER, ROLE_OPFOR_OUT]
+## A prospect shooting in a Range booth beside the player (armed: aims downrange, reloads).
+const ROLE_BOOTH_SHOOTER := &"booth_shooter"
+const NPC_ROLES := [ROLE_WARMUP, ROLE_WAITING, ROLE_STANDING_SCOUT, ROLE_SEATED_SCOUT, ROLE_RANGE_OFFICER, ROLE_OPFOR_OUT,
+		ROLE_BOOTH_SHOOTER]
 ## Seated scouts sit on a chair this high (hips); the facility builds the chair under each seated_scout anchor.
 const SEAT_HEIGHT := 0.45
 ## The Hill berm: a truncated cone (the only non-flat ground) with capture ring A on its top.
@@ -246,8 +249,12 @@ static func _range() -> Dictionary:
 			boxes.append(_box(Vector3(x, 1.4, z), Vector3(0.8, 0.8, 0.06), C_TARGET, false))
 	var npc: Array = [_npc(Vector2(-30, -6.8), ROLE_RANGE_OFFICER, Vector2(-48, -16))]
 	for i in [0, 1, 3, 4]:
-		npc.append(_npc(Vector2(booth_x[i], -13.5), ROLE_WAITING, Vector2(booth_x[i], -40),
-			{"station": "range", "activity": "booth", "armed": true}))
+		npc.append(_npc(Vector2(booth_x[i], -13.5), ROLE_BOOTH_SHOOTER, Vector2(booth_x[i], -40),
+			{"station": "range", "activity": "booth", "armed": true, "booth": i}))
+	# Prospects waiting their turn stand back against the rear wall, off the firing line and clear of the walkway.
+	for x in [-38.0, -58.0, -62.0]:
+		npc.append(_npc(Vector2(x, -2.6), ROLE_WAITING, Vector2(x, -16),
+			{"station": "range", "activity": "queue", "near_wall": true}))
 	npc.append(_npc(Vector2(-52, -3.5), ROLE_STANDING_SCOUT, Vector2(-52, -16), {"station": "range"}))
 	npc.append(_npc(Vector2(-45, -3.5), ROLE_STANDING_SCOUT, Vector2(-45, -16), {"station": "range"}))
 	return {
