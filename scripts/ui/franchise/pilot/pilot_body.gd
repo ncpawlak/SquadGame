@@ -70,6 +70,10 @@ var reload_enabled := true
 var capture_mouse := true
 var is_downed := false
 var kneeling := false
+## Kept on a knee whatever the controls say (a drill that kneels him behind a barricade); he still aims and shoots.
+var hold_kneel := false
+## The camera is the owner's this while (a reveal shot): place_camera leaves it where it is.
+var camera_hold := false
 var sprinting := false
 var speed := 0.0
 var shoulder := 1.0
@@ -399,7 +403,7 @@ func step(delta: float, can_move := true) -> void:
 		pitch = clampf(pitch + turn.y, PITCH_MIN, PITCH_MAX)
 	var hands := live and armed and _override == &""   # free to aim, shoot and reload
 	ads = move_toward(ads, 1.0 if (hands and input.get("ads", false)) else 0.0, delta * 6.0)
-	kneeling = is_downed or (live and armed and bool(input.get("kneel", false)) and _override == &"")
+	kneeling = is_downed or (live and armed and (hold_kneel or bool(input.get("kneel", false))) and _override == &"")
 	var r := Vector2.ZERO
 	_steering = false
 	if live and input.get("interact", false):
@@ -526,8 +530,8 @@ func suppress(amount: float) -> void:
 # ---------------------------------------------------------------- his model
 
 ## Plays `clip` on his model in place of the locomotion (a sled push, a stance, a rack pickup), looping it when `loop`, at
-## `rate` (negative: backwards from its end, e.g. putting a rifle back with the pickup clip).
-func play_override(clip: StringName, loop := false, rate := 1.0) -> void:
+## `rate` (negative: backwards from its end, e.g. putting a rifle back with the pickup clip), cross-faded in over `blend` s.
+func play_override(clip: StringName, loop := false, rate := 1.0, blend := 0.0) -> void:
 	_override = clip
 	_override_loop = loop
 	_override_rate = rate if rate != 0.0 else 1.0
@@ -536,7 +540,7 @@ func play_override(clip: StringName, loop := false, rate := 1.0) -> void:
 	if actor != null:
 		actor.held_clip = clip
 	if g != null and g.animation_player().has_animation(clip):
-		g.play_clip(clip, _override_rate)
+		g.play_clip(clip, _override_rate, blend)
 
 
 ## Calls `cb` once when the playing override reaches `clip_time` s into the clip (going backwards: once it is back to
@@ -610,6 +614,8 @@ func drive_actor(extra := {}) -> void:
 ## Over the right (or left, Q) shoulder, pulled in front of any wall behind him; ADS pulls in and narrows. His model is
 ## hidden if the camera ends up in his head.
 func place_camera() -> void:
+	if camera_hold:
+		return
 	var pivot := global_position + Vector3(0, _eye(), 0) if is_inside_tree() else position + Vector3(0, _eye(), 0)
 	var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
 	var want := pivot + basis * Vector3(lerpf(CAM_RIGHT, ADS_RIGHT, ads) * shoulder, CAM_UP, lerpf(CAM_BACK, ADS_BACK, ads))

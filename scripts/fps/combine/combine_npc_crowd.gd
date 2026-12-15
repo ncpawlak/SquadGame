@@ -24,7 +24,7 @@ const MID_HZ := 5.0
 ## with a random head, facial hair and hair (CombineRecruitLook), rolled from the anchor's name so a facility always
 ## looks the same; everyone else (scouts, range officers, OPFOR) wears STAFF_GEAR.
 const RECRUIT_ROLES := [&"warmup_prospect", &"waiting_prospect", &"booth_shooter", &"mingling_prospect",
-		&"seated_prospect"]
+		&"seated_prospect", &"lab_prospect"]
 const TABLE_GAP := Vector2(6.0, 16.0)
 const LAUGH := &"sit_laugh"
 const NEIGHBOUR_R := 4.0
@@ -39,6 +39,10 @@ const PLACED_ROLES := [&"seated_scout", &"seated_prospect", &"booth_shooter"]
 ## The camo-sleeved long-sleeve combat shirt, pants and boots.
 const STAFF_GEAR := ["shirt_combat_torso", "shirt_combat_sleeve_long_L", "shirt_combat_sleeve_long_R",
 		"pants_multicam", "boots_coyote"]
+## Staff on an anchor with the "vest" meta (the Weapons Lab scouts) add the plate carrier.
+const VEST := "vest_plate_carrier_split"
+## Lab prospects' walking pace between their drill and watch spots (m/s).
+const LAB_WALK := 1.4
 
 enum Tier { NEAR, MID, FAR }
 
@@ -56,6 +60,8 @@ var _minglers: Array[Dictionary] = []
 ## The seated recruits by table: id -> {members: Array of CombineNpcDirector, wait: s until the next laugh}.
 var tables := {}
 var _table_rng := RandomNumberGenerator.new()
+## Lab prospects walking between their drill and watch spots: [{n, to, yaw, drilling}].
+var _lab_walks: Array[Dictionary] = []
 ## The facility's solid boxes (CombineFacility.solid_boxes; world space): the clips keep clear of them.
 var obstacles: Array[AABB] = []
 var _sweeps: Array[Rect2] = []
@@ -85,6 +91,8 @@ func populate(anchors: Array[Marker3D]) -> int:
 			var l := SoldierLoadout.new()
 			for p in STAFF_GEAR:
 				l.equip(p)
+			if a.get_meta(&"vest", false):
+				l.equip(VEST)
 			m.set_loadout(l)
 		m.set_driven(true)
 		# Stagger the mid-tier updates so they don't all land on the same frame.
@@ -154,6 +162,69 @@ static func tier_for(distance: float) -> Tier:
 	return Tier.MID if distance <= FREEZE_M else Tier.FAR
 
 
+## The Weapons Lab prospects (anchors with "drill" and "watch" metas): `drilling` sends each to his task spot to loop
+## the drill (the one with the "kneel" meta kneels behind the barricade); off, they clear to their watch spots and stand
+## with the rifle lowered, facing the spot they left, through the player's rep. They walk there (LAB_WALK m/s).
+## Returns how many set off.
+func set_lab_drill(drilling: bool) -> int:
+	var moved := 0
+	for n in _npcs:
+		var a: Node3D = n["anchor"]
+		if not (a.has_meta(&"drill") and a.has_meta(&"watch")):
+			continue
+		var d: CombineNpcDirector = n["director"]
+		var drill: Vector2 = a.get_meta(&"drill")
+		var to: Vector2 = drill if drilling else a.get_meta(&"watch")
+		var yaw: float = a.get_meta(&"yaw") if drilling else _yaw_to(to, drill)
+		for i in range(_lab_walks.size() - 1, -1, -1):
+			if is_same(_lab_walks[i]["n"], n):
+				_lab_walks.remove_at(i)
+		d.notify(&"lab_kneel", false)
+		d.notify(&"player_in_lab", false)
+		var from := Vector2(a.position.x, a.position.z)
+		if from.distance_to(to) < 0.05:
+			_lab_arrive(n, drilling, yaw)
+			continue
+		a.rotation.y = _yaw_to(from, to)
+		d.set_walking(true, LAB_WALK)   # stride-synced
+		_lab_walks.append({"n": n, "to": to, "yaw": yaw, "drilling": drilling})
+		moved += 1
+	return moved
+
+
+## The lab prospects still walking to their spots.
+func lab_walking() -> int:
+	return _lab_walks.size()
+
+
+static func _yaw_to(from: Vector2, to: Vector2) -> float:
+	var d := to - from
+	return atan2(-d.x, -d.y) if d.length() > 0.01 else 0.0
+
+
+func _step_lab_walks(dt: float) -> void:
+	for w in _lab_walks.duplicate():
+		var a: Node3D = w["n"]["anchor"]
+		var at := Vector2(a.position.x, a.position.z).move_toward(w["to"], LAB_WALK * dt)
+		a.position = Vector3(at.x, CombineStations.ground_height(at.x, at.y), at.y)
+		if at.distance_to(w["to"]) < 0.01:
+			_lab_walks.erase(w)
+			_lab_arrive(w["n"], w["drilling"], w["yaw"])
+
+
+func _lab_arrive(n: Dictionary, drilling: bool, yaw: float) -> void:
+	var a: Node3D = n["anchor"]
+	var d: CombineNpcDirector = n["director"]
+	a.rotation.y = yaw
+	d.set_walking(false)
+	if drilling:
+		if a.get_meta(&"kneel", false):
+			d.notify(&"lab_kneel", true)
+	else:
+		d.notify(&"player_in_lab", true)
+	(n["model"] as GltfSoldierModel).advance(0.0)
+
+
 func _process(delta: float) -> void:
 	step(delta)
 
@@ -167,6 +238,7 @@ func step(dt: float) -> void:
 		mingle.step(dt)
 		_place_minglers()
 	_step_tables(dt)
+	_step_lab_walks(dt)
 	var cam := camera if camera != null else get_viewport().get_camera_3d() if is_inside_tree() else null
 	for n in _npcs:
 		var m: GltfSoldierModel = n["model"]
