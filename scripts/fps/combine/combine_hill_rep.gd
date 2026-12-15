@@ -318,6 +318,7 @@ func _enter(p: Phase, ev: Array[Dictionary]) -> void:
 
 
 func _add(o: CombineOpfor, ev: Array[Dictionary]) -> void:
+	o.mates = opfor
 	opfor.append(o)
 	_next_id += 1
 	ev.append({"type": "spawn", "opfor": o.id})

@@ -48,6 +48,8 @@ var face_from := Vector2.ZERO
 ## Cover spots: defenders' choices (by index) or the attacker's lane, in order.
 var spots: Array = []
 var spot := 0
+## The team he fights with (the rep's own list): a defender won't move onto a spot a living mate holds.
+var mates: Array = []
 var rng := RandomNumberGenerator.new()
 
 var _timer := 0.0
@@ -197,9 +199,19 @@ func _best_spot(player: Vector2) -> int:
 	var best := spot
 	var best_a := INF
 	for i in spots.size():
+		if i != spot and _held(i):
+			continue
 		var facing: Vector2 = spots[i] - face_from
 		var a := absf(facing.angle_to(player - face_from))
 		if a < best_a:
 			best_a = a
 			best = i
 	return best
+
+
+func _held(i: int) -> bool:
+	for m in mates:
+		var o := m as CombineOpfor
+		if o != self and o.alive and o.spots == spots and o.spot == i:
+			return true
+	return false

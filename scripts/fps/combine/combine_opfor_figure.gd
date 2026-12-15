@@ -21,8 +21,8 @@ const STAND_H := 1.85
 const CROUCH_H := 0.95
 ## Armbands round both upper arms: bone-local offset along the bone, radius and height (metres, before the body scale).
 const BAND_AT := 0.13
-const BAND_R := 0.062
-const BAND_H := 0.09
+const BAND_R := 0.088
+const BAND_H := 0.1
 
 var id := -1
 var actor: SoldierActor

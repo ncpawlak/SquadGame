@@ -85,10 +85,10 @@ func _card(r: Rect2, border := Color(1, 1, 1, 0.1)) -> void:
 	draw_style_box(CombineHudKit.card_style(border, 8), r)
 
 
-## Ring dial card under the subline: the letter in a dial that fills with the capture (or drains with B's clock).
+## Ring dial card under the subline and the coach toast: the letter in a dial that fills with the capture (or drains with B's clock).
 func _draw_ring(vs: Vector2, d: Dictionary) -> void:
 	var c: Color = d.get("color", AMBER)
-	var r := Rect2(vs.x * 0.5 - 120, 170, 240, 58)
+	var r := Rect2(vs.x * 0.5 - 140, 206, 280, 58)
 	_card(r)
 	var ctr := r.position + Vector2(32, 29)
 	draw_circle(ctr, 19, Color(0, 0, 0, 0.35))
@@ -98,7 +98,8 @@ func _draw_ring(vs: Vector2, d: Dictionary) -> void:
 		draw_arc(ctr, 19, -PI * 0.5, -PI * 0.5 + TAU * f, 48, c, 4.0, true)
 	_text(ctr + Vector2(-6, 7), String(d.get("letter", "A")), 20, Color.WHITE)
 	_text(r.position + Vector2(62, 26), "RING " + String(d.get("letter", "A")), 16, Color.WHITE)
-	_text(r.position + Vector2(132, 26), String(d.get("status", "")), 15, c)
+	var title_w := _font.get_string_size("RING " + String(d.get("letter", "A")), HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+	_text(r.position + Vector2(62 + title_w + 12, 26), String(d.get("status", "")), 15, c)
 	_text(r.position + Vector2(62, 46), String(d.get("sub", "")), 12, GREY)
 
 

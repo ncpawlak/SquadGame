@@ -103,10 +103,13 @@ static func hill_state(sl: CombineHillSlice) -> Dictionary:
 			if ph == CombineHillRep.Phase.ANCHOR:
 				s["lanes"] = lane_counts(sl)
 		CombineHillRep.Phase.RADIO, CombineHillRep.Phase.RETAKE:
-			var alive := sl.rep.alive_opfor()
-			var clear := ph == CombineHillRep.Phase.RETAKE and alive == 0
+			var radio := ph == CombineHillRep.Phase.RADIO
+			# On the radio B's team and clock haven't started yet: show what's coming.
+			var alive := CombineHillRep.B_DEFENDERS if radio else sl.rep.alive_opfor()
+			var secs := CombineHillRep.B_CLOCK if radio else sl.rep.time_left()
+			var clear := not radio and alive == 0
 			s["ring"] = {"letter": "B", "status": "capturing" if clear else "falling",
-				"sub": "%d OPFOR on B · %d s on the clock" % [alive, ceili(sl.rep.time_left())] if not clear
+				"sub": "%d OPFOR on B · %d s on the clock" % [alive, ceili(secs)] if not clear
 					else "capturing %d%%" % roundi(sl.rep.capture_frac() * 100.0),
 				"frac": sl.rep.capture_frac() if clear else sl.rep.time_left() / CombineHillRep.B_CLOCK if ph == CombineHillRep.Phase.RETAKE else 1.0,
 				"color": CombineHillHud.GREEN if clear else CombineHillHud.RED}
