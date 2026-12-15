@@ -250,12 +250,23 @@ static func seating() -> Array:
 	]
 
 
-## The ruck track: one lap around the whole facility, between an inner rail and an outer fence.
+## Height of the perimeter wall on the outer edge of the ruck track: it closes the facility off so the lap doesn't run
+## beside endless open ground. A placeholder that may change: tune it here, or set it to 0 to drop back to the
+## TRACK_FENCE_H rail.
+const TRACK_OUTER_WALL_H := 4.5
+## The low outer rail used when TRACK_OUTER_WALL_H is 0.
+const TRACK_FENCE_H := 1.5
+
+
+## The ruck track: one lap around the whole facility, between an inner rail and the outer perimeter wall.
 static func track() -> Dictionary:
 	var inner := Rect2(-80, -77, 172, 154)
 	var outer := Rect2(-86, -83, 184, 166)
 	var walls := rect_walls(inner, 1.0, [Vector2(0, -77)], C_LOW, 10.0)
-	walls.append_array(rect_walls(outer, 1.5, [], C_LOW))
+	if TRACK_OUTER_WALL_H > 0.0:
+		walls.append_array(rect_walls(outer, TRACK_OUTER_WALL_H, [], C_WALL))
+	else:
+		walls.append_array(rect_walls(outer, TRACK_FENCE_H, [], C_LOW))
 	var marks: Array = []
 	for r: Rect2 in [Rect2(-86, -83, 184, 6), Rect2(-86, 77, 184, 6), Rect2(-86, -77, 6, 154), Rect2(92, -77, 6, 154)]:
 		marks.append(_mark(r.get_center(), r.size, C_TRACK))
@@ -593,6 +604,16 @@ static func _ruck() -> Dictionary:
 		var q := p + Vector2(signf(p.x), signf(p.y)) * 2.6
 		boxes.append(_box(Vector3(q.x, 1.5, q.y), Vector3(0.1, 3.0, 0.1), C_STEEL, false))
 		boxes.append(_box(Vector3(q.x, 2.7, q.y + 0.5), Vector3(0.04, 0.6, 1.0), C_ORANGE, false))
+	# One line across the track at the lane divider is both start and finish: the lap leaves west of it and ends
+	# crossing it from the east. It's a thin box so it sits above the track surface mark. The toe line is in the
+	# out lane.
+	boxes.append(_box(Vector3(0, 0.05, -80), Vector3(0.4, 0.02, 6), C_WHITE, false))
+	var marks: Array = [_mark(anchors["start_mark"], Vector2(4.6, 0.25), C_WHITE)]
+	# Scouts stand against the back lane's east wall to see the finish, leaving the lane clear for the walk in.
+	var npc: Array = [
+		_npc(Vector2(4.2, -72), ROLE_STANDING_SCOUT, Vector2(2.5, -80), {"station": "ruck", "near_wall": true}),
+		_npc(Vector2(4.2, -68.5), ROLE_STANDING_SCOUT, Vector2(2.5, -80), {"station": "ruck", "near_wall": true}),
+	]
 	return {
 		"id": &"ruck", "number": 4, "title": "RUCK TRACK", "group": &"athletics", "rifle": false,
 		"floor": C_CONCOURSE, "area": area, "entry": anchors["entry_gate"], "exit": anchors["exit_gate"],
@@ -600,7 +621,7 @@ static func _ruck() -> Dictionary:
 			Vector2(95, 80), Vector2(95, -80), Vector2(2.5, -80), Vector2(2.5, -20)],
 		"tasks": ["start_mark", "checkpoint_0", "checkpoint_1", "checkpoint_2", "checkpoint_3", "track_finish"],
 		"extra_gaps": [Vector2(-2.5, -77), Vector2(2.5, -77)],
-		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": [], "labels": [], "npc": [],
+		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, "labels": [], "npc": npc,
 		"shot": {"eye": Vector3(0, 16, -24), "look": Vector3(0, 0, -80)},
 	}
 

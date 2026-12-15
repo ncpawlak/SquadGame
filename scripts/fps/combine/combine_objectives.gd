@@ -14,7 +14,7 @@ const ROWS := [
 	{"id": &"range", "badge": "1", "name": "Marksmanship Range", "station": &"range"},
 	{"id": &"lab", "badge": "2", "name": "Weapons Lab", "station": &"weapons_lab"},
 	{"id": &"gauntlet", "badge": "3", "name": "Gauntlet", "station": &"gauntlet"},
-	{"id": &"ruck", "badge": "4", "name": "Ruck Track", "station": &"gauntlet", "sub": "Endurance", "tasks": [&"ruck"]},
+	{"id": &"ruck", "badge": "4", "name": "Ruck Track", "station": &"ruck", "sub": "Endurance"},
 	{"id": &"shoot_house", "badge": "5", "name": "Shoot House", "station": &"shoot_house"},
 	{"id": &"hill", "badge": "6", "name": "Hill", "station": &"hill"},
 ]
@@ -73,10 +73,10 @@ static func row_def(id: StringName) -> Dictionary:
 	return {}
 
 
-## Task labels of facility station `id` (the ruck row: its ruck task only).
+## Task labels of facility station `id` (the ruck row: its ruck task only, a CombineDay sub-station of the Gauntlet).
 static func task_defs(id: StringName) -> Array:
 	var d := row_def(id)
-	var tasks := CombineScoring.station_tasks(d.get("station", &""))
+	var tasks := CombineDay.station_tasks(d.get("station", &""))
 	if d.has("tasks"):
 		tasks = tasks.filter(func(t: Dictionary) -> bool: return t["task"] in d["tasks"])
 	return tasks
