@@ -108,7 +108,27 @@ func _npc_shots(vp: SubViewport, cam: Camera3D, facility: CombineFacility) -> vo
 	facility.notify_npcs(&"player_good_rep")
 	_run_to(10.5)
 	await _shot(vp, cam, "combine_npc_06_concourse_good_rep", Vector3(-12, 1.65, 11), Vector3(8, 1.2, -16))
+	await _recruit_closeups(vp, cam, facility)
 
+
+## Faces of a few prospects (random head, facial hair and scalp hair on the tank-top base body), aimed at the head bone.
+func _recruit_closeups(vp: SubViewport, cam: Camera3D, facility: CombineFacility) -> void:
+	var shown := 0
+	for m in facility.npc_crowd().models():
+		if shown >= 4 or not m.is_base_body():
+			continue
+		var skel := m.skeleton()
+		var bone := -1
+		for b in skel.get_bone_count():
+			if skel.get_bone_name(b).ends_with("Head"):
+				bone = b
+		var head := skel.global_transform * skel.get_bone_global_pose(bone).origin if bone >= 0 \
+				else m.global_position + Vector3(0, 2.1, 0)
+		var fwd := -m.global_basis.z.normalized()
+		var side := m.global_basis.x.normalized() * (0.5 if shown % 2 == 0 else -0.5)
+		await _shot(vp, cam, "combine_npc_%02d_recruit_%d" % [7 + shown, shown + 1],
+				head + fwd * 1.4 + side + Vector3(0, 0.15, 0), head)
+		shown += 1
 
 func _run_to(t: float) -> void:
 	while _t < t:

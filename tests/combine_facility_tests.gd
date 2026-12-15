@@ -39,6 +39,7 @@ func _initialize() -> void:
 	test_npc_anchors()
 	test_viewer_scene_instantiates()
 	await test_npc_crowd()
+	test_recruit_look()
 	print("combine_facility_tests: %d checks, %d failures" % [_checks, _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -271,6 +272,12 @@ func test_npc_crowd() -> void:
 		check(m.get_parent() is Marker3D and m.get_parent().is_in_group(CombineFacility.NPC_GROUP),
 			"%s stands on an anchor" % m.get_parent().name)
 		check(m.is_driven(), "%s is driven by the crowd" % m.get_parent().name)
+		var recruit: bool = m.get_parent().get_meta("role") in CombineNpcCrowd.RECRUIT_ROLES
+		check(m.is_base_body() == recruit, "%s: recruits (only) wear the base tank top" % m.get_parent().name)
+		if recruit:
+			var heads := m.worn_instances().filter(func(w: Node) -> bool:
+				return "head" in PartCatalog.get_part(StringName(w.name)).tags)
+			check(heads.size() == 1, "%s wears a 3D head" % m.get_parent().name)
 	var cam := Camera3D.new()
 	root.add_child(cam)
 	crowd.camera = cam
@@ -308,6 +315,41 @@ func test_npc_crowd() -> void:
 	cam.free()
 	f.free()
 	await process_frame
+
+
+func _recruit(seed_value: int) -> Dictionary:
+	var was := GltfSoldierModel.base_body
+	GltfSoldierModel.base_body = true
+	var m := GltfSoldierModel.new()
+	GltfSoldierModel.base_body = was
+	var look := CombineRecruitLook.dress(m, seed_value)
+	m.free()
+	return look
+
+
+func test_recruit_look() -> void:
+	check(_recruit(0) == _recruit(0), "a recruit's look is fixed by its seed")
+	var looks := {}
+	for s in 24:
+		looks[str(_recruit(s * 7919))] = true
+	check(looks.size() >= 12, "recruit looks vary (%d distinct of 24)" % looks.size())
+	# Scalp coverage on the head mesh: crown covered; nose tip, chin and the sides at ear height clear.
+	var head: ArrayMesh = PartCatalog.get_part(&"head_h1").mesh
+	var pos: PackedVector3Array = head.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var cov := CombineRecruitLook.scalp(pos)
+	var top := 0
+	var nose := 0
+	for i in pos.size():
+		if pos[i].y > pos[top].y:
+			top = i
+		if pos[i].z > pos[nose].z:
+			nose = i
+	check(cov[top] > 0.9, "the crown has hair")
+	check(cov[nose] == 0.0, "no hair on the face")
+	var shell := CombineRecruitLook.shell_for(head)
+	check(shell.get_surface_count() == 1 and shell.surface_get_array_index_len(0) > 0
+			and shell.surface_get_array_index_len(0) < head.surface_get_array_index_len(0),
+			"the buzz-cut shell covers part of the head")
 
 func _loop_samples(pts: Array) -> Array:
 	var out: Array = []

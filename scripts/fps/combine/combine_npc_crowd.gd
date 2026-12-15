@@ -18,6 +18,10 @@ const KIT := {
 	&"range_officer": Color(0.9, 0.5, 0.1), &"opfor_out": Color(0.75, 0.15, 0.15),
 }
 
+## Recruits (the prospect roles) wear the base body's own tank top with a random head, facial hair and hair
+## (CombineRecruitLook), rolled from the anchor's name so a facility always looks the same.
+const RECRUIT_ROLES := [&"warmup_prospect", &"waiting_prospect"]
+
 enum Tier { NEAR, MID, FAR }
 
 ## The camera the tiers measure from; null = the viewport's current camera.
@@ -30,7 +34,14 @@ var _npcs: Array[Dictionary] = []   # {model, director, anchor, pending, tier}
 ## Spawns a directed NPC on every anchor in `anchors`. Returns how many were made.
 func populate(anchors: Array[Marker3D]) -> int:
 	for a in anchors:
+		var recruit: bool = StringName(a.get_meta("role", "")) in RECRUIT_ROLES
+		var was_base := GltfSoldierModel.base_body
+		var was_loadout := GltfSoldierModel.default_loadout
+		GltfSoldierModel.base_body = recruit
+		GltfSoldierModel.default_loadout = null
 		var m := CombineNpcDirector.for_anchor(a)
+		GltfSoldierModel.base_body = was_base
+		GltfSoldierModel.default_loadout = was_loadout
 		var d := m.get_node_or_null("NpcDirector") as CombineNpcDirector
 		if d == null:
 			m.queue_free()
@@ -38,8 +49,11 @@ func populate(anchors: Array[Marker3D]) -> int:
 		d.manual = true
 		m.name = "Npc"
 		m.scale = Vector3.ONE * SoldierActor.BODY_SCALE
-		var kit: Color = KIT.get(d.role, Color(0.5, 0.5, 0.5))
-		m.set_outfit(kit, kit.darkened(0.4))
+		if recruit:
+			CombineRecruitLook.dress(m, String(a.name).hash())
+		else:
+			var kit: Color = KIT.get(d.role, Color(0.5, 0.5, 0.5))
+			m.set_outfit(kit, kit.darkened(0.4))
 		m.set_driven(true)
 		# Stagger the mid-tier updates so they don't all land on the same frame.
 		var pending := fposmod(float(String(a.name).hash() % 1000) / 1000.0, 1.0) / MID_HZ

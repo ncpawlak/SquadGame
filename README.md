@@ -678,10 +678,13 @@ A 3D first-person layer built on Godot's 3D renderer, used for the combine drill
   and fast builds skip ~50 Mixamo models) puts a live directed soldier on every anchor through `CombineNpcCrowd`
   (`fps/combine/combine_npc_crowd.gd`). The crowd steps NPCs within 30 m of the camera every frame, steps those within 90 m at
   5 Hz, and freezes the rest. `notify_npcs(event)` passes `player_good_rep`, `player_bad_rep` and `player_at_table` to every
-  director. Walk it with `scenes/fps/combine/combine_facility_viewer.tscn`. Keys: free fly by default, G walk mode, 1-6 station
+  director. Recruits (`warmup_prospect`, `waiting_prospect`) wear the base body's tank top and get a random 3D head, facial hair
+  and hair colour, plus a procedural buzz-cut or crop scalp shell (`CombineRecruitLook`, seeded by the anchor name, so the look is stable).
+  Walk it with `scenes/fps/combine/combine_facility_viewer.tscn`. Keys: free fly by default, G walk mode, 1-6 station
   gates, T top-down, L loop paths; NPC events B good rep, V bad rep, J at the table on/off. Screenshots:
   `godot --path . --windowed --script res://tools/shot_combine_facility.gd -- <out dir> [WxH] [noloops] [npcs]` (a top-down plan
-  plus per-station shots; with `npcs`, the live NPCs: top-down, concourse, range firing line, range officer, Hill dead zone).
+  plus per-station shots; with `npcs`, the live NPCs: top-down, concourse, range firing line, range officer, Hill dead zone and
+  4 recruit close-ups).
 
 ## Tests
 
