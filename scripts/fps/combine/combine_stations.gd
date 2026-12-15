@@ -401,7 +401,7 @@ static func _shoot_house() -> Dictionary:
 		"arms_rack": Vector2(-17.6, 23), "return_rack": Vector2(17.6, 23),
 		"start_mark": Vector2(-12, 23.5), "coach": Vector2(-9, 22),
 		"room_1": Vector2(-12, 29), "room_2": Vector2(-12, 47), "room_3": Vector2(0, 47), "room_4": Vector2(12, 47),
-		"room_5": Vector2(12, 29), "buddy": Vector2(0, 52), "catwalk": Vector3(0, 3.25, 29),
+		"room_5": Vector2(12, 29), "buddy": Vector2(-4.8, 44.5), "catwalk": Vector3(0, 3.25, 29),
 	}
 	var boxes: Array = [
 		_rack(anchors["arms_rack"], false), _rack(anchors["return_rack"], false),
@@ -411,7 +411,7 @@ static func _shoot_house() -> Dictionary:
 		_box(Vector3(8.5, 0.5, 26), Vector3(1.2, 1.0, 2.0), C_PLY),
 	]
 	# Pop-up spots (R1-R2 awareness, R5 shoot/no-shoot): the drill picks a seeded subset; "_back" spots sit behind the
-	# player as he steps in. R3 plates are the buddy's colours; R4 has the instructors' barricade and two strobes.
+	# player as he steps in. R4 has the instructors' barricade and two strobes.
 	var spots := {
 		"r1_spot_0": Vector2(-16.5, 36.5), "r1_spot_1": Vector2(-8.5, 34.3), "r1_spot_2": Vector2(-7.2, 27),
 		"r1_spot_3": Vector2(-17, 28), "r1_spot_back": Vector2(-7.5, 21.5),
@@ -423,13 +423,27 @@ static func _shoot_house() -> Dictionary:
 		"r4_strobe_0": Vector3(12, 2.8, 55.7), "r4_strobe_1": Vector3(17.7, 2.8, 41),
 	}
 	anchors.merge(spots)
-	var plates := {"red": [Vector2(-4.5, 55.7), C_RED], "blue": [Vector2(-1.5, 55.7), Color(0.18, 0.44, 0.88)],
-		"green": [Vector2(1.5, 55.7), Color(0.18, 0.68, 0.29)], "yellow": [Vector2(5.7, 51), Color(0.91, 0.78, 0.16)]}
-	for k in plates:
-		var p: Vector2 = plates[k][0]
-		anchors["r3_plate_" + k] = Vector3(p.x, 1.4, p.y)
-		var sz := Vector3(0.06, 0.6, 0.6) if absf(absf(p.x) - 5.7) < 0.01 else Vector3(0.6, 0.6, 0.06)
-		boxes.append(_box(Vector3(p.x, 1.4, p.y), sz, plates[k][1], false, true))
+	# R3 colour call: four unlit lightbox signs on the far (exit) wall flank the door; the drill lights one per round and
+	# colour-placarded pop-ups appear behind the cover between the player and that wall.
+	var signs := {"blue": [40.5, Color(0.18, 0.44, 0.88)], "green": [43.3, Color(0.18, 0.68, 0.29)],
+		"red": [50.7, C_RED], "yellow": [53.5, Color(0.91, 0.78, 0.16)]}
+	for k in signs:
+		var sp := Vector3(5.85, 2.2, signs[k][0])
+		anchors["r3_sign_" + k] = sp
+		boxes.append(_box(sp, Vector3(0.12, 0.8, 1.6), (signs[k][1] as Color).darkened(0.65), false))
+	var r3_spots := {"r3_spot_0": Vector2(-0.3, 41.5), "r3_spot_1": Vector2(1.3, 44.2), "r3_spot_2": Vector2(5.0, 40.8),
+		"r3_spot_3": Vector2(2.8, 52.0), "r3_spot_4": Vector2(-2.0, 52.5), "r3_spot_5": Vector2(1.6, 54.6),
+		"r3_spot_6": Vector2(-4.5, 54.8), "r3_spot_7": Vector2(4.8, 49.5)}
+	anchors.merge(r3_spots)
+	boxes.append_array([
+		_box(Vector3(-1.0, 1.2, 41.5), Vector3(0.2, 2.4, 2.4), C_PLY),            # tall partition
+		_box(Vector3(1.0, 1.2, 54.3), Vector3(0.2, 2.4, 2.4), C_PLY),             # tall partition
+		_box(Vector3(0.5, 0.6, 44.4), Vector3(1.2, 1.2, 1.2), C_RACK),            # crate
+		_box(Vector3(-3.0, 0.6, 51.5), Vector3(1.2, 1.2, 1.2), C_RACK),           # crate stack
+		_box(Vector3(-3.0, 1.6, 51.6), Vector3(0.8, 0.8, 0.8), C_RACK),
+		_box(Vector3(4.6, 0.45, 39.6), Vector3(1.6, 0.9, 0.8), C_STEEL),          # barrel stack
+		_box(Vector3(4.6, 1.25, 39.6), Vector3(0.8, 0.7, 0.8), C_STEEL),
+	])
 	boxes.append(_box(Vector3(12, 0.6, 53.8), Vector3(7.0, 1.2, 0.4), C_PLY))           # R4 instructors' barricade
 	for k in ["r4_strobe_0", "r4_strobe_1"]:
 		boxes.append(_box(anchors[k], Vector3(0.3, 0.2, 0.3), C_WHITE, false, true))
