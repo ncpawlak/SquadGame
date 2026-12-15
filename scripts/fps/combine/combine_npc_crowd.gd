@@ -11,16 +11,13 @@ extends Node
 const NEAR_M := 30.0
 const FREEZE_M := 90.0
 const MID_HZ := 5.0
-## Kit (main colour) per role; trim is the main colour darkened.
-const KIT := {
-	&"warmup_prospect": Color(0.2, 0.45, 0.85), &"waiting_prospect": Color(0.25, 0.6, 0.35),
-	&"standing_scout": Color(0.55, 0.5, 0.4), &"seated_scout": Color(0.3, 0.3, 0.34),
-	&"range_officer": Color(0.9, 0.5, 0.1), &"opfor_out": Color(0.75, 0.15, 0.15),
-}
-
-## Recruits (the prospect roles) are on the base body in the fitted long-sleeve kit with a random head, facial hair and hair
-## (CombineRecruitLook), rolled from the anchor's name so a facility always looks the same.
+## Every NPC is on the base body (GltfSoldierModel.base_body). Recruits (the prospect roles) wear the fitted long sleeve
+## with a random head, facial hair and hair (CombineRecruitLook), rolled from the anchor's name so a facility always
+## looks the same; everyone else (scouts, range officers, OPFOR) wears STAFF_GEAR.
 const RECRUIT_ROLES := [&"warmup_prospect", &"waiting_prospect"]
+## The camo-sleeved long-sleeve combat shirt, pants and boots.
+const STAFF_GEAR := ["shirt_combat_torso", "shirt_combat_sleeve_long_L", "shirt_combat_sleeve_long_R",
+		"pants_multicam", "boots_coyote"]
 
 enum Tier { NEAR, MID, FAR }
 
@@ -37,7 +34,7 @@ func populate(anchors: Array[Marker3D]) -> int:
 		var recruit: bool = StringName(a.get_meta("role", "")) in RECRUIT_ROLES
 		var was_base := GltfSoldierModel.base_body
 		var was_loadout := GltfSoldierModel.default_loadout
-		GltfSoldierModel.base_body = recruit
+		GltfSoldierModel.base_body = true
 		GltfSoldierModel.default_loadout = null
 		var m := CombineNpcDirector.for_anchor(a)
 		GltfSoldierModel.base_body = was_base
@@ -52,8 +49,10 @@ func populate(anchors: Array[Marker3D]) -> int:
 		if recruit:
 			CombineRecruitLook.dress(m, String(a.name).hash())
 		else:
-			var kit: Color = KIT.get(d.role, Color(0.5, 0.5, 0.5))
-			m.set_outfit(kit, kit.darkened(0.4))
+			var l := SoldierLoadout.new()
+			for p in STAFF_GEAR:
+				l.equip(p)
+			m.set_loadout(l)
 		m.set_driven(true)
 		# Stagger the mid-tier updates so they don't all land on the same frame.
 		var pending := fposmod(float(String(a.name).hash() % 1000) / 1000.0, 1.0) / MID_HZ

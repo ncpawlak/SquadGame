@@ -1,14 +1,14 @@
 class_name CombineRecruitLook
 extends RefCounted
-## A Combine recruit's look on the base body (GltfSoldierModel.base_body): the kit's fitted long-sleeve combat shirt,
+## A Combine recruit's look on the base body (GltfSoldierModel.base_body): the fitted long sleeve and gloves, the kit's
 ## pants and boots, the fitted helmet and headset, a random 3D head (the body's skin matched to its face), facial hair (or none),
 ## and scalp hair (a buzz cut or a crop, or bald) in a random natural hair colour that the
 ## facial hair shares. Rolled from a seed, so a facility's recruits always look the same.
 
 const HEADS := ["head_h1", "head_h2", "head_h3", "head_h4", "head_h5", "head_h6", "head_h7", "head_h8"]
-## The kit's fitted (formed) combat shirt with long sleeves, pants, boots, helmet and headset.
-const GEAR := ["shirt_combat_torso", "shirt_combat_sleeve_long_L", "shirt_combat_sleeve_long_R", "pants_multicam",
-		"boots_coyote", "helmet_shell", "headset_shell"]
+## The fitted (formed) long sleeve and gloves, the kit's pants and boots, the fitted helmet and the headset.
+const GEAR := ["longsleeve_shell", "glove_shell_L", "glove_shell_R", "pants_multicam", "boots_coyote", "helmet_shell",
+		"headset_shell"]
 ## "" = clean shaven (listed twice: most recruits are young).
 const BEARDS := ["", "", "beard_stubble", "beard_short", "beard_goatee", "beard_mustache", "beard_boxed", "beard_full"]
 ## Scalp hair density: 0 = shaved bald; buzz cuts show the scalp through, crops cover it.
