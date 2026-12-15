@@ -98,6 +98,11 @@ func take_damage(amount: float, hit_info: Dictionary = {}) -> float:
 	return applied
 
 
+## Down (FpsWeapon.is_down): knocked down, so the hit that drops it shows the kill marker.
+func is_down() -> bool:
+	return not up
+
+
 func knock_down(animate: bool = true) -> void:
 	if not up:
 		return

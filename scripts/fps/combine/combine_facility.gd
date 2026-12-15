@@ -129,6 +129,7 @@ func populate_npcs() -> CombineNpcCrowd:
 	add_child(_crowd)
 	_crowd.obstacles = solid_boxes()
 	_crowd.populate(npc_anchors())
+	_crowd.set_lab_drill(true)
 	_pins_root.visible = false
 	return _crowd
 
@@ -266,6 +267,8 @@ func _build_station(s: Dictionary) -> Node3D:
 		CombineGauntletProps.build_sled(node, sp)
 	for pth in s.get("paths", []):
 		CombineGauntletProps.build_path(node, pth["points"], pth["width"], pth.get("smooth", false), pth.get("alpha", 1.0))
+	if id == &"lab":
+		node.add_child(CombineLabProps.build(s))
 	return node
 
 

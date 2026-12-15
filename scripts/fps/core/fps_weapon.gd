@@ -5,8 +5,9 @@ extends Node
 ##
 ## Damage contract: the hit node (or an ancestor) in group "damageable" gets
 ## take_damage(amount, hit_dict). hit_dict: {hit, collider, target, position, normal, distance,
-## headshot, damage, source, fired}.
+## headshot, damage, source, fired}. The fired result also has `killed`: the hit dropped the target (see is_down).
 ## Headshot: collider meta "headshot"==true, or target/collider is_headshot(world_pos) -> true.
+## Down (optional): is_down() -> bool, else an `alive` / `dead` bool property; it drives the kill hit marker.
 ##
 ## Rules live in static functions (accuracy_factor, spread_for, ...) so tests need no scene.
 
@@ -460,7 +461,7 @@ func try_fire() -> Dictionary:
 
 static func _empty_result() -> Dictionary:
 	return {"fired": false, "hit": false, "collider": null, "target": null, "position": Vector3.ZERO,
-		"normal": Vector3.ZERO, "distance": 0.0, "headshot": false, "damage": 0.0}
+		"normal": Vector3.ZERO, "distance": 0.0, "headshot": false, "damage": 0.0, "killed": false}
 
 
 func _shoot() -> Dictionary:
@@ -513,7 +514,9 @@ func _shoot() -> Dictionary:
 			if target and target.has_method("take_damage"):
 				var info := result.duplicate()
 				info["source"] = shooter
+				var was_down := is_down(target)
 				target.take_damage(dmg, info)
+				result["killed"] = not was_down and is_down(target)
 	_apply_kick()
 	ammo_changed.emit(ammo, reserve)
 	fired.emit(result)
@@ -567,6 +570,19 @@ static func find_damageable(collider) -> Node:
 			return n
 		n = n.get_parent()
 	return null
+
+
+## Whether a damageable is down (a target dropped, a soldier dead): its is_down(), else an `alive` / `dead` bool.
+static func is_down(target: Node) -> bool:
+	if target == null or not is_instance_valid(target):
+		return false
+	if target.has_method("is_down"):
+		return bool(target.is_down())
+	var alive = target.get(&"alive")
+	if alive is bool:
+		return not alive
+	var dead = target.get(&"dead")
+	return dead is bool and dead
 
 
 static func is_headshot_hit(collider, target: Node, world_pos: Vector3) -> bool:

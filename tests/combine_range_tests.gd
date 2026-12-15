@@ -195,6 +195,9 @@ func test_racks_arm_and_disarm() -> void:
 		"the arms rack is full until the hands-low moment")
 	_tick(s, 0.1 + CombineRangeSlice.RACK_SWAP_SLACK + 0.05)
 	check(s.body.armed, "armed once his hands reach the rack")
+	var g := s.body.actor.model as GltfSoldierModel
+	check(g != null and g.current_clip() == CombineRangeSlice.RACK_CLIP and g.rig_targets().x == 0.0,
+		"the rack clip carries the rifle in the right hand: no two-hand IK fighting the clip's arms")
 	check(s.rack_rifles[0].filter(func(r): return r.visible).size() == CombineRangeSlice.RACK_RIFLES - 1,
 		"he took a rifle off the rack")
 	_tick(s, CombineRangeSlice.RACK_SECS)
@@ -376,6 +379,82 @@ func test_crosshair_follows_the_aim_offset() -> void:
 	s.free()
 
 
+# --- Hit marker: the match marker over the crosshair --------------------------------------------------------
+
+## The first pop-up standing in the live row.
+func _up_target(s: CombineRangeSlice) -> FpsDrillTarget:
+	var guard := 0
+	while guard < 2000:
+		guard += 1
+		for t in s.targets[s.active_row()]:
+			if (t as FpsDrillTarget).up:
+				return t
+		s.tick(DT)
+	return null
+
+
+## Aims at `at` (ADS, settled) and fires one round. Returns the shot result.
+func _fire_at(s: CombineRangeSlice, at: Vector3) -> Dictionary:
+	var shots: Array = []
+	var f := func(h: Dictionary) -> void: shots.append(h)
+	s.body.shot_fired.connect(f)
+	s.body.script_input = {"ads": true}
+	_tick(s, 0.6)
+	s.body.look_at_point(at)
+	s.body.weapon.recoil = Vector2.ZERO
+	s.body.weapon.bloom = 0.0
+	s.body.script_input = {"ads": true, "fire": true}
+	s.tick(DT)
+	s.body.script_input = {}
+	s.body.shot_fired.disconnect(f)
+	return shots[0] if not shots.is_empty() else {}
+
+
+func test_hit_marker_on_a_hit_not_a_miss() -> void:
+	var s := _live_on_mark()
+	var m := s.hud.crosshair.marker
+	var t := _up_target(s)
+	check(t != null, "a target is up")
+	t.sticky = true   # stays up when hit: a hit that is not a kill
+	var miss := _fire_at(s, t.global_position + FpsDrillTarget.BULLSEYE + Vector3(3.0, 0, 0))
+	check(miss.get("fired", false) and miss.get("target", null) == null, "the wide shot hits nothing damageable")
+	check(not m.active(), "a miss shows no hit marker")
+	var hit := _fire_at(s, t.global_position + FpsDrillTarget.BULLSEYE)
+	check(hit.get("target", null) == t, "the aimed shot hits the target: %s" % hit.get("target", null))
+	check(m.active() and not m.kill and not m.head and m.color == FpsHitMarker.BODY, "a body hit shows the white marker")
+	check(is_equal_approx(m.t, FpsHitMarker.HIT_S), "for the match marker's time")
+	m.tick(FpsHitMarker.HIT_S)
+	check(not m.active(), "and fades")
+	s.free()
+
+
+func test_hit_marker_kill_variant_when_the_target_drops() -> void:
+	var s := _live_on_mark()
+	var m := s.hud.crosshair.marker
+	var t := _up_target(s)
+	var hit := _fire_at(s, t.global_position + FpsDrillTarget.BULLSEYE)
+	check(hit.get("target", null) == t and not t.up, "the shot drops the pop-up")
+	check(hit.get("killed", false), "the shot result says it dropped it")
+	check(m.active() and m.kill and m.color == FpsHitMarker.KILL, "a drop shows the red kill marker")
+	check(is_equal_approx(m.t, FpsHitMarker.KILL_S), "held for the match kill time")
+	s.free()
+
+
+func test_hit_marker_matches_the_match_hud() -> void:
+	# The career match HUD and the Combine crosshair draw the same marker.
+	var hud := PilotHud.new()
+	hud.hit_marker(true, false)
+	check(hud.marker.active() and hud.marker.color == FpsHitMarker.HEAD, "PilotHud: a headshot is the gold marker")
+	hud.hit_marker(false, true)
+	check(hud.marker.color == FpsHitMarker.KILL and is_equal_approx(hud.marker.t, FpsHitMarker.KILL_S), "and a kill the red one")
+	hud.free()
+	var ch := CombineCrosshair.new()
+	ch.hit_marker(true, false)
+	check(ch.marker.color == FpsHitMarker.HEAD, "a station-resolved headshot is gold too")
+	check(not FpsHitMarker.new().shot({"fired": true, "hit": true, "target": null}), "a wall hit is not a hit")
+	ch.free()
+
+
 # --- Facility flow: approach, doors, steps, try at range hot, abort -----------------------------------------
 
 ## Through the approach card's E: inside the Range, doors sealed, past the short beat.
@@ -404,10 +483,10 @@ func test_approach_card_and_doors() -> void:
 	s.free()
 	# Another station: its card shows but it is not built yet.
 	var t := _slice()
-	t.teleport(t.anchor2("entry_gate", &"lab") + CombineStations.inward(t.anchor2("entry_gate", &"lab")) * 1.5)
+	t.teleport(t.anchor2("entry_gate", &"gauntlet") + CombineStations.inward(t.anchor2("entry_gate", &"gauntlet")) * 1.5)
 	t.tick(DT)
-	check(t.approach_station() == &"lab" and t.hud.approach.visible, "every station has an approach card")
-	check(not t.approach_enter(false) and t.objectives.active == &"", "the lab is not built yet")
+	check(t.approach_station() == &"gauntlet" and t.hud.approach.visible, "every station has an approach card")
+	check(not t.approach_enter(false) and t.objectives.active == &"", "the gauntlet is not built yet")
 	t.free()
 
 

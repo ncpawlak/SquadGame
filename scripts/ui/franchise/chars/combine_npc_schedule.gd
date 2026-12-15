@@ -25,8 +25,9 @@ const MIN_HOLD := 1.5    # a beat never cuts a hold with less than this left
 const FALLBACK := &"breathing_idle"
 
 const ROLE_IDS: Array[StringName] = [&"warmup_prospect", &"waiting_prospect", &"standing_scout", &"seated_scout",
-		&"range_officer", &"opfor_out", &"booth_shooter", &"mingling_prospect", &"seated_prospect"]
-const EVENTS: Array[StringName] = [&"player_good_rep", &"player_bad_rep", &"player_at_table", &"table_laugh"]
+		&"range_officer", &"opfor_out", &"booth_shooter", &"mingling_prospect", &"seated_prospect", &"lab_prospect"]
+const EVENTS: Array[StringName] = [&"player_good_rep", &"player_bad_rep", &"player_at_table", &"table_laugh",
+		&"lab_kneel", &"player_in_lab"]
 
 const ROLES := {
 	&"warmup_prospect": {
@@ -120,6 +121,22 @@ const ROLES := {
 			{"w": 2.0, "chain": [{"c": "reload"}]},
 		],
 	},
+	# A prospect working the Weapons Lab drill on its own (armed): aims and reloads at the bay or the bench; at the
+	# steel he kneels behind the barricade (lab_kneel). When the player starts his rep they clear off and watch with the
+	# rifle lowered (player_in_lab, the last mode set wins).
+	&"lab_prospect": {
+		"activities": [
+			{"w": 3.0, "chain": [{"c": "idle_aiming", "hold": [6.0, 14.0], "beats": true}]},
+			{"w": 1.0, "chain": [{"c": "rifle_idle", "hold": [3.0, 6.0], "beats": true}]},
+		],
+		"beats": [
+			{"w": 2.0, "chain": [{"c": "reload"}]},
+		],
+		"modes": {
+			&"lab_kneel": [{"w": 1.0, "chain": [{"c": "crouch_aiming", "hold": [10.0, 20.0], "bl": POSE_BLEND}]}],
+			&"player_in_lab": [{"w": 1.0, "chain": [{"c": "rifle_idle", "hold": [10.0, 20.0]}]}],
+		},
+	},
 	# A recruit milling about the concourse between drills (CombineMingle walks him and groups him; the director plays
 	# walk_unarmed while he walks). In a group (set_grouped) he chats: agrees, disagrees and reacts ("beats"); standing
 	# alone he only shifts his weight and looks about ("solo_beats").
@@ -170,7 +187,7 @@ const ROLES := {
 	},
 }
 ## Roles that carry the rifle (the rest walk with it hidden).
-const ARMED_ROLES: Array[StringName] = [&"booth_shooter"]
+const ARMED_ROLES: Array[StringName] = [&"booth_shooter", &"lab_prospect"]
 
 var role: StringName
 var _def: Dictionary
@@ -206,7 +223,8 @@ static func is_role(role_id: StringName) -> bool:
 	return ROLES.has(role_id)
 
 
-## Combine NPCs walk the concourse and the stations with the rifle hidden; only the Range booth shooters carry one.
+## Combine NPCs walk the concourse and the stations with the rifle hidden; only the Range booth shooters and the Lab
+## prospects carry one.
 static func is_armed(role_id: StringName) -> bool:
 	return role_id in ARMED_ROLES
 
