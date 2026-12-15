@@ -93,6 +93,8 @@ var _hud_sig := ""
 var _launch_t := -1.0
 ## The interactive dash's stride model (from GO to the 40 m laser).
 var stride: CombineDashStride
+## The procedural trip a same-foot stride plays over his run.
+var stumble := CombineStumble.new()
 ## Seconds to GO while he is set (-1 when no call is coming).
 var go_in := -1.0
 var _rng := RandomNumberGenerator.new()
@@ -429,6 +431,8 @@ func _reset_props() -> void:
 	_set_anim_rate(1.0)
 	_launch_t = -1.0
 	stride = null
+	stumble.reset()
+	stumble.apply(_model())
 	go_in = -1.0
 	_sled_t = -1.0
 	_sled_out_t = -1.0
@@ -516,7 +520,18 @@ func stride_press(foot: int) -> bool:
 			_launch_t = 0.0
 		"stumble":
 			call_out("STUMBLE", CombineGauntletHud.RED)
+			stumble.start(foot)
 	return not e.is_empty()
+
+
+func _model() -> Node3D:
+	return body.actor.model as Node3D if body != null and body.actor != null else null
+
+
+func _step_stumble(delta: float) -> void:
+	if stumble.active():
+		stumble.step(delta)
+		stumble.apply(_model())
 
 
 ## Down the lane on his strides: W held for him (yaw locked on the lane), paced by the stride model.
@@ -573,6 +588,7 @@ func _rep(delta: float) -> void:
 		stride.step(delta)
 		body.yaw = LANE_YAW
 	_step_launch(delta)
+	_step_stumble(delta)
 	_step_sled(delta)
 	_handle(rep.advance(delta, pos2()))
 	_place_ring()

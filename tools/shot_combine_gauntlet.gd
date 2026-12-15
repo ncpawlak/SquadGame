@@ -1,7 +1,8 @@
 ## Combine 2.0 Gauntlet screenshots (CombineGauntletSlice + the facility HUD + CombineGauntletHud), played on a fixed clock:
 ##   gauntlet_01 the approach card at the entry   gauntlet_02 inside: doors sealed, steps, coach briefing
 ##   gauntlet_03 the course from above with the prospects running it   gauntlet_04 in the stance on the mark
-##   gauntlet_05 the dash HUD mid-sprint   gauntlet_06 the cone course HUD on the weave (a cone clipped)
+##   gauntlet_05 the dash HUD mid-sprint   gauntlet_05b/05c a same-foot stumble (shoulder, side)
+##   gauntlet_06 the cone course HUD on the weave (a cone clipped)
 ##   gauntlet_07 the sled push HUD   gauntlet_08 the sled push from the side   gauntlet_09 the scout card
 ##   gauntlet_10 the pause menu
 ##   godot --path . --windowed --script res://tools/shot_combine_gauntlet.gd -- <out dir> [WxH] [nonpcs]
@@ -112,9 +113,16 @@ func _main() -> void:
 			await _save("gauntlet_05_dash")
 			stumbled = true
 			slice.stride_press(1 - foot)   # same foot twice: a stumble
-			_run(0.1)
+			_run(0.13)   # the trip's peak
 			await process_frame
 			await _save("gauntlet_05b_stumble")
+			var sp := b.global_position
+			free.position = sp + Vector3(0.5, 1.1, 3.6)
+			free.look_at(sp + Vector3(0.0, 0.85, 0))
+			free.current = true
+			await _save("gauntlet_05c_stumble_side")
+			free.current = false
+			cam.current = true
 
 	# 6. The cone course on the dirt weave: steer round the cones, clip one on purpose.
 	await _steer([Vector2(78, -62.5), Vector2(82, -58)], false)

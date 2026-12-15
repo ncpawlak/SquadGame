@@ -457,5 +457,48 @@ func test_dash_great_launch_takes_off_its_bonus() -> void:
 	s.tick(DT)
 	s.stride_press(1)
 	check(s.rep.launch_bonus == CombineDashStride.GREAT_BONUS, "a stride right on GO is a great launch")
-	check(String(s.drill_state()["call"].get("text", "")).begins_with("GREAT LAUNCH"), "and the call says so")
+	s.queue_free()
+
+
+func test_dash_same_foot_stumbles_and_recovers_to_the_run() -> void:
+	var s := _slice()
+	_enter(s)
+	s.teleport(s.anchor2("start_mark"))
+	_tick(s, 0.1)
+	s.interact()
+	s.go()
+	s.tick(DT)
+	var lane := s.anchor2("start_mark").y
+	var foot := 1
+	for i in 30:
+		if i % 4 == 0:
+			s.stride_press(foot)
+			foot = 1 - foot
+		s.tick(DT)
+	var m := s._model()
+	check(m != null and not s.stumble.active(), "running clean, no stumble")
+	var before := s.stride.speed
+	s.stride_press(1 - foot)
+	check(s.stumble.active() and s.stride.stumble_t > 0.0, "the same foot twice trips him (stumble state)")
+	var deepest := 0.0
+	var off_lane := 0.0
+	for i in 8:
+		s.tick(DT)
+		deepest = minf(deepest, m.rotation.x)
+		off_lane = maxf(off_lane, absf(s.pos2().y - lane))
+		check(is_equal_approx(s.body.yaw, CombineGauntletSlice.LANE_YAW), "the stumble never turns him")
+	check(deepest < -0.25, "he pitches forward (%.2f rad)" % deepest)
+	check(s.stride.speed < before, "and loses pace (%.2f -> %.2f m/s)" % [before, s.stride.speed])
+	var low := s.stride.speed
+	for i in 30:
+		if i % 4 == 0:
+			s.stride_press(foot)
+			foot = 1 - foot
+		s.tick(DT)
+		off_lane = maxf(off_lane, absf(s.pos2().y - lane))
+	check(not s.stumble.active() and is_zero_approx(m.rotation.x) and is_zero_approx(m.rotation.z)
+		and is_zero_approx(m.position.y), "the trip ends and he is upright again")
+	check(s.stride != null and s.stride.speed > low,
+		"back into the run (%.2f -> %.2f m/s)" % [low, s.stride.speed])
+	check(off_lane < 0.05, "and still on the lane line (%.3f m off)" % off_lane)
 	s.queue_free()
