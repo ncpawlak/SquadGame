@@ -4,12 +4,16 @@ extends SkeletonModifier3D
 ## header). Its tuning constants live on the model.
 
 const ELBOW_FOLLOW := GltfSoldierModel.ELBOW_FOLLOW
+const AIM_FIX_MAX := GltfSoldierModel.AIM_FIX_MAX
+const AIM_FIX_RATE := GltfSoldierModel.AIM_FIX_RATE
 const FINGERS := GltfSoldierModel.FINGERS
 const HINGE_LOCAL := GltfSoldierModel.HINGE_LOCAL
 const LEFT_CURL := GltfSoldierModel.LEFT_CURL
 const LEFT_CURL_FULL := GltfSoldierModel.LEFT_CURL_FULL
 const POCKET := GltfSoldierModel.POCKET
 const RIFLE_BUTT := GltfSoldierModel.RIFLE_BUTT
+const RIFLE_GRIP := GltfSoldierModel.RIFLE_GRIP
+const RIFLE_MUZZLE := GltfSoldierModel.RIFLE_MUZZLE
 const RIFLE_SCALE := GltfSoldierModel.RIFLE_SCALE
 const RIG_RATE := GltfSoldierModel.RIG_RATE
 const RIGHT_CURL := GltfSoldierModel.RIGHT_CURL
@@ -24,6 +28,7 @@ var _full_hands := false
 var _rest_rel := {}
 var _upper_rel := {}
 var _fore_dir := {}
+var _fix := Quaternion.IDENTITY   # the barrel's current swing onto the aim point (skeleton space)
 
 func setup(m: GltfSoldierModel) -> void:
 	model = m
@@ -50,6 +55,24 @@ func setup(m: GltfSoldierModel) -> void:
 
 func snap() -> void:
 	weights = Vector2(-1, -1)
+	_fix = Quaternion.IDENTITY
+
+## The rifle swung (about its butt when shouldered, else its grip) so the barrel points at the model's aim_point, by
+## at most AIM_FIX_MAX and eased in at AIM_FIX_RATE; the arms' IK then follows it. Two-handed holds only.
+func _aim_fix(sk: Skeleton3D, rifle: Transform3D, delta: float) -> Transform3D:
+	var want := Quaternion.IDENTITY
+	if model.aim_point.x < INF and weights.x > 0.0:
+		var to := sk.global_transform.affine_inverse() * model.aim_point - rifle * (RIFLE_MUZZLE * RIFLE_SCALE)
+		var have := -rifle.basis.x.normalized()
+		var axis := have.cross(to)
+		if to.length() > 0.5 and axis.length_squared() > 1e-10:
+			want = Quaternion(axis.normalized(), minf(have.angle_to(to), AIM_FIX_MAX) * weights.x)
+	_fix = _fix.slerp(want, 1.0 - exp(-AIM_FIX_RATE * delta))
+	if _fix.is_equal_approx(Quaternion.IDENTITY):
+		return rifle
+	var pivot := rifle * (RIFLE_GRIP.lerp(RIFLE_BUTT, clampf(weights.y, 0.0, 1.0)) * RIFLE_SCALE)
+	var b := Basis(_fix)
+	return Transform3D(b * rifle.basis, pivot + b * (rifle.origin - pivot))
 
 func _process_modification_with_delta(delta: float) -> void:
 	var sk := get_skeleton()
@@ -69,6 +92,7 @@ func _process_modification_with_delta(delta: float) -> void:
 		if weights.y > 0.0:
 			two.origin += (_pocket(g) - two * (RIFLE_BUTT * RIFLE_SCALE)) * weights.y
 		rifle = in_hand.interpolate_with(two, weights.x)
+	rifle = _aim_fix(sk, rifle, delta)
 	rifle = rifle.translated_local(Vector3(model.kick_offset(), 0, 0))
 	model._rifle.transform = rifle
 	_reach("Right", rifle * GltfSoldierModel._right_in_rifle)

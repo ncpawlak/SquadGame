@@ -23,6 +23,7 @@ extends SoldierModel
 ## body, so their hands no longer sit where a rifle would. The rig takes the rifle's direction and cant from the clip
 ## (right palm to left palm), puts the stock in the right shoulder pocket while aiming, and two-bone-IKs both arms onto
 ## the pistol grip and the vertical foregrip (left palm facing right, index curled round it). Reload, victory and deaths carry the rifle in the right hand only.
+## Given an aim_point (player mode: the crosshair's), the rig then swings the rifle onto it so the barrel lines up with the tracers.
 ## Team colours: a mask texture (R shirt, G trousers, B skin, A armband) and gltf_soldier_kit.gdshader tint the baked
 ## kit, keeping its fold and camo detail. Shirt = the main kit colour, trousers = the base layer (TeamKit's off-black /
 ## off-white) or, with set_camo, the baked multicam re-coloured to team tones; armband = trim. The colours are muted
@@ -167,6 +168,10 @@ const HINGE_LOCAL := {"Left": Vector3(0.0, 0.0, 1.0), "Right": Vector3(0.0, 0.0,
 ## The chest the elbows must stay out of, round Spine2 plus an elbow's thickness: half width (chest right), half depth
 ## (forward), and how far forward of Spine2 its middle sits, in metres.
 const TORSO_HALF := Vector3(0.22, 0.17, 0.03)
+## Lining the barrel up on aim_point: the largest swing (radians) the rig gives the rifle about its butt, and how fast
+## (1/s, exponential) the swing follows a new aim point (the crosshair jumping from a far wall to a near crate).
+const AIM_FIX_MAX := 0.35
+const AIM_FIX_RATE := 18.0
 
 ## Solved once from the idle_aiming pose (shared by all): the rifle relative to the right hand bone, and both hand
 ## bones relative to the rifle.
@@ -219,6 +224,10 @@ var _plant_mod := GltfFootPlant.new()
 var _pitch_mod := GltfAimPitch.new()
 ## Radians his rifle points up (+) or down (-) (hint "pitch", player mode); GltfAimPitch bends the spine to it.
 var aim_pitch := 0.0
+## The world point his rifle is turned onto (hint "aim_point", player mode: the crosshair's); Vector3.INF = none. The
+## clip and the body's facing leave the barrel a few degrees off it; RifleRig swings the rifle about its butt to close
+## that, up to AIM_FIX_MAX.
+var aim_point := Vector3.INF
 var _since_gait := 9.0
 var _standby := Standby.OFF
 var _standby_wait := 0.0
@@ -534,6 +543,7 @@ func set_hint(hint: Dictionary) -> void:
 	_engaged = hint.get("engaged", false)
 	_head_hit = hint.get("head_hit", false)
 	aim_pitch = hint.get("pitch", 0.0)
+	aim_point = hint.get("aim_point", Vector3.INF)
 
 
 ## Standby on (Standby.UNARMED / ARMED / CHEER) or off; off draws the rifle again and leaves the clip to set_state.
