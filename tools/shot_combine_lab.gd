@@ -2,7 +2,9 @@
 ##   lab_01 the U from above (reload bay, divider, bench, trolley rail, barricade, steel)   lab_02 the prospects drilling
 ##   lab_03 inside: steps, coach briefing, rack marker   lab_04 the reload bay mid-reload (active-reload bar)
 ##   lab_05 the bench firing at the 15 m paper   lab_06 the group reveal (trolley in, camera on the paper, group card)
-##   lab_07 kneeling at the barricade on the 25 m steel (breath / sway meter)   lab_08 the scout card
+##   lab_07 kneeling at the barricade on the 25 m steel, settling on plate 1 (ring, breath card, how-to card)
+##   lab_07b STEADY - FIRE   lab_07c the STEADY HIT chip   lab_07d SHAKING on plate 2   lab_07e the HIT · UNSTEADY chip
+##   lab_08 the scout card
 ##   lab_09 the wall sign beside the entry
 ##   godot --path . --windowed --script res://tools/shot_combine_lab.gd -- <out dir> [WxH] [nonpcs]
 ## Needs a real window (not --headless). Output: <out dir>/lab_*.png
@@ -109,8 +111,18 @@ func _main() -> void:
 	await _save("lab_06_group_reveal")
 
 	# 7. Kneeling at the barricade, holding his breath on the steel.
-	_play_until(func() -> bool: return lab.rep.task() == &"sway" and lab.rep.is_live() and lab.rep.plate_index == 1 and lab.rep.on_target > 0.6)
+	_play_until(func() -> bool: return _plate(0) and lab.rep.breath_phase() == &"settle" and lab.rep.hold_t > 0.6)
 	await _save("lab_07_kneel_steel")
+	_play_until(func() -> bool: return _plate(0) and lab.rep.hold_t > 1.8)
+	await _save("lab_07b_steady")
+	_play_until(func() -> bool: return lab.rep.plates.size() == 1)
+	_run(0.35)
+	await _save("lab_07c_steady_hit")
+	_play_until(func() -> bool: return _plate(1) and lab.rep.breath_phase() == &"shaking" and lab.rep.hold_t > 3.8)
+	await _save("lab_07d_shaking")
+	_play_until(func() -> bool: return lab.rep.plates.size() == 2)
+	_run(0.35)
+	await _save("lab_07e_unsteady_hit")
 
 	# 8. The scout card.
 	_play_until(func() -> bool: return false)
@@ -170,10 +182,16 @@ func _play_until(stop: Callable, tap := true) -> void:
 			&"sway":
 				var st := lab.steel().global_position
 				b.look_at_point(Vector3(st.x, CombineStations.LAB_PLATE_Y, st.z))
-				b.script_input = {"breath": r.breath > 0.1 and not r.winded}
-				if r.is_live() and r.cue:
+				b.script_input = {"breath": not r.refilling()}
+				# plates 1 and 3 fire in the green; plate 2 holds on into the shake for the unsteady chip
+				if r.is_live() and r.hold_t >= (4.0 if r.plate_index == 1 else 2.2):
 					lab._on_shot({"collider": lab.steel(), "position": Vector3(st.x, CombineStations.LAB_PLATE_Y, st.z)})
 	b.script_input = {}
+
+func _plate(i: int) -> bool:
+	var r := slice.lab.rep
+	return r.task() == &"sway" and r.is_live() and r.plate_index == i
+
 
 func _run(secs: float) -> void:
 	var t := 0.0

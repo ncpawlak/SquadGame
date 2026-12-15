@@ -5,7 +5,10 @@ extends Control
 ##   numbered green marks sit at random spots (the next one brightest), each turns solid green (clean), amber (close) or
 ##   red (missed) when pressed; pips show each reload (green 3/3, amber some, red none).
 ## - GroupCard: the paper the trolley brought up, its holes and extreme spread, the grade and "E send it back".
-## - SwayRing + BreathCard: the hold ring round the crosshair (green in, grey out) and the breath / steady card.
+## - SwayRing + SwayPrompt + BreathCard + HowCard + ShotChip (mockups sway 1-4): the ring round the crosshair that
+##   tightens as he settles (amber), holds tight while steady (green) and opens when he shakes (red); the breath
+##   timeline (SETTLE / STEADY / SHAKING) with its cursor and the plate pips; the how-to card on plate 1; the chip
+##   after each shot (STEADY HIT / HIT · UNSTEADY / MISS).
 ## The lab controller (CombineLabStation) feeds it; nothing here knows the rules.
 
 const GREEN := Color("#3ecf5a")
@@ -35,9 +38,14 @@ var paper_tag: Label
 var sway_ring: Control
 var breath_card: PanelContainer
 var breath_state: Label
+var breath_pill: PanelContainer
 var breath_bar: Control
-var steady_text: Label
-var steady_bar: Control
+var plate_pips: Control
+var sway_prompt: Label
+var how_card: PanelContainer
+var shot_chip: PanelContainer
+var chip_title: Label
+var chip_sub: Label
 
 var _progress := 0.0
 var _marks: Array = []
@@ -47,10 +55,8 @@ var _perfect_t := 0.0
 var _holes: Array = []
 var _earlier: Array = []
 var _spread := 0.0
-var _breath := 1.0
-var _winded := false
-var _steady := 0.0
-var _ring_in := false
+var _sway := {}
+var _chip_t := 0.0
 
 
 func _init() -> void:
@@ -306,86 +312,230 @@ static func _paper_pt(c: Vector2, p: Vector2) -> Vector2:
 	return c + Vector2(p.x, -p.y) * PX_PER_M
 
 
-# --- 3) Breath / sway ----------------------------------------------------------------------------------------------
+# --- 3) Breath / sway (signed-off mockups sway 1-4) ----------------------------------------------------------------
+
+const TIMELINE_W := 438.0
+const PHASE_TEXT := {&"breathing": "BREATHING", &"settle": "SETTLE", &"steady": "STEADY", &"shaking": "SHAKING",
+	&"out": "OUT OF BREATH"}
+const HOW_STEPS: Array[String] = [
+	"[b]RMB[/b]  aim at the plate.",
+	"Hold [b]Shift[/b]. The ring tightens while you [color=#f5a524][b]SETTLE[/b][/color].",
+	"Ring turns [color=#3ecf5a][b]green (STEADY)[/b][/color]: fire with [b]LMB[/b].",
+	"Hold too long and you [color=#e0533d][b]SHAKE[/b][/color]. Let go and breathe.",
+]
+
 
 func _build_sway() -> void:
 	sway_ring = Control.new()
 	sway_ring.name = "SwayRing"
-	sway_ring.set_anchors_preset(Control.PRESET_CENTER)
-	sway_ring.custom_minimum_size = Vector2(64, 64)
-	sway_ring.size = Vector2(64, 64)
+	sway_ring.size = Vector2(140, 140)
 	sway_ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	sway_ring.draw.connect(func() -> void:
-		sway_ring.draw_arc(Vector2(32, 32), 30, 0, TAU, 64, GREEN if _ring_in else GREY, 2.0))
+	sway_ring.draw.connect(_draw_sway_ring)
 	add_child(sway_ring)
-	breath_card = _card("BreathCard", 300)
-	var v := _vbox(breath_card, 6)
-	var h := HBoxContainer.new()
-	v.add_child(h)
-	var b := UiKit.label("Breath", 13, MUTED)
-	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	h.add_child(b)
-	breath_state = UiKit.label("", 13, Color.WHITE)
+	sway_prompt = UiKit.label("", 17, TEXT)
+	sway_prompt.name = "SwayPrompt"
+	sway_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sway_prompt.add_theme_color_override("font_outline_color", Color.BLACK)
+	sway_prompt.add_theme_constant_override("outline_size", 5)
+	sway_prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(sway_prompt)
+	breath_card = _card("BreathCard", 470)
+	var v := _vbox(breath_card, 4)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 6)
+	v.add_child(head)
+	head.add_child(UiKit.label("Breath · hold", 14, GREY))
+	head.add_child(CombineHudKit.key_cap("Shift"))
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(gap)
+	breath_pill = PanelContainer.new()
+	breath_pill.name = "Pill"
+	breath_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.add_child(breath_pill)
+	breath_state = UiKit.label("", 13, Color("#0f141f"))
 	breath_state.name = "BreathState"
-	h.add_child(breath_state)
-	breath_bar = _meter("BreathBar", func() -> Color: return RED if _winded else TEXT,
-		func() -> float: return _breath, CombineLabRep.WINDED_MARK)
+	breath_pill.add_child(breath_state)
+	breath_bar = Control.new()
+	breath_bar.name = "Timeline"
+	breath_bar.custom_minimum_size = Vector2(TIMELINE_W, 38)
+	breath_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	breath_bar.draw.connect(_draw_timeline)
 	v.add_child(breath_bar)
-	var h2 := HBoxContainer.new()
-	v.add_child(h2)
-	var s := UiKit.label("Steady on plate", 13, MUTED)
-	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	h2.add_child(s)
-	steady_text = UiKit.label("", 13, Color.WHITE)
-	steady_text.name = "SteadyText"
-	h2.add_child(steady_text)
-	steady_bar = _meter("SteadyBar", func() -> Color: return GREEN, func() -> float: return _steady, -1.0)
-	v.add_child(steady_bar)
-	var keys := HBoxContainer.new()
-	keys.add_theme_constant_override("separation", 5)
-	v.add_child(keys)
-	keys.add_child(CombineHudKit.key_cap("Shift"))
-	keys.add_child(UiKit.label("/", 12, MUTED))
-	keys.add_child(CombineHudKit.key_cap("RMB"))
-	keys.add_child(UiKit.label("hold breath", 12, TEXT))
-	keys.add_child(CombineHudKit.key_cap("LMB"))
-	keys.add_child(UiKit.label("take the shot", 12, TEXT))
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 6)
+	v.add_child(foot)
+	foot.add_child(CombineHudKit.key_cap("LMB"))
+	foot.add_child(UiKit.label("fire while it's green", 13, TEXT))
+	var breathe := UiKit.label("  let go to breathe", 13, GREY)
+	breathe.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foot.add_child(breathe)
+	foot.add_child(UiKit.label("Plates", 13, TEXT))
+	plate_pips = Control.new()
+	plate_pips.name = "PlatePips"
+	plate_pips.custom_minimum_size = Vector2(19.0 * CombineLabRep.PLATES, 16)
+	plate_pips.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plate_pips.draw.connect(_draw_plate_pips)
+	foot.add_child(plate_pips)
+	_build_how()
+	shot_chip = PanelContainer.new()
+	shot_chip.name = "ShotChip"
+	shot_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(shot_chip)
+	var cv := _vbox(shot_chip, 0)
+	chip_title = UiKit.label("", 22, GREEN)
+	chip_title.name = "Title"
+	cv.add_child(chip_title)
+	chip_sub = UiKit.label("", 13, TEXT)
+	cv.add_child(chip_sub)
 
 
-## The sway widgets: `ring_in` the aim is inside the plate's ring, `breath` 0..1, `winded`, `held` (breath held now),
-## `steady` seconds on the plate this hold.
-func show_sway(on: bool, ring_in := false, breath := 1.0, winded := false, held := false, steady := 0.0) -> void:
-	sway_ring.visible = on
-	breath_card.visible = on
+func _build_how() -> void:
+	how_card = _card("HowCard", 300)
+	var v := _vbox(how_card, 9)
+	v.add_child(UiKit.label("HOW TO SHOOT THE STEEL", 15, AMBER))
+	for i in HOW_STEPS.size():
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 10)
+		v.add_child(h)
+		var n := Control.new()
+		n.custom_minimum_size = Vector2(20, 20)
+		n.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		n.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var num := str(i + 1)
+		n.draw.connect(func() -> void:
+			n.draw_circle(Vector2(10, 10), 10.0, AMBER)
+			var font := get_theme_default_font()
+			var sw := font.get_string_size(num, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+			n.draw_string(font, Vector2(10 - sw * 0.5, 14), num, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#0f141f")))
+		h.add_child(n)
+		var r := _rich(HOW_STEPS[i])
+		r.add_theme_font_size_override("normal_font_size", 14)
+		r.add_theme_font_size_override("bold_font_size", 14)
+		r.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		r.custom_minimum_size = Vector2(238, 0)
+		h.add_child(r)
+
+
+## The breath widgets. `state`: phase (CombineLabRep.breath_phase), cursor (0..1 along the hold timeline), prompt (the
+## line under the banner), pips (one of "steady" / "unsteady" / "miss" per plate shot), how (the how-to card).
+func show_sway(on: bool, state := {}) -> void:
+	for c in [sway_ring, sway_prompt, breath_card]:
+		c.visible = on
+	how_card.visible = on and bool(state.get("how", false))
 	if not on:
+		shot_chip.visible = false
+		_chip_t = 0.0
 		return
-	_ring_in = ring_in
-	_breath = breath
-	_winded = winded
-	_steady = clampf(steady / FpsSwayDrill.HOLD, 0.0, 1.0)
-	breath_state.text = "WINDED" if winded else "HOLDING" if held else "BREATHING"
-	breath_state.add_theme_color_override("font_color", RED if winded else Color.WHITE)
-	steady_text.text = "%.1f / %.1f s" % [steady, FpsSwayDrill.HOLD]
+	_sway = state.duplicate()
+	var ph: StringName = state.get("phase", &"breathing")
+	var col := phase_color(ph)
+	breath_state.text = PHASE_TEXT.get(ph, "")
+	var sb := UiKit.flat(col, 10)
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	breath_pill.add_theme_stylebox_override("panel", sb)
+	sway_prompt.text = str(state.get("prompt", ""))
+	var view := _view()
+	sway_prompt.size = Vector2(view.x, 24)
+	sway_prompt.position = Vector2(0, 206.0 * view.y / 900.0)   # under the toast line
+	sway_ring.position = view * 0.5 - sway_ring.size * 0.5
 	sway_ring.queue_redraw()
 	breath_bar.queue_redraw()
-	steady_bar.queue_redraw()
-	var view := _view()
-	sway_ring.position = view * 0.5 - Vector2(32, 32)
-	_place(breath_card, 520)
+	plate_pips.queue_redraw()
+	_place(breath_card, 560)
+	how_card.reset_size()
+	how_card.position = Vector2(view.x - how_card.size.x - 28.0, 250.0 * view.y / 900.0)
 
 
-func _meter(n: String, col: Callable, val: Callable, mark: float) -> Control:
-	var c := Control.new()
-	c.name = n
-	c.custom_minimum_size = Vector2(268, 10)
-	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	c.draw.connect(func() -> void:
-		var w := c.size.x
-		c.draw_rect(Rect2(0, 0, w, 10), Color(1, 1, 1, 0.1))
-		c.draw_rect(Rect2(0, 0, w * clampf(float(val.call()), 0.0, 1.0), 10), col.call())
-		if mark >= 0.0:
-			c.draw_rect(Rect2(w * mark - 1, -2, 2, 14), RED))
-	return c
+## The shot's feedback chip next to the crosshair: `kind` "steady", "unsteady" or "miss", `sub` the why.
+func show_shot(kind: String, sub: String) -> void:
+	var col := GREEN if kind == "steady" else AMBER if kind == "unsteady" else RED
+	chip_title.text = {"steady": "STEADY HIT", "unsteady": "HIT · UNSTEADY"}.get(kind, "MISS")
+	chip_title.add_theme_color_override("font_color", col)
+	chip_sub.text = sub
+	var sb := UiKit.flat(Color(15 / 255.0, 20 / 255.0, 31 / 255.0, 0.92), 6)
+	sb.border_width_left = 4
+	sb.border_color = col
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
+	shot_chip.add_theme_stylebox_override("panel", sb)
+	shot_chip.visible = true
+	shot_chip.modulate.a = 1.0
+	shot_chip.reset_size()
+	shot_chip.position = _view() * 0.5 + Vector2(70, -60)
+	_chip_t = 2.2
+
+
+func chip_text() -> String:
+	return chip_title.text if shot_chip.visible else ""
+
+
+static func phase_color(ph: StringName) -> Color:
+	return {&"settle": AMBER, &"steady": GREEN, &"shaking": RED, &"out": RED}.get(ph, GREY)
+
+
+## The ring round the crosshair: wide grey dashed while he breathes, amber shrinking as he settles, tight green when
+## steady, wide red when shaking, wide grey dashed while out of breath.
+func ring_radius(ph: StringName, cursor: float) -> float:
+	match ph:
+		&"settle":
+			return lerpf(52.0, 15.0, clampf(cursor * CombineLabRep.HOLD_MAX / CombineLabRep.SETTLE, 0.0, 1.0))
+		&"steady":
+			return 15.0
+		&"shaking":
+			return 56.0
+		&"out":
+			return 60.0
+	return 52.0
+
+
+func _draw_sway_ring() -> void:
+	var ph: StringName = _sway.get("phase", &"breathing")
+	var r := ring_radius(ph, float(_sway.get("cursor", 0.0)))
+	var c := sway_ring.size * 0.5
+	var col := RED if ph == &"shaking" else phase_color(ph) if ph != &"out" else GREY
+	sway_ring.draw_arc(c, r + 1.0, 0, TAU, 64, Color(0, 0, 0, 0.45), 4.0)
+	if ph in [&"breathing", &"out"]:
+		var segs := 32
+		for i in segs:
+			if i % 2 == 0:
+				sway_ring.draw_arc(c, r, TAU * i / segs, TAU * (i + 1) / segs, 4, col, 2.0)
+	else:
+		sway_ring.draw_arc(c, r, 0, TAU, 64, col, 3.0)
+
+
+func _draw_timeline() -> void:
+	var w := breath_bar.size.x
+	var t := CombineLabRep.HOLD_MAX
+	var x1 := w * CombineLabRep.SETTLE / t
+	var x2 := w * CombineLabRep.STEADY_END / t
+	breath_bar.draw_rect(Rect2(0, 0, x1, 18), AMBER)
+	breath_bar.draw_rect(Rect2(x1, 0, x2 - x1, 18), GREEN)
+	breath_bar.draw_rect(Rect2(x2, 0, w - x2, 18), RED)
+	var cx := w * clampf(float(_sway.get("cursor", 0.0)), 0.0, 1.0)
+	if cx > 0.0:
+		breath_bar.draw_rect(Rect2(0, 0, cx, 18), Color(15 / 255.0, 20 / 255.0, 31 / 255.0, 0.72))
+	breath_bar.draw_rect(Rect2(0, 0, w, 18), Color(1, 1, 1, 0.25), false, 1.0)
+	breath_bar.draw_rect(Rect2(cx - 2.5, -5, 5, 28), Color(0, 0, 0, 0.5))
+	breath_bar.draw_rect(Rect2(cx - 1.5, -5, 3, 28), Color.WHITE)
+	var font := get_theme_default_font()
+	for z in [[0.0, x1, "SETTLE", AMBER], [x1, x2, "STEADY · fire here", GREEN], [x2, w, "SHAKING", RED]]:
+		var sw := font.get_string_size(z[2], HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+		breath_bar.draw_string(font, Vector2((z[0] + z[1] - sw) * 0.5, 34), z[2], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, z[3])
+
+
+func _draw_plate_pips() -> void:
+	var pips: Array = _sway.get("pips", [])
+	for i in CombineLabRep.PLATES:
+		var c := Vector2(9.5 + 19.0 * i, 8)
+		var res: String = pips[i] if i < pips.size() else ""
+		if res == "":
+			plate_pips.draw_arc(c, 6.0, 0, TAU, 24, GREY, 2.0)
+		else:
+			plate_pips.draw_circle(c, 7.0, GREEN if res == "steady" else AMBER if res == "unsteady" else RED)
 
 
 # --- shared --------------------------------------------------------------------------------------------------------
@@ -397,6 +547,11 @@ func tick(delta: float) -> void:
 		perfect_label.position.y -= 20.0 * delta
 		if _perfect_t <= 0.0:
 			perfect_label.visible = false
+	if _chip_t > 0.0:
+		_chip_t -= delta
+		shot_chip.modulate.a = clampf(_chip_t / 0.4, 0.0, 1.0)
+		if _chip_t <= 0.0:
+			shot_chip.visible = false
 
 
 func _card(n: String, w: float) -> PanelContainer:

@@ -7,8 +7,10 @@ extends Node3D
 ##             (a miss never blocks the next), all three clean is an instant reload. Five reloads.
 ##   GROUPING  he walks round the U to the bench: three strings of five at the 15 m paper. After each string the trolley
 ##             runs up the rail, the camera holds on the paper and the group card shows; E sends it back.
-##   SWAY      he walks to the barricade and kneels: three 25 m steel plates. Hold the ring (Shift / RMB holds his
-##             breath), then take the one shot on the FIRE cue; the plate rings and swings on a hit.
+##   SWAY      he walks to the barricade and kneels: three 25 m steel plates, one shot each (mockups sway 1-4). RMB
+##             aims; holding Shift holds his breath: the ring settles (amber), goes STEADY (green, fire now) and then
+##             SHAKES (red) until he is out of breath. A steady hit is full credit, any other hit half, a miss none;
+##             the plate rings and swings on a hit.
 ## The lab prospects clear off to watch once he has a rifle, and go back to their drill when the station is over.
 
 signal finished(raws: Dictionary, practice: bool)
@@ -25,7 +27,7 @@ const HOLE_R := 0.008
 const CALLS := {
 	&"reload": "Coach: Reload bay. Three rounds a mag - on the reload, tap R on all three green marks. Five reloads.",
 	&"grouping": "Coach: Bench. Five rounds a string at the paper, as tight as you can. Three strings.",
-	&"sway": "Coach: Get down behind the barricade. Hold the plate, breathe on Shift, one shot on the call.",
+	&"sway": "Coach: Get down behind the barricade. Hold Shift to steady, fire while it's green. Three plates.",
 }
 const WALKS := {
 	&"grouping": "Coach: Good. Round the end to the bench - the glowing mark.",
@@ -39,6 +41,10 @@ var props: Node3D
 var prospects_out := false
 ## The reload results so far for the pips ("perfect" all three marks, "partial", "fumble" none).
 var pips: Array = []
+## The plate results so far for the breath card ("steady", "unsteady", "miss").
+var plate_pips: Array = []
+
+var _sway_banner := &""
 
 var _trolley_to := 0.0
 var _trolley_home := 0.0
@@ -130,6 +136,8 @@ func start(practice: bool, seed_v: int) -> void:
 func reset() -> void:
 	rep = null
 	pips = []
+	plate_pips = []
+	_sway_banner = &""
 	for t in popups:
 		t.set_up(false)
 	_set_kit(&"")
@@ -158,11 +166,9 @@ func tick(dt: float) -> void:
 		_pin_at(rep.mark())
 		_handle(rep.arrive())
 	if rep.task() == &"sway" and rep.phase in [CombineLabRep.Phase.CALL, CombineLabRep.Phase.LIVE, CombineLabRep.Phase.REST]:
-		var held := bool(b.input_state().get("breath", false)) if b.controls_enabled else false
-		b.weapon.steady = rep.breathe(dt, held)
+		b.weapon.steady = rep.breathe(dt, breath_held())
 		rep.set_aim_error(aim_error())
-		slice.hud.lab.show_sway(true, rep.aim_error <= FpsSwayDrill.RING, rep.breath, rep.winded,
-			held and not rep.winded and rep.breath > 0.0, rep.on_target)
+		_show_sway()
 	if rep.task() == &"reload" and b.weapon.reloading:
 		slice.hud.lab.show_reload(true, b.weapon.reload_progress(), b.weapon.reload_total, reload_marks(), rep.taps)
 	if rep.is_revealing() or rep.reveal_stage() == 0:
@@ -176,6 +182,45 @@ func interact() -> bool:
 		_handle(rep.send_back())
 		return true
 	return false
+
+
+## Shift holds his breath. (PilotBody's "breath" input is RMB too, but RMB is the scope here; scripted input's
+## "breath" still counts unless it aims as well.)
+func breath_held() -> bool:
+	var b := slice.body
+	if not b.controls_enabled:
+		return false
+	var st := b.input_state()
+	return bool(st.get("sprint", false)) or (bool(st.get("breath", false)) and not bool(st.get("ads", false)))
+
+
+## What the banner and the breath card's prompt say for the breath phase now: [banner, prompt].
+func sway_prompt() -> Array:
+	if rep.refilling():
+		return ["BREATHE" if rep.breath_phase() != &"out" else "OUT OF BREATH  -  RECOVER",
+			"Breathing back in. Hold Shift again when it's back."]
+	match rep.breath_phase():
+		&"settle":
+			return ["SETTLE", "Keep holding Shift. Fire when the ring goes green."]
+		&"steady":
+			return ["STEADY  -  FIRE", "Fire now. You have about %.1f s of steady left." % rep.steady_left()]
+		&"shaking":
+			return ["SHAKING", "Let go of Shift and breathe."]
+	return ["HOLD SHIFT TO STEADY", "Aim at the plate, then hold Shift."]
+
+
+func _show_sway() -> void:
+	var ph := rep.breath_phase()
+	var lines := sway_prompt()
+	var how := rep.plate_index == 0 and rep.plates.is_empty()
+	slice.hud.lab.show_sway(true, {"phase": ph, "cursor": rep.breath_cursor(), "prompt": lines[1],
+		"pips": plate_pips, "how": how})
+	if rep.phase != CombineLabRep.Phase.LIVE:
+		return
+	var key := StringName(lines[0])
+	if key != _sway_banner:
+		_sway_banner = key
+		slice.banner(lines[0], CombineLabHud.phase_color(ph) if ph != &"breathing" else CombineRangeSlice.LIGHT_ON)
 
 
 ## The aim's miss of the 25 m steel's centre on its plane (m), as FpsSwayDrill measures it (the plate faces -z, so the
@@ -216,7 +261,7 @@ func _handle(events: Array[Dictionary]) -> void:
 				slice.toast(CALLS.get(e["task"], ""), 4.0)
 				slice.banner("STAND BY  -  %s" % String(e["task"]).to_upper(), Color(1, 0.8, 0.2))
 			"live":
-				slice.banner({&"reload": "RELOAD BAY - GO", &"grouping": "FIRE  -  15 m", &"sway": "HOLD"}.get(e["task"], "GO"),
+				slice.banner({&"reload": "RELOAD BAY - GO", &"grouping": "FIRE  -  15 m", &"sway": "HOLD SHIFT TO STEADY"}.get(e["task"], "GO"),
 					CombineRangeSlice.LIGHT_ON)
 			"pop":
 				popups[int(e["slot"])].pop(rep.now, CombineLabRep.RELOAD_LIFE)
@@ -245,11 +290,9 @@ func _handle(events: Array[Dictionary]) -> void:
 				slice.body.camera_hold = false
 				_trolley_to = _trolley_home
 			"plate_start":
-				slice.banner("HOLD  -  PLATE %d" % (int(e["plate"]) + 1), CombineRangeSlice.LIGHT_ON)
-			"cue":
-				slice.banner("FIRE", CombineRangeSlice.LIGHT_HOT)
+				_sway_banner = &""
 			"plate_end":
-				slice.banner("", Color.WHITE)
+				_plate_feedback(e)
 			"done":
 				var raws := rep.raws()
 				var practice := rep.practice
@@ -257,6 +300,22 @@ func _handle(events: Array[Dictionary]) -> void:
 				slice.body.hold_kneel = false
 				slice.hud.lab.hide_all()
 				finished.emit(raws, practice)
+
+
+## The chip, banner and pip for a plate's shot (mockup sway 4).
+func _plate_feedback(e: Dictionary) -> void:
+	var kind := "steady" if bool(e["steady"]) else "unsteady" if bool(e["hit"]) else "miss"
+	plate_pips.append(kind)
+	var shaky: bool = e["phase"] in [&"shaking", &"out"]
+	var sub := "Fired in the green. Full credit."
+	if kind == "unsteady":
+		sub = "Fired while %s. Half credit." % ("shaking" if shaky else "settling")
+	elif kind == "miss":
+		sub = "Too slow. Fire in the green." if e["phase"] == &"timeout" else "Fire in the green."
+	slice.hud.lab.show_shot(kind, sub)
+	var col := CombineLabHud.GREEN if kind == "steady" else CombineLabHud.AMBER if kind == "unsteady" else CombineLabHud.RED
+	slice.banner({"steady": "STEADY HIT", "unsteady": "UNSTEADY SHOT", "miss": "MISS"}[kind], col)
+	_sway_banner = &"shot"
 
 
 func _pin_at(mark: String) -> void:
@@ -309,9 +368,8 @@ func _on_shot(result: Dictionary) -> void:
 			if hit_steel:
 				var at: Vector3 = result["position"]
 				dist = Vector2(at.x, at.y).distance_to(_plate_centre)
-			var rang: bool = hit_steel and rep.cue
 			_handle(rep.plate_shot(dist, hit_steel))
-			if rang:
+			if hit_steel:
 				_swing = PLATE_SWING
 				_swing_t = 0.0
 				slice.toast("DING", 1.2)

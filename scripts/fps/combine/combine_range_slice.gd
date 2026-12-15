@@ -13,7 +13,7 @@ extends Node3D
 ##   The Weapons Lab (station 2, CombineLabStation) runs the same way: arms rack at its entry, the coach's briefing, then
 ##   E on the reload-bay mark starts the RELOAD / GROUPING / SWAY rep, and the return rack at its exit.
 ##   WASD move  Shift sprint  mouse look  RMB aim  LMB fire  Q shoulder  E interact  Tab track  Esc pause
-##   R reload (lab)  Shift / RMB hold breath (lab sway)
+##   R reload (lab)  Shift hold breath, fire in the green (lab sway)
 
 signal rep_finished(reps: Array)
 signal armed_changed(armed: bool)

@@ -7,13 +7,13 @@ extends RefCounted
 ##             with three seeded marks (reload_start / reload_tap / reload_done). Ends after RELOADS reloads.
 ##   GROUPING  on the bench: GROUPS strings of GROUP_SHOTS at the 15 m paper (group_shot). After each string the trolley
 ##             brings the paper in (TROLLEY_SECS), the group is shown until send_back() (or REVEAL_CAP), then it goes out.
-##   SWAY      kneeling at the barricade: PLATES plates at 25 m. Hold the aim in the ring (set_aim_error) for HOLD seconds,
-##             then take the one shot on the FIRE cue (plate_shot). The breath hold lives here too (breathe).
+##   SWAY      kneeling at the barricade: PLATES plates at 25 m, one shot each (plate_shot). Shift holds his breath
+##             (breathe): SETTLE, STEADY, SHAKING, out of breath. A hit in STEADY is full credit, any other hit half.
 ## Phases: READY, CALL (the coach's call, CALL_SECS), LIVE, REVEAL (the trolley), REST (between plates), WALK (to the
 ## next task's mark; arrive() calls it), DONE. advance(dt) returns the step's events, in order:
 ##   call {task, index}   live {task}   pop {slot}   drop {slot}   task_end {task}   walk {task, mark}
 ##   group_start {group}  trolley_in {group}   reveal {group, spread}   trolley_out {group}
-##   plate_start {plate}  cue {plate}   plate_end {plate, dist}   done {}
+##   plate_start {plate}  plate_end {plate, dist, hit, steady, credit, phase, hold}   done {}
 
 enum Phase { READY, CALL, LIVE, REVEAL, REST, WALK, DONE }
 
@@ -49,12 +49,20 @@ const TROLLEY_SECS := 2.5
 const REVEAL_CAP := 10.0
 const BENCH_M := 15
 
-## Kneeling steel: three plates at 25 m.
+## Kneeling steel: three plates at 25 m, one shot each. Shift holds his breath on a HOLD_MAX timeline: SETTLE (the rifle
+## calms), the STEADY window (fire here), then SHAKING; at HOLD_MAX he runs out of breath and recovers for OUT_SECS.
+## Letting go (or the shot) breathes out: he can hold again once the breath is back (REFILL_SECS for a full hold).
 const PLATES := 3
 const PLATE_M := 25
-const SHOT_WAIT := 4.0
-## Winded lasts until the breath refills past this.
-const WINDED_MARK := 0.35
+const SETTLE := 1.0
+const STEADY_END := 3.5
+const HOLD_MAX := 4.5
+const OUT_SECS := 1.5
+const REFILL_SECS := 1.5
+## A plate not shot within this counts as a miss.
+const PLATE_CAP := 10.0
+## A hit outside the STEADY window earns this much of a steady hit.
+const UNSTEADY_CREDIT := 0.5
 
 var seed_value := 0
 var practice := false
@@ -89,12 +97,15 @@ var _reveal_stage := 0   # 0 coming in, 1 on show, 2 going out
 # Sway
 var plates: Array = []
 var plate_index := 0
-var on_target := 0.0
-var cue := false
-var breath := 1.0
-var winded := false
-var aim_error := 999.0
 var plate_rings := 0
+var aim_error := 999.0
+## Seconds into the breath hold (0 when breathing).
+var hold_t := 0.0
+## Seconds until he can hold again (breathing back in, or recovering when `breathless`).
+var refill := 0.0
+var breathless := false
+var _refill_total := 0.0
+var _refill_from := 0.0
 
 var _timer := 0.0
 
@@ -128,7 +139,7 @@ func is_done() -> bool:
 	return phase == Phase.DONE
 
 
-## The rifle may fire: the reload bay and the bench while live, the steel plate once its hold has begun.
+## The rifle may fire: the reload bay, the bench and the steel while live.
 func can_fire() -> bool:
 	return phase == Phase.LIVE
 
@@ -161,7 +172,7 @@ func advance(dt: float) -> Array[Dictionary]:
 					if group_fired >= GROUP_SHOTS or now >= GROUP_CAP:
 						_trolley(ev, 0)
 				&"sway":
-					_live_sway(dt, ev)
+					_live_sway(ev)
 		Phase.REVEAL:
 			_timer -= dt
 			if _reveal_stage == 0 and _timer <= 0.0:
@@ -366,19 +377,66 @@ func _trolley(ev: Array[Dictionary], stage: int) -> void:
 
 # --- Kneeling steel ------------------------------------------------------------------------------------------------
 
-## This frame's breath (Shift / RMB held): drains while held, refills otherwise; empty = winded until it refills past
-## FpsSwayDrill's mark. Returns the weapon's steady multiplier (FpsSwayDrill.steady_for).
+## This frame's breath (Shift held). Holding runs the hold timeline; past HOLD_MAX he is out of breath for OUT_SECS.
+## Letting go breathes out: no new hold until the breath is back. Returns the weapon's steady multiplier.
 func breathe(dt: float, holding: bool) -> float:
-	var held := holding and not winded and breath > 0.0
-	if held:
-		breath = maxf(0.0, breath - FpsSwayDrill.BREATH_DRAIN * dt)
-		if breath <= 0.0:
-			winded = true
-	else:
-		breath = minf(1.0, breath + FpsSwayDrill.BREATH_RECOVER * dt)
-		if winded and breath >= WINDED_MARK:
-			winded = false
-	return FpsSwayDrill.steady_for(held, breath, winded)
+	if refill > 0.0:
+		refill = maxf(0.0, refill - dt)
+		if refill <= 0.0:
+			breathless = false
+	elif holding:
+		hold_t += dt
+		if hold_t >= HOLD_MAX:
+			breathless = true
+			_breathe_out(OUT_SECS)
+	elif hold_t > 0.0:
+		_breathe_out(REFILL_SECS * hold_t / HOLD_MAX)
+	return steady_mult()
+
+
+## Where he is in the breath: &"breathing", &"settle", &"steady", &"shaking" or &"out" (recovering).
+func breath_phase() -> StringName:
+	if breathless:
+		return &"out"
+	if hold_t <= 0.0:
+		return &"breathing"
+	return &"settle" if hold_t < SETTLE else &"steady" if hold_t < STEADY_END else &"shaking"
+
+
+## The weapon's steady multiplier for the breath phase (FpsSwayDrill's held / winded levels; settling eases between).
+func steady_mult() -> float:
+	match breath_phase():
+		&"settle":
+			return lerpf(1.0, FpsSwayDrill.STEADY_HELD, hold_t / SETTLE)
+		&"steady":
+			return FpsSwayDrill.STEADY_HELD
+		&"shaking", &"out":
+			return FpsSwayDrill.STEADY_WINDED
+	return 1.0
+
+
+## The hold timeline's cursor (0..1 of HOLD_MAX): runs out while holding and slides back while he breathes in.
+func breath_cursor() -> float:
+	if refill > 0.0 and _refill_total > 0.0:
+		return _refill_from * refill / _refill_total
+	return clampf(hold_t / HOLD_MAX, 0.0, 1.0)
+
+
+## Seconds of the STEADY window left this hold (0 outside it).
+func steady_left() -> float:
+	return maxf(STEADY_END - hold_t, 0.0) if breath_phase() == &"steady" else 0.0
+
+
+## Breathing back in (or recovering): Shift does nothing until it is back.
+func refilling() -> bool:
+	return refill > 0.0
+
+
+func _breathe_out(secs: float) -> void:
+	_refill_from = clampf(hold_t / HOLD_MAX, 0.0, 1.0) if not breathless else 1.0
+	refill = secs
+	_refill_total = secs
+	hold_t = 0.0
 
 
 ## How far (m) the aim crosses the plate's plane from its centre, this frame.
@@ -386,45 +444,40 @@ func set_aim_error(err: float) -> void:
 	aim_error = err
 
 
-func hold_left() -> float:
-	return maxf(FpsSwayDrill.HOLD - now, 0.0)
-
-
-## The one shot at the plate: `dist` metres from its centre (its plane), `hit` when it rang the steel. A shot before the
-## FIRE cue counts as a miss (FpsSwayDrill). Returns the events (empty when it did not count).
+## The one shot at the plate: `dist` metres from its centre (its plane), `hit` when it rang the steel. A hit in the
+## STEADY window is full credit, any other hit UNSTEADY_CREDIT, a miss nothing. The shot breathes him out.
 func plate_shot(dist: float, hit := false) -> Array[Dictionary]:
 	var ev: Array[Dictionary] = []
 	if phase != Phase.LIVE or task() != &"sway":
 		return ev
-	var d := dist if cue else FpsSwayDrill.RING * 10.0
-	if cue and hit:
+	var ph := breath_phase()
+	var steady := hit and ph == &"steady"
+	if hit:
 		plate_rings += 1
-	_end_plate(d, ev)
+	var p := {"hit": hit, "steady": steady, "phase": ph, "hold": hold_t, "shot_dist": dist,
+		"credit": 1.0 if steady else UNSTEADY_CREDIT if hit else 0.0}
+	if not breathless and hold_t > 0.0:
+		_breathe_out(REFILL_SECS * hold_t / HOLD_MAX)
+	_end_plate(p, ev)
 	return ev
 
 
-func _live_sway(dt: float, ev: Array[Dictionary]) -> void:
-	if not cue:
-		if aim_error <= FpsSwayDrill.RING:
-			on_target += dt
-		if now >= FpsSwayDrill.HOLD:
-			cue = true
-			ev.append({"type": "cue", "plate": plate_index})
-	elif now >= FpsSwayDrill.HOLD + SHOT_WAIT:
-		_end_plate(-1.0, ev)
+func _live_sway(ev: Array[Dictionary]) -> void:
+	if now >= PLATE_CAP:
+		_end_plate({"hit": false, "steady": false, "phase": &"timeout", "hold": 0.0, "shot_dist": -1.0, "credit": 0.0}, ev)
 
 
 func _start_plate(ev: Array[Dictionary]) -> void:
 	phase = Phase.LIVE
 	now = 0.0
-	cue = false
-	on_target = 0.0
 	ev.append({"type": "plate_start", "plate": plate_index})
 
 
-func _end_plate(dist: float, ev: Array[Dictionary]) -> void:
-	plates.append({"on_target": minf(on_target, FpsSwayDrill.HOLD), "held": FpsSwayDrill.HOLD, "shot_dist": dist})
-	ev.append({"type": "plate_end", "plate": plate_index, "dist": dist})
+func _end_plate(p: Dictionary, ev: Array[Dictionary]) -> void:
+	plates.append(p)
+	var e := p.duplicate()
+	e.merge({"type": "plate_end", "plate": plate_index, "dist": p["shot_dist"]})
+	ev.append(e)
 	if plate_index >= PLATES - 1:
 		_end_task(ev)
 	else:
@@ -469,8 +522,9 @@ func _go_live(ev: Array[Dictionary]) -> void:
 			plates.clear()
 			plate_index = 0
 			plate_rings = 0
-			breath = 1.0
-			winded = false
+			hold_t = 0.0
+			refill = 0.0
+			breathless = false
 			_start_plate(ev)
 
 
@@ -494,5 +548,5 @@ func raws() -> Dictionary:
 	if finished > 1:
 		out[&"grouping"] = {"groups": groups.duplicate(true), "fired": fired, "ref_spread": FpsGroupingDrill.REF_SPREAD}
 	if finished > 2:
-		out[&"sway"] = {"plates": plates.duplicate(true), "ring": FpsSwayDrill.RING * 2.0, "plate_count": PLATES}
+		out[&"sway"] = {"plates": plates.duplicate(true), "plate_count": PLATES}
 	return out

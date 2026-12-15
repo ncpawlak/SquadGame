@@ -72,8 +72,12 @@ func _run_rep(r: CombineLabRep, good: bool) -> Array[Dictionary]:
 				r.group_shot(Vector2(0.004 * k, -0.003 * k) if good else Vector2(0.2 * k, 0.15 * (k % 2)))
 			&"sway":
 				r.set_aim_error(0.05 if good else 2.0)
-				if r.cue:
-					all.append_array(r.plate_shot(0.05 if good else 2.0, good))
+				if not good:
+					all.append_array(r.plate_shot(2.0, false))
+				else:
+					r.breathe(DT, not r.refilling())
+					if r.breath_phase() == &"steady":
+						all.append_array(r.plate_shot(0.05, true))
 	return all
 
 
@@ -163,27 +167,72 @@ func test_rep_is_seeded() -> void:
 	check(a.size() > 0 and a == b, "same seed, same pop-ups")
 
 
-func test_plate_before_the_cue_is_a_miss() -> void:
-	var r := CombineLabRep.new(1)
+func _sway_live(sd := 1) -> CombineLabRep:
+	var r := CombineLabRep.new(sd)
 	r.start()
 	r.task_index = 2
 	r.phase = CombineLabRep.Phase.CALL
 	r.advance(CombineLabRep.CALL_SECS + 0.01)
-	check(r.is_live() and r.task() == &"sway" and not r.cue, "plate 1 live, no cue yet")
-	r.plate_shot(0.0, true)
-	check(r.plate_rings == 0 and float(r.plates[0]["shot_dist"]) > FpsSwayDrill.RING, "an early shot scores as a miss")
+	return r
 
 
-func test_breath_hold_winds_him() -> void:
-	var r := CombineLabRep.new(1)
-	var steady := r.breathe(DT, true)
-	check(steady < FpsSwayDrill.steady_for(false, 1.0, false), "holding his breath steadies the rifle")
+func _hold_to(r: CombineLabRep, ph: StringName) -> void:
 	var guard := 0
-	while not r.winded and guard < 600:
+	while r.breath_phase() != ph and guard < 600:
 		guard += 1
 		r.breathe(DT, true)
-	check(r.winded, "held too long: winded")
-	check(r.breathe(DT, true) >= FpsSwayDrill.steady_for(false, r.breath, false), "winded: no hold")
+
+
+func test_plate_credit_steady_unsteady_miss() -> void:
+	var r := _sway_live()
+	check(r.is_live() and r.task() == &"sway", "plate 1 live")
+	r.breathe(DT, true)
+	check(r.breath_phase() == &"settle", "a fresh hold settles first")
+	r.plate_shot(0.05, true)
+	check(r.plates[0]["credit"] == CombineLabRep.UNSTEADY_CREDIT and not r.plates[0]["steady"], "a hit while settling: half")
+	check(r.refilling(), "the shot breathes him out")
+	r.advance(CombineLabRep.REST_SECS + 0.01)
+	while r.refilling():
+		r.breathe(DT, true)
+	_hold_to(r, &"steady")
+	r.plate_shot(0.05, true)
+	check(r.plates[1]["credit"] == 1.0 and r.plates[1]["steady"], "a hit in the green: full credit")
+	r.advance(CombineLabRep.REST_SECS + 0.01)
+	r.plate_shot(2.0, false)
+	check(r.plates[2]["credit"] == 0.0 and r.plate_rings == 2, "a miss: nothing")
+	var sc := CombineScoring.score_task(&"sway", r.raws()[&"sway"])
+	check(str(sc["detail"]) == "1 of 3 steady hits · 1 unsteady", "the scout card: %s" % sc["detail"])
+	var best := CombineScoring.score_task(&"sway", {"plates": [{"credit": 1.0}, {"credit": 1.0}, {"credit": 1.0}]})
+	check(float(best["score"]) > float(sc["score"]), "three steady outscores one")
+
+
+func test_plate_times_out_as_a_miss() -> void:
+	var r := _sway_live()
+	var ev := r.advance(CombineLabRep.PLATE_CAP + 0.01)
+	check(ev.any(func(e): return e["type"] == "plate_end" and e["phase"] == &"timeout"), "no shot in time: a miss")
+
+
+func test_breath_timeline_settle_steady_shake_out() -> void:
+	var r := CombineLabRep.new(1)
+	check(r.breath_phase() == &"breathing" and r.steady_mult() == 1.0, "breathing: no help")
+	r.breathe(DT, true)
+	check(r.breath_phase() == &"settle", "holding: settle")
+	_hold_to(r, &"steady")
+	check(absf(r.hold_t - CombineLabRep.SETTLE) < 0.05, "steady from 1 s")
+	check(r.steady_mult() < 1.0 and r.steady_mult() < FpsSwayDrill.STEADY_WINDED, "steady is the steadiest")
+	check(r.steady_left() > 2.0, "about 2.5 s of steady")
+	_hold_to(r, &"shaking")
+	check(absf(r.hold_t - CombineLabRep.STEADY_END) < 0.05, "shaking from 3.5 s")
+	_hold_to(r, &"out")
+	check(r.breathless and r.refilling(), "out of breath at 4.5 s")
+	var t := 0.0
+	while r.refilling():
+		r.breathe(DT, true)   # Shift does nothing while he recovers
+		t += DT
+	check(absf(t - CombineLabRep.OUT_SECS) < 0.05 and r.breath_phase() == &"breathing", "out for 1.5 s: %.2f" % t)
+	_hold_to(r, &"steady")
+	r.breathe(DT, false)
+	check(r.refilling() and r.breath_cursor() > 0.0, "letting go breathes back in")
 
 
 # --- The lab room ------------------------------------------------------------------------------------------------
@@ -284,11 +333,14 @@ func _play_lab(s: CombineRangeSlice) -> Dictionary:
 					check(s.interact(), "E sends the paper back")
 			&"sway":
 				seen["kneel"] = seen["kneel"] or s.body.hold_kneel
-				s.body.script_input = {"breath": r.breath > 0.1 and not r.winded}   # Shift: hold, breathe out when low
+				s.body.script_input = {"breath": not r.refilling()}   # Shift: hold, fire in the green
 				var st0 := lab.steel().global_position
 				s.body.look_at_point(Vector3(st0.x, CombineStations.LAB_PLATE_Y, st0.z))
 				seen["aim"] = minf(float(seen.get("aim", 99.0)), lab.aim_error())
-				if r.is_live() and r.cue:
+				if r.is_live():
+					seen["breath_card"] = seen.get("breath_card", false) or s.hud.lab.breath_card.visible
+					seen["how"] = seen.get("how", false) or s.hud.lab.how_card.visible
+				if r.is_live() and r.breath_phase() == &"steady":
 					var st := lab.steel()
 					lab._on_shot({"collider": st, "position": Vector3(st.global_position.x, CombineStations.LAB_PLATE_Y,
 						st.global_position.z)})
@@ -314,7 +366,8 @@ func test_lab_rep_runs_the_u_and_records_a_try() -> void:
 	check(seen["reveal_held"] and seen["group_shown"], "the camera holds on the paper and the group card shows")
 	check(seen["kneel"], "he kneels at the barricade")
 	check(float(seen.get("aim", 99.0)) < FpsSwayDrill.RING, "aimed at the plate, the ring is in: %.2f" % float(seen.get("aim", 99.0)))
-	check(float(seen.get("aim", 99.0)) < FpsSwayDrill.RING, "aimed at the plate, the ring is in: %.2f" % float(seen.get("aim", 99.0)))
+	check(seen.get("breath_card", false) and seen.get("how", false), "the breath card and the how-to card show")
+	check(s.lab.plate_pips == ["steady", "steady", "steady"], "three steady hits: %s" % [s.lab.plate_pips])
 	check(s.mode == CombineRangeSlice.Mode.CARD and s.card != null, "the scout card follows")
 	check(s.last_reps.map(func(r): return r["stat"]) == [Stats.RELOAD, Stats.GROUPING, Stats.SWAY], "three stat rows")
 	for r in s.last_reps:
