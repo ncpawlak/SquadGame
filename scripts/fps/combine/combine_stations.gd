@@ -399,7 +399,7 @@ static func _gauntlet() -> Dictionary:
 		"sled_start": Vector2(66, -12), "sled_finish": Vector2(46, -12), "sled": Vector3(67, 0.4, -12),
 		"finish_line": Vector2(20, -6),
 	}
-	var boxes: Array = [_box(Vector3(66, 0.4, -16.5), Vector3(1.6, 0.8, 1.2), C_STEEL, false)]   # spare sled
+	var boxes: Array = []
 	var marks: Array = [
 		_mark(Vector2(52, dash_z - 1.5), Vector2(44, 0.15), C_WHITE), _mark(Vector2(52, dash_z + 1.5), Vector2(44, 0.15), C_WHITE),
 		_mark(Vector2(32, dash_z), Vector2(0.3, 3), C_WHITE), _mark(Vector2(72, dash_z), Vector2(0.3, 3), C_WHITE),
@@ -412,10 +412,32 @@ static func _gauntlet() -> Dictionary:
 		for side in [-1.8, 1.8]:
 			boxes.append(_box(Vector3(x, 0.7, dash_z + side), Vector3(0.15, 1.4, 0.15), C_STEEL, false))
 		boxes.append(_box(Vector3(x, 1.0, dash_z), Vector3(0.04, 0.04, 3.6), C_LASER, false, true))
-	for c in [Vector2(78, -56), Vector2(86, -56), Vector2(86, -48)]:
-		boxes.append(_cone(c))
+	var cones: Array = [Vector2(78, -56), Vector2(86, -56), Vector2(86, -48)]   # 3-cone L, then the slalom
 	for i in 6:
-		boxes.append(_cone(Vector2(80.0 if i % 2 == 0 else 84.0, -44.0 + i * 3.5)))
+		cones.append(Vector2(80.0 if i % 2 == 0 else 84.0, -44.0 + i * 3.5))
+	# The worn dirt route: wide on the scored legs, narrower on the walks between them. The cone weave rounds the
+	# L (A west side, B south-east, C east-north) then passes the slalom cones on alternating outside edges.
+	var weave: Array = [Vector2(82, -58), Vector2(79.2, -57.7), Vector2(77.0, -57.1), Vector2(76.6, -55.7),
+		Vector2(77.7, -54.6), Vector2(81.5, -56.2), Vector2(84.6, -57.6), Vector2(86.6, -57.6), Vector2(87.5, -56.2),
+		Vector2(87.5, -50.0), Vector2(87.2, -47.4), Vector2(86.0, -46.6), Vector2(84.4, -47.3), Vector2(80.4, -45.7),
+		Vector2(78.6, -44.0)]
+	for i in range(1, 6):
+		weave.append(Vector2(78.6 if i % 2 == 0 else 85.4, -44.0 + i * 3.5))
+	weave.append(Vector2(82, -22))
+	# One gate per cone, in course order, on the weave on that cone's correct side (CombineGauntletRep takes them in
+	# turn): A west, B south, C north, then the slalom's alternating outside edges.
+	var gates: Array = [Vector2(76.6, -55.7), Vector2(86.6, -57.6), Vector2(86.0, -46.6)]
+	for i in 6:
+		gates.append(Vector2(78.6 if i % 2 == 0 else 85.4, -44.0 + i * 3.5))
+	var paths: Array = [
+		{"points": [Vector2(20, -12), Vector2(23.5, -12), Vector2(23.5, dash_z), Vector2(32, dash_z)], "width": 1.2, "alpha": 0.7},
+		{"points": [Vector2(31.5, dash_z), Vector2(72.5, dash_z)], "width": 2.2},
+		{"points": [Vector2(72, dash_z), Vector2(78, -62.5), Vector2(82, -58)], "width": 1.2, "alpha": 0.7, "smooth": true},
+		{"points": weave, "width": 1.3, "smooth": true},
+		{"points": [Vector2(82, -22), Vector2(77, -14), Vector2(69, -12)], "width": 1.2, "alpha": 0.7, "smooth": true},
+		{"points": [Vector2(68.5, -12), Vector2(45.5, -12)], "width": 1.6},
+		{"points": [Vector2(46, -12), Vector2(40, -8.5), Vector2(34, -6), Vector2(20, -6)], "width": 1.2, "alpha": 0.7, "smooth": true},
+	]
 	var npc: Array = [
 		_npc(Vector2(72, -59), ROLE_STANDING_SCOUT, Vector2(72, dash_z), {"station": "gauntlet", "activity": "stopwatch"}),
 		_npc(Vector2(76, -61), ROLE_STANDING_SCOUT, Vector2(72, dash_z), {"station": "gauntlet"}),
@@ -428,7 +450,8 @@ static func _gauntlet() -> Dictionary:
 			Vector2(72, dash_z), Vector2(82, -58), Vector2(82, -22), Vector2(66, -12), Vector2(46, -12), Vector2(34, -6),
 			Vector2(20, -6)],
 		"tasks": ["dash_start", "dash_finish", "cones_start", "cones_finish", "sled_start", "sled_finish"],
-		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, "labels": [], "npc": npc,
+		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, "labels": [], "npc": npc, "cones": cones,
+		"cone_gates": gates, "weave": weave, "paths": paths, "spare_sleds": [Vector3(66, 0, -16.5)],
 		"shot": {"eye": Vector3(14, 30, 6), "look": Vector3(58, 0, -38)},
 	}
 
@@ -650,9 +673,6 @@ static func _rack(p: Vector2, along_x: bool) -> Dictionary:
 	var size := Vector3(2.0, RACK_H, 0.5) if along_x else Vector3(0.5, RACK_H, 2.0)
 	return _box(Vector3(p.x, RACK_H * 0.5, p.y), size, C_RACK)
 
-
-static func _cone(p: Vector2) -> Dictionary:
-	return _box(Vector3(p.x, 0.25, p.y), Vector3(0.3, 0.5, 0.3), C_ORANGE, false)
 
 
 ## An NPC anchor: role (NPC_ROLES), standing at `pos` facing `face`; `extra` goes into the marker metadata.

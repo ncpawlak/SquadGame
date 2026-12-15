@@ -24,6 +24,8 @@ var string_label: Label
 var toast_label: Label
 var prompt: HBoxContainer
 var crosshair: CombineCrosshair
+## The controls line at the bottom left (stations without a rifle set their own).
+var help_label: Label
 ## The Weapons Lab widgets (active reload, group reveal, breath / sway).
 var lab: CombineLabHud
 var _toast_t := 0.0
@@ -51,6 +53,7 @@ func _init() -> void:
 	add_child(prompt)
 	prompt.visible = false
 	var help := _label(14, Color(1, 1, 1, 0.7))
+	help_label = help
 	help.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	help.offset_left = 16
 	help.offset_top = -30
