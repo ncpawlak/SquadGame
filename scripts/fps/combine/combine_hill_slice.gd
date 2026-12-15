@@ -94,6 +94,7 @@ func _ready() -> void:
 	_build_rack_rifles()
 	_build_body()
 	hud = CombineFacilityHud.new()
+	hud.crosshair.body = body
 	add_child(hud)
 	hill_hud = CombineHillHud.new()
 	hud.add_child(hill_hud)
