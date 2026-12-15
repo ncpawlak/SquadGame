@@ -20,6 +20,7 @@ var manual := false
 var model: GltfSoldierModel
 var _body: Node3D
 var _walks := false
+var _walk_natural := 0.0
 
 
 ## Directs `target` (a GltfSoldierModel, or a SoldierActor wearing one) as `role_id` with random numbers from `seed_value`.
@@ -99,13 +100,23 @@ func current_clip() -> StringName:
 
 
 ## Walks (WALK_CLIP from a random point of it; the owner moves the body) or stops: a stop drops the schedule's cue so
-## a fresh idle starts at once, desynced. Used by CombineNpcCrowd for the concourse minglers.
-func set_walking(on: bool) -> void:
-	if on == walking:
-		return
-	walking = on
-	if on:
-		model.direct_clip(WALK_CLIP, CombineNpcSchedule.BLEND, 1.0, schedule.random_offset(WALK_CLIP))
-	else:
-		schedule.interrupt()
-		step(0.0)
+## a fresh idle starts at once, desynced. Used by CombineNpcCrowd for the concourse minglers. `speed` (m/s, the body's
+## ground speed; < 0 leaves it) sets the walk's rate so the stride keeps pace and the planted foot stays put.
+func set_walking(on: bool, speed := -1.0) -> void:
+	if on != walking:
+		walking = on
+		if on:
+			model.direct_clip(WALK_CLIP, CombineNpcSchedule.BLEND, 1.0, schedule.random_offset(WALK_CLIP))
+		else:
+			schedule.interrupt()
+			step(0.0)
+	if walking and speed >= 0.0:
+		model.animation_player().speed_scale = walk_rate(speed)
+
+
+## The WALK_CLIP rate whose stride matches `speed` m/s on this model (its scale included).
+func walk_rate(speed: float) -> float:
+	if _walk_natural <= 0.0:
+		var a := model.animation_player().get_animation(WALK_CLIP)
+		_walk_natural = GltfSoldierModel.stride_speed(a, model.skeleton()) * model.scale.x if a != null else 1.0
+	return clampf(speed / maxf(_walk_natural, 0.01), GltfSoldierModel.RATE_MIN, GltfSoldierModel.RATE_MAX)
