@@ -130,7 +130,7 @@ func show_mode_select() -> void:
 		"Control a single soldier from the combine to retirement while the rest of the league runs on its own. "
 		+ "Build your ratings, earn your starting spot and chase a place in the Hall of Fame.",
 		["Create a soldier and pick an archetype", "Combine, draft and rookie season", "Ratings, training and playing time", "Retirement and the Hall of Fame"],
-		false, show_player_create))
+		false, show_career_start))
 	var i := 0
 	for c in cards.get_children():
 		UiKit.fade_in(c, 0.08 * i, 0.3)
@@ -200,12 +200,17 @@ func _mode_card(title: String, tagline: String, desc: String, points: Array, soo
 	return b
 
 
-## Player mode step 1: create the soldier (face, name, callsign, archetype). The combine and the draft follow.
-func show_player_create() -> void:
+## Player mode step 1: where he starts (Phenom, Graduated Class, Late Bloomer, Walk On). Creating him follows.
+func show_career_start(story: StringName = Backstory.DEFAULT) -> void:
+	_set_screen(CareerStartPick.make(show_mode.bind("career"), show_player_create, story))
+
+
+## Player mode step 2: create the soldier (face, name, callsign, archetype) for the start `story`. The combine follows.
+func show_player_create(story: StringName = Backstory.DEFAULT) -> void:
 	if preview_seed == 0:
 		preview_seed = randi_range(1, 999999)
 	var taken := PlayerCareer.taken_callsigns(League.load_fixed(preview_seed))
-	_set_screen(PlayerCreate.make(taken, show_mode.bind("career"), _on_player_created))
+	_set_screen(PlayerCreate.make(taken, func(): show_career_start(story), _on_player_created, story))
 
 
 func _on_player_created(choice: Dictionary) -> void:

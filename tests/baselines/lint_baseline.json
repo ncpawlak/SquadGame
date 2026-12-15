@@ -21,7 +21,6 @@
     "scripts/season/negotiation.gd::_build_arguments": 225,
     "scripts/season/story_defs.gd::objectives": 157,
     "scripts/ui/franchise/field_painter.gd::_draw_prop": 193,
-    "scripts/ui/franchise/player_create.gd::make": 252
   },
   "layers": {
     "scripts/season/franchise_settings.gd -> Fx": 1,

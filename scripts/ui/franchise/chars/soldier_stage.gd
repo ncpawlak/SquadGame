@@ -24,6 +24,20 @@ static func make(s: Soldier, team: Team, min_size: Vector2, bg := Color(0, 0, 0,
 	return st
 
 
+## Dresses him (again) as `s` in the Combine facility kit (CombineKit: helmet, headset, long sleeve, gloves, pants and
+## boots in the facility olive) with his own face and hair. Only the worn parts change, so his idle keeps playing.
+func wear_facility_kit(s: Soldier) -> void:
+	var l := CombineKit.player_loadout(s)
+	model.set_loadout(l)
+	if s != null:
+		model.set_hair(SoldierLook3D.hair_for(s))
+	model.set_outfit(Color(0.25, 0.3, 0.22), Color(0.12, 0.14, 0.1), Color(0, 0, 0, 0))
+	var head := String(l.part_in(CombineKit.SLOT_HEAD))
+	var mat := model.body_instance().material_override as ShaderMaterial if model.body_instance() != null else null
+	if head != "" and mat != null:
+		mat.set_shader_parameter("skin_ratio", CombineRecruitLook.skin_ratio_for(head))
+
+
 ## Grounds him: a soft contact shadow under his boots on a faint glow in `glow` (the team accent).
 func set_floor(glow: Color) -> void:
 	for n in _floor:

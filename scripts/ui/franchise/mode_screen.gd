@@ -59,7 +59,7 @@ func _ready() -> void:
 	cont.pressed.connect(func(): _continue(int(info["slot"])))
 	left.add_child(cont)
 	var create := MenuText.new("New Career" if career else "New Franchise", 54, _accent, "Create a soldier" if career else "Pick a team", 600)
-	create.pressed.connect(app.show_player_create if career else app.show_team_select)
+	create.pressed.connect(app.show_career_start if career else app.show_team_select)
 	left.add_child(create)
 	var hp := Control.new()
 	hp.size_flags_vertical = Control.SIZE_EXPAND_FILL

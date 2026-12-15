@@ -13,7 +13,7 @@ static func _frame(title: String, subtitle: String) -> Array:
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 14)
 	var shell := FrontEnd.backdrop_wrap(FrontEnd.margin(root, 40, 28))
-	root.add_child(FrontEnd.title_block("NEW CAREER  ·  STEP 3 OF 3", title))
+	root.add_child(FrontEnd.title_block("NEW CAREER  ·  STEP 4 OF 4", title))
 	return [shell, root]
 
 
