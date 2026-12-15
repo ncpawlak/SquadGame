@@ -717,6 +717,11 @@ A 3D first-person layer built on Godot's 3D renderer, used for the combine drill
   The crosshair (`CombineCrosshair`, in the facility HUD every station shares) opens with the live spread (bloom, movement,
   ratings) and with sway above his idle sway (a tight crosshair is a steady one), and sits where the shot goes (recoil, sway
   and flinch move it), with a reload ring. The extra sway widens only the drawn gap, not the shot cone.
+  Hit markers: the crosshair draws the career match marker (`FpsHitMarker`, shared with `PilotHud`) whenever one of his
+  shots (`PilotBody.shot_fired`) lands on anything damageable: white for a body hit, gold for a headshot, red (held longer)
+  for a kill. A kill is the shot result's `killed` flag, set by `FpsWeapon.is_down(target)`: the target's `is_down()`, else
+  its `alive` / `dead` bool (`FpsDrillTarget` and `FpsTarget` are down when not up). A hit a station resolves itself, not
+  through his rifle's shot, calls `hud.crosshair.hit_marker(head, kill)`.
   Screenshots: `godot --path . --windowed --script res://tools/shot_combine_range.gd -- <out dir> [WxH] [nonpcs]`.
 
 ## Tests

@@ -376,7 +376,40 @@ func test_chevrons_point_at_targets_behind() -> void:
 	s.free()
 
 
-## Plays rooms clean until room `room` is live and he has stood in it `secs` without firing. Returns the mean crosshair
+## A real rifle round that drops a room-1 pop-up flashes the red kill marker on the Combine crosshair (#205).
+func test_dropping_a_target_shows_the_kill_marker() -> void:
+	var s := _slice()
+	_enter(s)
+	_arm(s)
+	s.start_rep(false)
+	var guard := 0
+	var t: FpsDrillTarget = null
+	while t == null and guard < 600:
+		guard += 1
+		if s.rep.next_room() >= 0:
+			s.teleport(s.anchor2("room_%d" % (s.rep.next_room() + 1)))
+		s.tick(DT)
+		for x: FpsDrillTarget in s.props.targets[0]:
+			if s.rep.is_live() and x.up:
+				t = x
+	check(t != null, "a room 1 target is up")
+	if t == null:
+		s.free()
+		return
+	check(not s.hud.crosshair.marker.active(), "no marker before he fires")
+	var killed := false
+	guard = 0
+	while t.up and guard < 30:
+		guard += 1
+		s.body.look_at_point(t.global_position + FpsDrillTarget.BULLSEYE)
+		s.body.script_input = {"fire": guard % 2 == 1}
+		s.tick(DT)
+		if not t.up:
+			killed = s.hud.crosshair.marker.active() and s.hud.crosshair.marker.kill
+	s.body.script_input = {}
+	check(not t.up, "his round dropped the target")
+	check(killed and s.hud.crosshair.marker.color == FpsHitMarker.KILL, "the crosshair flashed the red kill marker")
+	s.free()
 ## gap (px) and display spread (deg) over the last second.
 func _gap_in(s: CombineShootHouseSlice, room: int, secs: float) -> Vector2:
 	var guard := 0

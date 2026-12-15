@@ -39,13 +39,21 @@ const ROLE_MINGLING := &"mingling_prospect"
 const ROLE_SEATED_RECRUIT := &"seated_prospect"
 ## A Shoot House instructor (coach, R3 caller, R4 shooters): holds his spot, gestures only.
 const ROLE_HOUSE_INSTRUCTOR := &"house_instructor"
+## A prospect looping the Weapons Lab drill ("drill" meta = his task spot, "watch" = where he stands during the player's
+## rep; armed). CombineLabStation clears them off when the player starts.
+const ROLE_LAB_PROSPECT := &"lab_prospect"
 const NPC_ROLES := [ROLE_WARMUP, ROLE_WAITING, ROLE_STANDING_SCOUT, ROLE_SEATED_SCOUT, ROLE_RANGE_OFFICER, ROLE_OPFOR_OUT,
-		ROLE_BOOTH_SHOOTER, ROLE_MINGLING, ROLE_SEATED_RECRUIT, ROLE_HOUSE_INSTRUCTOR]
+		ROLE_BOOTH_SHOOTER, ROLE_MINGLING, ROLE_SEATED_RECRUIT, ROLE_LAB_PROSPECT, ROLE_HOUSE_INSTRUCTOR]
 ## Seated scouts sit on a chair this high (hips); the facility builds the chair under each seated_scout anchor. The
 ## concourse benches (seated_prospect) are the same height.
 const SEAT_HEIGHT := 0.45
 ## The Hill berm: a truncated cone (the only non-flat ground) with capture ring A on its top.
 const HILL_BERM := {"pos": Vector2(56, 32), "r_bottom": 18.0, "r_top": 6.0, "h": 3.0}
+## Weapons Lab: the 15 m paper's centre height, the 25 m steel's, and the reload bay's pop-up line (x) and slots (z).
+const LAB_PAPER_Y := 1.75
+const LAB_PLATE_Y := 1.3
+const LAB_POPUP_X := -42.0
+const LAB_POPUP_Z: Array[float] = [3.6, 5.0, 6.4]
 
 const C_WALL := Color(0.58, 0.59, 0.61)
 const C_LOW := Color(0.42, 0.44, 0.47)
@@ -308,32 +316,41 @@ static func _lab() -> Dictionary:
 	var anchors := {
 		"entry_gate": Vector2(-20, 6.5), "exit_gate": Vector2(-20, 13.5),
 		"arms_rack": Vector2(-23, 2.6), "return_rack": Vector2(-23, 11.6),
-		"reload_bay": Vector2(-30, 5.0), "start_mark": Vector2(-30, 5.0), "coach": Vector2(-34, 8.5),
-		"bench": Vector2(-50, 15.5), "paper_target": Vector3(-50, 1.4, 30.5), "trolley_home": Vector2(-50, 30.5),
-		"kneel_spot": Vector2(-34, 15.5), "barricade": Vector2(-34, 16.7), "steel_plate": Vector3(-34, 1.0, 40.5),
+		"reload_bay": Vector2(-30, 5.0), "start_mark": Vector2(-30, 5.0), "coach": Vector2(-27.5, 9.6),
+		"bench": Vector2(-50, 15.5), "paper_target": Vector3(-50, LAB_PAPER_Y, 30.5), "trolley_home": Vector2(-50, 30.5),
+		"kneel_spot": Vector2(-34, 15.5), "barricade": Vector2(-34, 16.35),
+		"steel_plate": Vector3(-34, LAB_PLATE_Y, 40.5),
 	}
+	for i in LAB_POPUP_Z.size():
+		anchors["popup_%d" % i] = Vector2(LAB_POPUP_X, LAB_POPUP_Z[i])
 	var boxes: Array = [
 		_rack(anchors["arms_rack"], true), _rack(anchors["return_rack"], true),
-		_box(Vector3(-30, 0.5, 2.8), Vector3(3, 1.0, 1.2), C_TABLE),             # reload bay bench
-		_box(Vector3(-34, 0.6, 16.7), Vector3(1.6, 1.2, 0.5), C_PLY),            # kneeling barricade
-		_box(Vector3(-50, 0.7, 30.5), Vector3(0.12, 1.4, 0.12), C_STEEL, false), # trolley post + paper
-		_box(Vector3(-50, 1.4, 30.5), Vector3(0.6, 0.8, 0.05), C_TARGET, false),
-		_box(Vector3(-34, 0.45, 40.5), Vector3(0.12, 0.9, 0.12), C_STEEL, false),
-		_box(Vector3(-34, 1.0, 40.5), Vector3(0.6, 0.6, 0.1), C_STEEL, false),   # 25 m steel plate
+		_box(Vector3(-31.6, 0.45, 4.8), Vector3(0.7, 0.9, 2.6), C_TABLE),         # reload bay table (mags on it)
+		_box(Vector3(LAB_POPUP_X - 2.5, 1.2, 4.9), Vector3(0.6, 2.4, 5.4), C_BERM),  # pop-up backstop
 	]
 	var marks: Array = [
-		_mark(Vector2(-50, 23.5), Vector2(0.2, 14), C_WHITE),                    # trolley rail
-		_mark(Vector2(-34, 28.8), Vector2(0.2, 23), Color(0.7, 0.7, 0.7)),
+		_mark(Vector2(LAB_POPUP_X, 4.9), Vector2(0.25, 5.0), C_WHITE),           # pop-up line, 12 m from the bay
+		_mark(Vector2(-50, 24.0), Vector2(0.15, 13.0), Color(0.6, 0.6, 0.6)),    # paper lane
+		_mark(Vector2(-34, 29.0), Vector2(0.15, 23.0), Color(0.6, 0.6, 0.6)),    # steel lane
 	]
 	var npc: Array = [
-		_npc(Vector2(-42, 3.5), ROLE_STANDING_SCOUT, Vector2(-30, 4), {"station": "lab"}),
-		_npc(Vector2(-42, 12.5), ROLE_STANDING_SCOUT, Vector2(-50, 15.5), {"station": "lab"}),
+		_npc(anchors["coach"], ROLE_RANGE_OFFICER, anchors["reload_bay"], {"station": "lab"}),
+		_npc(Vector2(-37, 10.1), ROLE_STANDING_SCOUT, Vector2(-30, 5), {"station": "lab", "vest": true}),
+		_npc(Vector2(-46, 12.3), ROLE_STANDING_SCOUT, Vector2(-50, 15.5), {"station": "lab", "vest": true}),
+		_npc(Vector2(-28, 12.3), ROLE_STANDING_SCOUT, Vector2(-34, 15.5), {"station": "lab", "vest": true}),
+		# Prospects working the drill (drill = his task spot, watch = where he stands through the player's rep).
+		_npc(anchors["reload_bay"], ROLE_LAB_PROSPECT, Vector2(LAB_POPUP_X, 5.0),
+			{"station": "lab", "drill": anchors["reload_bay"], "watch": Vector2(-33, 10.1)}),
+		_npc(anchors["bench"], ROLE_LAB_PROSPECT, Vector2(-50, 30.5),
+			{"station": "lab", "drill": anchors["bench"], "watch": Vector2(-52, 12.3)}),
+		_npc(anchors["kneel_spot"], ROLE_LAB_PROSPECT, Vector2(-34, 40.5),
+			{"station": "lab", "drill": anchors["kneel_spot"], "watch": Vector2(-40, 12.3), "kneel": true}),
 	]
 	return {
 		"id": &"lab", "number": 2, "title": "WEAPONS LAB", "group": &"weapons", "rifle": true,
 		"floor": C_LAB, "area": area, "entry": anchors["entry_gate"], "exit": anchors["exit_gate"],
-		"loop": [Vector2(-20, 6.5), Vector2(-30, 6.5), Vector2(-58, 6.5), Vector2(-58, 15), Vector2(-50, 15.5),
-			Vector2(-34, 15.5), Vector2(-20, 13.5)],
+		"loop": [Vector2(-20, 6.5), Vector2(-30, 6.5), Vector2(-30, 8.5), Vector2(-58, 8.5), Vector2(-58, 15),
+			Vector2(-50, 15.5), Vector2(-34, 15.5), Vector2(-20, 13.5)],
 		"tasks": ["reload_bay", "bench", "kneel_spot"],
 		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, "labels": [], "npc": npc,
 		"shot": {"eye": Vector3(-10, 24, 34), "look": Vector3(-42, 0, 18)},
