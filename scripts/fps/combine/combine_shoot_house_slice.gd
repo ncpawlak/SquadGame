@@ -192,7 +192,7 @@ func _build_body() -> void:
 	set_composure(int(soldier.effective_stats().get(Stats.COMPOSURE, 50)) if soldier != null else 50)
 	add_child(body)
 	CombineKit.dress(body, soldier)
-	body.set_weapon_overrides({"semi_only": true, "infinite_mag": true})
+	CombineKit.arm(body)
 	body.fire_gate = func() -> bool: return rep != null and rep.is_live()
 	body.set_armed(false)
 	body.interact_pressed.connect(_on_interact)
@@ -289,7 +289,7 @@ func start_rack(arming: bool) -> void:
 	body.play_override(RACK_CLIP, false, RACK_RATE if arming else -RACK_RATE)
 	body.at_override_time(RACK_SWAP * RACK_CLIP_LEN, _swap_rack_rifle)
 	body.move_to(_rack_to, atan2(-d.x, 0.0), RACK_STEP)
-	toast("Rifle issued: standard 50 loadout, semi-auto." if arming else "Rifle returned. Exit's opening.")
+	toast("Rifle issued: standard 50 loadout, full-auto, 30-round mag (R reloads)." if arming else "Rifle returned. Exit's opening.")
 
 
 ## Where he stands to reach a low rack running along z at `rack`: square on to its face on his side.
@@ -504,6 +504,7 @@ func start_rep(practice := false) -> void:
 	_reset_effects()
 	if not body.armed:
 		body.set_armed(true)
+	body.weapon.refill()   # every rep starts on a full 30-round mag; R reloads him in the rooms
 	body.unpin()
 	var m := anchor2("start_mark")
 	teleport(m, PI)

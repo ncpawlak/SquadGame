@@ -410,6 +410,46 @@ func test_dropping_a_target_shows_the_kill_marker() -> void:
 	check(not t.up, "his round dropped the target")
 	check(killed and s.hud.crosshair.marker.color == FpsHitMarker.KILL, "the crosshair flashed the red kill marker")
 	s.free()
+
+
+## The shared Combine rifle (CombineKit.arm): full-auto from a fresh 30-round mag at the rack; holding the trigger
+## empties it, it stays dry (no auto-reload, no infinite mag) until R, and R brings back a full mag.
+func test_house_rifle_is_the_full_auto_combine_rifle() -> void:
+	var s := _slice()
+	_enter(s)
+	_arm(s)
+	s.start_rep(false)
+	var w := s.body.weapon
+	check(w.fire_mode == &"auto" and s.body.reload_enabled and not w.auto_reload, "full-auto, R reloads, no auto-reload")
+	check(w.ammo == 30 and w.mag_size() == 30, "a fresh 30-round mag at the start of the rep")
+	var guard := 0
+	while not s.rep.is_live() and guard < 20000:
+		guard += 1
+		if s.rep.next_room() >= 0:
+			s.teleport(s.anchor2("room_%d" % (s.rep.next_room() + 1)))
+		s.tick(DT)
+	check(s.rep.is_live(), "room 1 is live")
+	s.body.script_input = {"fire": true}
+	for i in 30:
+		s.tick(DT)
+	check(w.ammo <= 25, "holding the trigger keeps firing (%d left)" % w.ammo)
+	guard = 0
+	while w.ammo > 0 and guard < 300:
+		guard += 1
+		s.tick(DT)
+	for i in 10:
+		s.tick(DT)
+	s.body.script_input = {}
+	check(w.ammo == 0 and not w.reloading, "the mag runs dry and stays dry until he reloads")
+	s.body.script_input = {"reload": true}
+	s.tick(DT)
+	s.body.script_input = {}
+	guard = 0
+	while w.reloading and guard < 300:
+		guard += 1
+		s.tick(DT)
+	check(w.ammo == 30, "R brings back a full 30-round mag")
+	s.free()
 ## gap (px) and display spread (deg) over the last second.
 func _gap_in(s: CombineShootHouseSlice, room: int, secs: float) -> Vector2:
 	var guard := 0
