@@ -47,6 +47,22 @@ const NPC_ROLES := [ROLE_WARMUP, ROLE_WAITING, ROLE_STANDING_SCOUT, ROLE_SEATED_
 const SEAT_HEIGHT := 0.45
 ## The Hill berm: a truncated cone (the only non-flat ground) with capture ring A on its top.
 const HILL_BERM := {"pos": Vector2(56, 32), "r_bottom": 18.0, "r_top": 6.0, "h": 3.0}
+## Chest-high cover on the Hill (trench walls, the flank's screen wall).
+const HILL_COVER_H := 1.3
+## The three ways from A to B for the retake (polylines from the south edge of A to the edge of ring B).
+const HILL_ROUTES := {
+	&"open": [Vector2(57, 36), Vector2(66, 44), Vector2(70.5, 59.2)],
+	&"trench": [Vector2(55, 36.5), Vector2(55, 46), Vector2(56, 52), Vector2(62, 60), Vector2(68.6, 61.8)],
+	&"flank": [Vector2(59.5, 34), Vector2(70, 34), Vector2(80, 36), Vector2(80, 50), Vector2(75, 59.6)],
+}
+## The hold's three counter-attack lanes: spawn, then the plywood the attackers move through, cover to cover.
+const HILL_LANES: Array = [
+	[Vector2(86, 22), Vector2(74, 24), Vector2(66, 30)],
+	[Vector2(86, 36), Vector2(80, 30), Vector2(70, 37)],
+	[Vector2(84, 70), Vector2(74, 50), Vector2(64, 41)],
+]
+## B's cover, held by its defenders in the retake.
+const HILL_B_COVER: Array = [Vector2(69.2, 66.9), Vector2(75.2, 66.3), Vector2(75.9, 59.2)]
 ## Weapons Lab: the 15 m paper's centre height, the 25 m steel's, and the reload bay's pop-up line (x) and slots (z).
 const LAB_PAPER_Y := 1.75
 const LAB_PLATE_Y := 1.3
@@ -452,6 +468,12 @@ static func _hill() -> Dictionary:
 	var walls: Array = [
 		_w(Vector2(20, 11), Vector2(28, 11), WALL_H),                            # attack lane | return lane
 		_w(Vector2(28, 11), Vector2(28, 62), WALL_H),
+		# Retake routes off the south side of A: the trench (two chest-high berm walls) and the flank's screen wall.
+		_w(Vector2(53.5, 50), Vector2(55, 55), HILL_COVER_H, [], C_BERM, GATE_WIDTH, 0.6),
+		_w(Vector2(55, 55), Vector2(61, 61.5), HILL_COVER_H, [], C_BERM, GATE_WIDTH, 0.6),
+		_w(Vector2(57, 50), Vector2(58, 53.5), HILL_COVER_H, [], C_BERM, GATE_WIDTH, 0.6),
+		_w(Vector2(58, 53.5), Vector2(63, 58.5), HILL_COVER_H, [], C_BERM, GATE_WIDTH, 0.6),
+		_w(Vector2(78.4, 39), Vector2(78.4, 52), HILL_COVER_H + 0.2, [], C_PLY),
 	]
 	var anchors := {
 		"entry_gate": Vector2(20, 6), "exit_gate": Vector2(20, 15),
@@ -468,6 +490,21 @@ static func _hill() -> Dictionary:
 		var p: Vector2 = a + Vector2(cos(ang), sin(ang)) * 6.5
 		anchors["opfor_defend_%d" % i] = p
 		boxes.append(_box(Vector3(p.x, ground_height(p.x, p.y) + 0.5, p.y), Vector3(1.6, 1.0, 0.4), C_PLY, false))
+	# Hold: plywood the counter-attack moves through cover to cover; retake: B's cover for its 2 defenders.
+	for c in [[74, 24, true], [66, 30, true], [80, 30, true], [70, 37, true], [74, 50, true]] + \
+			HILL_B_COVER.map(func(v: Vector2): return [v.x, v.y, v.y > 62.0]):
+		var size := Vector3(2.0, 1.0, 0.4) if c[2] else Vector3(0.4, 1.0, 2.0)
+		boxes.append(_box(Vector3(c[0], ground_height(c[0], c[1]) + 0.5, c[1]), size, C_PLY))
+	# Painted chevron lanes (grey-box: dots every 2.5 m) from the south edge of A toward B, one per retake route.
+	for route in HILL_ROUTES.values():
+		for i in range(1, route.size()):
+			var p0: Vector2 = route[i - 1]
+			var p1: Vector2 = route[i]
+			var n := floori(p0.distance_to(p1) / 2.5)
+			for k in n:
+				var q := p0.lerp(p1, float(k) / maxf(n, 1))
+				boxes.append(_box(Vector3(q.x, ground_height(q.x, q.y) + 0.06, q.y), Vector3(0.45, 0.02, 0.45),
+					C_ORANGE, false, true))
 	var rings: Array = [{"pos": a, "radius": 4.0, "color": C_ORANGE}, {"pos": b, "radius": 3.5, "color": C_RED}]
 	var npc: Array = [
 		_npc(Vector2(32, 9.5), ROLE_STANDING_SCOUT, a, {"station": "hill"}),
