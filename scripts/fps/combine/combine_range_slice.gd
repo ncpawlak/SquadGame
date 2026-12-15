@@ -36,6 +36,8 @@ const RACK_RATE := 1.5
 const RACK_SECS := RACK_CLIP_LEN / RACK_RATE
 ## Point of the rack clip (0..1) where the rifle changes hands: the hands-low moment, 2.0 s in (either direction).
 const RACK_SWAP := 2.0 / RACK_CLIP_LEN
+## The timed fallback swap waits this long past the mark, so the clip's own mark wins whenever the clip is playing.
+const RACK_SWAP_SLACK := 0.15
 ## He steps up to stand this far from the rack's centre line (its face is 0.25 m out), over RACK_STEP seconds.
 const RACK_STAND := 0.75
 const RACK_STEP := 0.3
@@ -84,7 +86,6 @@ var _hud_sig := ""
 var _rack_t := 0.0
 var _rack_arming := false
 var _rack_swapped := false
-var _rack_from := Vector3.ZERO
 var _rack_to := Vector3.ZERO
 ## [arms rack props, return rack props]: rifle props lying on the racks, shown while racked.
 var rack_rifles: Array = [[], []]
@@ -145,8 +146,7 @@ func tick(delta: float) -> void:
 			approach_enter(true)
 	if body != null and not body.self_driven:
 		body.step(delta)
-		# At a rack PilotBody sends no aim point, so his (top_level) model would keep its old heading: face the rack.
-		body.drive_actor({"aim_pos": pos2() + Vector2(-sin(body.rotation.y), -cos(body.rotation.y)) * 20.0} if mode == Mode.RACK else {})
+		body.drive_actor()
 		body.place_camera()
 	match mode:
 		Mode.ROAM:
@@ -173,13 +173,14 @@ func _build_body() -> void:
 	body.name = "Player"
 	body.self_driven = not manual
 	body.capture_mouse = not manual and not DisplayServer.get_name().begins_with("headless")
-	body.setup_stats(FpsDrill.standard_stats({Stats.SHORT_ACC: 99, Stats.MEDIUM_ACC: 99, Stats.LONG_ACC: 99}))
+	body.setup_stats(FpsDrill.standard_stats())
 	add_child(body)
 	CombineKit.dress(body, soldier)
 	body.set_weapon_overrides({"semi_only": true, "infinite_mag": true})
 	body.fire_gate = func() -> bool: return rep != null and rep.is_live()
 	body.set_armed(false)
 	body.armed_changed.connect(func(a: bool) -> void: armed_changed.emit(a))
+	body.interact_pressed.connect(_on_interact)
 	if facility != null and facility.npc_crowd() != null:
 		facility.npc_crowd().player = body
 
@@ -199,7 +200,7 @@ func go_concourse() -> void:
 	var at := anchor2("player_spawn", &"concourse")
 	var to := anchor2("entry_gate") - at
 	body.unpin()
-	_set_armed(false)
+	body.set_armed(false)
 	body.spawn(Vector3(at.x, 0, at.y), atan2(-to.x, -to.y))
 	mode = Mode.ROAM
 
@@ -207,13 +208,6 @@ func go_concourse() -> void:
 ## Moves him to `p` (tests and the screenshot tool walk him with this).
 func teleport(p: Vector2, yaw := NAN) -> void:
 	body.spawn(Vector3(p.x, 0, p.y), body.yaw if is_nan(yaw) else yaw)
-
-
-func _set_armed(v: bool) -> void:
-	body.set_armed(v)
-	var g := body.actor.model as GltfSoldierModel if body.actor != null else null
-	if g != null and not v:
-		g.set_armed(false)   # PilotBody only drops the M4 on the next unarmed gait
 
 
 func in_concourse() -> bool:
@@ -240,7 +234,7 @@ func _roam() -> void:
 	elif objectives.active == STATION and body.armed and at_mark() and not objectives.is_done(&"booth"):
 		objectives.tick(&"booth")
 	elif body.armed and in_concourse():
-		_set_armed(false)   # range rifles never leave the range
+		body.set_armed(false)   # range rifles never leave the range
 		toast("Rifle checked back in - range rifles stay on the range.")
 
 
@@ -260,14 +254,10 @@ func start_rack(arming: bool) -> void:
 	body.velocity = Vector3.ZERO
 	var rack := anchor2("arms_rack" if arming else "return_rack")
 	var stand := rack_stand_point(rack, pos2())
-	_rack_from = body.global_position
-	_rack_to = Vector3(stand.x, _rack_from.y, stand.y)
-	# Square on to the rack face (yaw too: once armed his body follows yaw).
-	body.face(0.0 if rack.y < stand.y else PI)
-	body.play_override(RACK_CLIP)
-	var g := body.actor.model as GltfSoldierModel if body.actor != null else null
-	if g != null and g.animation_player().has_animation(RACK_CLIP):
-		g.direct_clip(RACK_CLIP, 0.15, RACK_RATE if arming else -RACK_RATE)
+	_rack_to = Vector3(stand.x, body.global_position.y, stand.y)
+	body.play_override(RACK_CLIP, false, RACK_RATE if arming else -RACK_RATE)
+	body.at_override_time(RACK_SWAP * RACK_CLIP_LEN, _swap_rack_rifle)
+	body.move_to(_rack_to, 0.0 if rack.y < stand.y else PI, RACK_STEP)   # square on to the rack face
 	toast("Rifle issued: standard 50 loadout, semi-auto." if arming else "Rifle returned. Back to the concourse.")
 
 
@@ -280,16 +270,18 @@ static func rack_stand_point(rack: Vector2, from: Vector2) -> Vector2:
 
 func _rack(delta: float) -> void:
 	_rack_t += delta
-	body.global_position = _rack_from.lerp(_rack_to, clampf(_rack_t / RACK_STEP, 0.0, 1.0))
-	if not _rack_swapped and _rack_t >= RACK_SECS * RACK_SWAP:
+	# The clip's mark swaps the rifle; this is the fallback when no clip is playing (headless, a missing animation).
+	if not _rack_swapped and _rack_t >= RACK_SECS * RACK_SWAP + RACK_SWAP_SLACK:
 		_swap_rack_rifle()
 	if _rack_t >= RACK_SECS:
 		finish_rack()
 
 
 func _swap_rack_rifle() -> void:
+	if _rack_swapped:
+		return
 	_rack_swapped = true
-	_set_armed(_rack_arming)
+	body.set_armed(_rack_arming)
 	# The pickup takes the arms rack's nearest rifle; the return lays one on the return rack.
 	var props: Array = rack_rifles[0 if _rack_arming else 1]
 	var shown := props.filter(func(r: Node3D) -> bool: return r.visible)
@@ -305,7 +297,6 @@ func _swap_rack_rifle() -> void:
 			if not r.visible:
 				r.visible = true
 				break
-
 
 
 func finish_rack() -> void:
@@ -344,23 +335,24 @@ func _input(event: InputEvent) -> void:
 			used = objectives.active == &"" and not paused
 			if used:
 				objectives.cycle()
-		KEY_E:
-			if paused:
-				return
-			if hud.briefing.visible:
-				hud.briefing.visible = false
-				used = true
-			elif approach_station() != &"":
-				used = true
-				if objectives.approach(approach_station())["practice_only"]:
-					approach_enter(true)
-				else:
-					_e_down = true
-					_e_hold = 0.0
-			else:
-				used = interact()
 	if used:
 		get_viewport().set_input_as_handled()
+
+
+## E (PilotBody's interact_pressed): dismiss the briefing, enter at the approach card (hold for practice), or interact.
+func _on_interact() -> void:
+	if paused:
+		return
+	if hud.briefing.visible:
+		hud.briefing.visible = false
+	elif approach_station() != &"":
+		if objectives.approach(approach_station())["practice_only"]:
+			approach_enter(true)
+		else:
+			_e_down = true
+			_e_hold = 0.0
+	else:
+		interact()
 
 
 ## E inside the Range: the arms rack (unarmed), the return rack (armed, strings done), or the glowing mark (armed).
@@ -493,7 +485,7 @@ func start_rep(practice := false) -> void:
 			(t as FpsDrillTarget).set_up(false)
 	var m := anchor2("start_mark")
 	if not body.armed:
-		_set_armed(true)
+		body.set_armed(true)
 	body.pin(Vector3(m.x, 0, m.y), 0.0)
 	body.pitch = -0.02
 	body.controls_enabled = true

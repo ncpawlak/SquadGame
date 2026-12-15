@@ -834,13 +834,11 @@ func pose_at(time: float) -> void:
 	_rig_mod.snap()
 
 
-## The clip playing now.
 func current_clip() -> StringName:
 	return _clip
 
 
-## Plays `clip` from its start at `rate` (negative: backwards from its end), bypassing set_state (the rifle rig follows
-## it). For tools/outfit_lab.gd and PilotBody.play_override.
+## Plays `clip` at `rate` (negative: backwards from its end), bypassing set_state. For outfit_lab and PilotBody.
 func play_clip(clip: StringName, rate := 1.0) -> void:
 	_play(clip, 0.0, true)
 	_anim.speed_scale = rate
@@ -864,8 +862,7 @@ func direct_clip(clip: StringName, blend: float, rate := 1.0, at := 0.0) -> void
 	_clip = clip
 
 
-## Walks forward unarmed at `speed` m/s (the caller moves him), e.g. a line-up man stepping to his mark; stays on UNARMED
-## standby (no fidgets), so set_standby(UNARMED) settles him on arrival. Falls back to the rifle walk with no walk_unarmed.
+## Walks forward unarmed at `speed` m/s (caller moves him) on UNARMED standby; the rifle walk without walk_unarmed.
 func stroll(speed: float, blend := 0.2) -> void:
 	if not _anim.has_animation(WALK_UNARMED):
 		set_state(WALK, false, speed, blend)

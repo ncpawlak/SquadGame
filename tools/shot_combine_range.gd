@@ -89,11 +89,7 @@ func _main() -> void:
 		var at: float = t / CombineRangeSlice.RACK_RATE
 		_run(at - done)
 		done = at
-		# The model's AnimationPlayer runs on real frames, not slice.tick: pin the clip to the exact second for the still.
-		var ap := (b.actor.model as GltfSoldierModel).animation_player()
-		ap.play(CombineRangeSlice.RACK_CLIP, 0.0)
-		ap.speed_scale = 0.0
-		ap.seek(t, true)
+		_pin_clip(b, t)
 		side.current = true
 		await _save("range_02%s_pickup_%.1fs" % ["abcde"[[0.5, 1.0, 2.0, 3.0, 4.0].find(t)], t])
 	(b.actor.model as GltfSoldierModel).animation_player().speed_scale = 1.0
@@ -131,8 +127,10 @@ func _main() -> void:
 	_run(STEP)
 	b.pitch = -0.28
 	slice.interact()
-	_run(CombineRangeSlice.RACK_SECS * 0.4)
+	_run(CombineRangeSlice.RACK_SECS * 0.55)
+	_pin_clip(b, 1.9)   # backwards: just past the hands-low moment, the rifle laid on the rack
 	await _save("range_10_return_rack")
+	(b.actor.model as GltfSoldierModel).animation_player().speed_scale = 1.0
 	_run(CombineRangeSlice.RACK_SECS)
 
 	# 7. Back in the concourse: the jumbotron has his score.
@@ -225,3 +223,13 @@ func _save(file: String) -> void:
 	var img := vp.get_texture().get_image()
 	img.save_png("%s/%s.png" % [out, file])
 	print("saved ", file, " ", img.get_size())
+
+
+## The model's AnimationPlayer runs on real frames, not slice.tick: pins the rack clip at `t` s for a still, then steps once
+## so PilotBody's at_override_time mark sees it (the rifle changes hands from 2.0 s).
+func _pin_clip(b: PilotBody, t: float) -> void:
+	var ap := (b.actor.model as GltfSoldierModel).animation_player()
+	ap.play(CombineRangeSlice.RACK_CLIP, 0.0)
+	ap.speed_scale = 0.0
+	ap.seek(t, true)
+	_run(0.001)

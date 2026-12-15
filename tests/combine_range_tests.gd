@@ -193,7 +193,7 @@ func test_racks_arm_and_disarm() -> void:
 		"stepped up to the rack")
 	check(s.rack_rifles[0].filter(func(r): return r.visible).size() == CombineRangeSlice.RACK_RIFLES,
 		"the arms rack is full until the hands-low moment")
-	_tick(s, 0.2)
+	_tick(s, 0.1 + CombineRangeSlice.RACK_SWAP_SLACK + 0.05)
 	check(s.body.armed, "armed once his hands reach the rack")
 	check(s.rack_rifles[0].filter(func(r): return r.visible).size() == CombineRangeSlice.RACK_RIFLES - 1,
 		"he took a rifle off the rack")

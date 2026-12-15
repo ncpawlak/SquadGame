@@ -33,13 +33,12 @@ static func dress(body: PilotBody, s: Soldier, main := Color(0.25, 0.3, 0.22), t
 	var was_loadout := GltfSoldierModel.default_loadout
 	GltfSoldierModel.base_body = true
 	GltfSoldierModel.default_loadout = null
-	body.dress(player_loadout(s), main, trim)
+	body.dress(player_loadout(s), main, trim, Color(0, 0, 0, 0), s)   # s: his skin and hair
 	GltfSoldierModel.base_body = was_base
 	GltfSoldierModel.default_loadout = was_loadout
 	var g := body.actor.model as GltfSoldierModel if body.actor != null else null
 	if g == null or s == null:
 		return
-	g.set_hair(SoldierLook3D.hair_for(s))
 	var head := String(player_loadout(s).part_in(SLOT_HEAD))
 	var body_mat := g.body_instance().material_override as ShaderMaterial if g.body_instance() != null else null
 	if head != "" and body_mat != null:
