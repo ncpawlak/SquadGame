@@ -27,6 +27,8 @@ const BAND_H := 0.1
 var id := -1
 var actor: SoldierActor
 var target: StaticBody3D
+## The bot this figure last showed (its `alive` is the kill truth for the hit marker).
+var bot: CombineOpfor
 var _shape: CapsuleShape3D
 var _cs: CollisionShape3D
 var _snap_t := 0.0
@@ -85,6 +87,7 @@ func place(at: Vector2) -> void:
 
 ## One frame: the bot `o` as it stands now and `player` (world), the recruit he fights.
 func sync(o: CombineOpfor, player: Vector3, dt: float) -> void:
+	bot = o
 	_snap_t -= dt
 	_fired_t = maxf(_fired_t - dt, 0.0)
 	_hit_t = maxf(_hit_t - dt, 0.0)
@@ -191,6 +194,10 @@ class _Target:
 
 	func _init() -> void:
 		add_to_group(&"damageable")
+
+	## Down once his bot is dead (the rifle reads this for the red kill marker; the hit resolves in the same call).
+	func is_down() -> bool:
+		return figure == null or (figure.bot != null and not figure.bot.alive)
 
 	func take_damage(amount: float, info: Dictionary = {}) -> float:
 		if figure == null:

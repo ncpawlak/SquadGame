@@ -80,6 +80,11 @@ func set_up(value: bool) -> void:
 	_head.collision_layer = layer
 
 
+## Down (FpsWeapon.is_down): not standing, so a hit that drops it shows the kill marker.
+func is_down() -> bool:
+	return not up
+
+
 ## Stand up until `now + life` (drill time).
 func pop(now: float, life: float) -> void:
 	popped_at = now
@@ -131,3 +136,6 @@ class _HeadPart extends StaticBody3D:
 		i["headshot"] = true
 		if owner_target != null:
 			owner_target.take_damage(amount, i)
+
+	func is_down() -> bool:
+		return owner_target == null or owner_target.is_down()

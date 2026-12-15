@@ -370,6 +370,40 @@ func test_slice_rifle_kills_defender() -> void:
 	s.queue_free()
 
 
+## #205: the rifle round that drops a defender reports `killed` (the figure's is_down) and flashes the red kill marker.
+func test_slice_kill_shows_kill_marker() -> void:
+	var s := _slice()
+	_to_assault(s)
+	await physics_frame
+	var fig := s.live_figures()[0] as CombineOpforFigure
+	var o := s.rep.find_opfor(fig.id)
+	var kills := [0, 0]   # results flagged killed, body hits that weren't
+	s.body.shot_fired.connect(func(r: Dictionary) -> void:
+		if r.get("collider") == fig.target:
+			if r.get("killed", false):
+				kills[0] += 1
+			else:
+				kills[1] += 1)
+	var guard := 0
+	while o.alive and guard < 180:
+		guard += 1
+		s.body.health = s.body.max_health
+		var c := fig.target.global_position
+		var c2 := Vector2(c.x, c.z)
+		if s.pos2().distance_to(c2) > 7.0:
+			s.teleport(c2 + (s.pos2() - c2).normalized() * 6.0)
+		s.body.look_at_point(c + Vector3(0, 0.2, 0))
+		s.body.script_input = {"fire": true}
+		s.tick(DT)
+		await physics_frame
+	s.body.script_input = {}
+	var mk := s.hud.crosshair.marker
+	check(not o.alive and kills[0] == 1, "exactly the killing round is flagged killed (%d kill, %d hits)" % kills)
+	check(mk.active() and mk.kill and mk.color == FpsHitMarker.KILL, "the crosshair shows the red kill marker")
+	check(bool(fig.target.call("is_down")), "the dead defender's capsule reports down")
+	s.queue_free()
+
+
 ## The hold never lets up: ANCHOR_FIRST at the bell (one per lane), more keep coming up to ANCHOR_MAX_ALIVE, and
 ## they fire at the recruit on the move as well as from cover.
 func test_hold_waves_keep_coming_and_fire() -> void:
