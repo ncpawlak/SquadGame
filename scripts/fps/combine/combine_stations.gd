@@ -490,6 +490,16 @@ static func _ruck() -> Dictionary:
 		var q := p + Vector2(signf(p.x), signf(p.y)) * 2.6
 		boxes.append(_box(Vector3(q.x, 1.5, q.y), Vector3(0.1, 3.0, 0.1), C_STEEL, false))
 		boxes.append(_box(Vector3(q.x, 2.7, q.y + 0.5), Vector3(0.04, 0.6, 1.0), C_ORANGE, false))
+	# One line across the track at the lane divider is both start and finish: the lap leaves west of it and ends
+	# crossing it from the east. It's a thin box so it sits above the track surface mark. The toe line is in the
+	# out lane.
+	boxes.append(_box(Vector3(0, 0.05, -80), Vector3(0.4, 0.02, 6), C_WHITE, false))
+	var marks: Array = [_mark(anchors["start_mark"], Vector2(4.6, 0.25), C_WHITE)]
+	# Scouts stand against the back lane's east wall to see the finish, leaving the lane clear for the walk in.
+	var npc: Array = [
+		_npc(Vector2(4.2, -72), ROLE_STANDING_SCOUT, Vector2(2.5, -80), {"station": "ruck", "near_wall": true}),
+		_npc(Vector2(4.2, -68.5), ROLE_STANDING_SCOUT, Vector2(2.5, -80), {"station": "ruck", "near_wall": true}),
+	]
 	return {
 		"id": &"ruck", "number": 4, "title": "RUCK TRACK", "group": &"athletics", "rifle": false,
 		"floor": C_CONCOURSE, "area": area, "entry": anchors["entry_gate"], "exit": anchors["exit_gate"],
@@ -497,7 +507,7 @@ static func _ruck() -> Dictionary:
 			Vector2(95, 80), Vector2(95, -80), Vector2(2.5, -80), Vector2(2.5, -20)],
 		"tasks": ["start_mark", "checkpoint_0", "checkpoint_1", "checkpoint_2", "checkpoint_3", "track_finish"],
 		"extra_gaps": [Vector2(-2.5, -77), Vector2(2.5, -77)],
-		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": [], "labels": [], "npc": [],
+		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, "labels": [], "npc": npc,
 		"shot": {"eye": Vector3(0, 16, -24), "look": Vector3(0, 0, -80)},
 	}
 
