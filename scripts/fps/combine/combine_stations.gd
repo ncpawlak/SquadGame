@@ -410,6 +410,29 @@ static func _shoot_house() -> Dictionary:
 		_box(Vector3(3.0, 0.5, 52.5), Vector3(2.0, 1.0, 1.2), C_PLY), _box(Vector3(15.5, 0.5, 42), Vector3(1.2, 1.0, 2.0), C_PLY),
 		_box(Vector3(8.5, 0.5, 26), Vector3(1.2, 1.0, 2.0), C_PLY),
 	]
+	# Pop-up spots (R1-R2 awareness, R5 shoot/no-shoot): the drill picks a seeded subset; "_back" spots sit behind the
+	# player as he steps in. R3 plates are the buddy's colours; R4 has the instructors' barricade and two strobes.
+	var spots := {
+		"r1_spot_0": Vector2(-16.5, 36.5), "r1_spot_1": Vector2(-8.5, 34.3), "r1_spot_2": Vector2(-7.2, 27),
+		"r1_spot_3": Vector2(-17, 28), "r1_spot_back": Vector2(-7.5, 21.5),
+		"r2_spot_0": Vector2(-17, 55), "r2_spot_1": Vector2(-15.5, 53.4), "r2_spot_2": Vector2(-7.5, 54.5),
+		"r2_spot_3": Vector2(-17, 44), "r2_spot_back": Vector2(-16.5, 39.5),
+		"r5_spot_0": Vector2(7.5, 22), "r5_spot_1": Vector2(16.5, 22), "r5_spot_2": Vector2(8.5, 24.7),
+		"r5_spot_3": Vector2(16.5, 30), "r5_spot_4": Vector2(7.5, 32),
+		"r4_instructor_0": Vector2(9.5, 55), "r4_instructor_1": Vector2(14.5, 55),
+		"r4_strobe_0": Vector3(12, 2.8, 55.7), "r4_strobe_1": Vector3(17.7, 2.8, 41),
+	}
+	anchors.merge(spots)
+	var plates := {"red": [Vector2(-4.5, 55.7), C_RED], "blue": [Vector2(-1.5, 55.7), Color(0.18, 0.44, 0.88)],
+		"green": [Vector2(1.5, 55.7), Color(0.18, 0.68, 0.29)], "yellow": [Vector2(5.7, 51), Color(0.91, 0.78, 0.16)]}
+	for k in plates:
+		var p: Vector2 = plates[k][0]
+		anchors["r3_plate_" + k] = Vector3(p.x, 1.4, p.y)
+		var sz := Vector3(0.06, 0.6, 0.6) if absf(absf(p.x) - 5.7) < 0.01 else Vector3(0.6, 0.6, 0.06)
+		boxes.append(_box(Vector3(p.x, 1.4, p.y), sz, plates[k][1], false, true))
+	boxes.append(_box(Vector3(12, 0.6, 53.8), Vector3(7.0, 1.2, 0.4), C_PLY))           # R4 instructors' barricade
+	for k in ["r4_strobe_0", "r4_strobe_1"]:
+		boxes.append(_box(anchors[k], Vector3(0.3, 0.2, 0.3), C_WHITE, false, true))
 	for r in [[Vector3(0, 3.8, 19.6), Vector3(13, 1.0, 0.06)], [Vector3(0, 3.8, 38.4), Vector3(13, 1.0, 0.06)],
 			[Vector3(-6.4, 3.8, 29), Vector3(0.06, 1.0, 19)], [Vector3(6.4, 3.8, 29), Vector3(0.06, 1.0, 19)]]:
 		boxes.append(_box(r[0], r[1], C_STEEL, false))
