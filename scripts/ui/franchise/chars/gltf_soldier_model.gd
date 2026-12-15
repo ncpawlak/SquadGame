@@ -853,8 +853,7 @@ func set_directed(armed: bool) -> void:
 	_rig_mod.active = armed
 
 
-## Plays `clip` for a director: cross-fades in over `blend`, at `rate` (negative: backwards), from `at` seconds in (0 on a
-## backwards clip: from its end).
+## Director playback: cross-fade over `blend` at `rate` (negative: backwards, from the end when `at` is 0), from `at` s.
 func direct_clip(clip: StringName, blend: float, rate := 1.0, at := 0.0) -> void:
 	_anim.play(clip, blend, rate, rate < 0.0)
 	_anim.seek(_anim.get_animation(clip).length if rate < 0.0 and at <= 0.0 else at)
@@ -862,9 +861,8 @@ func direct_clip(clip: StringName, blend: float, rate := 1.0, at := 0.0) -> void
 	_clip = clip
 
 
-## Walks forward without the rifle at `speed` m/s (the caller moves him), e.g. a pregame line-up man stepping out to his
-## mark; stays on the UNARMED standby (no fidgets meanwhile), so set_standby(UNARMED) settles him when he arrives. Falls
-## back to the rifle walk when the scene has no walk_unarmed clip.
+## Walks forward unarmed at `speed` m/s (the caller moves him), e.g. a line-up man stepping to his mark; stays on UNARMED
+## standby (no fidgets), so set_standby(UNARMED) settles him on arrival. Falls back to the rifle walk with no walk_unarmed.
 func stroll(speed: float, blend := 0.2) -> void:
 	if not _anim.has_animation(WALK_UNARMED):
 		set_state(WALK, false, speed, blend)
