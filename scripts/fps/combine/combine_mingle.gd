@@ -6,11 +6,13 @@ extends RefCounted
 ## off when his own timer runs out) at random. The same seed and steps give the same moves.
 ## A free spot (is_free_spot) keeps clear of the station doorways (DOOR_R around every gate), the walls, the concourse
 ## boxes and mats, the static NPCs, the player's path from his spawn to the Range and the player himself; a walk is
-## only taken when its whole line is free, and walkers keep SEPARATION from everyone (they wait, then pick again).
+## only taken when its whole line is free, and walkers keep SEPARATION from everyone. A walker steers around the
+## recruits ahead of him (veering to his own right, so two meeting head-on pass instead of locking up) and, if he
+## still makes under STUCK_MOVE of headway in STUCK_TIME, gives up on his spot (or group) and picks a fresh one.
 
 enum State { IDLE, WALK, GROUP }
 
-const SPEED := 1.2
+const SPEED := 1.4
 const SEPARATION := 0.8
 const DOOR_R := 3.5
 const DOOR_IN := 1.0
@@ -23,17 +25,27 @@ const RING := Vector2(0.9, 1.2)
 const MAX_GROUP := 4
 const GROUP_STAY := Vector2(10.0, 24.0)
 const IDLE_STAY := Vector2(2.0, 6.0)
-const GIVE_UP := 1.5
+const AVOID_R := 1.8
+const STUCK_TIME := 1.0
+const STUCK_MOVE := 0.3
+## A walker held up this long stands (the idle plays) instead of treading on the spot.
+const HALT := 0.3
+## Detour headings tried when the straight step is blocked (radians off the steered heading; his right first).
+const DETOURS := [0.0, -0.5, 0.5, -1.0, 1.0, -1.57, 1.57]
 const SAMPLE := 0.4
 
 static var _door_cache: Array[Vector2] = []
 
-## {pos, yaw, state, target, group, slot, timer, blocked}
+## {pos, yaw, state, target, group, slot, timer, blocked, speed, since, check}
 var agents: Array[Dictionary] = []
 ## id -> {center, radius, base, members: Array}
 var groups := {}
 ## The player on the floor (x, z); far away when unknown.
 var player_pos := Vector2(INF, INF)
+## Extra keep-outs on the floor (CombineNpcCrowd: the floor the other NPCs' clips sweep): func(p: Vector2) -> bool.
+var keep_out: Callable
+## Times a stuck walker gave up and picked a new spot.
+var repicks := 0
 ## Recruits who walked over to join a group.
 var joins := 0
 var _rng := RandomNumberGenerator.new()
@@ -50,7 +62,8 @@ func _init(seed_value: int, count: int, statics: Array[Vector2] = []) -> void:
 	_build_blockers(statics)
 	for i in count:
 		agents.append({"pos": Vector2(INF, INF), "yaw": 0.0, "state": State.IDLE, "target": Vector2(INF, INF),
-				"group": -1, "slot": -1, "timer": 0.0, "blocked": 0.0})
+				"group": -1, "slot": -1, "timer": 0.0, "blocked": 0.0, "speed": 0.0, "since": 0.0,
+				"check": Vector2.ZERO})
 	var i := 0
 	while i < count:
 		var left := count - i
@@ -88,6 +101,8 @@ func is_free_spot(p: Vector2) -> bool:
 	for r in _rects:
 		if r.has_point(p):
 			return false
+	if keep_out.is_valid() and keep_out.call(p):
+		return false
 	for q in _points:
 		if p.distance_to(q) < STATIC_R:
 			return false
@@ -105,8 +120,14 @@ func yaw(i: int) -> float:
 	return agents[i]["yaw"]
 
 
+## Walking and making headway (a walker held up for HALT stands still meanwhile).
 func is_walking(i: int) -> bool:
-	return agents[i]["state"] == State.WALK
+	return agents[i]["state"] == State.WALK and agents[i]["blocked"] < HALT
+
+
+## His ground speed over the last step (m/s).
+func speed(i: int) -> float:
+	return agents[i]["speed"]
 
 
 ## Standing in a group with at least one other member (chats) rather than alone.
@@ -131,6 +152,7 @@ func formed_groups() -> int:
 func step(dt: float) -> void:
 	for i in agents.size():
 		var a := agents[i]
+		a["speed"] = 0.0
 		match a["state"]:
 			State.WALK:
 				_walk(i, dt)
@@ -173,18 +195,62 @@ func _walk(i: int, dt: float) -> void:
 	if d.length() < 0.02:
 		_arrive(i)
 		return
-	var nxt := p + d.limit_length(SPEED * dt)
-	if _crowded(p, nxt, i):
-		a["blocked"] += dt
-		if a["blocked"] > GIVE_UP:
+	a["since"] += dt
+	if a["since"] >= STUCK_TIME:
+		var stuck: bool = p.distance_to(a["check"]) < STUCK_MOVE
+		a["since"] = 0.0
+		a["check"] = p
+		if stuck:
+			repicks += 1
 			_leave(i)
 			_wander(i)
+			return
+	var step := minf(SPEED * dt, d.length())
+	var nxt := Vector2.INF
+	var heading := _steer(i, p, d.normalized())
+	for off: float in DETOURS:
+		var q := p + heading.rotated(off) * step
+		if _step_ok(i, p, q):
+			nxt = q
+			break
+	if nxt == Vector2.INF:
+		a["blocked"] += dt
 		return
 	a["blocked"] = 0.0
+	a["speed"] = p.distance_to(nxt) / dt if dt > 0.0 else 0.0
 	a["pos"] = nxt
-	a["yaw"] = yaw_to(d)
+	a["yaw"] = lerp_angle(a["yaw"], yaw_to(nxt - p), minf(1.0, dt * 8.0))
 	if nxt.distance_to(a["target"]) < 0.02:
 		_arrive(i)
+
+
+## His heading toward `want`, pushed off the recruits close ahead and veered to his right past them.
+func _steer(i: int, p: Vector2, want: Vector2) -> Vector2:
+	var push := Vector2.ZERO
+	var right := Vector2(-want.y, want.x)
+	for j in agents.size():
+		if j == i:
+			continue
+		var off: Vector2 = p - agents[j]["pos"]
+		var dist := off.length()
+		if dist < 0.001 or dist > AVOID_R or want.dot(-off / dist) < 0.0:
+			continue
+		var w := (AVOID_R - dist) / AVOID_R
+		push += (off / dist + right) * w
+	return (want + push).normalized() if (want + push).length() > 0.01 else right
+
+
+## A step from `p` to `q` keeps clear of everyone and stays on free floor (or leaves a spot gone bad, e.g. the player
+## walked up to him).
+func _step_ok(i: int, p: Vector2, q: Vector2) -> bool:
+	if _crowded(p, q, i):
+		return false
+	return is_free_spot(q) or (not is_free_spot(p) and _in_bounds(q))
+
+
+func _in_bounds(p: Vector2) -> bool:
+	var h := CombineStations.CONCOURSE_HALF - WALL_MARGIN
+	return absf(p.x) <= h and absf(p.y) <= h and not _rects.any(func(r: Rect2) -> bool: return r.has_point(p))
 
 
 ## Moving from `p` to `nxt` would close in on another recruit within SEPARATION, or on the player.
@@ -319,6 +385,8 @@ func _go(i: int, t: Vector2, group: int, slot: int) -> void:
 	a["slot"] = slot
 	a["state"] = State.WALK
 	a["blocked"] = 0.0
+	a["since"] = 0.0
+	a["check"] = a["pos"]
 
 
 func _slot_pos(g: Dictionary, k: int) -> Vector2:
