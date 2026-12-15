@@ -135,6 +135,7 @@ func _ready() -> void:
 	_build_rack_rifles()
 	_build_body()
 	hud = CombineFacilityHud.new()
+	hud.crosshair.body = body
 	add_child(hud)
 	hud.resume_pressed.connect(set_paused.bind(false))
 	hud.abort_pressed.connect(abort_rep)
