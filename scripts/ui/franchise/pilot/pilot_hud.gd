@@ -19,8 +19,7 @@ const TICK_R := 150.0
 const LOW_AMMO := 5
 
 var mode: PilotMode
-var _marker := 0.0
-var _marker_col := Color.WHITE
+var marker := FpsHitMarker.new()
 var _banner: Label
 var _sub: Label
 var _incoming: Array = []   # {from: Vector2 (sim x,z), t: seconds left, life, hit}
@@ -47,8 +46,7 @@ func _centred(l: Label, top: float) -> Label:
 
 
 func hit_marker(head: bool, kill: bool) -> void:
-	_marker = 0.35 if kill else 0.18
-	_marker_col = Color(1.0, 0.25, 0.2) if kill else (Color(1.0, 0.85, 0.2) if head else Color.WHITE)
+	marker.show(head, kill)
 
 
 ## A shot at him from sim point `from`: a red arc if it hit, a faint one if it missed.
@@ -60,7 +58,7 @@ func incoming(from: Vector2, hit: bool) -> void:
 
 
 func _process(delta: float) -> void:
-	_marker = maxf(_marker - delta, 0.0)
+	marker.tick(delta)
 	for i in range(_incoming.size() - 1, -1, -1):
 		_incoming[i]["t"] -= delta
 		if _incoming[i]["t"] <= 0.0:
@@ -109,9 +107,7 @@ func _draw_crosshair(mid: Vector2) -> void:
 		draw_line(mid + d * gap, mid + d * (gap + 10.0), Color(0, 0, 0, 0.6), 4.0)
 		draw_line(mid + d * gap, mid + d * (gap + 10.0), col, 2.0)
 	draw_circle(mid, 1.6, col)
-	if _marker > 0.0:
-		for d: Vector2 in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
-			draw_line(mid + d * 6.0, mid + d * 14.0, _marker_col, 2.5)
+	marker.draw(self, mid)
 	if w.reloading:
 		var p := mode.body.reload_progress()
 		draw_arc(mid, gap + 18.0, 0.0, TAU, 48, Color(0, 0, 0, 0.45), 4.0, true)
