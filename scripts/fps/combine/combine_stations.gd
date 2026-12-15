@@ -224,12 +224,23 @@ static func seating() -> Array:
 	]
 
 
-## The ruck track: one lap around the whole facility, between an inner rail and an outer fence.
+## Height of the perimeter wall on the outer edge of the ruck track: it closes the facility off so the lap doesn't run
+## beside endless open ground. A placeholder that may change: tune it here, or set it to 0 to drop back to the
+## TRACK_FENCE_H rail.
+const TRACK_OUTER_WALL_H := 4.5
+## The low outer rail used when TRACK_OUTER_WALL_H is 0.
+const TRACK_FENCE_H := 1.5
+
+
+## The ruck track: one lap around the whole facility, between an inner rail and the outer perimeter wall.
 static func track() -> Dictionary:
 	var inner := Rect2(-80, -77, 172, 154)
 	var outer := Rect2(-86, -83, 184, 166)
 	var walls := rect_walls(inner, 1.0, [Vector2(0, -77)], C_LOW, 10.0)
-	walls.append_array(rect_walls(outer, 1.5, [], C_LOW))
+	if TRACK_OUTER_WALL_H > 0.0:
+		walls.append_array(rect_walls(outer, TRACK_OUTER_WALL_H, [], C_WALL))
+	else:
+		walls.append_array(rect_walls(outer, TRACK_FENCE_H, [], C_LOW))
 	var marks: Array = []
 	for r: Rect2 in [Rect2(-86, -83, 184, 6), Rect2(-86, 77, 184, 6), Rect2(-86, -77, 6, 154), Rect2(92, -77, 6, 154)]:
 		marks.append(_mark(r.get_center(), r.size, C_TRACK))
