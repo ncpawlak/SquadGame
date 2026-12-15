@@ -233,3 +233,103 @@ func test_seeded_same() -> void:
 					log.append([i, e["opfor"], e["hit"]])
 		outs.append(log)
 	check(outs[0] == outs[1] and not outs[0].is_empty(), "same seed, same fire (%d)" % outs[0].size())
+
+
+# --- The slice (CombineHillSlice): the station played in the facility, manual ticks ---------------------------
+
+func _slice() -> CombineHillSlice:
+	var s := CombineHillSlice.new()
+	s.manual = true
+	s.spawn_npcs = false
+	root.add_child(s)
+	return s
+
+
+func _tick(s: CombineHillSlice, secs: float) -> void:
+	for i in int(ceil(secs / DT)):
+		s.tick(DT)
+
+
+## Into the station, rifle from the rack, onto the mark and E: the assault is on.
+func _to_assault(s: CombineHillSlice) -> void:
+	s.enter_station(false)
+	_tick(s, CombineHillSlice.BEAT_SECS + DT)
+	s.teleport(s.anchor2("arms_rack") + Vector2(0, 1.2))
+	s.interact()
+	_tick(s, CombineRangeSlice.RACK_SECS + 0.2)
+	s.teleport(s.anchor2("start_mark"))
+	s.tick(DT)
+	s.interact()
+
+
+## Rounds into every live OPFOR's hit capsule (as the rifle would), keeping him topped up so he isn't downed.
+func _shoot_all(s: CombineHillSlice) -> void:
+	for f in s.live_figures():
+		var fig := f as CombineOpforFigure
+		fig.target.call(&"take_damage", 1000.0, {"position": fig.target.global_position})
+
+
+func test_slice_full_flow() -> void:
+	var s := _slice()
+	_to_assault(s)
+	check(s.mode == CombineHillSlice.Mode.REP and s.rep.phase == CombineHillRep.Phase.BREACH, "assault on")
+	check(s.day.tries_used(&"hill") == 1, "try spent at the start")
+	check(s.figures.size() == CombineScoring.BREACH_OPFOR, "5 defenders shown (%d)" % s.figures.size())
+	check(s.phase_lines()[0].begins_with("ASSAULT"), "assault banner")
+	check(s.hill_state()["ring"]["letter"] == "A", "ring A dial")
+	var fig := s.live_figures()[0] as CombineOpforFigure
+	s._on_shot({"target": fig.target})
+	check(s.rep.b_shots == 1, "the shot counts")
+	_shoot_all(s)
+	s.tick(DT)
+	check(s.rep.alive_opfor() == 0 and s.rep.b_kills == CombineScoring.BREACH_OPFOR, "all down")
+	s.teleport(CombineHillRep.ring_a())
+	var guard := 0
+	while s.mode == CombineHillSlice.Mode.REP and guard < 20000:
+		guard += 1
+		s.body.health = s.body.max_health
+		_shoot_all(s)
+		if s.rep.phase in [CombineHillRep.Phase.RADIO, CombineHillRep.Phase.RETAKE]:
+			if s.rep.phase == CombineHillRep.Phase.RETAKE and s.pos2().distance_to(CombineHillRep.ring_b()) > 1.0:
+				check(s.hill_state()["routes"].size() == 3, "route card")
+				s.teleport(CombineHillRep.ring_b())
+		elif s.rep.phase == CombineHillRep.Phase.ANCHOR:
+			check(s.hill_state().has("lanes"), "lane card in the hold")
+		s.tick(DT)
+	check(s.mode == CombineHillSlice.Mode.CARD and s.card != null, "scout card")
+	check(s.last_reps.size() == 3, "three tasks scored (%d)" % s.last_reps.size())
+	for r in s.last_reps:
+		check(float(r["score"]) > 0.0, "%s scored" % r)
+	check(s.rep.retaken and s.rep.a_held > 50.0, "held A, retook B")
+	s.leave_booth()
+	s.teleport(s.anchor2("return_rack") + Vector2(1.0, 1.0))
+	s.tick(DT)
+	check(s.interact(), "return rack")
+	_tick(s, CombineRangeSlice.RACK_SECS + 0.2)
+	check(not s.body.armed and s.objectives.active == &"", "rifle returned, station done")
+	s.queue_free()
+
+
+func test_slice_downed_then_up() -> void:
+	var s := _slice()
+	_to_assault(s)
+	s.body.apply_damage(500.0, Vector3(60, 5, 30))
+	s.tick(DT)
+	check(s.rep.phase == CombineHillRep.Phase.DOWNED, "downed")
+	check(s.hill_state().has("downed"), "downed panel")
+	check(not s.fighting(), "trigger dead while down")
+	_tick(s, CombineHillRep.DOWNED_SECS + 0.2)
+	check(not s.body.is_downed and s.downed_info.is_empty(), "on his feet")
+	check(s.rep.phase in [CombineHillRep.Phase.CALL, CombineHillRep.Phase.ANCHOR], "on to the hold (%d)" % s.rep.phase)
+	s.queue_free()
+
+
+func test_slice_abort() -> void:
+	var s := _slice()
+	_to_assault(s)
+	s.tick(DT)
+	s.abort_rep()
+	check(s.mode == CombineHillSlice.Mode.ROAM and s.rep == null and s.figures.is_empty(), "back out")
+	check(s.objectives.active == &"" and not s.body.armed, "rifle racked, station closed")
+	check(s.in_concourse(), "in the concourse")
+	s.queue_free()
