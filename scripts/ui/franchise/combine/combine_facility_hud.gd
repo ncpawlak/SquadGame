@@ -23,7 +23,7 @@ var banner_label: Label
 var string_label: Label
 var toast_label: Label
 var prompt: HBoxContainer
-var crosshair: Label
+var crosshair: CombineCrosshair
 var _toast_t := 0.0
 
 
@@ -53,11 +53,8 @@ func _init() -> void:
 	help.offset_left = 16
 	help.offset_top = -30
 	help.text = HELP
-	crosshair = _label(30)
-	crosshair.set_anchors_preset(Control.PRESET_CENTER)
-	crosshair.text = "+"
-	crosshair.offset_left = -10
-	crosshair.offset_top = -22
+	crosshair = CombineCrosshair.new()
+	add_child(crosshair)
 	_build_pause()
 
 

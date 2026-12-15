@@ -1,0 +1,84 @@
+class_name CombineCrosshair
+extends Control
+## The Combine stations' crosshair (the one PilotHud and FpsHud draw): four ticks and a dot that open with the live spread
+## (bloom, movement, his ratings) and with heavy sway, so a tight crosshair means a steady aim. It sits where the shot goes
+## (the camera line plus recoil, sway and flinch), so those visibly move it, and a ring fills round it while he reloads.
+## It reads the station's PilotBody: `body`, else the `body` of the node that owns the HUD.
+
+const GAP_MIN := 4.0
+const GAP_MAX := 120.0
+const TICK := 10.0
+## The distance (m) the spread is read at, as PilotHud does.
+const SPREAD_AT := 30.0
+
+var body: PilotBody
+
+
+func _init() -> void:
+	name = "Crosshair"
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+func _process(_delta: float) -> void:
+	if visible:
+		queue_redraw()
+
+
+## The spread the crosshair shows (degrees): the shot cone plus the sway above his normal idle sway (a drill's sway_mult,
+## less what steady takes off). Display only: the cone the shots use (FpsWeapon.current_spread) is unchanged.
+static func display_spread(w: FpsWeapon) -> float:
+	var amp := FpsWeapon.sway_amplitude(w.def, w.stats)
+	return w.current_spread(SPREAD_AT) + amp * maxf(w.sway_mult * w.steady - 1.0, 0.0) * 0.5
+
+
+## Half the gap between opposite ticks, in pixels.
+func gap() -> float:
+	var b := _body()
+	if b == null or b.weapon == null or b.camera == null:
+		return GAP_MIN
+	return clampf(FpsHud.spread_to_pixels(display_spread(b.weapon), b.camera.fov, _view().y), GAP_MIN, GAP_MAX)
+
+
+## Where the crosshair is drawn: the screen centre moved by the weapon's aim offset (where the next shot goes).
+func aim_point() -> Vector2:
+	var mid := _view() * 0.5
+	var b := _body()
+	if b == null or b.weapon == null or b.camera == null:
+		return mid
+	return mid + FpsHud.aim_to_pixels(b.weapon.aim_offset(), b.camera.fov, _view().y)
+
+
+func _draw() -> void:
+	var c := aim_point()
+	var g := gap()
+	var col := Color(1, 1, 1, 0.9)
+	for d: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+		draw_line(c + d * g, c + d * (g + TICK), Color(0, 0, 0, 0.6), 4.0)
+		draw_line(c + d * g, c + d * (g + TICK), col, 2.0)
+	draw_circle(c, 2.4, Color(0, 0, 0, 0.6))
+	draw_circle(c, 1.6, col)
+	var b := _body()
+	if b != null and b.weapon != null and b.weapon.reloading:
+		draw_arc(c, g + 18.0, 0.0, TAU, 48, Color(0, 0, 0, 0.45), 4.0, true)
+		draw_arc(c, g + 18.0, -PI * 0.5, -PI * 0.5 + TAU * b.reload_progress(), 48, UiKit.GOLD, 3.0, true)
+
+
+func _body() -> PilotBody:
+	if body != null and is_instance_valid(body):
+		return body
+	var n := get_parent()
+	while n != null:
+		var v = n.get(&"body")
+		if v is PilotBody:
+			body = v
+			return body
+		n = n.get_parent()
+	return null
+
+
+func _view() -> Vector2:
+	if size.y > 0.0:
+		return size
+	var vp := get_viewport()
+	return vp.get_visible_rect().size if vp != null else Vector2(1600, 900)
