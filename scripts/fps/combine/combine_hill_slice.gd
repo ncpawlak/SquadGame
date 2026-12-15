@@ -42,15 +42,6 @@ const RADIO_TEXT := "\"B is falling, flank left! You've got 30 seconds. Pick you
 const GOOD_REP := 60.0
 const BOARD_PROGRESS := 1.0 / 6.0
 const MARK_COLOR := Color(1.0, 0.7, 0.1)
-## The retake routes as the route card shows them: name, what it is, and how exposed it runs (0..1).
-const ROUTES := [
-	{"id": &"open", "name": "Open lane", "about": "straight down the slope", "exposure": 0.9},
-	{"id": &"trench", "name": "Covered trench", "about": "below the skyline", "exposure": 0.35},
-	{"id": &"flank", "name": "Long flank", "about": "round the left side", "exposure": 0.1, "call": true},
-]
-const LANE_NAMES := ["North lane", "East lane", "South lane"]
-## Route card times: a jog over the painted lane.
-const ROUTE_PACE := 3.6
 
 @export var spawn_npcs := true
 @export var seed_value := 2026
@@ -512,7 +503,7 @@ func _handle(events: Array[Dictionary]) -> void:
 				else:
 					toast("B retaken!")
 			"route":
-				toast("Route: %s." % route_def(e["route"])["name"], 2.0)
+				toast("Route: %s." % CombineHillHudState.route_def(e["route"])["name"], 2.0)
 			"arrived":
 				toast("On B - contest it from cover.", 2.0)
 			"revive":
@@ -764,22 +755,6 @@ static func clock(secs: float) -> String:
 	return "%d:%02d" % [s / 60, s % 60]
 
 
-static func route_def(id: StringName) -> Dictionary:
-	for r in ROUTES:
-		if r["id"] == id:
-			return r
-	return {"id": id, "name": String(id).capitalize(), "about": "", "exposure": 0.5}
-
-
-## Length of route `id`'s painted lane (m).
-static func route_length(id: StringName) -> float:
-	var pts: Array = CombineStations.HILL_ROUTES[id]
-	var n := 0.0
-	for i in range(1, pts.size()):
-		n += (pts[i - 1] as Vector2).distance_to(pts[i])
-	return n
-
-
 ## Screen angle (radians, 0 = right, clockwise; -PI/2 straight ahead) of world point `p` around his view.
 func screen_angle(p: Vector3) -> float:
 	var cam := body.camera
@@ -830,121 +805,17 @@ func marker_list() -> Array:
 
 ## Live text on the steps widget's right ("2 / 5", "0:41 left").
 func step_bests() -> Dictionary:
-	var out := {}
-	if rep == null:
-		return out
-	out[&"breach"] = "%d / %d" % [rep.b_kills, CombineScoring.BREACH_OPFOR]
-	match rep.phase:
-		CombineHillRep.Phase.BREACH:
-			out[&"ring_a"] = "%d%%" % roundi(rep.capture_frac() * 100.0) if rep.capture > 0.0 else ""
-		CombineHillRep.Phase.ANCHOR:
-			out[&"anchor"] = "%s left" % clock(rep.time_left())
-		CombineHillRep.Phase.RETAKE:
-			out[&"retake"] = clock(rep.time_left())
-	if rep.phase > CombineHillRep.Phase.ANCHOR:
-		out[&"anchor"] = "%d / %d s" % [roundi(rep.a_held), roundi(CombineScoring.ANCHOR_SECS)]
-	return out
+	return CombineHillHudState.step_bests(self)
 
 
 ## The phase title (banner), its colour and the subline under it.
 func phase_lines() -> Array:
-	if rep == null or mode != Mode.REP:
-		return ["", Color.WHITE, ""]
-	var pre := "PRACTICE  " if rep.practice else ""
-	match rep.phase:
-		CombineHillRep.Phase.BREACH:
-			return ["ASSAULT  -  TAKE A", CombineHillHud.GREEN, "%sOPFOR %d/%d  -  %s / PAR %d s  -  ACC %d%%  -  HP %d" % [pre,
-				rep.alive_opfor(), CombineScoring.BREACH_OPFOR, _secs(rep.t), roundi(CombineScoring.BREACH_PAR),
-				roundi(_acc() * 100.0), roundi(body.health)]]
-		CombineHillRep.Phase.CALL:
-			return ["COUNTER-ATTACK", CombineHillHud.AMBER, "%sGet in ring A" % pre]
-		CombineHillRep.Phase.ANCHOR:
-			return ["HOLD A  -  %s" % clock(rep.time_left()), CombineHillHud.AMBER,
-				"%sIN RING %d s  -  KILLS %d  -  DOWNS %d  -  HP %d" % [pre, roundi(rep.a_held), rep.a_kills,
-				1 if rep.a_downed else 0, roundi(body.health)]]
-		CombineHillRep.Phase.RADIO:
-			return ["B IS FALLING", CombineHillHud.RED, "%sRotate to B" % pre]
-		CombineHillRep.Phase.RETAKE:
-			var r := "PICK A LANE" if rep.route == &"" else String(route_def(rep.route)["name"]).to_upper()
-			return ["RETAKE B  -  %s" % clock(rep.time_left()), CombineHillHud.RED,
-				"%sROUTE: %s  -  EXPOSED %.1f s  -  B %d m" % [pre, r, rep.exposure,
-				roundi(pos2().distance_to(CombineHillRep.ring_b()))]]
-		CombineHillRep.Phase.DOWNED:
-			return ["DOWNED", CombineHillHud.RED, ""]
-	return ["", Color.WHITE, ""]
-
-
-static func _secs(s: float) -> String:
-	return "%d:%04.1f" % [floori(s / 60.0), fmod(s, 60.0)]
+	return CombineHillHudState.phase_lines(self)
 
 
 ## Everything CombineHillHud draws this frame.
 func hill_state() -> Dictionary:
-	var s := {"hp": -1.0}
-	if rep == null or mode != Mode.REP:
-		return s
-	s["hp"] = body.health / maxf(body.max_health, 1.0)
-	if not downed_info.is_empty():
-		s["downed"] = downed_info
-	var ph := rep.phase
-	match ph:
-		CombineHillRep.Phase.BREACH:
-			var alive := rep.alive_opfor()
-			s["ring"] = {"letter": "A", "status": "locked" if alive > 0 else "clear - stand in it",
-				"sub": "%d OPFOR on A" % alive if alive > 0 else "capturing %d%%" % roundi(rep.capture_frac() * 100.0),
-				"frac": rep.capture_frac(), "color": CombineHillHud.RED if alive > 0 else CombineHillHud.GREEN}
-		CombineHillRep.Phase.CALL, CombineHillRep.Phase.ANCHOR:
-			var held := rep.in_ring_a()
-			s["ring"] = {"letter": "A", "status": "held" if held else "step in",
-				"sub": "in the ring · %d s of %d" % [roundi(rep.a_held), roundi(CombineScoring.ANCHOR_SECS)],
-				"frac": rep.a_held / CombineScoring.ANCHOR_SECS, "color": CombineHillHud.GREEN if held else CombineHillHud.AMBER}
-			if ph == CombineHillRep.Phase.ANCHOR:
-				s["lanes"] = lane_counts()
-		CombineHillRep.Phase.RADIO, CombineHillRep.Phase.RETAKE:
-			var alive := rep.alive_opfor()
-			var clear := ph == CombineHillRep.Phase.RETAKE and alive == 0
-			s["ring"] = {"letter": "B", "status": "capturing" if clear else "falling",
-				"sub": "%d OPFOR on B · %d s on the clock" % [alive, ceili(rep.time_left())] if not clear
-					else "capturing %d%%" % roundi(rep.capture_frac() * 100.0),
-				"frac": rep.capture_frac() if clear else rep.time_left() / CombineHillRep.B_CLOCK if ph == CombineHillRep.Phase.RETAKE else 1.0,
-				"color": CombineHillHud.GREEN if clear else CombineHillHud.RED}
-			s["routes"] = route_rows()
-			if ph == CombineHillRep.Phase.RETAKE:
-				var p := pos2()
-				if CombineHillRep.near_cover(p):
-					s["cover"] = "IN COVER"
-				elif rep.seen_by_opfor():
-					s["cover"] = "EXPOSED"
-	if ph in [CombineHillRep.Phase.ANCHOR, CombineHillRep.Phase.RETAKE]:
-		s["arrows"] = offscreen_arrows()
-	return s
-
-
-## The hold's lanes and how many attackers are still on each.
-func lane_counts() -> Array:
-	var out: Array = []
-	for i in CombineStations.HILL_LANES.size():
-		out.append({"name": LANE_NAMES[i], "left": 0})
-	for o in rep.opfor:
-		if not o.alive or o.kind != CombineOpfor.Kind.ATTACK or o.spots.is_empty():
-			continue
-		for i in CombineStations.HILL_LANES.size():
-			if (CombineStations.HILL_LANES[i][0] as Vector2).distance_to(o.spots[0]) < 0.1:
-				out[i]["left"] += 1
-	return out
-
-
-func route_rows() -> Array:
-	var longest := 0.0
-	for r in ROUTES:
-		longest = maxf(longest, route_length(r["id"]))
-	var out: Array = []
-	for r in ROUTES:
-		var secs := route_length(r["id"]) / ROUTE_PACE
-		out.append({"name": r["name"], "sub": "~%d s · %s" % [roundi(secs), r["about"]],
-			"time": route_length(r["id"]) / longest, "exposure": r["exposure"],
-			"chosen": rep.route == r["id"], "call": r.get("call", false)})
-	return out
+	return CombineHillHudState.hill_state(self)
 
 
 ## Screen angles toward live OPFOR off screen (behind him or past the edges).
