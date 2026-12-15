@@ -19,6 +19,10 @@ signal damaged(amount: float, from_pos: Vector3)
 ## Health reached 0. He stays up (kneeling, controls off); whoever owns him decides what happens next (revive()).
 signal downed
 signal armed_changed(armed: bool)
+## E (fps_interact) while he has control: the owner decides what is in reach (a rack, a door) and shows its prompt.
+signal interact_pressed
+## A move_to finished.
+signal moved_to
 
 const MOUSE_SENS := 0.0025
 const SCALE := SoldierActor.BODY_SCALE
@@ -91,6 +95,9 @@ var _hit := false
 var _clock := 0.0
 var _override := &""
 var _override_loop := false
+var _override_rate := 1.0
+var _override_marks: Array = []   # [clip time, Callable, fired]
+var _slide := {}
 
 
 func _init() -> void:
@@ -125,6 +132,11 @@ func _init() -> void:
 
 func _ready() -> void:
 	FpsPlayer.ensure_input_actions()
+	if not InputMap.has_action(&"fps_interact"):
+		InputMap.add_action(&"fps_interact")
+		var ev := InputEventKey.new()
+		ev.physical_keycode = KEY_E
+		InputMap.action_add_event(&"fps_interact", ev)
 	if self_driven:
 		camera.current = true
 		if capture_mouse:
@@ -141,20 +153,27 @@ func _notification(what: int) -> void:
 		weapon.free()
 
 
-## FpsPlayer's setup: his feel from a soldier's ratings (a drill passes one with the standard loadout).
-func setup(soldier: Soldier) -> void:
-	setup_stats(soldier.effective_stats() if soldier != null else {})
+## FpsPlayer's setup: his feel (accuracy, sway, reload, speed...) from a soldier's ratings. `overrides` ({Stats id: value})
+## replaces single ratings, e.g. a drill that wants the score to be the player's aim sets the accuracies to 99.
+func setup(soldier: Soldier, overrides := {}) -> void:
+	setup_stats(soldier.effective_stats() if soldier != null else {}, overrides)
 
 
-func setup_stats(p_stats: Dictionary) -> void:
+func setup_stats(p_stats: Dictionary, overrides := {}) -> void:
 	stats = p_stats
+	if not overrides.is_empty():
+		stats = p_stats.duplicate()
+		stats.merge(overrides, true)
 	move = FpsPlayer.derive_movement(stats)
 	stamina = move["stamina_max"]
 	weapon.apply_stats(stats)
 
 
-## Gives him his own model wearing `loadout` in a `main` / `trim` kit (a drill; in the match the viewer's actor is used).
-func dress(loadout: SoldierLoadout, main: Color, trim: Color, base := Color(0, 0, 0, 0)) -> void:
+## Gives him his own base-body model wearing `loadout` in a `main` / `trim` kit (a drill; in the match the viewer's actor
+## is used). With `look` he has that soldier's skin and hair colour (character creator), and his own 3D outfit when
+## `loadout` is null; `hair` (alpha > 0) overrides the hair colour.
+func dress(loadout: SoldierLoadout, main: Color, trim: Color, base := Color(0, 0, 0, 0), look: Soldier = null,
+		hair := Color(0, 0, 0, 0)) -> void:
 	if actor != null and actor.get_parent() == self:
 		actor.queue_free()
 	actor = SoldierActor.new()
@@ -162,9 +181,18 @@ func dress(loadout: SoldierLoadout, main: Color, trim: Color, base := Color(0, 0
 	actor.show_ring = false
 	actor.show_nameplate = false
 	actor.set_outfit(main, trim, base)
+	if look != null:
+		if look.look != null:
+			actor.set_skin(Look.SKIN[look.look.skin])
+		if loadout == null:
+			loadout = SoldierLook3D.loadout_for(look)
+		if hair.a <= 0.0:
+			hair = SoldierLook3D.hair_for(look)
 	var g := actor.model as GltfSoldierModel
-	if g != null and loadout != null:
+	if g != null and g.is_base_body() and loadout != null:
 		g.set_loadout(loadout)
+	if g != null and hair.a > 0.0:
+		g.set_hair(hair)
 	add_child(actor)
 	actor.update_lod(Vector3.ZERO, 0)
 	actor.snap_to(Vector2(global_position.x, global_position.z))
@@ -208,9 +236,32 @@ func set_armed(p_armed: bool) -> void:
 		rotation.y = yaw
 		if actor != null:
 			actor.held_clip = _override
-		if g != null:
-			g.set_armed(true)
+	if g != null:
+		g.set_armed(armed)   # the M4 shows / goes at once (time it in a clip with at_override_time)
 	armed_changed.emit(armed)
+
+
+## Moves him to `at` facing `p_yaw` over `duration` s, through any clip override and ignoring collisions (stepping
+## square to a rack). Emits moved_to when there; his own movement is held meanwhile.
+func move_to(at: Vector3, p_yaw: float, duration := 0.3) -> void:
+	_slide = {"from": position, "to": at, "yaw0": rotation.y, "yaw1": p_yaw, "t": 0.0, "dur": maxf(duration, 0.001)}
+
+
+func is_moving_to() -> bool:
+	return not _slide.is_empty()
+
+
+func _step_slide(delta: float) -> void:
+	_slide["t"] += delta
+	var k := clampf(_slide["t"] / _slide["dur"], 0.0, 1.0)
+	var e := k * k * (3.0 - 2.0 * k)
+	position = (_slide["from"] as Vector3).lerp(_slide["to"], e)
+	face(lerp_angle(_slide["yaw0"], _slide["yaw1"], e))
+	velocity = Vector3.ZERO
+	speed = 0.0 if _override != &"" else (_slide["from"] as Vector3).distance_to(_slide["to"]) / _slide["dur"]
+	if k >= 1.0:
+		_slide = {}
+		moved_to.emit()
 
 
 ## Pins him to a spot (standing drills): he still looks, aims and shoots.
@@ -305,7 +356,8 @@ func input_state() -> Dictionary:
 	return {"move": Input.get_vector("fps_left", "fps_right", "fps_forward", "fps_back"),
 		"sprint": Input.is_action_pressed("fps_sprint"), "fire": captured and Input.is_action_pressed("fps_fire"),
 		"ads": captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT), "reload": Input.is_action_just_pressed("fps_reload"),
-		"kneel": Input.is_action_pressed("fps_crouch"), "breath": Input.is_action_pressed("fps_sprint") or (captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))}
+		"kneel": Input.is_action_pressed("fps_crouch"), "breath": Input.is_action_pressed("fps_sprint") or (captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)),
+		"interact": InputMap.has_action(&"fps_interact") and Input.is_action_just_pressed(&"fps_interact")}
 
 
 # ---------------------------------------------------------------- simulation
@@ -327,7 +379,13 @@ func step(delta: float, can_move := true) -> void:
 	ads = move_toward(ads, 1.0 if (hands and input.get("ads", false)) else 0.0, delta * 6.0)
 	kneeling = is_downed or (live and armed and bool(input.get("kneel", false)) and _override == &"")
 	var r := Vector2.ZERO
-	if live and can_move and not lock_movement and not kneeling and _override == &"":
+	if live and input.get("interact", false):
+		interact_pressed.emit()
+	if not _slide.is_empty():
+		_step_slide(delta)
+		r = Vector2(speed, 0.0)
+		_rest_stamina(delta)
+	elif live and can_move and not lock_movement and not kneeling and _override == &"":
 		r = _walk(delta, input)
 	else:
 		velocity.x = 0.0
@@ -357,7 +415,7 @@ func step(delta: float, can_move := true) -> void:
 	weapon.tick(delta)
 	if armed:
 		rotation.y = yaw
-	elif speed > 0.4:
+	elif speed > 0.4 and Vector2(velocity.x, velocity.z).length() > 0.1:   # move_to leaves velocity at zero
 		var to := atan2(-velocity.x, -velocity.z)
 		rotation.y = lerp_angle(rotation.y, to, 1.0 - exp(-UNARMED_TURN * delta))
 	_hold_override()
@@ -444,30 +502,49 @@ func suppress(amount: float) -> void:
 
 # ---------------------------------------------------------------- his model
 
-## Plays `clip` on his model in place of the locomotion (a sled push, a stance), looping it when `loop`.
-func play_override(clip: StringName, loop := false) -> void:
+## Plays `clip` on his model in place of the locomotion (a sled push, a stance, a rack pickup), looping it when `loop`, at
+## `rate` (negative: backwards from its end, e.g. putting a rifle back with the pickup clip).
+func play_override(clip: StringName, loop := false, rate := 1.0) -> void:
 	_override = clip
 	_override_loop = loop
+	_override_rate = rate if rate != 0.0 else 1.0
+	_override_marks.clear()
 	var g := actor.model as GltfSoldierModel if actor != null else null
 	if actor != null:
 		actor.held_clip = clip
 	if g != null and g.animation_player().has_animation(clip):
-		g.play_clip(clip)
+		g.play_clip(clip, _override_rate)
+
+
+## Calls `cb` once when the playing override reaches `clip_time` s into the clip (going backwards: once it is back to
+## it), e.g. set_armed(true) the moment his hand closes on the rifle. Call after play_override.
+func at_override_time(clip_time: float, cb: Callable) -> void:
+	_override_marks.append([clip_time, cb, false])
 
 
 func end_override() -> void:
 	_override = &""
+	_override_marks.clear()
 	if actor != null:
 		actor.held_clip = &""
 
 
 func _hold_override() -> void:
 	var g := actor.model as GltfSoldierModel if actor != null and _override != &"" else null
-	if g == null or not _override_loop:
+	if g == null or not g.animation_player().has_animation(_override):
 		return
 	var ap := g.animation_player()
-	if not ap.is_playing() or ap.current_animation_position >= ap.current_animation_length - 0.02:
-		g.play_clip(_override)
+	var pos := ap.current_animation_position if ap.current_animation == String(_override) else -1.0
+	var back := _override_rate < 0.0
+	for m in _override_marks:
+		if not m[2] and pos >= 0.0 and ((pos >= m[0]) if not back else (pos <= m[0])):
+			m[2] = true
+			(m[1] as Callable).call()
+	if not _override_loop:
+		return
+	var done := pos <= 0.02 if back else pos >= ap.current_animation_length - 0.02
+	if not ap.is_playing() or pos < 0.0 or done:
+		g.play_clip(_override, _override_rate)
 
 
 ## Hands his model this frame's snapshot (the gaits, reload, flinch, kneel and the aim pitch follow). `extra` overrides
@@ -485,9 +562,10 @@ func drive_actor(extra := {}) -> void:
 	var fwd := Vector2(-sin(rotation.y), -cos(rotation.y))
 	var firing := alive and _clock - _shot_at < 0.12
 	var aim := alive and armed and not sprinting and _override == &""
+	var heading := aim or (alive and _override != &"")   # a clip override keeps his model on his heading
 	var s := {"pos": p, "prev_pos": p, "hp": health, "max_hp": max_health, "alive": alive,
 		"posture": &"ducked" if kneeling else MatchEngine.POSTURE_ADVANCE, "reload_ticks": 1 if weapon.reloading else 0,
-		"ammo": weapon.ammo, "firing": firing, "aim_pos": p + fwd * 20.0 if aim else Vector2.INF,
+		"ammo": weapon.ammo, "firing": firing, "aim_pos": p + fwd * 20.0 if heading else Vector2.INF,
 		"target_pos": Vector2(_shot_end.x, _shot_end.z) if firing else Vector2.INF, "hit_recently": _hit and alive,
 		"aim_pitch": pitch if aim else 0.0}
 	s.merge(extra, true)
