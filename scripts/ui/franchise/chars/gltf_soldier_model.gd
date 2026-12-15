@@ -839,10 +839,13 @@ func current_clip() -> StringName:
 	return _clip
 
 
-## Plays `clip` from its start at 1x, bypassing set_state (the rifle rig follows it). For tools/outfit_lab.gd.
-func play_clip(clip: StringName) -> void:
+## Plays `clip` from its start at `rate` (negative: backwards from its end), bypassing set_state (the rifle rig follows
+## it). For tools/outfit_lab.gd and PilotBody.play_override.
+func play_clip(clip: StringName, rate := 1.0) -> void:
 	_play(clip, 0.0, true)
-	_anim.speed_scale = 1.0
+	_anim.speed_scale = rate
+	if rate < 0.0 and _anim.has_animation(clip):
+		_anim.seek(maxf(_anim.get_animation(clip).length - 0.001, 0.0), true)   # the full length wraps a loop to 0
 	_rig_mod.snap()
 
 

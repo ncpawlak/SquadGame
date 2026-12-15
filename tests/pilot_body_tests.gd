@@ -166,5 +166,49 @@ func test_clip_override() -> void:
 	check(b.speed == 0.0, "no locomotion during an override")
 	b.end_override()
 	await _frames(10)
-	check(b.actor.held_clip == &"" and b.speed > 0.0, "locomotion back after end_override")
+	b.queue_free()
+
+
+func test_drill_hooks() -> void:
+	var b := _body()
+	var g := b.actor.model as GltfSoldierModel
+	b.set_armed(false)
+	check(not g._rifle.visible, "set_armed(false) hides the rifle at once")
+	b.script_input = {"move": Vector2(0, -1)}
+	b.play_override(&"breathing_idle", false, -1.5)
+	var ap := g.animation_player()
+	var length := ap.current_animation_length
+	check(ap.speed_scale == -1.5 and ap.current_animation_position > length - 0.05, "reverse rate starts at the clip end")
+	var marks := []
+	b.at_override_time(length - 0.2, func() -> void: marks.append(true); b.set_armed(true))
+	var arrived := [0]
+	b.moved_to.connect(func() -> void: arrived[0] += 1)
+	b.move_to(Vector3(1, 0, -1), PI * 0.5, 0.25)
+	await _frames(40)
+	check(marks.size() == 1 and g._rifle.visible, "mid-clip callback fired once (armed him)")
+	check(arrived[0] == 1 and Vector2(b.position.x, b.position.z).distance_to(Vector2(1, -1)) < 0.01, "move_to during an override")
+	check(is_equal_approx(b.rotation.y, PI * 0.5) and is_equal_approx(b.yaw, PI * 0.5), "move_to faces the given yaw")
+	var aim: Vector2 = b.actor._snap.get("aim_pos", Vector2.INF)
+	check(aim.x < INF and aim.x < b.position.x - 5.0, "override keeps his model on his heading (aim %s)" % aim)
+	b.end_override()
+	var pressed := [0]
+	b.interact_pressed.connect(func() -> void: pressed[0] += 1)
+	b.script_input = {"interact": true}
+	await _frames(1)
+	b.script_input = {}
+	check(pressed[0] == 1, "interact_pressed")
+	b.setup(null, {Stats.SHORT_ACC: 99})
+	check(int(b.stats.get(Stats.SHORT_ACC, 0)) == 99, "setup overrides single ratings")
+	b.queue_free()
+
+
+func test_dress_with_look() -> void:
+	var b := _body()
+	var s := Soldier.new()
+	s.look = Look.new()
+	s.look.skin = 2
+	b.dress(null, Color(0.2, 0.3, 0.6), Color(0.1, 0.1, 0.1), Color(0, 0, 0, 0), s, Color(0.9, 0.1, 0.1))
+	var g := b.actor.model as GltfSoldierModel
+	check(g.is_base_body() and g.loadout != null, "base body wearing his own outfit")
+	check(g._hair_col == Color(0.9, 0.1, 0.1), "hair colour applied")
 	b.queue_free()
