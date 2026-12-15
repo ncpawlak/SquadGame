@@ -11,6 +11,11 @@ extends Node
 ## stand in loose groups; the director walks them (walk_unarmed) while they move and idles/chats them otherwise.
 ## The seated_prospect anchors sharing a "table" meta trade the laugh: every TABLE_GAP seconds one member gets
 ## table_laugh (sit_laugh), never while another at his table still laughs.
+## Before an NPC starts a clip his schedule asks two things (CombineNpcSchedule.placement / taken):
+##   fits   the floor the clip sweeps (CombineClipFootprint) is clear of `obstacles` and of the other NPCs, and a
+##          wall lean has a wall at his back; a clip that doesn't fit is never played there
+##   taken  an NPC within NEIGHBOUR_R is playing it already: played only when nothing else fits
+## Minglers keep off the floor the other NPCs' clips sweep, and walk at a rate that matches their stride.
 
 const NEAR_M := 30.0
 const FREEZE_M := 90.0
@@ -22,6 +27,15 @@ const RECRUIT_ROLES := [&"warmup_prospect", &"waiting_prospect", &"booth_shooter
 		&"seated_prospect"]
 const TABLE_GAP := Vector2(6.0, 16.0)
 const LAUGH := &"sit_laugh"
+const NEIGHBOUR_R := 4.0
+## Room kept between a clip's footprint and a collider, and around another NPC.
+const CLEAR := 0.05
+const NPC_CLEAR := 0.3
+## Colliders lower than this (floor slabs, mats) or starting above BODY_TOP (catwalks) don't block a clip.
+const FLOOR_TOP := 0.15
+const BODY_TOP := 2.0
+## Placed by design over their seat or booth: no footprint check.
+const PLACED_ROLES := [&"seated_scout", &"seated_prospect", &"booth_shooter"]
 ## The camo-sleeved long-sleeve combat shirt, pants and boots.
 const STAFF_GEAR := ["shirt_combat_torso", "shirt_combat_sleeve_long_L", "shirt_combat_sleeve_long_R",
 		"pants_multicam", "boots_coyote"]
@@ -42,6 +56,9 @@ var _minglers: Array[Dictionary] = []
 ## The seated recruits by table: id -> {members: Array of CombineNpcDirector, wait: s until the next laugh}.
 var tables := {}
 var _table_rng := RandomNumberGenerator.new()
+## The facility's solid boxes (CombineFacility.solid_boxes; world space): the clips keep clear of them.
+var obstacles: Array[AABB] = []
+var _sweeps: Array[Rect2] = []
 
 
 ## Spawns a directed NPC on every anchor in `anchors`. Returns how many were made.
@@ -73,6 +90,9 @@ func populate(anchors: Array[Marker3D]) -> int:
 		# Stagger the mid-tier updates so they don't all land on the same frame.
 		var pending := fposmod(float(String(a.name).hash() % 1000) / 1000.0, 1.0) / MID_HZ
 		_npcs.append({"model": m, "director": d, "anchor": a, "pending": -pending, "tier": Tier.NEAR})
+		if not d.role in PLACED_ROLES:
+			d.schedule.placement = fits.bind(_npcs[-1])
+		d.schedule.taken = taken.bind(_npcs[-1])
 		d.step(0.0)
 		m.advance(0.0)
 		if d.role == CombineStations.ROLE_MINGLING:
@@ -84,6 +104,7 @@ func populate(anchors: Array[Marker3D]) -> int:
 			tables[id]["members"].append(d)
 	if not _minglers.is_empty():
 		mingle = CombineMingle.new(mingle_seed, _minglers.size())
+		mingle.keep_out = _swept
 		_place_minglers()
 	_table_rng.seed = mingle_seed + 1
 	for id in tables:
@@ -140,6 +161,7 @@ func _process(delta: float) -> void:
 ## Advances every NPC by `dt` according to its tier from the camera (all near when there is no camera).
 func step(dt: float) -> void:
 	if mingle != null:
+		_update_sweeps()
 		if is_instance_valid(player):
 			mingle.player_pos = Vector2(player.global_position.x, player.global_position.z)
 		mingle.step(dt)
@@ -149,6 +171,8 @@ func step(dt: float) -> void:
 	for n in _npcs:
 		var m: GltfSoldierModel = n["model"]
 		var tier := Tier.NEAR if cam == null or not lod else tier_for(cam.global_position.distance_to(m.global_position))
+		if (n["director"] as CombineNpcDirector).walking:
+			tier = Tier.NEAR    # a walker's anchor moves every frame: his feet must keep up
 		n["tier"] = tier
 		match tier:
 			Tier.NEAR:
@@ -196,4 +220,77 @@ func _place_minglers() -> void:
 		a.rotation.y = mingle.yaw(i)
 		var d: CombineNpcDirector = _minglers[i]["director"]
 		d.schedule.set_grouped(mingle.is_grouped(i))
-		d.set_walking(mingle.is_walking(i))
+		var speed := mingle.speed(i)
+		d.set_walking(mingle.is_walking(i), speed if speed > 0.05 else -1.0)
+
+## `clip` fits where NPC `n` stands now: its footprint clear of the colliders and the other NPCs, and a wall lean with
+## a wall at his back.
+func fits(clip: StringName, n: Dictionary) -> bool:
+	var m: GltfSoldierModel = n["model"]
+	if not m.animation_player().has_animation(clip):
+		return true
+	var r := footprint(m, clip).grow(CLEAR)
+	for o in obstacles:
+		if o.end.y > FLOOR_TOP and o.position.y < BODY_TOP and r.intersects(Rect2(o.position.x, o.position.z,
+				o.size.x, o.size.z)):
+			return false
+	var own: Vector3 = _at(n)
+	for o in _npcs:
+		var q: Vector3 = _at(o)
+		if o != n and q.distance_to(own) > 0.01 and r.grow(NPC_CLEAR).has_point(Vector2(q.x, q.z)):
+			return false
+	return wall_behind(m) if String(clip).begins_with("lean_wall") else true
+
+
+## Another NPC within NEIGHBOUR_R of `n` is playing `clip`.
+func taken(clip: StringName, n: Dictionary) -> bool:
+	var p: Vector3 = _at(n)
+	for o in _npcs:
+		if o != n and (o["director"] as CombineNpcDirector).current_clip() == clip \
+				and _at(o).distance_to(p) < NEIGHBOUR_R:
+			return true
+	return false
+
+
+## The floor (world XZ) `clip` sweeps on `m` where he stands.
+static func footprint(m: GltfSoldierModel, clip: StringName) -> Rect2:
+	var skel := m.skeleton()
+	return CombineClipFootprint.world(CombineClipFootprint.of(m.animation_player().get_animation(clip), skel), skel)
+
+
+## A collider just behind `m` at shoulder height (he looks down -Z): the wall a lean rests on.
+func wall_behind(m: Node3D) -> bool:
+	var xf := CombineClipFootprint.xform(m)
+	var back := xf.basis.z
+	back.y = 0.0
+	back = back.normalized()
+	for d in [0.3, 0.5, 0.7]:
+		var p: Vector3 = xf.origin + Vector3(0, 1.2, 0) + back * d
+		for o in obstacles:
+			if o.has_point(p):
+				return true
+	return false
+
+
+## The floor the standing NPCs' clips sweep now, which the minglers keep off.
+func _update_sweeps() -> void:
+	_sweeps.clear()
+	for n in _npcs:
+		var d: CombineNpcDirector = n["director"]
+		var m: GltfSoldierModel = n["model"]
+		if d.role == CombineStations.ROLE_MINGLING:
+			continue
+		var clip := d.current_clip()
+		if m.animation_player().has_animation(clip):
+			_sweeps.append(footprint(m, clip).grow(NPC_CLEAR))
+
+
+static func _at(n: Dictionary) -> Vector3:
+	return CombineClipFootprint.xform(n["anchor"]).origin
+
+
+func _swept(p: Vector2) -> bool:
+	for r in _sweeps:
+		if r.has_point(p):
+			return true
+	return false
