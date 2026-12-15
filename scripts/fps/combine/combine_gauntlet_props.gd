@@ -64,7 +64,7 @@ static func tip_cone(cone: Node3D, from: Vector3) -> bool:
 
 
 static func reset_cone(cone: Node3D) -> void:
-	var tw: Tween = cone.get_meta(&"tip_tween", null)
+	var tw: Tween = cone.get_meta(&"tip_tween") if cone.has_meta(&"tip_tween") else null
 	if tw != null and tw.is_valid():
 		tw.kill()
 	cone.set_meta(&"tipped", false)

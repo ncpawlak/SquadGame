@@ -378,6 +378,11 @@ static func _gauntlet() -> Dictionary:
 	for i in range(1, 6):
 		weave.append(Vector2(78.6 if i % 2 == 0 else 85.4, -44.0 + i * 3.5))
 	weave.append(Vector2(82, -22))
+	# One gate per cone, in course order, on the weave on that cone's correct side (CombineGauntletRep takes them in
+	# turn): A west, B south, C north, then the slalom's alternating outside edges.
+	var gates: Array = [Vector2(76.6, -55.7), Vector2(86.6, -57.6), Vector2(86.0, -46.6)]
+	for i in 6:
+		gates.append(Vector2(78.6 if i % 2 == 0 else 85.4, -44.0 + i * 3.5))
 	var paths: Array = [
 		{"points": [Vector2(20, -12), Vector2(23.5, -12), Vector2(23.5, dash_z), Vector2(32, dash_z)], "width": 1.2, "alpha": 0.7},
 		{"points": [Vector2(31.5, dash_z), Vector2(72.5, dash_z)], "width": 2.2},
@@ -399,8 +404,8 @@ static func _gauntlet() -> Dictionary:
 			Vector2(72, dash_z), Vector2(82, -58), Vector2(82, -22), Vector2(66, -12), Vector2(46, -12), Vector2(34, -6),
 			Vector2(20, -6)],
 		"tasks": ["dash_start", "dash_finish", "cones_start", "cones_finish", "sled_start", "sled_finish"],
-		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, 		"labels": [], "npc": npc, "cones": cones,
-		"paths": paths, "spare_sleds": [Vector3(66, 0, -16.5)],
+		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, "labels": [], "npc": npc, "cones": cones,
+		"cone_gates": gates, "weave": weave, "paths": paths, "spare_sleds": [Vector3(66, 0, -16.5)],
 		"shot": {"eye": Vector3(14, 30, 6), "look": Vector3(58, 0, -38)},
 	}
 

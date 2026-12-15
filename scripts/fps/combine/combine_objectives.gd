@@ -13,7 +13,7 @@ extends RefCounted
 const ROWS := [
 	{"id": &"range", "badge": "1", "name": "Marksmanship Range", "station": &"range"},
 	{"id": &"lab", "badge": "2", "name": "Weapons Lab", "station": &"weapons_lab"},
-	{"id": &"gauntlet", "badge": "3", "name": "Gauntlet", "station": &"gauntlet"},
+	{"id": &"gauntlet", "badge": "3", "name": "Gauntlet", "station": &"gauntlet", "tasks": [&"dash", &"cones", &"sled"]},
 	{"id": &"ruck", "badge": "4", "name": "Ruck Track", "station": &"gauntlet", "sub": "Endurance", "tasks": [&"ruck"]},
 	{"id": &"shoot_house", "badge": "5", "name": "Shoot House", "station": &"shoot_house"},
 	{"id": &"hill", "badge": "6", "name": "Hill", "station": &"hill"},
