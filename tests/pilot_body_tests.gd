@@ -133,7 +133,7 @@ func test_weapon_overrides() -> void:
 	b.queue_free()
 
 
-func test_unarmed_blocks_rifle_and_turns_to_travel() -> void:
+func test_unarmed_blocks_rifle_and_strafes_facing_view() -> void:
 	var b := _body()
 	var flips := []
 	b.armed_changed.connect(func(a: bool) -> void: flips.append(a))
@@ -144,16 +144,78 @@ func test_unarmed_blocks_rifle_and_turns_to_travel() -> void:
 	await _frames(40)
 	check(b.weapon.ammo == ammo and b.ads == 0.0, "unarmed: no fire, no ADS")
 	check(absf(b.yaw) < 0.001, "the view stays where it was")
-	check(absf(wrapf(b.rotation.y + PI * 0.5, -PI, PI)) < 0.3, "body turns toward his travel (+X): %.2f" % b.rotation.y)
+	check(absf(b.rotation.y) < 0.01, "D strafes: body stays on the camera yaw (%.2f)" % b.rotation.y)
+	check(b.position.x > 0.5 and absf(b.position.z) < 0.1, "moved to his right (+X): %s" % b.position)
 	var g := b.actor.model as GltfSoldierModel
 	check(g != null and not g._rifle.visible, "rifle hidden")
 	check(b.actor.held_clip == &"unarmed", "actor's rifle states held off")
-	check(g.animation_player().current_animation in [&"walk_unarmed", &"jog_unarmed", &"run_unarmed", &"sprint_unarmed"],
-		"unarmed gait (%s)" % g.animation_player().current_animation)
+	check(g.animation_player().current_animation == &"jog_right", "strafe clip (%s)" % g.animation_player().current_animation)
+	var aim: Vector2 = b.actor._snap.get("aim_pos", Vector2.INF)
+	check(aim.x < INF and aim.y < b.position.z - 5.0, "his model keeps his heading, not his travel (aim %s)" % aim)
 	b.set_armed(true)
 	check(flips == [false, true] and g._rifle.visible and b.actor.held_clip == &"", "armed again")
 	await _frames(2)
 	check(is_equal_approx(b.rotation.y, b.yaw), "armed body faces the view")
+	b.queue_free()
+
+
+## Unarmed standing still, the camera orbits round to his front (his face) and his body does not turn.
+func test_unarmed_idle_orbit_keeps_facing() -> void:
+	var b := _body()
+	b.set_armed(false)
+	b.script_input = {"move": Vector2.ZERO}
+	PilotInput.mouse_sens = 1.0
+	for i in 20:
+		b.look(Vector2(-60, 0))   # mouse left: yaw grows
+		await process_frame
+	check(absf(angle_difference(b.yaw, 0.0)) > 2.0, "camera orbited round to his front (yaw %.2f)" % b.yaw)
+	check(absf(b.rotation.y) < 0.001, "idle body did not turn (%.3f)" % b.rotation.y)
+	b.queue_free()
+
+
+## Unarmed, the camera at his front: once he moves the body turns to the camera's yaw.
+func test_unarmed_moving_turns_to_view() -> void:
+	var b := _body()
+	b.set_armed(false)
+	b.yaw = PI * 0.9
+	b.script_input = {"move": Vector2(0, -1)}
+	await _frames(5)
+	check(absf(angle_difference(b.rotation.y, 0.0)) > 0.05, "turning has begun (%.2f)" % b.rotation.y)
+	await _frames(60)
+	check(absf(angle_difference(b.rotation.y, b.yaw)) < 0.05, "body on the camera yaw (%.2f vs %.2f)" % [b.rotation.y, b.yaw])
+	b.queue_free()
+
+
+## Unarmed S backpedals: moves back along the view, body still facing it, backward clip, no sprint.
+func test_unarmed_backpedal() -> void:
+	var b := _body()
+	b.set_armed(false)
+	b.script_input = {"move": Vector2(0, 1), "sprint": true}
+	await _frames(40)
+	check(b.position.z > 0.5 and absf(b.position.x) < 0.1, "moved backward (+Z): %s" % b.position)
+	check(absf(b.rotation.y) < 0.01, "body not flipped (%.2f)" % b.rotation.y)
+	check(not b.sprinting, "no sprinting backward")
+	var g := b.actor.model as GltfSoldierModel
+	check(g.animation_player().current_animation == &"jog_backward", "backpedal clip (%s)" % g.animation_player().current_animation)
+	b.script_input = {"move": Vector2(0, -1), "sprint": true}
+	await _frames(120)
+	check(g.animation_player().current_animation in [&"walk_unarmed", &"jog_unarmed", &"run_unarmed", &"sprint_unarmed"],
+		"forward gait (%s, speed %.2f)" % [g.animation_player().current_animation, b.speed])
+	b.queue_free()
+
+
+## Armed is unchanged: the body is locked to the camera yaw, idle or moving, and D strafes.
+func test_armed_body_locked_to_view() -> void:
+	var b := _body()
+	b.script_input = {"move": Vector2.ZERO}
+	b.look(Vector2(-400, 0))
+	await _frames(2)
+	check(absf(b.yaw) > 0.5 and is_equal_approx(b.rotation.y, b.yaw), "idle armed body follows the camera")
+	b.face(0.0)
+	b.script_input = {"move": Vector2(1, 0)}
+	await _frames(40)
+	check(is_equal_approx(b.rotation.y, 0.0) and b.position.x > 0.5, "armed D strafes facing the view")
+	check(not b.sprinting, "armed: no sideways sprint")
 	b.queue_free()
 
 
