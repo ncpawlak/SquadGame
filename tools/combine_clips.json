@@ -10,7 +10,7 @@
 	{"file": "Leaning", "name": "lean_wall_a", "loop": true},
 	{"file": "Leaning (1)", "name": "lean_wall_b", "loop": true},
 	{"file": "Lifting Object", "name": "heavy_lift", "loop": false},
-	{"file": "Lifting Object", "name": "rack_pickup", "loop": false, "slice": [0.5, 1.8]},
+	{"file": "Picking Up", "name": "rack_pickup", "loop": false},
 	{"file": "Dizzy Idle", "name": "winded", "loop": true},
 	{"file": "Jumping Jacks", "name": "jumping_jacks", "loop": true},
 	{"file": "Air Squat", "name": "air_squat", "loop": true},
