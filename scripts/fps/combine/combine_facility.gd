@@ -55,6 +55,8 @@ var _loops_root: Node3D
 var _npc_root: Node3D
 var _doors: Dictionary = {}
 var _signs: Array[Node3D] = []
+var _cones: Dictionary = {}   # station id -> Array[Node3D] (tippable training cones)
+var _sleds: Dictionary = {}   # station id -> Node3D (push sled)
 var _jumbotron: JumbotronScreen
 
 
@@ -235,7 +237,25 @@ func _build_station(s: Dictionary) -> Node3D:
 	_add_anchor(node.get_node("Anchors"), id, "marker", Vector3(e.x + inn.x * 0.4, MARKER_HEIGHT, e.y + inn.y * 0.4))
 	_disc(node, CombineStations.to_3d(s["anchors"]["start_mark"]), 0.8, C_START)
 	_disc(node, CombineStations.to_3d(s["anchors"]["coach"]), 0.45, C_COACH)
+	var cones: Array[Node3D] = []
+	for c in s.get("cones", []):
+		cones.append(CombineGauntletProps.build_cone(node, CombineStations.to_3d(c)))
+	_cones[id] = cones
+	var sled = s["anchors"].get("sled")
+	if sled is Vector3:
+		_sleds[id] = CombineGauntletProps.build_sled(node, sled)
 	return node
+
+
+## The station's tippable training cones, in course order (empty for stations without a cone course).
+func cones(id: StringName) -> Array[Node3D]:
+	var empty: Array[Node3D] = []
+	return _cones.get(id, empty)
+
+
+## The station's push sled, or null.
+func sled(id: StringName) -> Node3D:
+	return _sleds.get(id)
 
 
 ## Floor, walls, boxes, marks, labels, rings, mounds and anchors of one area (the concourse or a station).

@@ -366,10 +366,9 @@ static func _gauntlet() -> Dictionary:
 		for side in [-1.8, 1.8]:
 			boxes.append(_box(Vector3(x, 0.7, dash_z + side), Vector3(0.15, 1.4, 0.15), C_STEEL, false))
 		boxes.append(_box(Vector3(x, 1.0, dash_z), Vector3(0.04, 0.04, 3.6), C_LASER, false, true))
-	for c in [Vector2(78, -56), Vector2(86, -56), Vector2(86, -48)]:
-		boxes.append(_cone(c))
+	var cones: Array = [Vector2(78, -56), Vector2(86, -56), Vector2(86, -48)]   # 3-cone L, then the slalom
 	for i in 6:
-		boxes.append(_cone(Vector2(80.0 if i % 2 == 0 else 84.0, -44.0 + i * 3.5)))
+		cones.append(Vector2(80.0 if i % 2 == 0 else 84.0, -44.0 + i * 3.5))
 	var npc: Array = [
 		_npc(Vector2(72, -59), ROLE_STANDING_SCOUT, Vector2(72, dash_z), {"station": "gauntlet", "activity": "stopwatch"}),
 		_npc(Vector2(76, -61), ROLE_STANDING_SCOUT, Vector2(72, dash_z), {"station": "gauntlet"}),
@@ -382,7 +381,7 @@ static func _gauntlet() -> Dictionary:
 			Vector2(72, dash_z), Vector2(82, -58), Vector2(82, -22), Vector2(66, -12), Vector2(46, -12), Vector2(34, -6),
 			Vector2(20, -6)],
 		"tasks": ["dash_start", "dash_finish", "cones_start", "cones_finish", "sled_start", "sled_finish"],
-		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, "labels": [], "npc": npc,
+		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, 		"labels": [], "npc": npc, "cones": cones,
 		"shot": {"eye": Vector3(14, 30, 6), "look": Vector3(58, 0, -38)},
 	}
 
@@ -526,9 +525,6 @@ static func _rack(p: Vector2, along_x: bool) -> Dictionary:
 	var size := Vector3(2.0, RACK_H, 0.5) if along_x else Vector3(0.5, RACK_H, 2.0)
 	return _box(Vector3(p.x, RACK_H * 0.5, p.y), size, C_RACK)
 
-
-static func _cone(p: Vector2) -> Dictionary:
-	return _box(Vector3(p.x, 0.25, p.y), Vector3(0.3, 0.5, 0.3), C_ORANGE, false)
 
 
 ## An NPC anchor: role (NPC_ROLES), standing at `pos` facing `face`; `extra` goes into the marker metadata.

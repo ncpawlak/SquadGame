@@ -44,6 +44,7 @@ func _initialize() -> void:
 	await test_npc_crowd()
 	test_recruit_look()
 	test_open_air_sky()
+	test_gauntlet_props()
 	print("combine_facility_tests: %d checks, %d failures" % [_checks, _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -57,6 +58,21 @@ func check(cond: bool, msg: String) -> void:
 
 
 ## Every area has one flat name sign whose text is only the area name and sits wholly inside its panel.
+## The Gauntlet's cone course is 9 tippable cones (3-cone L + 6 slalom) and it has a push sled; a cone tips once.
+func test_gauntlet_props() -> void:
+	var cones := _facility.cones(&"gauntlet")
+	check(cones.size() == 9, "gauntlet has 9 cones: %d" % cones.size())
+	check(_facility.cones(&"range").is_empty(), "range has no cones")
+	check(_facility.sled(&"gauntlet") != null, "gauntlet has a push sled")
+	if cones.is_empty():
+		return
+	var c := cones[0]
+	check(CombineGauntletProps.tip_cone(c, c.global_position + Vector3(-1, 0, 0)), "cone tips")
+	check(not CombineGauntletProps.tip_cone(c, c.global_position), "a tipped cone can't tip again")
+	CombineGauntletProps.reset_cone(c)
+	check(not c.get_meta(&"tipped") and c.basis.is_equal_approx(Basis()), "reset stands the cone back up")
+
+
 func test_signs() -> void:
 	var names := {}
 	for sign in _facility.signs():
