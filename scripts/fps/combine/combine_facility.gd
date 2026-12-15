@@ -126,6 +126,7 @@ func populate_npcs() -> CombineNpcCrowd:
 	_crowd.name = "NpcCrowd"
 	add_child(_crowd)
 	_crowd.populate(npc_anchors())
+	_crowd.set_lab_drill(true)
 	_pins_root.visible = false
 	return _crowd
 
@@ -235,6 +236,8 @@ func _build_station(s: Dictionary) -> Node3D:
 	_add_anchor(node.get_node("Anchors"), id, "marker", Vector3(e.x + inn.x * 0.4, MARKER_HEIGHT, e.y + inn.y * 0.4))
 	_disc(node, CombineStations.to_3d(s["anchors"]["start_mark"]), 0.8, C_START)
 	_disc(node, CombineStations.to_3d(s["anchors"]["coach"]), 0.45, C_COACH)
+	if id == &"lab":
+		node.add_child(CombineLabProps.build(s))
 	return node
 
 

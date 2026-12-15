@@ -820,7 +820,7 @@ func _rate(clip: StringName) -> float:
 		return clampf(_speed / natural, RATE_MIN, RATE_MAX) if natural > 0.0 and _speed > 0.05 else 1.0
 	if String(clip).begins_with("hit_"):
 		return maxf(1.0, a.length / HIT_SHOWN)
-	return 1.0
+	return float(get_meta(&"reload_rate", 1.0)) if clip == &"reload" else 1.0   # the Weapons Lab's mag-seat sync
 
 
 func get_muzzle() -> Node3D:

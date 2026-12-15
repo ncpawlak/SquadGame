@@ -1,0 +1,439 @@
+class_name CombineLabRep
+extends RefCounted
+## One rep of the Combine 2.0 Weapons Lab: three tasks back to back, each scoring its own stat as the 2D drills do
+## (CombineScoring reload / grouping / sway). Pure logic with no nodes, seeded, so the same seed, steps and inputs give
+## the same rep.
+##   RELOAD    on the reload-bay mark: pop-ups across the bay, three rounds a magazine; each reload is an active reload
+##             (reload_start / reload_tap / reload_done, FpsReloadDrill's rules). Ends after RELOADS reloads.
+##   GROUPING  on the bench: GROUPS strings of GROUP_SHOTS at the 15 m paper (group_shot). After each string the trolley
+##             brings the paper in (TROLLEY_SECS), the group is shown until send_back() (or REVEAL_CAP), then it goes out.
+##   SWAY      kneeling at the barricade: PLATES plates at 25 m. Hold the aim in the ring (set_aim_error) for HOLD seconds,
+##             then take the one shot on the FIRE cue (plate_shot). The breath hold lives here too (breathe).
+## Phases: READY, CALL (the coach's call, CALL_SECS), LIVE, REVEAL (the trolley), REST (between plates), WALK (to the
+## next task's mark; arrive() calls it), DONE. advance(dt) returns the step's events, in order:
+##   call {task, index}   live {task}   pop {slot}   drop {slot}   task_end {task}   walk {task, mark}
+##   group_start {group}  trolley_in {group}   reveal {group, spread}   trolley_out {group}
+##   plate_start {plate}  cue {plate}   plate_end {plate, dist}   done {}
+
+enum Phase { READY, CALL, LIVE, REVEAL, REST, WALK, DONE }
+
+const TASKS: Array[StringName] = [&"reload", &"grouping", &"sway"]
+## The facility anchor each task is run from (the player steps onto it).
+const MARKS: Array[String] = ["reload_bay", "bench", "kneel_spot"]
+const CALL_SECS := 2.0
+const REST_SECS := 1.5
+
+## Reload bay: FpsReloadDrill's pop-up pacing and rules.
+const SLOTS := 3
+const RELOAD_TARGETS := 30
+const RELOAD_LIFE := 3.0
+const RELOAD_FIRST := 1.0
+const RELOAD_GAP := Vector2(0.9, 1.2)
+const RELOAD_CAP := 60.0
+
+## Bench: three five-shot groups at 15 m.
+const GROUPS := 3
+const GROUP_SHOTS := 5
+const GROUP_CAP := 25.0
+const TROLLEY_SECS := 2.5
+const REVEAL_CAP := 10.0
+const BENCH_M := 15
+
+## Kneeling steel: three plates at 25 m.
+const PLATES := 3
+const PLATE_M := 25
+const SHOT_WAIT := 4.0
+## Winded lasts until the breath refills past this.
+const WINDED_MARK := 0.35
+
+var seed_value := 0
+var practice := false
+var phase := Phase.READY
+var task_index := 0
+## Seconds since the current task (reload), string (grouping) or plate (sway) went live.
+var now := 0.0
+
+# Reload
+var presses: Array = []
+var reload_hits := 0
+var rounds_fired := 0
+var reloading := false
+var perfect := 0
+var _tapped := false
+var _press := -1.0
+var _schedule: Array = []
+var _next := 0
+var _up := {}
+
+# Grouping
+var groups: Array = []
+var group_index := 0
+var group_fired := 0
+var fired := 0
+var _reveal_stage := 0   # 0 coming in, 1 on show, 2 going out
+
+# Sway
+var plates: Array = []
+var plate_index := 0
+var on_target := 0.0
+var cue := false
+var breath := 1.0
+var winded := false
+var aim_error := 999.0
+var plate_rings := 0
+
+var _timer := 0.0
+
+
+func _init(seed_v := 0, is_practice := false) -> void:
+	seed_value = seed_v
+	practice = is_practice
+
+
+## Starts the rep on the reload-bay mark: the coach's first call.
+func start() -> Array[Dictionary]:
+	var ev: Array[Dictionary] = []
+	if phase == Phase.READY:
+		_call(ev)
+	return ev
+
+
+func task() -> StringName:
+	return TASKS[mini(task_index, TASKS.size() - 1)]
+
+
+func mark() -> String:
+	return MARKS[mini(task_index, MARKS.size() - 1)]
+
+
+func is_live() -> bool:
+	return phase == Phase.LIVE
+
+
+func is_done() -> bool:
+	return phase == Phase.DONE
+
+
+## The rifle may fire: the reload bay and the bench while live, the steel plate once its hold has begun.
+func can_fire() -> bool:
+	return phase == Phase.LIVE
+
+
+func up_slots() -> Array:
+	return _up.keys()
+
+
+func popped() -> int:
+	return _next
+
+
+func reloads_done() -> int:
+	return presses.size()
+
+
+func advance(dt: float) -> Array[Dictionary]:
+	var ev: Array[Dictionary] = []
+	match phase:
+		Phase.CALL:
+			_timer -= dt
+			if _timer <= 0.0:
+				_go_live(ev)
+		Phase.LIVE:
+			now += dt
+			match task():
+				&"reload":
+					_live_reload(ev)
+				&"grouping":
+					if group_fired >= GROUP_SHOTS or now >= GROUP_CAP:
+						_trolley(ev, 0)
+				&"sway":
+					_live_sway(dt, ev)
+		Phase.REVEAL:
+			_timer -= dt
+			if _reveal_stage == 0 and _timer <= 0.0:
+				_trolley(ev, 1)
+			elif _reveal_stage == 1 and _timer <= 0.0:
+				send_back(ev)
+			elif _reveal_stage == 2 and _timer <= 0.0:
+				group_index += 1
+				if group_index >= GROUPS:
+					_end_task(ev)
+				else:
+					_start_group(ev)
+		Phase.REST:
+			_timer -= dt
+			if _timer <= 0.0:
+				plate_index += 1
+				_start_plate(ev)
+	return ev
+
+
+# --- Reload bay ----------------------------------------------------------------------------------------------------
+
+## A reload began (the magazine ran dry).
+func reload_start() -> void:
+	if phase != Phase.LIVE or task() != &"reload" or reloading:
+		return
+	reloading = true
+	_tapped = false
+	_press = -1.0
+
+
+## R again during the reload at `progress` (0..1): its quality (1 = perfect: finish the reload now; less = fumble), or
+## -1 when it does not count (no reload running, or he already tapped this one).
+func reload_tap(progress: float) -> float:
+	if not reloading or _tapped:
+		return -1.0
+	_tapped = true
+	_press = progress
+	var q := FpsReloadDrill.tap_quality(progress, FpsReloadDrill.SWEET.x, FpsReloadDrill.SWEET.y)
+	if q >= 1.0:
+		perfect += 1
+	return q
+
+
+## The magazine is seated: one reload counted (with its press, or -1 for none).
+func reload_done() -> void:
+	if not reloading:
+		return
+	reloading = false
+	presses.append(_press)
+
+
+## A round fired in the reload bay.
+func reload_shot() -> void:
+	if phase == Phase.LIVE and task() == &"reload":
+		rounds_fired += 1
+
+
+## A hit on pop-up `slot`. False when nothing is up there.
+func reload_hit(slot: int) -> bool:
+	if phase != Phase.LIVE or task() != &"reload" or not _up.has(slot):
+		return false
+	_up.erase(slot)
+	reload_hits += 1
+	return true
+
+
+func _live_reload(ev: Array[Dictionary]) -> void:
+	for slot in _up.keys():
+		if now >= float(_up[slot]) + RELOAD_LIFE:
+			_up.erase(slot)
+			ev.append({"type": "drop", "slot": slot})
+	while _next < _schedule.size() and float(_schedule[_next]["at"]) <= now:
+		var slot: int = _schedule[_next]["slot"]
+		if _up.has(slot):
+			ev.append({"type": "drop", "slot": slot})
+		_up[slot] = float(_schedule[_next]["at"])
+		_next += 1
+		ev.append({"type": "pop", "slot": slot})
+	var out := _next >= _schedule.size() and _up.is_empty()
+	if (presses.size() >= FpsReloadDrill.RELOADS and not reloading) or now >= RELOAD_CAP or out:
+		for slot in _up.keys():
+			ev.append({"type": "drop", "slot": slot})
+		_up.clear()
+		reloading = false
+		_end_task(ev)
+
+
+# --- Bench ---------------------------------------------------------------------------------------------------------
+
+## A round fired at the paper: `offset` is where it struck the face in metres from the centre (null: off the paper).
+func group_shot(offset: Variant) -> void:
+	if phase != Phase.LIVE or task() != &"grouping" or group_fired >= GROUP_SHOTS:
+		return
+	group_fired += 1
+	fired += 1
+	if offset is Vector2:
+		(groups[group_index] as Array).append(offset)
+
+
+## E at the reveal: the paper goes back out (the next string, or the end of the bench).
+func send_back(ev: Array[Dictionary] = []) -> Array[Dictionary]:
+	if phase == Phase.REVEAL and _reveal_stage == 1:
+		_trolley(ev, 2)
+	return ev
+
+
+func is_revealing() -> bool:
+	return phase == Phase.REVEAL and _reveal_stage == 1
+
+
+## 0 trolley coming in, 1 on show, 2 going out (-1 when not in the reveal).
+func reveal_stage() -> int:
+	return _reveal_stage if phase == Phase.REVEAL else -1
+
+
+## Extreme spread of `pts` (the widest pair), in metres.
+static func extreme_spread(pts: Array) -> float:
+	var best := 0.0
+	for i in pts.size():
+		for j in range(i + 1, pts.size()):
+			best = maxf(best, (pts[i] as Vector2).distance_to(pts[j]))
+	return best
+
+
+## The 2D grouping drill's word for one group: TIGHT, FAIR or WIDE (FpsDrill.group_ring_score of it alone).
+static func group_grade(pts: Array) -> String:
+	if pts.size() < 2:
+		return "WIDE"
+	var q := FpsDrill.group_ring_score([pts], FpsGroupingDrill.REF_SPREAD)
+	return "TIGHT" if q >= 0.66 else "FAIR" if q >= 0.33 else "WIDE"
+
+
+func _start_group(ev: Array[Dictionary]) -> void:
+	phase = Phase.LIVE
+	now = 0.0
+	group_fired = 0
+	_reveal_stage = 0
+	ev.append({"type": "group_start", "group": group_index})
+
+
+func _trolley(ev: Array[Dictionary], stage: int) -> void:
+	phase = Phase.REVEAL
+	_reveal_stage = stage
+	match stage:
+		0:
+			_timer = TROLLEY_SECS
+			ev.append({"type": "trolley_in", "group": group_index})
+		1:
+			_timer = REVEAL_CAP
+			ev.append({"type": "reveal", "group": group_index, "spread": extreme_spread(groups[group_index])})
+		2:
+			_timer = TROLLEY_SECS
+			ev.append({"type": "trolley_out", "group": group_index})
+
+
+# --- Kneeling steel ------------------------------------------------------------------------------------------------
+
+## This frame's breath (Shift / RMB held): drains while held, refills otherwise; empty = winded until it refills past
+## FpsSwayDrill's mark. Returns the weapon's steady multiplier (FpsSwayDrill.steady_for).
+func breathe(dt: float, holding: bool) -> float:
+	var held := holding and not winded and breath > 0.0
+	if held:
+		breath = maxf(0.0, breath - FpsSwayDrill.BREATH_DRAIN * dt)
+		if breath <= 0.0:
+			winded = true
+	else:
+		breath = minf(1.0, breath + FpsSwayDrill.BREATH_RECOVER * dt)
+		if winded and breath >= WINDED_MARK:
+			winded = false
+	return FpsSwayDrill.steady_for(held, breath, winded)
+
+
+## How far (m) the aim crosses the plate's plane from its centre, this frame.
+func set_aim_error(err: float) -> void:
+	aim_error = err
+
+
+func hold_left() -> float:
+	return maxf(FpsSwayDrill.HOLD - now, 0.0)
+
+
+## The one shot at the plate: `dist` metres from its centre (its plane), `hit` when it rang the steel. A shot before the
+## FIRE cue counts as a miss (FpsSwayDrill). Returns the events (empty when it did not count).
+func plate_shot(dist: float, hit := false) -> Array[Dictionary]:
+	var ev: Array[Dictionary] = []
+	if phase != Phase.LIVE or task() != &"sway":
+		return ev
+	var d := dist if cue else FpsSwayDrill.RING * 10.0
+	if cue and hit:
+		plate_rings += 1
+	_end_plate(d, ev)
+	return ev
+
+
+func _live_sway(dt: float, ev: Array[Dictionary]) -> void:
+	if not cue:
+		if aim_error <= FpsSwayDrill.RING:
+			on_target += dt
+		if now >= FpsSwayDrill.HOLD:
+			cue = true
+			ev.append({"type": "cue", "plate": plate_index})
+	elif now >= FpsSwayDrill.HOLD + SHOT_WAIT:
+		_end_plate(-1.0, ev)
+
+
+func _start_plate(ev: Array[Dictionary]) -> void:
+	phase = Phase.LIVE
+	now = 0.0
+	cue = false
+	on_target = 0.0
+	ev.append({"type": "plate_start", "plate": plate_index})
+
+
+func _end_plate(dist: float, ev: Array[Dictionary]) -> void:
+	plates.append({"on_target": minf(on_target, FpsSwayDrill.HOLD), "held": FpsSwayDrill.HOLD, "shot_dist": dist})
+	ev.append({"type": "plate_end", "plate": plate_index, "dist": dist})
+	if plate_index >= PLATES - 1:
+		_end_task(ev)
+	else:
+		phase = Phase.REST
+		_timer = REST_SECS
+
+
+# --- Flow ----------------------------------------------------------------------------------------------------------
+
+## He stepped onto the next task's mark: the coach calls it.
+func arrive() -> Array[Dictionary]:
+	var ev: Array[Dictionary] = []
+	if phase == Phase.WALK:
+		_call(ev)
+	return ev
+
+
+func _call(ev: Array[Dictionary]) -> void:
+	phase = Phase.CALL
+	_timer = CALL_SECS
+	ev.append({"type": "call", "task": task(), "index": task_index})
+
+
+func _go_live(ev: Array[Dictionary]) -> void:
+	phase = Phase.LIVE
+	now = 0.0
+	ev.append({"type": "live", "task": task()})
+	match task():
+		&"reload":
+			_next = 0
+			_up.clear()
+			_schedule = FpsDrill.make_schedule(seed_value * 31 + 1, RELOAD_TARGETS, SLOTS, RELOAD_FIRST, RELOAD_GAP.x,
+				RELOAD_GAP.y, RELOAD_LIFE)
+		&"grouping":
+			groups.clear()
+			for i in GROUPS:
+				groups.append([])
+			group_index = 0
+			fired = 0
+			_start_group(ev)
+		&"sway":
+			plates.clear()
+			plate_index = 0
+			plate_rings = 0
+			breath = 1.0
+			winded = false
+			_start_plate(ev)
+
+
+func _end_task(ev: Array[Dictionary]) -> void:
+	ev.append({"type": "task_end", "task": task()})
+	if task_index >= TASKS.size() - 1:
+		phase = Phase.DONE
+		ev.append({"type": "done"})
+		return
+	task_index += 1
+	phase = Phase.WALK
+	ev.append({"type": "walk", "task": task(), "mark": mark()})
+
+
+## One CombineScoring raw per task run so far (all three once DONE).
+func raws() -> Dictionary:
+	var out := {}
+	var finished := TASKS.size() if phase == Phase.DONE else task_index
+	if finished > 0:
+		out[&"reload"] = {"presses": presses.duplicate(), "window": FpsReloadDrill.SWEET, "reloads": FpsReloadDrill.RELOADS,
+			"hits": reload_hits, "rounds": CombineScoring.RELOAD_ROUNDS}
+	if finished > 1:
+		out[&"grouping"] = {"groups": groups.duplicate(true), "fired": fired, "ref_spread": FpsGroupingDrill.REF_SPREAD}
+	if finished > 2:
+		out[&"sway"] = {"plates": plates.duplicate(true), "ring": FpsSwayDrill.RING * 2.0, "plate_count": PLATES}
+	return out

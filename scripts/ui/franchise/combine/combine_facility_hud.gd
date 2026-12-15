@@ -24,6 +24,8 @@ var string_label: Label
 var toast_label: Label
 var prompt: HBoxContainer
 var crosshair: Label
+## The Weapons Lab widgets (active reload, group reveal, breath / sway).
+var lab: CombineLabHud
 var _toast_t := 0.0
 
 
@@ -58,6 +60,8 @@ func _init() -> void:
 	crosshair.text = "+"
 	crosshair.offset_left = -10
 	crosshair.offset_top = -22
+	lab = CombineLabHud.new()
+	add_child(lab)
 	_build_pause()
 
 
@@ -186,6 +190,7 @@ func show_briefing(who: String, text: String) -> void:
 
 
 func tick(delta: float) -> void:
+	lab.tick(delta)
 	_toast_t -= delta
 	if _toast_t <= 0.0:
 		toast_label.text = ""
