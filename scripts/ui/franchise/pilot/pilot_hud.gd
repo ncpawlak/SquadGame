@@ -84,7 +84,7 @@ func _down_text() -> void:
 	var t: MatchEngine.Combatant = mode.viewer._by_id.get(s.subject)
 	var back := "Back in next round" if mode.viewer.engine.mode() == MatchEngine.MODE_SUDDEN_DEATH \
 		else "Back in when your squad respawns"
-	_sub.text = "SPECTATING  %s  ·  HP %d\n%s   ·   LMB / RMB switch" % [t.soldier.tag() if t else "?",
+	_sub.text = "SPECTATING  %s  ·  HP %d\n%s   ·   LMB / RMB (pad RB / LB) switch" % [t.soldier.tag() if t else "?",
 		roundi(t.hp) if t else 0, back]
 
 

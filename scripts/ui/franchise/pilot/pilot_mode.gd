@@ -26,6 +26,9 @@ const LAYER_SOLDIERS := PilotBody.LAYER_SOLDIERS
 const TELEPORT_M := 6.0
 ## Sideways speed (m/s) that counts as a strafe for the AI's dice (his Agility dodge).
 const STRAFE_SPEED := 1.2
+## Pad aim assist reach (m) and half-width of the slowed zone around an enemy (m, at his range).
+const AIM_ASSIST_M := 60.0
+const AIM_ASSIST_HALF_W := 0.9
 
 var viewer: MatchViewer3D
 var pilot: MatchPilot
@@ -43,9 +46,10 @@ var _clock := 0.0
 ## The enemy in his crosshair at his last shot, and how far (FpsWeapon asks spread_mult_hook before every shot).
 var _probe: MatchEngine.Combatant = null
 var _probe_dist := 30.0
+var _freed_at_card := false
 
 
-## Puts a person in control of soldier `soldier_id` in `v` (called from the viewer's _ready).
+## Puts a person in control of soldier `soldier_id` in `v` (seat() calls it when he is on the floor).
 static func attach(v: MatchViewer3D, soldier_id: int) -> PilotMode:
 	var p := PilotMode.new()
 	p.name = "PilotMode"
@@ -57,6 +61,59 @@ static func attach(v: MatchViewer3D, soldier_id: int) -> PilotMode:
 	v._bar.visible = false   # speed / camera / Sim to End are watch controls
 	v.add_child(p)
 	return p
+
+
+## The career PLAY seat, called by the viewer at its start and after every lineup change (sync_squads): v.pilot_id on the
+## floor is piloted, off it (a bench start, or the coach pulled him at a game break) the person watches, with the coach's
+## card, and "Sim to my return" on the bar. Back on the floor, he is piloted again. Nothing once the match is over.
+static func seat(v: MatchViewer3D, start := false) -> void:
+	if v.pilot_id < 0 or v.engine.finished:
+		return
+	var on := false
+	for squad in v.engine.squads:
+		for c: MatchEngine.Combatant in squad:
+			on = on or c.soldier.id == v.pilot_id
+	if on and v._pilot == null:
+		v._pilot = attach(v, v.pilot_id)
+		if not start:
+			coach_card(v, FpsCoachCard.RETURNS)
+	elif not on and v._pilot != null:
+		(v._pilot as PilotMode).release(false)
+		coach_card(v, FpsCoachCard.PULLED)
+	elif not on and start:
+		coach_card(v, FpsCoachCard.BENCH_START)
+	if v._return_btn != null:
+		v._return_btn.visible = not on   # pad A presses it (MatchViewer3D._unhandled_input)
+
+
+## The coach's line at a pull, a bench start or a return (FpsCoachCard), over the match for a few seconds.
+static func coach_card(v: MatchViewer3D, kind: StringName) -> FpsCoachCard:
+	var old := v.get_node_or_null(^"CoachCard")
+	if old != null:
+		old.name = "CoachCardOld"
+		old.queue_free()
+	var so: Soldier = null
+	var team: Team = v.teams[0]
+	for t: Team in v.teams:
+		for s: Soldier in t.roster:
+			if s.id == v.pilot_id:
+				so = s
+				team = t
+	var ctx := {"kind": kind, "name": so.tag() if so != null else "", "game": v.engine.result().games.size() + 1,
+		"stamina": v.engine.stamina_of(so) if so != null else 1.0}
+	var c := FpsCoachCard.make(ctx, UiKit.accent_of(team))
+	c.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	c.offset_left = -260.0
+	c.offset_right = 260.0
+	c.offset_top = 90.0
+	c.offset_bottom = 90.0
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(c)
+	var tw := c.create_tween()
+	tw.tween_interval(5.0)
+	tw.tween_property(c, "modulate:a", 0.0, 0.6)
+	tw.tween_callback(c.queue_free)
+	return c
 
 
 func _ready() -> void:
@@ -76,6 +133,7 @@ func _ready() -> void:
 	body.setup(c.soldier if c != null else null)
 	body.pace_hook = _pace
 	body.fire_gate = _fighting
+	body.aim_on_target = on_target
 	body.shot_fired.connect(func(_hit: Dictionary) -> void: pilot.fired(_probe, _probe_dist, weapon.follow_up))
 	body.reload_started.connect(func(_d: float) -> void: pilot.reload_started())
 	weapon = body.weapon
@@ -109,12 +167,22 @@ func _exit_tree() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
-## Every key is his while he plays (the watch keys - speed, views, pause - do not apply); Esc opens the menu (PilotMenu),
-## Q swaps the shoulder. While he is down, left / right click switch the teammate followed.
+## Every key is his while he plays (the watch keys - speed, views, pause - do not apply); Esc (pad Start) opens the menu
+## (PilotMenu), Q swaps the shoulder. While he is down, left / right click (pad RB / LB) switch the teammate followed.
 func _unhandled_input(event: InputEvent) -> void:
 	if menu != null:
 		return
-	if event is InputEventMouseButton and event.pressed and spectate.spectating() \
+	if event is InputEventJoypadButton:
+		if PilotInput.pressed(event, &"pad_menu"):
+			open_menu()
+		elif spectate.spectating() and PilotInput.pressed(event, &"pad_shoulder"):
+			spectate.cycle(1)
+		elif spectate.spectating() and PilotInput.pressed(event, &"pad_prev"):
+			spectate.cycle(-1)
+		else:
+			return
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.pressed and spectate.spectating() \
 			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		match (event as InputEventMouseButton).button_index:
 			MOUSE_BUTTON_LEFT:
@@ -151,13 +219,19 @@ func open_menu() -> void:
 		menu = PilotMenu.open(self)
 
 
-## Hands him back to the match AI and the viewer back to watching (the menu's Hand over / Sim to End). The engine's AI
-## picks him up at its next tick and the viewer animates his actor from snapshots again.
-func release() -> void:
+## Hands him back to the match AI and the viewer back to watching (the menu's Hand over / Sim to End, the match end, or the
+## coach benching him). The engine's AI picks him up at its next tick and the viewer animates his actor from snapshots
+## again. `for_good`: the person is done playing this match (he is not piloted again if he comes back on).
+func release(for_good := true) -> void:
 	if viewer._pilot != self:
 		return
 	viewer._pilot = null
 	viewer._bar.visible = true
+	if for_good:
+		viewer.pilot_id = -1
+		if viewer._return_btn != null:
+			viewer._return_btn.visible = false
+	pilot.detach()
 	var a: SoldierActor = viewer.actors.get(pilot.soldier_id)
 	if a != null:
 		a.drive_speed = -1.0
@@ -188,6 +262,7 @@ func _pace(sprinting: bool) -> float:
 ## Called by the viewer every frame, after the engine has stepped and before the actors animate.
 func frame(delta: float) -> void:
 	_clock += delta
+	_card_mouse()
 	var c := pilot.combatant()
 	_sync_proxies()
 	var alive := c != null and c.alive
@@ -218,6 +293,36 @@ func frame(delta: float) -> void:
 		spectate.update(_clock, delta)
 	else:
 		body.place_camera()
+
+
+## An intermission or final card needs the cursor (its Continue button): freed at the card, taken back when play resumes.
+func _card_mouse() -> void:
+	if menu != null:
+		return
+	if viewer._hold and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_freed_at_card = true
+	elif not viewer._hold and _freed_at_card:
+		_freed_at_card = false
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+## Pad aim assist (PilotInput slows the stick here): a living enemy within about a body's width of the crosshair.
+func on_target() -> bool:
+	var c := pilot.combatant()
+	if c == null or not camera.is_inside_tree():
+		return false
+	var eye := camera.global_position
+	var fwd := -camera.global_transform.basis.z
+	for id: int in _proxies:
+		var o: MatchEngine.Combatant = viewer._by_id.get(id)
+		if o == null or not o.alive or o.team == c.team:
+			continue
+		var to: Vector3 = (_proxies[id] as Proxy).global_position + Vector3(0.0, HEIGHT * 0.6, 0.0) - eye
+		var d := to.length()
+		if d > 0.5 and d < AIM_ASSIST_M and fwd.angle_to(to) < atan2(AIM_ASSIST_HALF_W, d):
+			return true
+	return false
 
 
 ## His actor follows the body exactly, with the snapshot the viewer would give him (so hit flinches, reloads, the death and
