@@ -116,6 +116,7 @@ func _ready() -> void:
 			(props.targets[r][s] as FpsDrillTarget).hit.connect(_on_target_hit.bind(r, s))
 	_build_body()
 	hud = CombineFacilityHud.new()
+	hud.crosshair.body = body
 	add_child(hud)
 	house_hud = CombineShootHouseHud.new()
 	hud.add_child(house_hud)
