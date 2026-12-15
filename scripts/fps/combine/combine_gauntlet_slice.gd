@@ -54,10 +54,8 @@ const GOOD_REP := 60.0
 const BOARD_PROGRESS := 3.0 / 6.0
 const CALL_SECS := 1.6
 const PARS := {&"dash": CombineScoring.DASH_PAR, &"cones": CombineScoring.CONE_PAR, &"sled": FpsSledDrill.PAR_TIME}
-const HELP := "WASD move (A/D turn while walking)   Shift sprint   Mouse look   E interact   Space drive the sled   Esc pause"
+const HELP := "WASD move   Shift sprint   Mouse look   E interact   Space drive the sled   Esc pause"
 const DASH_HELP := "A / D  or  LT / RT  alternate strides   Mouse look locked in the lane   Esc pause"
-## A/D while moving forward turns his heading (rad/s at full stick), so he steers without the mouse.
-const KEY_TURN := 2.4
 ## In the stance the coach calls "Set" and GO comes after a random delay in this range (s).
 const GO_DELAY_MIN := 1.0
 const GO_DELAY_MAX := 2.5
@@ -165,7 +163,6 @@ func tick(delta: float) -> void:
 		if _e_hold >= HOLD_SECS:
 			_e_down = false
 			approach_enter(true)
-	steer_turn(delta)
 	if body != null and not body.self_driven:
 		body.step(delta)
 		body.drive_actor()
@@ -265,26 +262,6 @@ func _roam() -> void:
 func walked_in() -> bool:
 	var e := anchor2("entry_gate")
 	return pos2().distance_to(e) < 2.5 and (pos2() - e).dot(CombineStations.inward(e)) < -0.4
-
-
-## A/D (left stick x) while moving forward turns his heading, so he can steer without the mouse (an unarmed
-## PilotBody only crabs sideways relative to the camera). Off on the dash and sled rails and in the stance.
-func steer_turn(delta: float) -> void:
-	if body == null or not body.controls_enabled or body.lock_movement or not can_turn():
-		return
-	var mv: Vector2 = body.script_input.get("move", Vector2.ZERO) if not body.script_input.is_empty() \
-		else Input.get_vector("fps_left", "fps_right", "fps_forward", "fps_back")
-	if mv.y < -0.1 and absf(mv.x) > 0.1:
-		body.yaw -= mv.x * KEY_TURN * delta
-
-
-## Free to turn: everywhere but the stance, the dash and the sled.
-func can_turn() -> bool:
-	if mode == Mode.BEAT or mode == Mode.CARD:
-		return false
-	if mode != Mode.REP or rep == null:
-		return true
-	return not rep.phase in [CombineGauntletRep.Phase.SET, CombineGauntletRep.Phase.DASH, CombineGauntletRep.Phase.SLED]
 
 
 ## Wants the mouse captured for look (not paused, no card up).

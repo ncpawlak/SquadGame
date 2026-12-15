@@ -288,38 +288,40 @@ func test_slice_starts_unarmed_and_others_stay_shut() -> void:
 	s.queue_free()
 
 
-func test_slice_turns_while_walking() -> void:
+## Standard PilotBody locomotion (as on main and the other stations): A/D strafe without touching yaw or the
+## camera, the body turns smoothly to his travel without snapping, and the mouse turns him.
+func test_slice_strafe_keeps_yaw_and_camera_and_mouse_turns() -> void:
 	var s := _slice()
 	var b := s.body
-	b.script_input = {"move": Vector2(0.7, -0.7), "sprint": false}
-	var y0 := b.yaw
-	_tick(s, 0.5)
-	check(b.yaw < y0 - 0.6, "W+D turns his heading right in the concourse (%.2f -> %.2f)" % [y0, b.yaw])
-	b.script_input = {"move": Vector2(0, -1), "sprint": false}
-	_tick(s, 0.3)
-	var heading := atan2(-b.velocity.x, -b.velocity.z)
-	check(absf(angle_difference(heading, b.yaw)) < 0.15, "and W then carries him along the new heading")
 	_enter(s)
 	_tick(s, 0.5)
-	check(s.mode == CombineGauntletSlice.Mode.ROAM and s.can_turn(), "inside, briefed and free to turn")
+	var max_turn := PI * (1.0 - exp(-PilotBody.UNARMED_TURN * DT)) + 0.01
+	var e := s.anchor2("entry_gate")
+	var home := e + CombineStations.inward(e) * 5.0
+	for input in [{"move": Vector2(0.7, -0.7)}, {"move": Vector2(1, 0)}, {"move": Vector2(-0.7, -0.7)}]:
+		b.script_input = {}
+		s.teleport(home)
+		_tick(s, 0.3)
+		b.script_input = {"move": input["move"], "sprint": false}
+		var y0 := b.yaw
+		var cam0 := b.camera.global_basis.z
+		var last := b.rotation.y
+		var worst := 0.0
+		for i in 15:
+			s.tick(DT)
+			worst = maxf(worst, absf(angle_difference(last, b.rotation.y)))
+			last = b.rotation.y
+		check(is_equal_approx(b.yaw, y0), "%s does not change yaw (%.3f -> %.3f)" % [input["move"], y0, b.yaw])
+		check(b.camera.global_basis.z.is_equal_approx(cam0), "%s does not swing the camera" % [input["move"]])
+		check(worst <= max_turn, "%s: the body eases round, no snap (worst %.2f rad/frame)" % [input["move"], worst])
+		var side := b.velocity.dot(Basis(Vector3.UP, y0) * Vector3.RIGHT)
+		check(signf(side) == signf(input["move"].x) and absf(side) > 0.5, "%s strafes along camera right (%.2f m/s)" % [input["move"], side])
 	b.script_input = {"move": Vector2(0, -1), "sprint": false}
-	y0 = b.yaw
+	var y1 := b.yaw
 	for i in 15:
 		b.look(Vector2(20, 0))
 		s.tick(DT)
-	check(b.yaw < y0 - 0.3, "mouse look turns him while walking inside the Gauntlet")
-	b.script_input = {"move": Vector2(-0.7, -0.7), "sprint": false}
-	y0 = b.yaw
-	_tick(s, 0.5)
-	check(b.yaw > y0 + 0.5, "W+A turns him left inside")
-	b.script_input = {}
-	s.teleport(s.anchor2("start_mark"))
-	_tick(s, 0.1)
-	s.interact()
-	b.script_input = {"move": Vector2(1, 0), "sprint": false}
-	y0 = b.yaw
-	_tick(s, 0.3)
-	check(not s.can_turn() and is_equal_approx(b.yaw, y0), "no keyboard turn in the stance")
+	check(b.yaw < y1 - 0.3, "mouse look turns him while walking inside the Gauntlet")
 	s.queue_free()
 
 
