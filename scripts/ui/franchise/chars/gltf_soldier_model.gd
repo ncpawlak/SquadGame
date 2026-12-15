@@ -208,6 +208,7 @@ var _move := Vector2.ZERO
 var _speed := 0.0
 var _clip := &""
 var _dir := "forward"
+var _unarmed_dir := "forward"   # move_unarmed's direction (DIRS suffix), kept against flicker by nearest_dir
 var _gait := "walk"
 var _death_clip := &"death_front_headshot"
 var _death_turn := 0.0   # extra yaw toward a shot from his left (death_turn), eased in by advance() while he dies
@@ -883,11 +884,21 @@ func stroll(speed: float, blend := 0.2) -> void:
 
 ## Moves without the rifle at `speed` m/s (player mode in the career combine; the caller moves him and plays this every frame):
 ## breathing_idle standing, else the unarmed gait for the pace. Scenes without jog / run / sprint_unarmed fall back to
-## walk_unarmed played faster. set_armed(true) gives the rifle back.
-func move_unarmed(speed: float, blend := 0.2) -> void:
+## walk_unarmed played faster. `move` is his travel in his own frame (x right, y back): off his facing (backpedal, strafe,
+## diagonals) the 8-way unarmed jog set (jog_backward, jog_left, ...) plays instead, forward keeps the gaits above.
+## set_armed(true) gives the rifle back.
+func move_unarmed(speed: float, move := Vector2.ZERO, blend := 0.2) -> void:
 	set_armed(false)
 	_legs_on = false
-	var clip := unarmed_gait(speed) if speed > 0.4 else &"breathing_idle"
+	var clip := &"breathing_idle"
+	if speed > 0.4:
+		_unarmed_dir = nearest_dir(move, _unarmed_dir)
+		clip = unarmed_gait(speed)
+		var dir_clip := StringName("jog_" + _unarmed_dir)
+		if _unarmed_dir != "forward" and _anim.has_animation(dir_clip):
+			clip = dir_clip
+	else:
+		_unarmed_dir = "forward"
 	if not _anim.has_animation(clip):
 		return
 	if clip != _clip:
