@@ -18,7 +18,7 @@ const KIT := {
 	&"range_officer": Color(0.9, 0.5, 0.1), &"opfor_out": Color(0.75, 0.15, 0.15),
 }
 
-## Recruits (the prospect roles) wear the base body's own tank top with a random head, facial hair and hair
+## Recruits (the prospect roles) are on the base body in the fitted long-sleeve kit with a random head, facial hair and hair
 ## (CombineRecruitLook), rolled from the anchor's name so a facility always looks the same.
 const RECRUIT_ROLES := [&"warmup_prospect", &"waiting_prospect"]
 

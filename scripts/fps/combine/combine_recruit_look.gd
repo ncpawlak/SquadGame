@@ -1,12 +1,14 @@
 class_name CombineRecruitLook
 extends RefCounted
-## A Combine recruit's look: the base body's own tank top (GltfSoldierModel.base_body) over the kit's pants and boots, with a random 3D
-## head, facial hair (or none), and scalp hair (a buzz cut or a crop, or bald) in a random natural hair colour that the
+## A Combine recruit's look on the base body (GltfSoldierModel.base_body): the kit's fitted long-sleeve combat shirt,
+## pants and boots, the fitted helmet and headset, a random 3D head (the body's skin matched to its face), facial hair (or none),
+## and scalp hair (a buzz cut or a crop, or bald) in a random natural hair colour that the
 ## facial hair shares. Rolled from a seed, so a facility's recruits always look the same.
 
 const HEADS := ["head_h1", "head_h2", "head_h3", "head_h4", "head_h5", "head_h6", "head_h7", "head_h8"]
-## The kit's combat pants and boots under the base body's tank top.
-const BOTTOMS := ["pants_multicam", "boots_coyote"]
+## The kit's fitted (formed) combat shirt with long sleeves, pants, boots, helmet and headset.
+const GEAR := ["shirt_combat_torso", "shirt_combat_sleeve_long_L", "shirt_combat_sleeve_long_R", "pants_multicam",
+		"boots_coyote", "helmet_shell", "headset_shell"]
 ## "" = clean shaven (listed twice: most recruits are young).
 const BEARDS := ["", "", "beard_stubble", "beard_short", "beard_goatee", "beard_mustache", "beard_boxed", "beard_full"]
 ## Scalp hair density: 0 = shaved bald; buzz cuts show the scalp through, crops cover it.
@@ -22,6 +24,8 @@ const SHELL_OFF := 0.0015
 
 ## Head mesh -> its buzz-cut shell (shared by every recruit with that head).
 static var _shells := {}
+## Head part id -> body skin_ratio matching that face (skin_ratio_for); "" -> the body's mean arm skin.
+static var _skin := {}
 
 
 ## Dresses `m` (a base-body GltfSoldierModel) from `seed_value`. Returns what was rolled
@@ -36,16 +40,62 @@ static func dress(m: GltfSoldierModel, seed_value: int) -> Dictionary:
 		"scalp": SCALP[rng.randi() % SCALP.size()] as float,
 	}
 	var l := SoldierLoadout.new()
-	for p in BOTTOMS:
+	for p in GEAR:
 		l.equip(p)
 	l.equip(look["head"])
 	if look["beard"] != "":
 		l.equip(look["beard"])
 	m.set_loadout(l)
+	# The head's stored skin_ratio samples its shadowed neck, which leaves the bare skin (hands, neck) darker than the
+	# face on darker heads; match it to the whole face instead.
+	var body_mat := m.body_instance().material_override as ShaderMaterial
+	if body_mat != null:
+		body_mat.set_shader_parameter("skin_ratio", skin_ratio_for(look["head"]))
 	m.set_hair(look["hair"])
 	if look["scalp"] > 0.0:
 		add_scalp_hair(m, look["hair"], look["scalp"])
 	return look
+
+
+## The body skin_ratio (linear, per channel) that brings the base body's arm skin to `head_id`'s face skin: the mean
+## skin texel of the head's front half over the mean of the body's arms (saturated, not-too-dark texels only).
+static func skin_ratio_for(head_id: String) -> Vector3:
+	if _skin.has(head_id):
+		return _skin[head_id]
+	if not _skin.has(""):
+		var body := (load(GltfSoldierModel.BASE_SCENE_PATH) as PackedScene).instantiate()
+		var mi: MeshInstance3D = body.find_children("*", "MeshInstance3D", true, false)[0]
+		var a := mi.mesh.surface_get_arrays(0)
+		var bv: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+		var reach := mi.mesh.get_aabb().size.x * 0.22
+		_skin[""] = _mean_skin((load(GltfSoldierModel.BASE_ALBEDO_PATH) as Texture2D).get_image(),
+				a[Mesh.ARRAY_TEX_UV], func(i: int) -> bool: return absf(bv[i].x) > reach)
+		body.free()
+	var p := PartCatalog.get_part(StringName(head_id))
+	var ha := p.mesh.surface_get_arrays(0)
+	var hv: PackedVector3Array = ha[Mesh.ARRAY_VERTEX]
+	var face := _mean_skin(p.albedo.get_image(), ha[Mesh.ARRAY_TEX_UV], func(i: int) -> bool: return hv[i].z > 0.0)
+	var arm: Vector3 = _skin[""]
+	_skin[head_id] = Vector3(face.x / arm.x, face.y / arm.y, face.z / arm.z)
+	return _skin[head_id]
+
+
+static func _mean_skin(img: Image, uvs: PackedVector2Array, pick: Callable) -> Vector3:
+	if img.is_compressed():
+		img.decompress()
+	var sum := Vector3.ZERO
+	var k := 0
+	for i in uvs.size():
+		if not pick.call(i):
+			continue
+		var c := img.get_pixel(clampi(int(uvs[i].x * img.get_width()), 0, img.get_width() - 1),
+				clampi(int(uvs[i].y * img.get_height()), 0, img.get_height() - 1))
+		if c.get_luminance() < 0.15 or c.s < 0.15:
+			continue
+		c = c.srgb_to_linear()
+		sum += Vector3(c.r, c.g, c.b)
+		k += 1
+	return sum / maxi(k, 1)
 
 
 ## Puts a buzz-cut shell over `m`'s worn head (skinned like it), in `color` at `density`. Returns it, or null when he
