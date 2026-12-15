@@ -137,9 +137,11 @@ var _reel: Array = []
 var _reel_i := -1
 var _reel_on := false
 var _sun_mask := 0xFFFFF
-## Player mode: the soldier a person drives over the shoulder (set before adding the viewer; -1 = a watched match).
+## Player mode: the soldier a person drives over the shoulder (set before setup; -1 = a watched match). Off the floor (the
+## career bench) he watches; PilotMode.seat pilots him again when the coach brings him back.
 var pilot_id := -1
 var _pilot: Node = null   # PilotMode, loaded only when piloting (a static reference would make the two scripts cyclic)
+const PILOT_MODE := "res://scripts/ui/franchise/pilot/pilot_mode.gd"
 
 var _svc: SubViewportContainer
 var _vp: SubViewport
@@ -179,7 +181,7 @@ func setup_engine(m: ScheduledMatch, eng: MatchEngine) -> void:
 	engine = eng
 	engine.record = true
 	teams = [m.home, m.away]
-	if MatchEngine.stamina_v2 and user_team != null and teams.has(user_team):
+	if MatchEngine.stamina_v2 and user_team != null and teams.has(user_team) and pilot_id < 0:   # PLAY: the coach subs
 		var modes: Array[int] = [MatchEngine.SUBS_AUTO, MatchEngine.SUBS_AUTO]
 		modes[teams.find(user_team)] = MatchEngine.SUBS_MANUAL
 		engine.team_sub_mode = modes
@@ -226,7 +228,7 @@ func _ready() -> void:
 	_apply_quality()
 	set_speed(speed)
 	if pilot_id >= 0:
-		_pilot = load("res://scripts/ui/franchise/pilot/pilot_mode.gd").attach(self, pilot_id)
+		load(PILOT_MODE).seat(self, true)
 	_push_all(true)
 	cam.snap()
 	cam.update(0.016, _cam_soldiers())
@@ -358,6 +360,8 @@ func sync_squads() -> void:
 	set_speed(speed)
 	_push_all(true)
 	cam.snap()
+	if pilot_id >= 0:
+		load(PILOT_MODE).seat(self)
 
 
 func _build_sparks() -> void:
@@ -435,8 +439,9 @@ func sim_to_end() -> void:
 
 
 ## Career bench flow: plays on at once until the person is back on the floor after a game break (or the match is over).
+## Piloted (PLAY), he is then piloted again from that break; otherwise the viewer emits `returned`.
 func sim_to_return() -> void:
-	if stop_for == null or engine.finished or _done:
+	if (stop_for == null and pilot_id < 0) or engine.finished or _done:
 		return
 	if intro != null:
 		_end_intro()
@@ -458,7 +463,7 @@ func sim_to_return() -> void:
 				back = true
 				break
 	engine.record = true
-	if back:
+	if back and stop_for != null:
 		_done = true
 		returned.emit()
 		return
@@ -466,6 +471,8 @@ func sim_to_return() -> void:
 		sync_squads()
 	_push_all(true)
 	cam.snap()
+	if back:
+		return
 	_instant_final = true
 	hud.push_events([{"t": "match_end"}])
 	_instant_final = false
@@ -473,11 +480,9 @@ func sim_to_return() -> void:
 
 
 func _user_on_floor() -> bool:
-	if stop_for == null:
-		return false
 	for squad in engine.squads:
 		for c: MatchEngine.Combatant in squad:
-			if c.soldier == stop_for:
+			if (stop_for != null and c.soldier == stop_for) or (pilot_id >= 0 and c.soldier.id == pilot_id):
 				return true
 	return false
 
@@ -574,6 +579,8 @@ func _slide_hud_in(delta: float) -> void:
 
 ## The match ended: play the victory screen (Sim to End shows the plain final card instead).
 func _on_match_end_final() -> void:
+	if _pilot != null:
+		_pilot.release()   # the person is done: the cards and the victory screen are watched
 	if match_ref.is_scrimmage():
 		_clutch_end()
 		_hold = true
@@ -911,6 +918,11 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_A and _pilot == null \
+			and _return_btn != null and _return_btn.is_visible_in_tree() and not _hold:
+		sim_to_return()   # benched in career PLAY: the pad's Sim to my return
+		accept_event()
+		return
 	if _rp != Replay.NONE:
 		if event is InputEventKey and event.pressed and not event.echo:
 			if event.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_RIGHT]:
@@ -1410,7 +1422,7 @@ func _build_controls() -> void:
 		h.add_child(b)
 	_sim_btn = _btn("Sim to End >>", sim_to_end, 128)
 	h.add_child(_sim_btn)
-	if stop_for != null:
+	if stop_for != null or pilot_id >= 0:
 		_return_btn = _btn("Sim to my return >>", sim_to_return, 168)
 		h.add_child(_return_btn)
 	h.add_child(VSeparator.new())
