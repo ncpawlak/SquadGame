@@ -111,11 +111,11 @@ func _npc_shots(vp: SubViewport, cam: Camera3D, facility: CombineFacility) -> vo
 	await _recruit_closeups(vp, cam, facility)
 
 
-## Faces of a few prospects (random head, facial hair and scalp hair on the tank-top base body), aimed at the head bone.
+## Faces of a few prospects (random head, facial hair and scalp hair), aimed at the head bone.
 func _recruit_closeups(vp: SubViewport, cam: Camera3D, facility: CombineFacility) -> void:
 	var shown := 0
 	for m in facility.npc_crowd().models():
-		if shown >= 4 or not m.is_base_body():
+		if shown >= 4 or not m.get_parent().get_meta("role", &"") in CombineNpcCrowd.RECRUIT_ROLES:
 			continue
 		var skel := m.skeleton()
 		var bone := -1

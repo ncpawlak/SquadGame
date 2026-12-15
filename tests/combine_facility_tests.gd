@@ -273,14 +273,17 @@ func test_npc_crowd() -> void:
 			"%s stands on an anchor" % m.get_parent().name)
 		check(m.is_driven(), "%s is driven by the crowd" % m.get_parent().name)
 		var recruit: bool = m.get_parent().get_meta("role") in CombineNpcCrowd.RECRUIT_ROLES
-		check(m.is_base_body() == recruit, "%s: recruits (only) wear the base tank top" % m.get_parent().name)
+		check(m.is_base_body(), "%s is on the dressable base body" % m.get_parent().name)
+		var worn := m.worn_instances().map(func(w: Node) -> String: return String(w.name))
 		if recruit:
 			var heads := m.worn_instances().filter(func(w: Node) -> bool:
 				return "head" in PartCatalog.get_part(StringName(w.name)).tags)
 			check(heads.size() == 1, "%s wears a 3D head" % m.get_parent().name)
-			var worn := m.worn_instances().map(func(w: Node) -> String: return String(w.name))
-			check((CombineRecruitLook.BOTTOMS + CombineRecruitLook.HEADGEAR).all(func(p: String) -> bool: return p in worn),
-					"%s wears the kit pants, boots, helmet and headset" % m.get_parent().name)
+			check(CombineRecruitLook.GEAR.all(func(p: String) -> bool: return p in worn),
+					"%s wears the fitted long sleeve, gloves, pants, boots, helmet and headset" % m.get_parent().name)
+		else:
+			check(CombineNpcCrowd.STAFF_GEAR.all(func(p: String) -> bool: return p in worn)
+					and not "longsleeve_shell" in worn, "%s wears the camo long-sleeve combat shirt" % m.get_parent().name)
 	var cam := Camera3D.new()
 	root.add_child(cam)
 	crowd.camera = cam

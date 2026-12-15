@@ -271,7 +271,8 @@ func _test_director() -> void:
 
 
 ## Every crowd recruit, in every prospect role (concourse idles, station loops, the armed reload table and booths), wears
-## the kit's helmet and headset; the other roles keep the baked kit (helmet included).
+## the whole recruit kit (CombineRecruitLook.GEAR: fitted long sleeve, gloves, pants, boots, helmet and headset); the
+## staff roles wear CombineNpcCrowd.STAFF_GEAR.
 func _test_recruit_headgear() -> void:
 	var anchors: Array[Marker3D] = []
 	var i := 0
@@ -291,13 +292,13 @@ func _test_recruit_headgear() -> void:
 	var bare := []
 	for m in crowd.models():
 		var role: StringName = m.get_parent().get_meta("role")
+		var worn := m.worn_instances().map(func(w: Node) -> String: return String(w.name))
 		if role in CombineNpcCrowd.RECRUIT_ROLES:
-			var worn := m.worn_instances().map(func(w: Node) -> String: return String(w.name))
-			if not (m.is_base_body() and "helmet_shell" in worn and "headset_shell" in worn):
+			if not CombineRecruitLook.GEAR.all(func(p: String) -> bool: return p in worn):
 				bare.append("%s/%s" % [m.get_parent().name, role])
-		elif m.is_base_body():
-			bare.append("%s/%s (base body)" % [m.get_parent().name, role])
-	_check(bare.is_empty(), "headgear: every recruit wears helmet_shell + headset_shell %s" % [bare])
+		elif not CombineNpcCrowd.STAFF_GEAR.all(func(p: String) -> bool: return p in worn):
+			bare.append("%s/%s (staff)" % [m.get_parent().name, role])
+	_check(bare.is_empty(), "kit: every recruit (armed or not) wears the recruit kit incl. helmet + headset %s" % [bare])
 	crowd.free()
 	for mk in anchors:
 		mk.free()
