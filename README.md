@@ -639,6 +639,12 @@ All of this is career-only: AI soldiers keep the old progression and decline.
   league trade logic and you pick one; a refusal costs morale and a cooldown. A move to a much better club adds brand.
 - Tuning: `tools/plan_tune.gd` plays full careers (see `plan_tune_batch.sh`, `plan_tune_report.py`); `ui_shot_plan.gd` and
   `ui_shot_warmup.gd` capture the new screens.
+- **Combine 2.0 scout card and live board** (`scripts/ui/franchise/combine/`): `ScoutCard` is the overlay after a station run (each
+  task's score, its projected range band sliding to the new one, the scout's line and the projected draft round, with `Rep again (N
+  left)` or `Back to concourse`). `Jumbotron` is the live leaderboard (per-station scores, overall, percentile, archetype and
+  projected draft range, the player's row highlighted), shown as a 2D panel or, through `JumbotronScreen` (a SubViewport), on a 3D
+  mesh: `JumbotronScreen.attach(mesh)` or `texture()`. Both consume the combine scoring core's rep and leaderboard dictionaries as-is;
+  `CombineBoard` holds the contract, text helpers and stub data. Screenshots: `tools/shot_combine_board.gd -- <dir>` (windowed).
 
 ### First-person layer (`scripts/fps/`)
 
@@ -711,6 +717,7 @@ godot --headless --path . --script res://tests/ability_tests.gd  # player abilit
 godot --headless --path . --script res://tools/ability_distribution.gd  # dev tool: how many players qualify for each ability at candidate cut-offs
 godot --headless --path . --script res://tests/player_mode_tests.gd  # player mode 1: archetypes, created soldier, saves
 godot --headless --path . --script res://tests/combine_tests.gd  # player mode 2: combine tasks, bands, cap, talent roll
+godot --headless --path . --script res://tests/combine_board_tests.gd  # combine scout card, live board, 3D screen texture
 godot --headless --path . --script res://tests/player_draft_tests.gd  # player mode 3: report, draft night, undrafted path
 godot --headless --path . --script res://tests/player_career_tests.gd  # player mode 4: grades, coach, AI-run club, growth caps
 godot --headless --path . --script res://tests/player_legacy_tests.gd  # player mode 5: Hall path, milestones, retirement
