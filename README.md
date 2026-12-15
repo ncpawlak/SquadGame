@@ -657,6 +657,17 @@ A 3D first-person layer built on Godot's 3D renderer, used for the combine drill
   Role-driven bots (`FpsBot`, `FpsRoleBrain`) follow the sim's role goals, standoffs, flank routes and cover-to-cover bounding.
   Individual respawns, a scoreboard, spectating and a pause menu with **sim the rest** (finishes the match with
   `MatchEngine.start_from`); the result is a normal `MatchResult`, so it flows through stats and the ledger like a simulated match.
+- **Combine Center grey-box** (`fps/combine/`, Combine 2.0): `CombineFacility` builds the walkable 3D facility from primitives out of
+  the data in `CombineStations`. It has a concourse hub (jumbotron, check-in, scout tables, warm-up mats) ringed by 1 Range (one firing
+  line, target rows at 10/25/50 m), 2 Weapons Lab, 3 Gauntlet (40 m dash, cones, 20 m sled), 4 Shoot House (5 rooms around a raised
+  scout catwalk) and 5 Hill (berm with A/B rings, attack and return lanes), plus the ruck gate onto a perimeter track. Every station is a
+  one-way loop: its IN and OUT gates sit side by side on the concourse wall. Rifle stations (Range, Lab, Shoot House, Hill) have an
+  arms rack at the entry and a return rack at the exit. Each station has a glowing start mark, a coach spot and a board.
+  Later code reads named `Marker3D` anchors (`anchor(&"range", "booth_2")`, `entry_gate`, `start_mark`, `hill_ring_a`, ...) and NPC
+  anchors (`npc_anchors(role)`, group `combine_npc_anchor`, meta `role`/`station`/`yaw` plus `activity`, `near_wall`, `seat_height`,
+  `dead_zone`) for `CombineNpcDirector`. Walk it with `scenes/fps/combine/combine_facility_viewer.tscn` (free fly; G walk mode,
+  1-6 station gates, T top-down, L loop paths). Screenshots:
+  `godot --path . --windowed --script res://tools/shot_combine_facility.gd -- <out dir>` (a top-down plan plus per-station shots).
 
 ## Tests
 
@@ -725,6 +736,7 @@ godot --headless --path . --script res://tests/career_growth_tests.gd  # cap rai
 godot --headless --path . --script res://tests/fps_core_tests.gd  # first-person core: player, weapon, damage (ONLY=test_a,test_b)
 godot --headless --path . --script res://tests/fps_drill_tests.gd  # 3D combine drills (also fps_drill_shooting/movement/objective_tests)
 godot --headless --path . --script res://tests/fps_match_tests.gd  # first-person hill match rules and bots (also fps_arena/bot_role/match_game/play_tests)
+godot --headless --path . --script res://tests/combine_facility_tests.gd  # Combine Center grey-box: gates on the concourse wall, walkable loops, anchors, racks, NPC anchors
 godot --headless --path . --script res://tests/fantasy_draft_ui.gd  # fantasy draft room and Set Roster tile
 godot --headless --path . --script res://tests/fx_tests.gd  # UI animation helpers and CapBar end states
 godot --headless --path . --script res://tests/gltf_soldier_tests.gd  # Mixamo-rigged Meshy soldier: asset, clip choice, rifle, team colours
