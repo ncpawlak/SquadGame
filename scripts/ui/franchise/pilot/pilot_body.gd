@@ -7,8 +7,9 @@ extends CharacterBody3D
 ##
 ## Shaped like FpsPlayer (setup(Soldier), weapon, lock_movement, reload_enabled, controls_enabled, shot_fired, take_damage,
 ## stamina_fraction, suppress), so FpsDrill drives either. `yaw` is where he looks (forward -Z); armed, his body (rotation.y)
-## faces it, unarmed it turns toward where he walks and the camera orbits freely. The camera and the actor are
-## top_level, so only the capsule turns with him.
+## faces it. Unarmed, standing still the camera orbits freely (round to his face) and his body stays put; once he moves
+## he turns to the camera's yaw and moves camera-relative (W forward, S backpedal, A/D strafe, still facing the view).
+## The camera and the actor are top_level, so only the capsule turns with him.
 
 signal shot_fired(hit: Dictionary)
 signal reload_started(duration: float)
@@ -45,7 +46,7 @@ const ADS_FOV := 50.0
 const HIDE_NEAR := 0.55
 const PITCH_MIN := deg_to_rad(-70.0)
 const PITCH_MAX := deg_to_rad(60.0)
-## How fast he turns toward where he walks while unarmed (1/s).
+## How fast he turns to the camera's yaw once he moves while unarmed (1/s).
 const UNARMED_TURN := 10.0
 const LAYER_WORLD := 1
 const LAYER_SOLDIERS := 2
@@ -104,6 +105,7 @@ var _override_loop := false
 var _override_rate := 1.0
 var _override_marks: Array = []   # [clip time, Callable, fired]
 var _slide := {}
+var _steering := false   # unarmed and walking under his own control this frame: he turns to the view
 
 
 func _init() -> void:
@@ -226,7 +228,7 @@ func face(p_yaw: float) -> void:
 
 
 ## With the rifle (default) or without (walking the career combine between drills): unarmed he cannot fire, aim or reload,
-## his model drops the M4 for the unarmed gaits, and he turns toward where he walks while the camera orbits freely.
+## his model drops the M4 for the unarmed gaits; standing he keeps his facing while the camera orbits, moving he turns to it.
 func set_armed(p_armed: bool) -> void:
 	if p_armed == armed:
 		return
@@ -399,6 +401,7 @@ func step(delta: float, can_move := true) -> void:
 	ads = move_toward(ads, 1.0 if (hands and input.get("ads", false)) else 0.0, delta * 6.0)
 	kneeling = is_downed or (live and armed and bool(input.get("kneel", false)) and _override == &"")
 	var r := Vector2.ZERO
+	_steering = false
 	if live and input.get("interact", false):
 		interact_pressed.emit()
 	if not _slide.is_empty():
@@ -435,9 +438,8 @@ func step(delta: float, can_move := true) -> void:
 	weapon.tick(delta)
 	if armed:
 		rotation.y = yaw
-	elif speed > 0.4 and Vector2(velocity.x, velocity.z).length() > 0.1:   # move_to leaves velocity at zero
-		var to := atan2(-velocity.x, -velocity.z)
-		rotation.y = lerp_angle(rotation.y, to, 1.0 - exp(-UNARMED_TURN * delta))
+	elif _steering:
+		rotation.y = lerp_angle(rotation.y, yaw, 1.0 - exp(-UNARMED_TURN * delta))
 	_hold_override()
 
 
@@ -445,7 +447,8 @@ func step(delta: float, can_move := true) -> void:
 func _walk(delta: float, input: Dictionary) -> Vector2:
 	var dir: Vector2 = input.get("move", Vector2.ZERO)
 	var moving := dir.length() > 0.1
-	var want_sprint := bool(input.get("sprint", false)) and moving and (dir.y < -0.1 or not armed) and ads < 0.5 \
+	_steering = moving and not armed
+	var want_sprint := bool(input.get("sprint", false)) and moving and dir.y < -0.1 and ads < 0.5 \
 		and not weapon.reloading
 	var st := FpsPlayer.step_stamina(stamina, move, want_sprint and not _stamina_locked, _stamina_locked, _stamina_delay, delta)
 	stamina = st["stamina"]
@@ -582,7 +585,7 @@ func drive_actor(extra := {}) -> void:
 	var fwd := Vector2(-sin(rotation.y), -cos(rotation.y))
 	var firing := alive and _clock - _shot_at < 0.12
 	var aim := alive and armed and not sprinting and _override == &""
-	var heading := aim or (alive and _override != &"")   # a clip override keeps his model on his heading
+	var heading := aim or (alive and (_override != &"" or not armed))   # an override / unarmed: his model on his heading
 	var at := crosshair_point() if aim else Vector3.INF
 	var aim_pos := Vector2(at.x, at.z) if aim and Vector2(at.x, at.z).distance_to(p) > 2.0 \
 		else (p + fwd * 20.0 if heading else Vector2.INF)
@@ -598,7 +601,8 @@ func drive_actor(extra := {}) -> void:
 	var g := actor.model as GltfSoldierModel
 	if not armed and alive and _override == &"" and g != null:
 		actor.held_clip = &"unarmed"   # his gaits come from move_unarmed, not the rifle state machine
-		g.move_unarmed(speed)
+		var local := Basis(Vector3.UP, rotation.y).inverse() * Vector3(velocity.x, 0.0, velocity.z)
+		g.move_unarmed(speed, Vector2(local.x, local.z))   # backpedal / strafe clips while he faces the view
 
 
 # ---------------------------------------------------------------- camera
