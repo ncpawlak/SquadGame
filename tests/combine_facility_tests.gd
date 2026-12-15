@@ -43,6 +43,7 @@ func _initialize() -> void:
 	test_viewer_scene_instantiates()
 	await test_npc_crowd()
 	test_recruit_look()
+	test_open_air_sky()
 	print("combine_facility_tests: %d checks, %d failures" % [_checks, _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -84,6 +85,25 @@ func test_signs() -> void:
 	var tiny := CombineSign.fit_text("Marksmanship Range", Vector2(0.9, 0.35))
 	check(CombineSign.fits(CombineSign.extent(tiny["text"], tiny["font_size"], CombineSign.PIXEL, 0),
 		Vector2(0.9, 0.35)), "autofit keeps a long name inside a small panel")
+
+
+## Open-air clear day: a sky background (no black void) lights the ambient, and the sun casts soft shadows from above.
+func test_open_air_sky() -> void:
+	var host := Node3D.new()
+	CombineFacility.add_environment(host)
+	var we := host.get_node("Environment") as WorldEnvironment
+	var env := we.environment
+	check(env.background_mode == Environment.BG_SKY and env.sky != null, "facility background is a sky")
+	check(env.ambient_light_source == Environment.AMBIENT_SOURCE_SKY, "ambient light comes from the sky")
+	var mat := env.sky.sky_material as ShaderMaterial
+	check(mat != null and mat.shader.get_mode() == Shader.MODE_SKY, "sky is a sky shader")
+	var top: Color = mat.get_shader_parameter("top_color")
+	check(top.b > top.r + 0.3 and top.v > 0.5, "sky overhead is blue, not black (%s)" % top)
+	check(mat.shader.code.contains("fbm") and mat.shader.code.contains("cloud_cover"), "sky has clouds")
+	var sun := host.get_node("Sun") as DirectionalLight3D
+	check(sun.shadow_enabled and sun.shadow_blur > 1.0, "sun casts soft shadows")
+	check(sun.rotation_degrees.x < -30.0, "sun is high in the sky")
+	host.free()
 
 
 ## No floating words: the only Label3Ds are the sign faces and the jumbotron placeholder.

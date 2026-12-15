@@ -179,26 +179,13 @@ func set_loops_visible(v: bool) -> void:
 		_loops_root.visible = v
 
 
-## A sun and a flat-lit environment for viewers and screenshots (the game scene brings its own).
+## The clear-day sky, sun and sky-lit environment for the game scene, viewers and screenshots (open-air: no roof).
 static func add_environment(parent: Node) -> void:
-	var sun := DirectionalLight3D.new()
-	sun.name = "Sun"
-	sun.rotation_degrees = Vector3(-55, 35, 0)
-	sun.light_energy = 1.1
-	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 220.0
-	parent.add_child(sun)
-	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.05, 0.06, 0.08)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.75, 0.78, 0.85)
-	env.ambient_light_energy = 0.55
+	parent.add_child(CombineSky.sun())
 	var we := WorldEnvironment.new()
 	we.name = "Environment"
-	we.environment = env
+	we.environment = CombineSky.environment()
 	parent.add_child(we)
-
 
 # --- Building ---------------------------------------------------------------------------------------------
 

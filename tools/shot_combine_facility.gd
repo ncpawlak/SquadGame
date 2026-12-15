@@ -58,6 +58,7 @@ func _main() -> void:
 	await _shot(vp, cam, "combine_02_concourse", con["shot"]["eye"], con["shot"]["look"])
 	cam.fov = 70.0
 	await _shot(vp, cam, "combine_03_concourse_eye", Vector3(-12, 1.65, 11), Vector3(8, 1.2, -16))
+	await _shot(vp, cam, "combine_03b_open_air_sky", Vector3(-16, 1.5, 17), Vector3(12, 12, -20))
 	cam.fov = 55.0
 	var i := 4
 	for s in CombineStations.all():
