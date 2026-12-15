@@ -135,9 +135,9 @@ const STANDBY_GAP := Vector2(2.0, 6.0)
 const STANDBY_BLEND := 0.4
 ## The empty-handed walk (Mixamo "Walking") used by stroll().
 const WALK_UNARMED := &"walk_unarmed"
-## Unarmed gaits faster than the walk and the speed (m/s) each starts at, fastest first; any the scene lacks is skipped.
-const UNARMED_GAITS := [[&"sprint_unarmed", 4.2], [&"run_unarmed", 3.0], [&"jog_unarmed", 2.0]]
-## walk_unarmed standing in for a missing faster gait plays up to this fast.
+## The unarmed gaits; move_unarmed plays the one whose stride speed is nearest his (any the scene lacks is skipped).
+const UNARMED_GAITS := [&"walk_unarmed", &"jog_unarmed", &"run_unarmed"]
+## An unarmed gait (walk_unarmed standing in for a missing faster one) plays up to this fast.
 const UNARMED_RATE_MAX := 2.6
 ## Standing upper-body clips that can play while he moves (reload on the move, peeking out, a stumble, celebrating):
 ## their legs stand still, so while he is moving LegLayer poses the hips and legs from the gait clip for his speed and
@@ -497,9 +497,6 @@ func set_hair(color: Color) -> void:
 	_tint_worn()
 
 
-var _hair_col := Color("#3b2618")
-
-
 ## The skin tone (Look.SKIN): the baked skin scaled channel by channel by `tone / SKIN_BAKED` (linear), so SKIN_BAKED
 ## keeps the bake and the face keeps its shading and features. The ratio is softened (^SKIN_GAMMA) so the darkest tones
 ## keep readable features under the broadcast lighting. A worn head part (face slot) brings its own skin, so while one is
@@ -524,8 +521,7 @@ func _apply_skin() -> void:
 
 var _skin_tone := Color(0, 0, 0, 0)   # the requested tone; alpha 0 = none (the bake)
 var _head_ratio := Vector3.ZERO       # a worn head's skin over the body's bake; zero = no head worn
-
-
+var _hair_col := Color("#3b2618")
 const SKIN_GAMMA := 0.6
 
 
@@ -844,13 +840,11 @@ func pose_at(time: float) -> void:
 	_rig_mod.snap()
 
 
-## The clip playing now.
 func current_clip() -> StringName:
 	return _clip
 
 
-## Plays `clip` from its start at `rate` (negative: backwards from its end), bypassing set_state (the rifle rig follows
-## it). For tools/outfit_lab.gd and PilotBody.play_override.
+## Plays `clip` at `rate` (negative: backwards from its end), bypassing set_state. For outfit_lab and PilotBody.
 func play_clip(clip: StringName, rate := 1.0) -> void:
 	_play(clip, 0.0, true)
 	_anim.speed_scale = rate
@@ -859,9 +853,22 @@ func play_clip(clip: StringName, rate := 1.0) -> void:
 	_rig_mod.snap()
 
 
-## Walks forward without the rifle at `speed` m/s (the caller moves him), e.g. a pregame line-up man stepping out to his
-## mark; stays on the UNARMED standby (no fidgets meanwhile), so set_standby(UNARMED) settles him when he arrives. Falls
-## back to the rifle walk when the scene has no walk_unarmed clip.
+## Hands the clips to an outside director (CombineNpcDirector): no standby fidgets; the rifle drawn only when `armed`.
+func set_directed(armed: bool) -> void:
+	_standby = Standby.OFF
+	_rifle.visible = armed
+	_rig_mod.active = armed
+
+
+## Director playback: cross-fade over `blend` at `rate` (negative: backwards, from the end when `at` is 0), from `at` s.
+func direct_clip(clip: StringName, blend: float, rate := 1.0, at := 0.0) -> void:
+	_anim.play(clip, blend, rate, rate < 0.0)
+	_anim.seek(_anim.get_animation(clip).length if rate < 0.0 and at <= 0.0 else at)
+	_anim.speed_scale = 1.0
+	_clip = clip
+
+
+## Walks forward unarmed at `speed` m/s (caller moves him) on UNARMED standby; the rifle walk without walk_unarmed.
 func stroll(speed: float, blend := 0.2) -> void:
 	if not _anim.has_animation(WALK_UNARMED):
 		set_state(WALK, false, speed, blend)
@@ -870,8 +877,7 @@ func stroll(speed: float, blend := 0.2) -> void:
 	_rifle.visible = false
 	_rig_mod.active = false
 	_play(WALK_UNARMED, blend, true)
-	var natural := _natural(WALK_UNARMED)
-	_anim.speed_scale = clampf(speed / natural, RATE_MIN, RATE_MAX) if natural > 0.0 else 1.0
+	_anim.speed_scale = clampf(speed / maxf(_natural(WALK_UNARMED), 0.01), RATE_MIN, RATE_MAX)
 	_standby_wait = INF
 
 
@@ -881,20 +887,25 @@ func stroll(speed: float, blend := 0.2) -> void:
 func move_unarmed(speed: float, blend := 0.2) -> void:
 	set_armed(false)
 	_legs_on = false
-	var clip := &"breathing_idle"
-	if speed > 0.4:
-		clip = WALK_UNARMED
-		for g in UNARMED_GAITS:
-			if speed >= g[1] and _anim.has_animation(g[0]):
-				clip = g[0]
-				break
+	var clip := unarmed_gait(speed) if speed > 0.4 else &"breathing_idle"
 	if not _anim.has_animation(clip):
 		return
 	if clip != _clip:
 		_play(clip, blend, true)
 	var natural := _natural(clip) if clip != &"breathing_idle" else 0.0
-	var top := RATE_MAX if clip != WALK_UNARMED else UNARMED_RATE_MAX
-	_anim.speed_scale = clampf(speed / natural, RATE_MIN, top) if natural > 0.0 else 1.0
+	_anim.speed_scale = clampf(speed / natural, RATE_MIN, UNARMED_RATE_MAX) if natural > 0.0 else 1.0
+
+
+## The unarmed gait whose stride is nearest `speed` (rate nearest 1x: no slow-motion cadence), current kept by GAIT_BAND.
+func unarmed_gait(speed: float) -> StringName:
+	var best := WALK_UNARMED
+	var best_d := INF
+	for g: StringName in UNARMED_GAITS:
+		var d := absf(log(speed / _natural(g))) - (GAIT_BAND if g == _clip else 0.0) if _anim.has_animation(g) else INF
+		if d < best_d:
+			best = g
+			best_d = d
+	return best
 
 
 ## Shows or hides the M4 and the arms' IK onto it (unarmed: move_unarmed; armed: set_state takes over again).

@@ -188,7 +188,11 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   **3D soldier (the default in matches):** `assets/characters/soldier/soldier_mixamo.scn` is the Meshy AI
   soldier re-rigged on Mixamo (41 bones with thumbs and index fingers, full 36k-tri mesh, no LODs, 2048 textures) with 49
   Mixamo Pro Rifle Pack clips plus reload, hit reactions and victory, built by `tools/build_mixamo_soldier.gd` (loops made
-  in place; also writes the team mask and `assets/weapons/m4/`). `chars/gltf_soldier_model.gd` (`GltfSoldierModel`) plays
+  in place; also writes the team mask and `assets/weapons/m4/`). Combine clips (unarmed gaits, sled push, drills,
+  scout/coach gestures, injured "out" poses) are added from `tools/combine_clips.json` with
+  `--script res://tools/build_mixamo_soldier.gd -- --add-clips <fbx dir> tools/combine_clips.json` (entries: `file`,
+  `name`, `loop`, optional `slice` [from, to] s, `strip` hips drift, `alias`, `armed`; clips get `unarmed` meta unless
+  armed). Preview any clip in the Outfit Lab's POSE dropdown. `chars/gltf_soldier_model.gd` (`GltfSoldierModel`) plays
   it in the broadcast viewer: 8-direction walk / run / sprint / crouch-walk clips picked from the move hint, the gait
   (walk / run / sprint) chosen by ground speed so the clip plays near 1x and the feet don't slide, idle / aim / crouch-aim / reload / victory, hit reactions by the state he was hit in, and a deterministic
   death clip by the killing shot's direction.   The M4 is placed each frame by a `RifleRig` skeleton modifier (`chars/gltf_rifle_rig.gd`; the leg layer and foot plant modifiers are `gltf_leg_layer.gd` and `gltf_foot_plant.gd`): along the line between the palms, with the stock pinned in the
@@ -217,6 +221,15 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   bone-following camera presets, bare-body / covered-skin / x-ray / bone debug views, a part-rule inspector that saves the
   `.tres`, auto-reload when a fitter rewrites a part). `godot --path . res://tools/outfit_lab.tscn -- --shots <dir> --parts a,b
   --pose idle_aiming@0.5 --views full_34,hand_R` saves screenshots without the UI (see its header).
+  **Combine NPCs** (`chars/combine_npc_schedule.gd`, `chars/combine_npc_director.gd`): `CombineNpcSchedule` is the seeded,
+  headless clip picker for the Combine Center's unarmed NPCs (roles `warmup_prospect`, `waiting_prospect`, `standing_scout`,
+  `seated_scout`, `range_officer`, `opfor_out`): a base loop, a random beat every 4-10 s, chains such as push-ups
+  (in, loop ×N, out) or sit-ups (`situp_out` backwards, loop, out), a random start offset per NPC, and reactions to
+  `player_good_rep` / `player_bad_rep` plus the `player_at_table` mode. `CombineNpcDirector` plays it on a
+  `GltfSoldierModel` or `SoldierActor` (rifle hidden): `CombineNpcDirector.attach(soldier, role, seed)`, or
+  `for_anchor(marker)` for a facility Marker3D with a `role` meta; pass the player's events with `notify(event, active)`.
+  `godot --path . --windowed --script res://tools/shot_combine_npcs.gd -- <dir>` films every role on a grey floor, with the
+  events fired part way through (overview frames and a contact sheet per role).
 - **Each week**: all teams train at each soldier's intensity, every match is played, XP is awarded, then fatigue
   and injuries update. AI teams train every week on Auto (rest the exhausted, ease veterans, push fresh young players) and auto-spend skill points. Home → **Weekly Training** opens the
   intensity screen; **Confirm & Train** runs this week's training right away and shows the results (XP gained, the
@@ -639,6 +652,12 @@ All of this is career-only: AI soldiers keep the old progression and decline.
   league trade logic and you pick one; a refusal costs morale and a cooldown. A move to a much better club adds brand.
 - Tuning: `tools/plan_tune.gd` plays full careers (see `plan_tune_batch.sh`, `plan_tune_report.py`); `ui_shot_plan.gd` and
   `ui_shot_warmup.gd` capture the new screens.
+- **Combine 2.0 scout card and live board** (`scripts/ui/franchise/combine/`): `ScoutCard` is the overlay after a station run (each
+  task's score, its projected range band sliding to the new one, the scout's line and the projected draft round, with `Rep again (N
+  left)` or `Back to concourse`). `Jumbotron` is the live leaderboard (per-station scores, overall, percentile, archetype and
+  projected draft range, the player's row highlighted), shown as a 2D panel or, through `JumbotronScreen` (a SubViewport), on a 3D
+  mesh: `JumbotronScreen.attach(mesh)` or `texture()`. Both consume the combine scoring core's rep and leaderboard dictionaries as-is;
+  `CombineBoard` holds the contract, text helpers and stub data. Screenshots: `tools/shot_combine_board.gd -- <dir>` (windowed).
 
 ### First-person layer (`scripts/fps/`)
 
@@ -649,10 +668,53 @@ A 3D first-person layer built on Godot's 3D renderer, used for the combine drill
 - **Drills** (`fps/drills/`): short/medium/long range, popup targets, grouping, sway hold, steady aim, obstacle course and maze, active
   reload, under fire, squad callouts, sled push, ruck run, door breach, hill hold and hill defense, run through `FpsCombineRunner`
   over the combine screen and the warm-up page.
+- **Combine 2.0 scoring core** (`fps/combine/`, headless): the scoring behind the 3D Combine Center's five stations (Range, Weapons
+  Lab, Gauntlet, Shoot House, Hill). `CombineScoring` holds the station and task table and one pure scorer per task. Each scorer takes
+  a raw result Dictionary (times, shots, hits, call order, health…) and returns a 0-100 score, its stat and a detail line. Scorers
+  reuse the FpsDrill math wherever a task matches an old drill. `CombineDay` wraps the career's `Combine`:
+  - Each station rep is one try of its group. Ratings, bands and the OVR cap stay identical to the old combine.
+  - Each rep result has the band before and after, the best score, tries left, a scout line and the projected draft round before
+    and after. A practice rep uses no try.
+  - It also builds the jumbotron leaderboard, with overall, per-station, percentile and draft-round values.
+
+  `CombineField` generates a seeded draft class. That class sets the round yardstick and supplies 31 NPC prospects whose station
+  scores come from their ratings, so the leaderboard is reproducible per seed.
 - **Match** (`fps/match/`): a playable best-of-3 (team deathmatch, hill, sudden death) on the same `ArenaMap` field the 2D viewer draws.
   Role-driven bots (`FpsBot`, `FpsRoleBrain`) follow the sim's role goals, standoffs, flank routes and cover-to-cover bounding.
   Individual respawns, a scoreboard, spectating and a pause menu with **sim the rest** (finishes the match with
   `MatchEngine.start_from`); the result is a normal `MatchResult`, so it flows through stats and the ledger like a simulated match.
+- **Combine Center grey-box** (`fps/combine/`, Combine 2.0): `CombineFacility` builds the walkable 3D facility from primitives out of
+  the data in `CombineStations`. It has a concourse hub (jumbotron, check-in, scout tables, warm-up mats) ringed by 1 Range (one firing
+  line, target rows at 10/25/50 m), 2 Weapons Lab, 3 Gauntlet (40 m dash, cones, 20 m sled), 4 Shoot House (5 rooms around a raised
+  scout catwalk) and 5 Hill (berm with A/B rings, attack and return lanes), plus the ruck gate onto a perimeter track. Every station is a
+  one-way loop: its IN and OUT gates sit side by side on the concourse wall. Rifle stations (Range, Lab, Shoot House, Hill) have an
+  arms rack at the entry and a return rack at the exit. Each station has a glowing start mark, a coach spot and a board.
+  Later code reads named `Marker3D` anchors (`anchor(&"range", "booth_2")`, `entry_gate`, `start_mark`, `hill_ring_a`, ...) and NPC
+  anchors (`npc_anchors(role)`, group `combine_npc_anchor`, meta `role`/`station`/`yaw` plus `activity`, `near_wall`, `seat_height`,
+  `dead_zone`) for `CombineNpcDirector`. `CombineFacility.create(loops, pins, npcs)` with `npcs = true` (off by default, so tests
+  and fast builds skip ~50 Mixamo models) puts a live directed soldier on every anchor through `CombineNpcCrowd`
+  (`fps/combine/combine_npc_crowd.gd`). The crowd steps NPCs within 30 m of the camera every frame, steps those within 90 m at
+  5 Hz, and freezes the rest. `notify_npcs(event)` passes `player_good_rep`, `player_bad_rep` and `player_at_table` to every
+  director. Recruits (`warmup_prospect`, `waiting_prospect`) wear the fitted long sleeve and gloves, the kit's pants and boots, the fitted helmet and headset, and get a random 3D head, facial hair
+  and hair colour, plus a procedural buzz-cut or crop scalp shell (`CombineRecruitLook`, seeded by the anchor name, so the look is stable). Body skin is tinted to the head's measured face tone. Scouts, range officers and OPFOR
+  wear the camo-sleeved long-sleeve combat shirt, pants and boots (`CombineNpcCrowd.STAFF_GEAR`).
+  Walk it with `scenes/fps/combine/combine_facility_viewer.tscn`. Keys: free fly by default, G walk mode, 1-6 station
+  gates, T top-down, L loop paths; NPC events B good rep, V bad rep, J at the table on/off. Screenshots:
+  `godot --path . --windowed --script res://tools/shot_combine_facility.gd -- <out dir> [WxH] [noloops] [npcs]` (a top-down plan
+  plus per-station shots; with `npcs`, the live NPCs: top-down, concourse, range firing line, range officer, Hill dead zone and
+  4 recruit close-ups).
+- **Combine 2.0 Range vertical slice** (`fps/combine/combine_range_slice.gd`, scene `scenes/fps/combine/combine_range_slice.tscn`):
+  the Range station played end to end in the Combine Center as the player's own soldier over the shoulder (`PilotBody`, standard 50
+  loadout with accuracy at 99 like the old range drill, semi-auto, endless magazine). He wears the Combine kit (`CombineKit`: base body
+  tank top, his pants, coyote boots, helmet shell and headset, his own head, facial hair and hair colour) and walks the concourse
+  unarmed. The IN 1 arms rack issues the rifle (`rack_pickup` clip), and the OUT 1 return rack takes it back (the same clip backwards).
+  A rifle carried into the concourse is checked back in. On the glowing mark in booth 3, E starts a rep (`CombineRangeRep`): the RO
+  calls the range hot, and the lane lamps and the row bar light the 10 m row, then 25 m, then 50 m. Each string is 10 pop-ups across
+  three slots and scores SHORT / MEDIUM / LONG accuracy (speed plus bullseye). The rep goes to `CombineDay.record_rep(&"range", ...)`.
+  The scout card offers Again (N left), Practice (scored, uses no try) and Back to concourse; the station board and the jumbotron
+  (`CombineFacility.attach_jumbotron`, `CombineDay.leaderboard`) update live, and the NPCs hear `player_good_rep` / `player_bad_rep`.
+  Prospects shoot in the booths beside him (`booth_shooter` role, armed). The old first-person range drills are unchanged.
+  Screenshots: `godot --path . --windowed --script res://tools/shot_combine_range.gd -- <out dir> [WxH] [nonpcs]`.
 
 ## Tests
 
@@ -711,6 +773,9 @@ godot --headless --path . --script res://tests/ability_tests.gd  # player abilit
 godot --headless --path . --script res://tools/ability_distribution.gd  # dev tool: how many players qualify for each ability at candidate cut-offs
 godot --headless --path . --script res://tests/player_mode_tests.gd  # player mode 1: archetypes, created soldier, saves
 godot --headless --path . --script res://tests/combine_tests.gd  # player mode 2: combine tasks, bands, cap, talent roll
+godot --headless --path . --script res://tests/combine_scoring_tests.gd  # Combine 2.0: station scorers, bands per rep, draft round, NPC field, leaderboard
+godot --headless --path . --script res://tests/combine_board_tests.gd  # combine scout card, live board, 3D screen texture
+godot --headless --path . --script res://tests/combine_range_tests.gd  # Combine Range slice: 10/25/50 strings, racks arm/disarm, rep -> CombineDay try, practice, boards
 godot --headless --path . --script res://tests/player_draft_tests.gd  # player mode 3: report, draft night, undrafted path
 godot --headless --path . --script res://tests/player_career_tests.gd  # player mode 4: grades, coach, AI-run club, growth caps
 godot --headless --path . --script res://tests/player_legacy_tests.gd  # player mode 5: Hall path, milestones, retirement
@@ -723,9 +788,11 @@ godot --headless --path . --script res://tests/pilot_body_tests.gd  # over-the-s
 godot --headless --path . --script res://tests/match_pilot_tests.gd  # player mode in a live match: his state on the AI's dice, cone from target evasion + abilities, box/usage/suppression, rifle abilities, hits land once
 godot --headless --path . --script res://tests/fps_drill_tests.gd  # 3D combine drills (also fps_drill_shooting/movement/objective_tests)
 godot --headless --path . --script res://tests/fps_match_tests.gd  # first-person hill match rules and bots (also fps_arena/bot_role/match_game/play_tests)
+godot --headless --path . --script res://tests/combine_facility_tests.gd  # Combine Center grey-box: gates on the concourse wall, walkable loops, anchors, racks, NPC anchors
 godot --headless --path . --script res://tests/fantasy_draft_ui.gd  # fantasy draft room and Set Roster tile
 godot --headless --path . --script res://tests/fx_tests.gd  # UI animation helpers and CapBar end states
 godot --headless --path . --script res://tests/gltf_soldier_tests.gd  # Mixamo-rigged Meshy soldier: asset, clip choice, rifle, team colours
+godot --headless --path . --script res://tests/combine_npc_tests.gd  # Combine NPC director: role clips exist, chains, seeded schedules, events
 godot --headless --path . --script res://tests/outfit_lab_tests.gd  # Outfit Lab: loads, dresses, poses
 godot --headless --path . --script res://tests/face_match_tests.gd  # portrait -> 3D head, beard and facial-hair colour
 # soldier_model/soldier_anim/soldier_facing_tests pin their actors to SoldierV2Model (the glTF rifle is posed by skeleton modifiers headless runs don't tick)
