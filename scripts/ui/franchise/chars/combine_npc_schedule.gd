@@ -25,8 +25,8 @@ const MIN_HOLD := 1.5    # a beat never cuts a hold with less than this left
 const FALLBACK := &"breathing_idle"
 
 const ROLE_IDS: Array[StringName] = [&"warmup_prospect", &"waiting_prospect", &"standing_scout", &"seated_scout",
-		&"range_officer", &"opfor_out", &"booth_shooter", &"mingling_prospect"]
-const EVENTS: Array[StringName] = [&"player_good_rep", &"player_bad_rep", &"player_at_table"]
+		&"range_officer", &"opfor_out", &"booth_shooter", &"mingling_prospect", &"seated_prospect"]
+const EVENTS: Array[StringName] = [&"player_good_rep", &"player_bad_rep", &"player_at_table", &"table_laugh"]
 
 const ROLES := {
 	&"warmup_prospect": {
@@ -77,8 +77,14 @@ const ROLES := {
 			&"player_bad_rep": [{"w": 1.0, "chain": [{"c": "head_no"}]}, {"w": 1.0, "chain": [{"c": "shrug"}]}],
 		},
 	},
+	# Now and then (about one activity in four, never twice running) a scout laughs in his chair (sit_laugh: same
+	# hips as the seated clips, so it blends in place).
 	&"seated_scout": {
-		"activities": [{"w": 1.0, "chain": [{"c": "scout_write_seated", "hold": [20.0, 60.0]}]}],
+		"activities": [
+			{"w": 2.0, "chain": [{"c": "scout_write_seated", "hold": [20.0, 60.0]}]},
+			{"w": 2.0, "chain": [{"c": "scout_write_seated", "hold": [15.0, 40.0]}]},
+			{"w": 1.0, "chain": [{"c": "scout_write_seated", "hold": [8.0, 20.0]}, {"c": "sit_laugh"}]},
+		],
 		"modes": {
 			&"player_at_table": [{"w": 1.0, "chain": [{"c": "scout_talk_seated", "hold": [20.0, 40.0]}]}],
 		},
@@ -149,6 +155,17 @@ const ROLES := {
 		"events": {
 			&"player_good_rep": [{"w": 1.0, "chain": [{"c": "cheer_clap", "n": [2, 3]}]}],
 			&"player_bad_rep": [{"w": 1.0, "chain": [{"c": "head_no"}]}, {"w": 1.0, "chain": [{"c": "shrug"}]}],
+		},
+	},
+	# A recruit sitting on a concourse bench or at a table (seat at CombineStations.SEAT_HEIGHT like the scouts' chairs).
+	# He talks or fills in his forms; CombineNpcCrowd hands the laugh (table_laugh) to one member of his table at a time.
+	&"seated_prospect": {
+		"activities": [
+			{"w": 3.0, "chain": [{"c": "scout_talk_seated", "hold": [8.0, 20.0], "beats": true}]},
+			{"w": 1.0, "chain": [{"c": "scout_write_seated", "hold": [8.0, 20.0], "beats": true}]},
+		],
+		"events": {
+			&"table_laugh": [{"w": 1.0, "chain": [{"c": "sit_laugh"}]}],
 		},
 	},
 }

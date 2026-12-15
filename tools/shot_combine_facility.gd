@@ -122,6 +122,17 @@ func _npc_shots(vp: SubViewport, cam: Camera3D, facility: CombineFacility) -> vo
 		var eye := gc - d * 3.2 + d.cross(Vector3.UP) * 1.1 + Vector3(0, 1.6, 0)
 		await _shot(vp, cam, "combine_npc_06d_group_gesture", eye, who + Vector3(0, 1.3, 0))
 		print("06d gesture: ", gest[2])
+	var sc := _seated_laugh(CombineStations.ROLE_SEATED_SCOUT, _t + 400.0)
+	if sc != null:
+		var f := -sc.global_basis.z.normalized()
+		await _shot(vp, cam, "combine_npc_06e_scout_laugh", sc.global_position + f * 2.1 + sc.global_basis.x * 0.25
+				+ Vector3(0, 1.5, 0), sc.global_position + Vector3(0, 1.05, 0))
+	var rc := _seated_laugh(CombineStations.ROLE_SEATED_RECRUIT, _t + 120.0)
+	if rc != null:
+		var tc := Vector3(CombineStations.CANTEEN.x, 0, CombineStations.CANTEEN.y)
+		if rc.get_meta("table", "") == "bench":
+			tc = Vector3(CombineStations.BENCH.x, 0, CombineStations.BENCH.y)
+		await _shot(vp, cam, "combine_npc_06f_canteen_laugh", tc + Vector3(3.4, 1.45, 0.6), tc + Vector3(0, 0.8, 0))
 	await _recruit_closeups(vp, cam, facility)
 
 ## The middle of the concourse minglers' biggest standing group (the concourse centre when there is none).
@@ -173,6 +184,22 @@ func _gesture_beat(limit: float) -> Array:
 				return [Vector3(g["center"].x, 0, g["center"].y), m.global_position, clip]
 	return []
 
+
+## Steps until a seated NPC of [param role] is ~2 s into sit_laugh; its anchor (null if none by [param limit]).
+func _seated_laugh(role: StringName, limit: float) -> Node3D:
+	while _t < limit:
+		_crowd.step(STEP)
+		_t += STEP
+		for n in _crowd._npcs:
+			var a: Node3D = n["anchor"]
+			if a.get_meta("role", &"") == role and n["director"].current_clip() == &"sit_laugh":
+				var peak := _t + 2.0
+				while _t < peak:
+					_crowd.step(STEP)
+					_t += STEP
+				print("laugh: %s %s" % [role, a.get_meta("table", "")])
+				return a
+	return null
 
 func _run_to(t: float) -> void:
 	while _t < t:

@@ -9,6 +9,8 @@ extends Node
 ## notify(event, active) passes a player event (player_good_rep, player_bad_rep, player_at_table) to every director.
 ## The mingling_prospect anchors are moved by a CombineMingle (seeded by mingle_seed): they wander the concourse and
 ## stand in loose groups; the director walks them (walk_unarmed) while they move and idles/chats them otherwise.
+## The seated_prospect anchors sharing a "table" meta trade the laugh: every TABLE_GAP seconds one member gets
+## table_laugh (sit_laugh), never while another at his table still laughs.
 
 const NEAR_M := 30.0
 const FREEZE_M := 90.0
@@ -16,7 +18,10 @@ const MID_HZ := 5.0
 ## Every NPC is on the base body (GltfSoldierModel.base_body). Recruits (the prospect roles, booth shooters included) wear the fitted long sleeve
 ## with a random head, facial hair and hair (CombineRecruitLook), rolled from the anchor's name so a facility always
 ## looks the same; everyone else (scouts, range officers, OPFOR) wears STAFF_GEAR.
-const RECRUIT_ROLES := [&"warmup_prospect", &"waiting_prospect", &"booth_shooter", &"mingling_prospect"]
+const RECRUIT_ROLES := [&"warmup_prospect", &"waiting_prospect", &"booth_shooter", &"mingling_prospect",
+		&"seated_prospect"]
+const TABLE_GAP := Vector2(6.0, 16.0)
+const LAUGH := &"sit_laugh"
 ## The camo-sleeved long-sleeve combat shirt, pants and boots.
 const STAFF_GEAR := ["shirt_combat_torso", "shirt_combat_sleeve_long_L", "shirt_combat_sleeve_long_R",
 		"pants_multicam", "boots_coyote"]
@@ -34,6 +39,9 @@ var mingle_seed := 7
 ## Minglers keep clear of him (null: no one).
 var player: Node3D
 var _minglers: Array[Dictionary] = []
+## The seated recruits by table: id -> {members: Array of CombineNpcDirector, wait: s until the next laugh}.
+var tables := {}
+var _table_rng := RandomNumberGenerator.new()
 
 
 ## Spawns a directed NPC on every anchor in `anchors`. Returns how many were made.
@@ -69,9 +77,17 @@ func populate(anchors: Array[Marker3D]) -> int:
 		m.advance(0.0)
 		if d.role == CombineStations.ROLE_MINGLING:
 			_minglers.append(_npcs[-1])
+		if d.role == CombineStations.ROLE_SEATED_RECRUIT:
+			var id := String(a.get_meta("table", a.name))
+			if not tables.has(id):
+				tables[id] = {"members": [], "wait": 0.0}
+			tables[id]["members"].append(d)
 	if not _minglers.is_empty():
 		mingle = CombineMingle.new(mingle_seed, _minglers.size())
 		_place_minglers()
+	_table_rng.seed = mingle_seed + 1
+	for id in tables:
+		tables[id]["wait"] = _table_rng.randf_range(1.0, TABLE_GAP.y)    # desynced across tables
 	return _npcs.size()
 
 
@@ -128,6 +144,7 @@ func step(dt: float) -> void:
 			mingle.player_pos = Vector2(player.global_position.x, player.global_position.z)
 		mingle.step(dt)
 		_place_minglers()
+	_step_tables(dt)
 	var cam := camera if camera != null else get_viewport().get_camera_3d() if is_inside_tree() else null
 	for n in _npcs:
 		var m: GltfSoldierModel = n["model"]
@@ -149,6 +166,25 @@ func step(dt: float) -> void:
 func _advance(n: Dictionary, dt: float) -> void:
 	(n["director"] as CombineNpcDirector).step(dt)
 	(n["model"] as GltfSoldierModel).advance(dt)
+
+
+## Hands the laugh around each table: to one member at a time, a random one, never while another still laughs.
+func _step_tables(dt: float) -> void:
+	for id in tables:
+		var t: Dictionary = tables[id]
+		t["wait"] -= dt
+		if t["wait"] > 0.0:
+			continue
+		t["wait"] = _table_rng.randf_range(TABLE_GAP.x, TABLE_GAP.y)
+		var members: Array = t["members"]
+		if members.any(func(d: CombineNpcDirector) -> bool: return d.current_clip() == LAUGH):
+			continue
+		var start := _table_rng.randi_range(0, members.size() - 1)
+		for k in members.size():
+			var d: CombineNpcDirector = members[(start + k) % members.size()]
+			if d.notify(&"table_laugh"):
+				d.model.advance(0.0)
+				break
 
 
 ## Puts each mingler's anchor on his CombineMingle spot and heading, walking or not.

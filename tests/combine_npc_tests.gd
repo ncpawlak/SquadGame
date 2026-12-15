@@ -45,6 +45,7 @@ func _run() -> void:
 	_test_mingle()
 	_test_mingle_crowd()
 	_test_group_beats()
+	_test_seated()
 	print("combine_npc_tests: %s" % ("PASS" if _fail == 0 else "%d FAIL" % _fail))
 	quit(1 if _fail > 0 else 0)
 
@@ -71,7 +72,7 @@ func _test_clips_exist() -> void:
 			_check(missing.is_empty(), "%s: every %s clip exists in %s %s" % [r, r, path.get_file(), missing])
 			_check(armed.is_empty(), "%s: every clip is empty-handed %s" % [r, armed])
 		anim.get_parent().queue_free()
-	_check(CombineNpcSchedule.ROLE_IDS.size() == 8 and CombineNpcSchedule.ROLES.size() == 8, "eight roles")
+	_check(CombineNpcSchedule.ROLE_IDS.size() == 9 and CombineNpcSchedule.ROLES.size() == 9, "nine roles")
 	_check(CombineNpcSchedule.is_armed(&"booth_shooter") and not CombineNpcSchedule.is_armed(&"waiting_prospect"),
 			"only booth shooters carry the rifle")
 
@@ -173,8 +174,19 @@ func _test_beats() -> void:
 		if cues[k][2]["beat"] and not cues[k + 1][2]["beat"] and cues[k + 1][0] != &"scout_tablet":
 			back = false
 	_check(back, "after each beat the scout goes back to his tablet")
-	var seated := _run_schedule(&"seated_scout", 4, 200.0)
-	_check(seated.all(func(c): return c[0] == &"scout_write_seated"), "a seated scout just writes (no standing beats)")
+	var seated := _run_schedule(&"seated_scout", 4, 900.0)
+	_check(seated.all(func(c): return c[0] in [&"scout_write_seated", &"sit_laugh"]),
+			"a seated scout writes or laughs in his chair (no standing beats)")
+	var laughs: Array = seated.filter(func(c): return c[0] == &"sit_laugh")
+	_check(laughs.size() >= 1 and laughs.size() * 4 < seated.size(),
+			"a seated scout laughs now and then (%d of %d cues)" % [laughs.size(), seated.size()])
+	var first := []
+	for sd in 6:
+		var l: Array = _run_schedule(&"seated_scout", sd, 600.0).filter(func(c): return c[0] == &"sit_laugh")
+		if not l.is_empty():
+			first.append(snappedf(l[0][1], 0.1))
+	_check(first.size() >= 3 and first.size() == first.duplicate().reduce(
+			func(acc, x): return acc if x in acc else acc + [x], []).size(), "scouts' laughs are desynced %s" % [first])
 
 
 ## A schedule stepped until it is in a standing hold (one a beat or reaction may cut into).
@@ -423,6 +435,65 @@ func _test_group_beats() -> void:
 	_check(off_pool.is_empty() and pack.size() >= 8,
 			"mingle beats: in a group, the chat pool with %d gesture-pack clips %s %s" % [pack.size(), pack, off_pool])
 	_check(CombineNpcSchedule.clips_of(&"mingling_prospect").has(&"weight_shift"), "mingle: weight shift in the idles")
+
+
+## Recruits on the concourse benches: they exist (in the recruit kit), sit at seat height, laugh (sit_laugh) one at a
+## time per table, and no bench or table sits in a doorway.
+func _test_seated() -> void:
+	var c := CombineStations.concourse()
+	var seated: Array = c["npc"].filter(func(n): return n["role"] == CombineStations.ROLE_SEATED_RECRUIT)
+	_check(seated.size() >= 4, "seated recruits on the concourse benches (%d)" % seated.size())
+	_check(&"seated_prospect" in CombineNpcCrowd.RECRUIT_ROLES, "seated recruits wear the recruit kit")
+	var doors: Array[Vector2] = []
+	for s in CombineStations.all():
+		for g: Vector2 in [s["entry"], s["exit"]]:
+			doors.append(g + CombineStations.inward(g) * CombineMingle.DOOR_IN)
+	var bad := []
+	for b in CombineStations.seating():
+		var r := Rect2(b["pos"].x - b["size"].x * 0.5, b["pos"].z - b["size"].z * 0.5, b["size"].x, b["size"].z)
+		for d in doors:
+			if Vector2(clampf(d.x, r.position.x, r.end.x), clampf(d.y, r.position.y, r.end.y)).distance_to(d) < CombineMingle.DOOR_R:
+				bad.append(b["pos"])
+	for n in seated:
+		if not CombineMingle.doorway_clear(n["pos"]):
+			bad.append(n["pos"])
+	_check(bad.is_empty(), "no bench, table or seated recruit inside a doorway radius %s" % [bad])
+	var anchors: Array[Marker3D] = []
+	for i in 5:
+		var mk := Marker3D.new()
+		mk.name = "S%d" % i
+		mk.set_meta("role", "seated_prospect")
+		mk.set_meta("table", "a" if i < 3 else "b")
+		root.add_child(mk)
+		anchors.append(mk)
+	var crowd := CombineNpcCrowd.new()
+	crowd.lod = false
+	root.add_child(crowd)
+	crowd.populate(anchors)
+	_check(crowd.tables.size() == 2 and crowd.tables["a"]["members"].size() == 3, "seated recruits grouped by table")
+	var laughed := {}
+	var trade := true
+	var idle_beside := false
+	for k in 1200:
+		crowd.step(0.1)
+		var at := {"a": 0, "b": 0}
+		for i in anchors.size():
+			var clip := crowd.directors()[i].current_clip()
+			if clip == &"sit_laugh":
+				laughed[i] = true
+				at["a" if i < 3 else "b"] += 1
+		trade = trade and at["a"] <= 1 and at["b"] <= 1
+		if at["a"] == 1:
+			idle_beside = true
+	_check(laughed.size() >= 4, "seated recruits play sit_laugh (%d of 5 laughed in 120 s)" % laughed.size())
+	_check(trade and idle_beside, "a table trades the laugh: one laughs while the others sit idle")
+	var seated_ok := true
+	for i in anchors.size():
+		seated_ok = seated_ok and crowd.directors()[i].current_clip() in [&"scout_talk_seated", &"scout_write_seated", &"sit_laugh"]
+	_check(seated_ok, "seated recruits only play seated clips")
+	crowd.free()
+	for mk in anchors:
+		mk.free()
 
 
 func _pool_clips(role_id: StringName, key: String) -> Array:

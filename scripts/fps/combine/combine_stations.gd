@@ -35,9 +35,12 @@ const ROLE_OPFOR_OUT := &"opfor_out"
 const ROLE_BOOTH_SHOOTER := &"booth_shooter"
 ## A recruit milling about the concourse (CombineMingle walks and groups him; the anchor is only his first spot).
 const ROLE_MINGLING := &"mingling_prospect"
+## A recruit on a concourse bench (its "table" meta groups the ones who share a table or bench).
+const ROLE_SEATED_RECRUIT := &"seated_prospect"
 const NPC_ROLES := [ROLE_WARMUP, ROLE_WAITING, ROLE_STANDING_SCOUT, ROLE_SEATED_SCOUT, ROLE_RANGE_OFFICER, ROLE_OPFOR_OUT,
-		ROLE_BOOTH_SHOOTER, ROLE_MINGLING]
-## Seated scouts sit on a chair this high (hips); the facility builds the chair under each seated_scout anchor.
+		ROLE_BOOTH_SHOOTER, ROLE_MINGLING, ROLE_SEATED_RECRUIT]
+## Seated scouts sit on a chair this high (hips); the facility builds the chair under each seated_scout anchor. The
+## concourse benches (seated_prospect) are the same height.
 const SEAT_HEIGHT := 0.45
 ## The Hill berm: a truncated cone (the only non-flat ground) with capture ring A on its top.
 const HILL_BERM := {"pos": Vector2(56, 32), "r_bottom": 18.0, "r_top": 6.0, "h": 3.0}
@@ -148,6 +151,7 @@ static func concourse() -> Dictionary:
 		_box(Vector3(-15, 0.5, -15.5), Vector3(3.0, 1.0, 1.0), C_TABLE),     # reload practice table
 		_box(Vector3(-17.5, 0.8, -15.5), Vector3(0.6, 1.6, 2.0), C_RACK),    # its rack of practice rifles
 	]
+	boxes.append_array(seating())
 	var marks: Array = [
 		_mark(Vector2(-7, -5), Vector2(4, 6), C_MAT), _mark(Vector2(-1.5, -5), Vector2(4, 6), C_MAT),
 		_mark(Vector2(0, 4), Vector2(2.4, 2.4), Color(0.2, 0.55, 0.8)),
@@ -179,6 +183,12 @@ static func concourse() -> Dictionary:
 		_npc(Vector2(19.4, 0.0), ROLE_WARMUP, Vector2(0, 0), {"near_wall": true, "activity": "lean_wall"}),
 		_npc(Vector2(6.0, -19.4), ROLE_WARMUP, Vector2(6, 0), {"near_wall": true}),
 	]
+	# Recruits sitting on the canteen benches (two a side, facing across the table) and on the free bench.
+	for x: float in [CANTEEN.x - 0.6, CANTEEN.x + 0.6]:
+		npc.append(_npc(Vector2(x, CANTEEN.y - 1.0), ROLE_SEATED_RECRUIT, Vector2(x, 20), {"table": "canteen"}))
+		npc.append(_npc(Vector2(x, CANTEEN.y + 1.0), ROLE_SEATED_RECRUIT, Vector2(x, 0), {"table": "canteen"}))
+	for x: float in [BENCH.x - 0.6, BENCH.x + 0.6]:
+		npc.append(_npc(Vector2(x, BENCH.y), ROLE_SEATED_RECRUIT, Vector2(x, 0), {"table": "bench"}))
 	# Recruits milling about between drills: CombineMingle moves them (wandering, standing in loose groups).
 	for p: Vector2 in [Vector2(4, -2), Vector2(6, -1), Vector2(9, -6), Vector2(11, -5), Vector2(14, 0), Vector2(15, 2),
 			Vector2(5, 7), Vector2(7, 6), Vector2(-6, 7), Vector2(12, -12), Vector2(3, 12)]:
@@ -194,6 +204,24 @@ static func concourse() -> Dictionary:
 	return {"id": &"concourse", "floor": C_CONCOURSE, "area": Rect2(-h, -h, h * 2, h * 2), "walls": walls,
 		"boxes": boxes, "marks": marks, "labels": labels, "anchors": anchors, "npc": npc,
 		"shot": {"eye": Vector3(0, 17, 31), "look": Vector3(0, 0, -3)}}
+
+
+## The concourse canteen table (a top on two end panels, room for knees) with a bench either side, and a free bench.
+const CANTEEN := Vector2(-4, 13)
+const BENCH := Vector2(5, 15.5)
+
+
+static func seating() -> Array:
+	var sh := SEAT_HEIGHT
+	var c := CANTEEN
+	return [
+		_box(Vector3(c.x, 0.73, c.y), Vector3(2.8, 0.06, 0.9), C_TABLE),                 # canteen table top
+		_box(Vector3(c.x - 1.3, 0.35, c.y), Vector3(0.08, 0.7, 0.8), C_TABLE),
+		_box(Vector3(c.x + 1.3, 0.35, c.y), Vector3(0.08, 0.7, 0.8), C_TABLE),
+		_box(Vector3(c.x, sh * 0.5, c.y - 1.0), Vector3(2.8, sh, 0.4), C_STEEL),          # its benches
+		_box(Vector3(c.x, sh * 0.5, c.y + 1.0), Vector3(2.8, sh, 0.4), C_STEEL),
+		_box(Vector3(BENCH.x, sh * 0.5, BENCH.y), Vector3(2.4, sh, 0.4), C_STEEL),       # free bench
+	]
 
 
 ## The ruck track: one lap around the whole facility, between an inner rail and an outer fence.

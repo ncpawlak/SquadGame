@@ -569,8 +569,9 @@ func _add_npcs(list: Array, station: StringName) -> void:
 				m.set_meta(StringName(k), extra[k])
 		m.add_to_group(NPC_GROUP)
 		_npc_root.add_child(m)
-		if role == CombineStations.ROLE_SEATED_SCOUT:
+		if role == CombineStations.ROLE_SEATED_SCOUT or role == CombineStations.ROLE_SEATED_RECRUIT:
 			m.set_meta(&"seat_height", CombineStations.SEAT_HEIGHT)
+		if role == CombineStations.ROLE_SEATED_SCOUT:
 			_chair(m.position, n["yaw"])
 		if show_npc_pins:
 			_npc_pin(m.position, role)
@@ -595,7 +596,7 @@ func _npc_pin(pos: Vector3, role: StringName) -> void:
 		color = C_OUT
 	elif role == CombineStations.ROLE_OPFOR_OUT:
 		color = Color(0.8, 0.25, 0.25)
-	if role == CombineStations.ROLE_SEATED_SCOUT:
+	if role == CombineStations.ROLE_SEATED_SCOUT or role == CombineStations.ROLE_SEATED_RECRUIT:
 		h = 1.0
 		base = CombineStations.SEAT_HEIGHT
 	var mi := MeshInstance3D.new()
