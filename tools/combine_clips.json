@@ -53,5 +53,23 @@
 	{"file": "injured hurting idle", "name": "out_idle_b", "loop": true},
 	{"file": "injured stumble idle", "name": "stagger", "loop": false},
 	{"file": "fallen idle", "name": "downed_lie", "loop": true},
-	{"file": "standing up", "name": "get_up", "loop": false, "strip": true}
+	{"file": "standing up", "name": "get_up", "loop": false, "strip": true},
+
+	{"file": "head nod yes", "name": "nod_yes", "loop": false, "strip": true},
+	{"file": "lengthy head nod", "name": "nod_long", "loop": false, "strip": true},
+	{"file": "hard head nod", "name": "nod_hard", "loop": false, "strip": true},
+	{"file": "sarcastic head nod", "name": "nod_sarcastic", "loop": false, "strip": true},
+	{"file": "acknowledging", "name": "acknowledge", "loop": false, "strip": true},
+	{"file": "shaking head no", "name": "head_no_b", "loop": false, "strip": true},
+	{"file": "annoyed head shake", "name": "head_no_annoyed", "loop": false, "strip": true},
+	{"file": "thoughtful head shake", "name": "head_no_thoughtful", "loop": false, "strip": true},
+	{"file": "dismissing gesture", "name": "dismiss", "loop": false, "strip": true},
+	{"file": "angry gesture", "name": "angry_gesture", "loop": false, "strip": true},
+	{"file": "happy hand gesture", "name": "happy_gesture", "loop": false, "strip": true},
+	{"file": "being cocky", "name": "cocky", "loop": false, "strip": true},
+	{"file": "relieved sigh", "name": "relieved_sigh", "loop": false, "strip": true},
+	{"file": "look away gesture", "name": "look_away", "loop": false, "strip": true},
+	{"file": "weight shift", "name": "weight_shift", "loop": true},
+	{"file": "Laughing", "name": "laugh", "loop": false, "strip": true},
+	{"file": "Sitting Laughing", "name": "sit_laugh", "loop": false, "strip": true}
 ]

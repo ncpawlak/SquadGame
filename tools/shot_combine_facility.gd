@@ -114,8 +114,15 @@ func _npc_shots(vp: SubViewport, cam: Camera3D, facility: CombineFacility) -> vo
 	var g := _biggest_group()
 	var back := (Vector3(0, 0, 4) - g).normalized() * 4.5 if g.distance_to(Vector3(0, 0, 4)) > 1.0 else Vector3(0, 0, 4.5)
 	await _shot(vp, cam, "combine_npc_06c_mingle_eye", g + back + Vector3(0, 1.7, 0), g + Vector3(0, 1.0, 0))
+	var gest := _gesture_beat(150.0)
+	if not gest.is_empty():
+		var gc: Vector3 = gest[0]
+		var who: Vector3 = gest[1]
+		var d := Vector3(who.x - gc.x, 0, who.z - gc.z).normalized()
+		var eye := gc - d * 3.2 + d.cross(Vector3.UP) * 1.1 + Vector3(0, 1.6, 0)
+		await _shot(vp, cam, "combine_npc_06d_group_gesture", eye, who + Vector3(0, 1.3, 0))
+		print("06d gesture: ", gest[2])
 	await _recruit_closeups(vp, cam, facility)
-
 
 ## The middle of the concourse minglers' biggest standing group (the concourse centre when there is none).
 func _biggest_group() -> Vector3:
@@ -147,6 +154,25 @@ func _recruit_closeups(vp: SubViewport, cam: Camera3D, facility: CombineFacility
 		await _shot(vp, cam, "combine_npc_%02d_recruit_%d" % [7 + shown, shown + 1],
 				head + fwd * 1.4 + side + Vector3(0, 0.15, 0), head)
 		shown += 1
+
+## Steps until a grouped mingler plays a hand gesture from the pack: [group centre, that recruit, clip] (empty if none by limit).
+func _gesture_beat(limit: float) -> Array:
+	const PACK := ["dismiss", "angry_gesture", "happy_gesture", "laugh"]
+	while _t < limit:
+		_crowd.step(STEP)
+		_t += STEP
+		for i in _crowd._minglers.size():
+			var clip := String(_crowd._minglers[i]["director"].current_clip())
+			if clip in PACK and _crowd.mingle.is_grouped(i) and _t > 42.0:
+				var peak := _t + 1.0
+				while _t < peak and String(_crowd._minglers[i]["director"].current_clip()) == clip:
+					_crowd.step(STEP)
+					_t += STEP
+				var g: Dictionary = _crowd.mingle.groups[_crowd.mingle.agents[i]["group"]]
+				var m: Node3D = _crowd._minglers[i]["anchor"]
+				return [Vector3(g["center"].x, 0, g["center"].y), m.global_position, clip]
+	return []
+
 
 func _run_to(t: float) -> void:
 	while _t < t:

@@ -158,4 +158,6 @@ func _place_minglers() -> void:
 		var p := mingle.position(i)
 		a.position = Vector3(p.x, CombineStations.ground_height(p.x, p.y), p.y)
 		a.rotation.y = mingle.yaw(i)
-		(_minglers[i]["director"] as CombineNpcDirector).set_walking(mingle.is_walking(i))
+		var d: CombineNpcDirector = _minglers[i]["director"]
+		d.schedule.set_grouped(mingle.is_grouped(i))
+		d.set_walking(mingle.is_walking(i))

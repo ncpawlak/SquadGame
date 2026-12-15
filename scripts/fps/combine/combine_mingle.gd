@@ -109,6 +109,12 @@ func is_walking(i: int) -> bool:
 	return agents[i]["state"] == State.WALK
 
 
+## Standing in a group with at least one other member (chats) rather than alone.
+func is_grouped(i: int) -> bool:
+	var a: Dictionary = agents[i]
+	return a["state"] == State.GROUP and groups.has(a["group"]) and (groups[a["group"]]["members"] as Array).size() >= 2
+
+
 ## Groups with at least two members standing in them now.
 func formed_groups() -> int:
 	var n := 0

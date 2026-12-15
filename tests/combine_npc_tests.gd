@@ -12,6 +12,9 @@ const FOLLOWS := {
 	"situp": ["situp_out<"], "sit_floor_a": ["situp_out<"], "sit_floor_b": ["situp_out<"],
 	"situp_out": ["situp", "sit_floor_a", "sit_floor_b"],
 }
+## The Mixamo Gestures Pack Basic + Laughing chat clips the minglers play in groups.
+const GESTURES: Array[StringName] = [&"nod_yes", &"nod_long", &"nod_hard", &"nod_sarcastic", &"acknowledge", &"head_no_b",
+		&"head_no_annoyed", &"head_no_thoughtful", &"dismiss", &"angry_gesture", &"happy_gesture", &"cocky", &"laugh"]
 const FLOOR := ["pushup_in", "pushup", "situp", "sit_floor_a", "sit_floor_b", "situp_out<"]
 
 var _fail := 0
@@ -41,6 +44,7 @@ func _run() -> void:
 	_test_recruit_headgear()
 	_test_mingle()
 	_test_mingle_crowd()
+	_test_group_beats()
 	print("combine_npc_tests: %s" % ("PASS" if _fail == 0 else "%d FAIL" % _fail))
 	quit(1 if _fail > 0 else 0)
 
@@ -365,11 +369,12 @@ func _test_mingle_crowd() -> void:
 	crowd.populate(anchors)
 	_check(crowd.mingle != null and crowd.mingle.agents.size() == 8, "mingle crowd: one mingler per anchor")
 	var clips := {}
+	var chat := {}
 	var walk_ok := true
 	var moved := 0.0
 	var p0 := anchors[0].position
 	var lockstep := true
-	for k in 300:
+	for k in 600:
 		crowd.step(0.1)
 		var standing := {}
 		for i in anchors.size():
@@ -378,6 +383,8 @@ func _test_mingle_crowd() -> void:
 				walk_ok = walk_ok and d.current_clip() == CombineNpcDirector.WALK_CLIP
 			else:
 				clips[d.current_clip()] = true
+				if crowd.mingle.is_grouped(i) and d.current_clip() in GESTURES:
+					chat[d.current_clip()] = true
 				standing[d.current_clip()] = true
 		if standing.size() >= 2:
 			lockstep = false
@@ -386,6 +393,42 @@ func _test_mingle_crowd() -> void:
 	_check(moved > 1.0, "mingle crowd: anchors move with the walks")
 	_check(walk_ok, "mingle crowd: walkers play %s" % CombineNpcDirector.WALK_CLIP)
 	_check(clips.size() >= 4 and not lockstep, "mingle crowd: idle/chat clips vary across recruits %s" % [clips.keys()])
+	_check(chat.size() >= 2, "mingle crowd: grouped recruits play the gesture pack %s" % [chat.keys()])
 	crowd.free()
 	for mk in anchors:
 		mk.free()
+
+## The mingler's beats: in a group he agrees, disagrees and reacts from the whole gesture pack; alone he only plays
+## the solo pool (weight shift, look away, ...), never a chat gesture.
+func _test_group_beats() -> void:
+	var group_pool := _pool_clips(&"mingling_prospect", "beats")
+	var solo_pool := _pool_clips(&"mingling_prospect", "solo_beats")
+	var seen := {true: {}, false: {}}
+	for grouped in [true, false]:
+		for seed_value in 4:
+			var s := CombineNpcSchedule.new(&"mingling_prospect", seed_value, _clips)
+			s.set_grouped(grouped)
+			for frame in 30 * 240:
+				var c := s.advance(0.0 if frame == 0 else 1.0 / 30.0)
+				if not c.is_empty() and c["beat"]:
+					seen[grouped][c["clip"]] = true
+	var stray := []
+	for c in seen[false]:
+		if not c in solo_pool:
+			stray.append(c)
+	_check(stray.is_empty() and seen[false].has(&"look_away") and seen[false].has(&"weight_shift"),
+			"mingle beats: alone, only the solo pool (look away, weight shift) %s %s" % [seen[false].keys(), stray])
+	var off_pool: Array = seen[true].keys().filter(func(c): return not c in group_pool)
+	var pack: Array = seen[true].keys().filter(func(c): return c in GESTURES)
+	_check(off_pool.is_empty() and pack.size() >= 8,
+			"mingle beats: in a group, the chat pool with %d gesture-pack clips %s %s" % [pack.size(), pack, off_pool])
+	_check(CombineNpcSchedule.clips_of(&"mingling_prospect").has(&"weight_shift"), "mingle: weight shift in the idles")
+
+
+func _pool_clips(role_id: StringName, key: String) -> Array:
+	var out := []
+	for e in CombineNpcSchedule.ROLES[role_id].get(key, []):
+		for s in e["chain"]:
+			for c in (s["c"] if s["c"] is Array else [s["c"]]):
+				out.append(StringName(c))
+	return out

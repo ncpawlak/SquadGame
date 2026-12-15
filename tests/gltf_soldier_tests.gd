@@ -70,7 +70,7 @@ func _run() -> void:
 	_check(tris >= 36000, "full-resolution mesh kept (%d tris)" % tris)
 	_check(RenderingServer.mesh_get_surface(mi.mesh.get_rid(), 0).get("lods", []).size() == 0, "no generated LODs")
 	var anim: AnimationPlayer = rig.find_children("*", "AnimationPlayer", true, false)[0]
-	_check(anim.get_animation_list().size() == 119, "119 clips (got %d)" % anim.get_animation_list().size())
+	_check(anim.get_animation_list().size() == 136, "136 clips (got %d)" % anim.get_animation_list().size())
 	_combine_clips(anim, skel)
 	var wu := anim.get_animation(GltfSoldierModel.WALK_UNARMED)
 	_check(wu != null and wu.loop_mode != Animation.LOOP_NONE and float(wu.get_meta("speed", 0.0)) > 0.5,

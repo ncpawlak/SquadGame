@@ -6,7 +6,8 @@ extends RefCounted
 ## A role (ROLES) has weighted **activities** (chains of steps played back to back, e.g. pushup_in, pushup xN,
 ## pushup_out), weighted **beats** (short chains such as a nod) every GAP seconds, an optional **intro** played once,
 ## **events** (one-off reactions to the player: player_good_rep, player_bad_rep) and **modes** (activities that replace
-## the pool while an event is on, e.g. player_at_table). A step:
+## the pool while an event is on, e.g. player_at_table). A role may add **solo_beats**, played instead of its beats while
+## the NPC stands alone (set_grouped false). A step:
 ##   c     clip, or an Array of clips picked at random
 ##   n     plays (int or [min, max]); a loop clip plays as one cue of n lengths, a one-shot as n restarts
 ##   hold  [min, max] seconds of a loop clip, starting at a random point of it
@@ -114,24 +115,36 @@ const ROLES := {
 		],
 	},
 	# A recruit milling about the concourse between drills (CombineMingle walks him and groups him; the director plays
-	# walk_unarmed while he walks). Standing, he idles and chats: nods, head shakes, shrugs, explains, points.
+	# walk_unarmed while he walks). In a group (set_grouped) he chats: agrees, disagrees and reacts ("beats"); standing
+	# alone he only shifts his weight and looks about ("solo_beats").
 	&"mingling_prospect": {
 		"gap": Vector2(2.5, 6.0),
 		"activities": [
 			{"w": 4.0, "chain": [{"c": "breathing_idle", "hold": [6.0, 14.0], "beats": true}]},
+			{"w": 2.0, "chain": [{"c": "weight_shift", "hold": [5.0, 12.0], "beats": true}]},
 			{"w": 1.0, "chain": [{"c": "standby_look_around"}]},
 			{"w": 1.0, "chain": [{"c": "standby_bored"}]},
 			{"w": 1.0, "chain": [{"c": "standby_shoulder_rub"}]},
 			{"w": 1.0, "chain": [{"c": "standby_neck_stretch"}]},
 		],
 		"beats": [
-			{"w": 3.0, "chain": [{"c": "nod"}]},
-			{"w": 2.0, "chain": [{"c": "head_no"}]},
+			{"w": 4.0, "chain": [{"c": ["nod", "nod_yes", "nod_long", "nod_hard", "acknowledge"]}]},
+			{"w": 3.0, "chain": [{"c": ["head_no", "head_no_b", "head_no_annoyed", "head_no_thoughtful"]}]},
+			{"w": 1.0, "chain": [{"c": "nod_sarcastic"}]},
 			{"w": 2.0, "chain": [{"c": "shrug"}]},
-			{"w": 3.0, "chain": [{"c": "explain"}]},
+			{"w": 3.0, "chain": [{"c": ["explain", "happy_gesture"]}]},
 			{"w": 1.0, "chain": [{"c": "point"}]},
-			{"w": 1.0, "chain": [{"c": "cheer_clap", "n": 2}]},
-			{"w": 1.0, "chain": [{"c": "standby_look_around"}]},
+			{"w": 1.0, "chain": [{"c": "dismiss"}]},
+			{"w": 1.0, "chain": [{"c": "cocky"}]},
+			{"w": 0.5, "chain": [{"c": "angry_gesture"}]},
+			{"w": 1.5, "chain": [{"c": "laugh"}]},
+			{"w": 0.5, "chain": [{"c": "cheer_clap", "n": 2}]},
+		],
+		"solo_beats": [
+			{"w": 3.0, "chain": [{"c": "look_away"}]},
+			{"w": 3.0, "chain": [{"c": "weight_shift", "hold": [3.0, 6.0]}]},
+			{"w": 2.0, "chain": [{"c": "standby_look_around"}]},
+			{"w": 1.0, "chain": [{"c": "relieved_sigh"}]},
 		],
 		"events": {
 			&"player_good_rep": [{"w": 1.0, "chain": [{"c": "cheer_clap", "n": [2, 3]}]}],
@@ -154,6 +167,7 @@ var _intro_done := false
 var _modes: Array[StringName] = []
 var _last := {}                 # pool key -> index of the chain picked last time (never twice running)
 var _first := true
+var grouped := false         # standing with others: the role's "beats"; alone, its "solo_beats" if it has them
 
 
 ## `clips` maps each clip name to [length in seconds, loops] (CombineNpcDirector.clip_table reads it off a model).
@@ -191,7 +205,7 @@ static func chains_of(role_id: StringName) -> Array:
 	var out := []
 	if d.has("intro"):
 		out.append(d["intro"])
-	for key in ["activities", "beats"]:
+	for key in ["activities", "beats", "solo_beats"]:
 		for e in d.get(key, []):
 			out.append(e["chain"])
 	for key in ["events", "modes"]:
@@ -222,7 +236,7 @@ func advance(dt: float) -> Dictionary:
 		_beat_in -= dt
 	_left -= dt
 	if _beat_in <= 0.0 and _def.has("beats") and _modes.is_empty() and _cue.get("beats", false) and _left > MIN_HOLD:
-		_cut_in(_pick(_def["beats"], "beats"))
+		_cut_in(_pick(_beat_pool(), _beat_key()))
 	var started := {}
 	while _left <= 0.0:
 		_cue = _next()
@@ -264,6 +278,19 @@ func interrupt() -> void:
 ## A random start point of `clip` (s), from this schedule's numbers.
 func random_offset(clip: StringName) -> float:
 	return _offset(clip) if _clips.has(clip) else 0.0
+
+
+## In a group (chat beats) or standing alone (the role's "solo_beats", when it has them).
+func set_grouped(on: bool) -> void:
+	grouped = on
+
+
+func _beat_key() -> String:
+	return "solo_beats" if not grouped and _def.has("solo_beats") else "beats"
+
+
+func _beat_pool() -> Array:
+	return _def[_beat_key()]
 
 
 ## Seconds between beats: the role's "gap" or GAP.
@@ -318,7 +345,7 @@ func _refill() -> void:
 		return
 	if _def.has("beats") and _beat_in <= 0.0:
 		_beat_in = _roll(_gap())
-		_queue.append_array(_expand(_pick(_def["beats"], "beats"), true))
+		_queue.append_array(_expand(_pick(_beat_pool(), _beat_key()), true))
 		return
 	_queue.append_array(_expand(_pick(_def["activities"], "activities"), false))
 
