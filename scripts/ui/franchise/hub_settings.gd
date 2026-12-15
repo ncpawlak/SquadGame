@@ -184,6 +184,33 @@ func _settings_view(v: VBoxContainer) -> void:
 			if hub.viewer is MatchViewer3D:
 				(hub.viewer as MatchViewer3D).set_camo(hub.season.settings.viewer_camo)   # applied live
 			hub.refresh())
+	if career:
+		_look_rows(add)
 	add.call("Debug Sim Tools", "", "Single matches, batch sims and a raw ratings sandbox.", hub.app.open_debug)
 	add.call("Main Menu", "", "Back to the title screen. Your %s stays loaded." % noun.to_lower(), hub.app.show_title)
 	first.focus_entered.emit()
+
+
+## Career only: how PLAY feels (PilotInput), keyboard / mouse and gamepad.
+func _look_rows(add: Callable) -> void:
+	var st: FranchiseSettings = hub.season.settings
+	add.call("Mouse Sensitivity", "%.2fx" % st.look_sensitivity,
+		"How fast the mouse turns your soldier when you PLAY a match. Press to cycle 0.5x to 2x.",
+		func():
+			st.look_sensitivity = PilotInput.next_sens(st.look_sensitivity)
+			hub.refresh())
+	add.call("Gamepad Sensitivity", "%.2fx" % st.pad_sensitivity,
+		"How fast the right stick turns your soldier when you PLAY with a controller. Press to cycle 0.5x to 2x.",
+		func():
+			st.pad_sensitivity = PilotInput.next_sens(st.pad_sensitivity)
+			hub.refresh())
+	add.call("Invert Look", "ON" if st.invert_look else "OFF",
+		"On: pushing the mouse or the right stick up looks down. Press to switch.",
+		func():
+			st.invert_look = not st.invert_look
+			hub.refresh())
+	add.call("Aim Assist", "ON" if st.aim_assist else "OFF",
+		"Controller only: the right stick slows down while your crosshair is over an enemy, so it is easier to stay on him. It never moves your aim for you. Press to switch.",
+		func():
+			st.aim_assist = not st.aim_assist
+			hub.refresh())

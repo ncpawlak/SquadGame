@@ -49,8 +49,7 @@ var _content: MarginContainer
 var _scroll: ScrollContainer
 var _root: VBoxContainer
 ## Live match viewer overlay while watching the user's match (hub root hidden meanwhile).
-var viewer: Control = null  # MatchViewer (2D map) or MatchViewer3D
-var play_runner: Node = null
+var viewer: Control = null  # MatchViewer (2D map) or MatchViewer3D (also career PLAY, piloted)
 ## True while a loading screen is up (week sims, Sim To, new season); hub input is ignored.
 var simming := false
 var _hdr: HubHeader
@@ -517,7 +516,12 @@ func _on_matchup_page() -> bool:
 func watch_match(m: ScheduledMatch) -> void:
 	if viewer or m.is_played() or _roster_blocked():
 		return
-	# The 3D broadcast is the only match viewer players see (the 2D map, MatchViewer, is kept in the code but not offered).
+	_open_match_viewer(m, -1)
+
+
+## The 3D broadcast of `m` with the franchise's viewer settings (the only match viewer players see; the 2D map, MatchViewer,
+## is kept in the code but not offered). `pilot_id` >= 0: career PLAY, that soldier is the person's (PilotMode).
+func _open_match_viewer(m: ScheduledMatch, pilot_id: int) -> void:
 	var v3 := MatchViewer3D.new()
 	v3.auto_quality = season.settings.viewer_auto_quality
 	v3.low_quality = false if v3.auto_quality else season.settings.viewer_low_quality   # Auto always starts on High
@@ -530,6 +534,7 @@ func watch_match(m: ScheduledMatch) -> void:
 		season.settings.viewer_low_quality = low
 		season.settings.viewer_auto_quality = false)   # picking by hand turns Auto off
 	v3.uniform_changed.connect(func(on: bool): season.settings.viewer_camo = on)
+	v3.pilot_id = pilot_id
 	viewer = v3
 	TeamKit.choice = outfit_picks.duplicate()
 	viewer.setup(m)
@@ -586,31 +591,13 @@ func play_block_reason(m: ScheduledMatch) -> String:
 	return ""
 
 
-## Play the user's match in first person; the 3D result is the real result and the rest of the week is simmed after.
+## Play the user's match: the 3D broadcast with the person driving his career soldier over the shoulder (PilotMode). The coach
+## makes the subs; benched he watches until he is back on. The result is the real result and the rest of the week is simmed.
 func play_match(m: ScheduledMatch) -> void:
-	if viewer or play_runner or m.is_played() or _roster_blocked() or play_block_reason(m) != "":
+	if viewer or m.is_played() or _roster_blocked() or play_block_reason(m) != "":
 		return
-	_root.visible = false
-	_bg.visible = false  # the team-gradient backdrop would cover the 3D scene
-	TeamKit.choice = outfit_picks.duplicate()
-	play_runner = FpsMatchRunner.launch(self, m, _on_play_finished.bind(m), season.player, play_options())
-
-
-## The franchise presentation settings for a played match: the 3D arena (off where the 3D viewer is off, e.g. the web build's
-## default), its quality tier, the broadcast intro and the victory screen.
-func play_options() -> Dictionary:
-	var low: bool = season.settings.viewer_low_quality and not season.settings.viewer_auto_quality
-	return {"arena3d": season.settings.viewer_3d,
-		"quality": Arena3D.Quality.LOW if low else Arena3D.default_quality,
-		"season": season, "intro": season.settings.viewer_intro, "victory": true}
-
-
-func _on_play_finished(r: MatchResult, m: ScheduledMatch) -> void:
-	m.set_live_result(r)
-	play_runner = null
-	_bg.visible = true
-	_root.visible = true
-	sim_week()
+	PilotInput.apply(season.settings)
+	_open_match_viewer(m, season.player.id)
 
 
 func _on_viewer_finished(r: MatchResult, m: ScheduledMatch) -> void:
