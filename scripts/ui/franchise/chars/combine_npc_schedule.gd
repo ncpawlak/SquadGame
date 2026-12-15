@@ -186,8 +186,8 @@ const ROLES := {
 			&"table_laugh": [{"w": 1.0, "chain": [{"c": "sit_laugh"}]}],
 		},
 	},
-	# A Shoot House instructor: stands on his spot out of the firing lanes and only gestures. Never the RO's directing
-	# clips, which carry him up to 3 m forward (into a room's lanes).
+	# A Shoot House instructor: stands on his spot out of the firing lanes and only gestures (no directing loops: even
+	# pinned in place, their pacing steps read as walking into a room's lanes).
 	&"house_instructor": {
 		"activities": [{"w": 1.0, "chain": [{"c": "breathing_idle", "hold": [8.0, 20.0], "beats": true}]}],
 		"beats": [
@@ -203,6 +203,8 @@ const ROLES := {
 }
 ## Roles that carry the rifle (the rest walk with it hidden).
 const ARMED_ROLES: Array[StringName] = [&"booth_shooter", &"lab_prospect"]
+## Clips whose hips walk off the spot, played in place (CombineNpcDirector.pin_in_place): the RO's directing loops.
+const IN_PLACE_CLIPS: Array[StringName] = [&"ro_directing_a", &"ro_directing_b"]
 
 var role: StringName
 var _def: Dictionary

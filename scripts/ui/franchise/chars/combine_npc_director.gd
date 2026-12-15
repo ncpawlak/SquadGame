@@ -41,6 +41,7 @@ static func attach(target: Node3D, role_id: StringName, seed_value: int) -> Comb
 	d._body = target
 	d._walks = actor == null
 	d.schedule = CombineNpcSchedule.new(role_id, seed_value, clip_table(m.animation_player()))
+	pin_in_place(m.animation_player())
 	m.set_directed(CombineNpcSchedule.is_armed(role_id))
 	target.add_child(d)
 	return d
@@ -63,6 +64,25 @@ static func clip_table(anim: AnimationPlayer) -> Dictionary:
 		var a := anim.get_animation(n)
 		out[StringName(n)] = [a.length, a.loop_mode != Animation.LOOP_NONE]
 	return out
+
+
+## Makes CombineNpcSchedule.IN_PLACE_CLIPS in-place: their hips keep the first key's ground (x, z) all clip long, so
+## the gestures stay but the root no longer paces off the anchor (the Range RO's goalkeeper-directing clips walk the
+## hips up to 3.2 m forward and back). Edits the shared library once; idempotent.
+static func pin_in_place(anim: AnimationPlayer) -> void:
+	for c in CombineNpcSchedule.IN_PLACE_CLIPS:
+		var a := anim.get_animation(c) if anim.has_animation(c) else null
+		if a == null:
+			continue
+		for i in a.get_track_count():
+			if a.track_get_type(i) != Animation.TYPE_POSITION_3D or not String(a.track_get_path(i)).ends_with("Hips"):
+				continue
+			if a.track_get_key_count(i) == 0:
+				continue
+			var at: Vector3 = a.track_get_key_value(i, 0)
+			for k in a.track_get_key_count(i):
+				var v: Vector3 = a.track_get_key_value(i, k)
+				a.track_set_key_value(i, k, Vector3(at.x, v.y, at.z))
 
 
 func _process(delta: float) -> void:
