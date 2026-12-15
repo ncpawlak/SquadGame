@@ -152,12 +152,7 @@ static func concourse() -> Dictionary:
 	]
 	var labels: Array = [
 		_label(Vector3(0, 9.2, -19.1), "PSL COMBINE  -  LEADERBOARD", 48, false, Color(1, 0.8, 0.2)),
-		_label(Vector3(0, 6.8, -19.1), "1  RVS 91.2  PROJ RD 1\n2  KMB 88.0  PROJ RD 1\n3  YOU --.-  PROJ RD ?", 40, false, C_WHITE),
-		_label(Vector3(-12, 2.2, 15.5), "CHECK-IN / SIM", 36, true),
-		_label(Vector3(12.5, 2.0, 12), "SCOUT TABLES", 36, true),
-		_label(Vector3(-4.2, 0.8, -5), "WARM-UP", 32, true),
-		_label(Vector3(-15, 1.9, -15.5), "RELOAD PRACTICE", 28, true),
-		_label(Vector3(0, 6.0, 4), "CONCOURSE", 72, true, C_TITLE),
+		_label(Vector3(0, 6.2, -19.1), "1  RVS 91.2  PROJ RD 1\n2  KMB 88.0  PROJ RD 1\n3  YOU --.-  PROJ RD ?", 40, false, C_WHITE),
 	]
 	var anchors := {
 		"hub_center": Vector2(0, 4), "player_spawn": Vector2(-12, 11), "check_in": Vector2(-12, 14),
@@ -236,14 +231,12 @@ static func _range() -> Dictionary:
 	}
 	var boxes: Array = [_rack(anchors["arms_rack"], true), _rack(anchors["return_rack"], true)]
 	var marks: Array = []
-	var labels: Array = [_label(Vector3(-49, 8, -42), "1  MARKSMANSHIP RANGE", 80, true, C_TITLE)]
 	for i in booth_x.size():
 		anchors["booth_%d" % i] = Vector2(booth_x[i], -13.5)
 	for d in [10, 25, 50]:
 		var z: float = line_z - d
 		anchors["target_row_%d" % d] = Vector2(-48, z)
 		marks.append(_mark(Vector2(-49, z), Vector2(58, 0.25), C_WHITE))
-		labels.append(_label(Vector3(-72, 1.5, z), "%d m" % d, 64, true, C_WHITE))
 		for i in booth_x.size():
 			var x: float = booth_x[i]
 			anchors["target_%d_%d" % [d, i]] = Vector3(x, 1.4, z)
@@ -265,7 +258,7 @@ static func _range() -> Dictionary:
 		"loop": [Vector2(-20, -10), Vector2(-24, -10), Vector2(-48, -10), Vector2(-48, -13.5), Vector2(-48, -10),
 			Vector2(-70, -10), Vector2(-70, -5), Vector2(-24, -5), Vector2(-20, -5)],
 		"tasks": ["start_mark"],
-		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, "labels": labels, "npc": npc,
+		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, "labels": [], "npc": npc,
 		"shot": {"eye": Vector3(-24, 16, 6), "look": Vector3(-50, 0, -36)},
 	}
 
@@ -296,11 +289,6 @@ static func _lab() -> Dictionary:
 		_mark(Vector2(-50, 23.5), Vector2(0.2, 14), C_WHITE),                    # trolley rail
 		_mark(Vector2(-34, 28.8), Vector2(0.2, 23), Color(0.7, 0.7, 0.7)),
 	]
-	var labels: Array = [
-		_label(Vector3(-41, 8, 28), "2  WEAPONS LAB", 80, true, C_TITLE),
-		_label(Vector3(-30, 2.0, 2.8), "a  RELOAD BAY", 30, true), _label(Vector3(-50, 2.0, 18), "b  BENCH 15 m", 30, true),
-		_label(Vector3(-34, 2.4, 18), "c  KNEEL + PLATE 25 m", 30, true),
-	]
 	var npc: Array = [
 		_npc(Vector2(-42, 3.5), ROLE_STANDING_SCOUT, Vector2(-30, 4), {"station": "lab"}),
 		_npc(Vector2(-42, 12.5), ROLE_STANDING_SCOUT, Vector2(-50, 15.5), {"station": "lab"}),
@@ -311,7 +299,7 @@ static func _lab() -> Dictionary:
 		"loop": [Vector2(-20, 6.5), Vector2(-30, 6.5), Vector2(-58, 6.5), Vector2(-58, 15), Vector2(-50, 15.5),
 			Vector2(-34, 15.5), Vector2(-20, 13.5)],
 		"tasks": ["reload_bay", "bench", "kneel_spot"],
-		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, "labels": labels, "npc": npc,
+		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, "labels": [], "npc": npc,
 		"shot": {"eye": Vector3(-10, 24, 34), "look": Vector3(-42, 0, 18)},
 	}
 
@@ -348,11 +336,6 @@ static func _gauntlet() -> Dictionary:
 		boxes.append(_cone(c))
 	for i in 6:
 		boxes.append(_cone(Vector2(80.0 if i % 2 == 0 else 84.0, -44.0 + i * 3.5)))
-	var labels: Array = [
-		_label(Vector3(55, 8, -40), "3  GAUNTLET", 80, true, C_TITLE),
-		_label(Vector3(52, 2.2, dash_z - 3), "a  40 m DASH", 36, true), _label(Vector3(86, 2.2, -36), "b  CONES", 36, true),
-		_label(Vector3(56, 2.2, -17.5), "c  SLED 20 m (push home)", 36, true),
-	]
 	var npc: Array = [
 		_npc(Vector2(72, -59), ROLE_STANDING_SCOUT, Vector2(72, dash_z), {"station": "gauntlet", "activity": "stopwatch"}),
 		_npc(Vector2(76, -61), ROLE_STANDING_SCOUT, Vector2(72, dash_z), {"station": "gauntlet"}),
@@ -365,7 +348,7 @@ static func _gauntlet() -> Dictionary:
 			Vector2(72, dash_z), Vector2(82, -58), Vector2(82, -22), Vector2(66, -12), Vector2(46, -12), Vector2(34, -6),
 			Vector2(20, -6)],
 		"tasks": ["dash_start", "dash_finish", "cones_start", "cones_finish", "sled_start", "sled_finish"],
-		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, "labels": labels, "npc": npc,
+		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, "labels": [], "npc": npc,
 		"shot": {"eye": Vector3(14, 30, 6), "look": Vector3(58, 0, -38)},
 	}
 
@@ -396,14 +379,6 @@ static func _shoot_house() -> Dictionary:
 	for r in [[Vector3(0, 3.8, 19.6), Vector3(13, 1.0, 0.06)], [Vector3(0, 3.8, 38.4), Vector3(13, 1.0, 0.06)],
 			[Vector3(-6.4, 3.8, 29), Vector3(0.06, 1.0, 19)], [Vector3(6.4, 3.8, 29), Vector3(0.06, 1.0, 19)]]:
 		boxes.append(_box(r[0], r[1], C_STEEL, false))
-	var labels: Array = [
-		_label(Vector3(0, 8, 47), "4  SHOOT HOUSE", 80, true, C_TITLE),
-		_label(Vector3(0, 5.0, 29), "SCOUT CATWALK", 32, true),
-	]
-	var texts := ["R1", "R2", "R3 buddy", "R4 sim rounds", "R5 shoot / no-shoot"]
-	for i in 5:
-		var p: Vector2 = anchors["room_%d" % (i + 1)]
-		labels.append(_label(Vector3(p.x, 3.6, p.y + 3.0), texts[i], 32, true))
 	var npc: Array = [
 		_npc(Vector2(-3, 26), ROLE_STANDING_SCOUT, Vector2(-12, 29), {"station": "shoot_house", "y": 3.25}),
 		_npc(Vector2(3, 33), ROLE_STANDING_SCOUT, Vector2(12, 29), {"station": "shoot_house", "y": 3.25}),
@@ -414,7 +389,7 @@ static func _shoot_house() -> Dictionary:
 		"loop": [Vector2(-12, 20), Vector2(-12, 23.5), Vector2(-12, 29), Vector2(-12, 38), Vector2(-12, 47), Vector2(-6, 47),
 			Vector2(0, 47), Vector2(6, 47), Vector2(12, 47), Vector2(12, 38), Vector2(12, 29), Vector2(12, 20)],
 		"tasks": ["room_1", "room_2", "room_3", "room_4", "room_5"],
-		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": [], "labels": labels, "npc": npc,
+		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": [], "labels": [], "npc": npc,
 		"shot": {"eye": Vector3(0, 30, 76), "look": Vector3(0, 0, 37)},
 	}
 
@@ -442,11 +417,6 @@ static func _hill() -> Dictionary:
 		var p: Vector2 = a + Vector2(cos(ang), sin(ang)) * 6.5
 		anchors["opfor_defend_%d" % i] = p
 		boxes.append(_box(Vector3(p.x, ground_height(p.x, p.y) + 0.5, p.y), Vector3(1.6, 1.0, 0.4), C_PLY, false))
-	var labels: Array = [
-		_label(Vector3(56, 11, 32), "5  HILL", 80, true, C_TITLE),
-		_label(Vector3(a.x, 5.5, a.y), "A", 96, true, C_ORANGE), _label(Vector3(b.x, 3.0, b.y), "B", 96, true, C_RED),
-		_label(Vector3(36, 2.2, 8.5), "a  ASSAULT", 32, true), _label(Vector3(24, 2.2, 50), "RETURN LANE", 32, true),
-	]
 	var rings: Array = [{"pos": a, "radius": 4.0, "color": C_ORANGE}, {"pos": b, "radius": 3.5, "color": C_RED}]
 	var npc: Array = [
 		_npc(Vector2(32, 9.5), ROLE_STANDING_SCOUT, a, {"station": "hill"}),
@@ -458,14 +428,13 @@ static func _hill() -> Dictionary:
 		npc.append(_npc(Vector2(x, dead.y + 6.0), ROLE_OPFOR_OUT, Vector2(x, dead.y),
 			{"station": "hill", "dead_zone": dead, "walk_m": 6.0}))
 	var marks: Array = [_mark(dead, Vector2(12, 8), Color(0.3, 0.3, 0.32))]
-	labels.append(_label(Vector3(dead.x, 2.0, dead.y), "DEAD ZONE", 40, true, C_RED))
 	return {
 		"id": &"hill", "number": 5, "title": "HILL", "group": &"objective", "rifle": true,
 		"floor": C_TURF, "area": area, "entry": anchors["entry_gate"], "exit": anchors["exit_gate"],
 		"loop": [Vector2(20, 6), Vector2(34, 6), Vector2(44, 20), a, b, Vector2(52, 68), Vector2(24, 68), Vector2(24, 15),
 			Vector2(20, 15)],
 		"tasks": ["attack_lane", "hill_ring_a", "hill_ring_b", "return_lane"],
-		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, "labels": labels, "npc": npc,
+		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, "labels": [], "npc": npc,
 		"rings": rings, "mounds": [HILL_BERM],
 		"shot": {"eye": Vector3(96, 26, 84), "look": Vector3(52, 0, 34)},
 	}
@@ -487,10 +456,6 @@ static func _ruck() -> Dictionary:
 		var q := p + Vector2(signf(p.x), signf(p.y)) * 2.6
 		boxes.append(_box(Vector3(q.x, 1.5, q.y), Vector3(0.1, 3.0, 0.1), C_STEEL, false))
 		boxes.append(_box(Vector3(q.x, 2.7, q.y + 0.5), Vector3(0.04, 0.6, 1.0), C_ORANGE, false))
-	var labels: Array = [
-		_label(Vector3(0, 6, -50), "RUCK GATE", 64, true, C_TITLE),
-		_label(Vector3(6, 3, -80), "RUCK TRACK  -  1 lap, out and back through the same gate", 40, true, C_ORANGE),
-	]
 	return {
 		"id": &"ruck", "number": 6, "title": "RUCK TRACK", "group": &"athletics", "rifle": false,
 		"floor": C_CONCOURSE, "area": area, "entry": anchors["entry_gate"], "exit": anchors["exit_gate"],
@@ -498,7 +463,7 @@ static func _ruck() -> Dictionary:
 			Vector2(95, 80), Vector2(95, -80), Vector2(2.5, -80), Vector2(2.5, -20)],
 		"tasks": ["start_mark", "checkpoint_0", "checkpoint_1", "checkpoint_2", "checkpoint_3", "track_finish"],
 		"extra_gaps": [Vector2(-2.5, -77), Vector2(2.5, -77)],
-		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": [], "labels": labels, "npc": [],
+		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": [], "labels": [], "npc": [],
 		"shot": {"eye": Vector3(0, 16, -24), "look": Vector3(0, 0, -80)},
 	}
 

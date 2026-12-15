@@ -4,21 +4,30 @@ extends Node3D
 ## soldier, over the shoulder (PilotBody). The old first-person drills (scripts/fps/drills) stay as they are; this is a
 ## separate entry scene.
 ## Run: godot --path . res://scenes/fps/combine/combine_range_slice.tscn
-##   You start in the concourse, unarmed. Walk through the IN 1 gate: the arms rack issues your rifle.
-##   Walk behind the firing line to booth 3 (the glowing mark), press E: the RO calls the range hot and the 10 m row
-##   pops, then 25 m, then 50 m (SHORT / MEDIUM / LONG accuracy). The scout card follows: Again / Practice / Concourse.
-##   Walk the rear walkway to the OUT 1 gate: the return rack takes the rifle. The jumbotron has the live leaderboard.
-##   WASD move  Shift sprint  mouse look  RMB aim  LMB fire  Q shoulder  E interact  Esc free the mouse
+##   You start in the concourse, unarmed. The COMBINE DAY checklist (left) and numbered markers show the stations; Tab
+##   tracks the next one. At the Range entry the approach card offers E Enter (a scored try) or Hold E Practice. The
+##   doors seal behind you, the RO briefs you; E at the arms rack picks up a rifle. On booth 3's glowing mark press E:
+##   the RO calls the range hot (the try is spent now) and the 10 m row pops, then 25 m, then 50 m (SHORT / MEDIUM /
+##   LONG accuracy). The scout card follows: Again / Practice / Concourse. E at the exit rack returns the rifle and the
+##   doors open. Esc pauses: Abort rep is free before range hot and costs the try after. The jumbotron has the board.
+##   WASD move  Shift sprint  mouse look  RMB aim  LMB fire  Q shoulder  E interact  Tab track  Esc pause
 
 signal rep_finished(reps: Array)
 signal armed_changed(armed: bool)
 
-enum Mode { ROAM, RACK, REP, CARD }
+enum Mode { ROAM, RACK, REP, CARD, BEAT }
 
 const STATION := &"range"
 const PLAYER_BOOTH := 2
 const RACK_REACH := 3.2
 const MARK_REACH := 1.2
+## The approach card shows within this of a station entry; Hold E this long enters as practice.
+const APPROACH_REACH := 3.0
+const HOLD_SECS := 0.6
+## The short beat while the doors seal behind him.
+const BEAT_SECS := 0.8
+const BRIEFING := "Rifle from the rack, then booth 3 on the glowing mark and press E. Three strings, 10 m, 25 m, then 50 m: " + \
+	"speed and bullseyes count. Rack the rifle at the exit when you're done."
 const RACK_CLIP := &"rack_pickup"
 ## rack_pickup (Mixamo "Picking Up") is 4.1 s: bent over by 1.0 s, hands lowest at the low rack ~1.8-2.2 s, upright
 ## holding at chest height by 4.0 s. Played at RACK_RATE; the return rack plays it backwards.
@@ -63,14 +72,15 @@ var hot_beacon: MeshInstance3D
 var last_reps: Array[Dictionary] = []
 var reps_done := 0
 
-var hud: CanvasLayer
-var status_label: Label
-var banner_label: Label
-var string_label: Label
-var prompt_label: Label
-var toast_label: Label
-var crosshair: Label
-var _toast_t := 0.0
+var hud: CombineFacilityHud
+var objectives: CombineObjectives
+var paused := false
+## The try shown in the steps widget ("Try 2 of 3").
+var visit_try := 0
+var _beat_t := 0.0
+var _e_down := false
+var _e_hold := 0.0
+var _hud_sig := ""
 var _rack_t := 0.0
 var _rack_arming := false
 var _rack_swapped := false
@@ -90,17 +100,20 @@ func _ready() -> void:
 	facility = CombineFacility.create(false, false, spawn_npcs)
 	add_child(facility)
 	day = CombineDay.make(Combine.make(&"marksman", soldier.age), seed_value, _player_name(), 12)
+	objectives = CombineObjectives.new(day)
 	_hide_lane_props()
 	_build_targets()
 	_build_lights()
 	_build_mark()
 	_build_rack_rifles()
 	_build_body()
-	_build_hud()
+	hud = CombineFacilityHud.new()
+	add_child(hud)
+	hud.resume_pressed.connect(set_paused.bind(false))
+	hud.abort_pressed.connect(abort_rep)
 	var j := facility.attach_jumbotron()
 	if j != null:
 		j.board.set_rows(day.leaderboard(BOARD_PROGRESS), false)
-	_refresh_boards()
 	set_row_light(-1)
 	go_concourse()
 
@@ -121,7 +134,15 @@ func _process(delta: float) -> void:
 
 ## One frame of the slice (tests call it directly; the body steps itself when self_driven).
 func tick(delta: float) -> void:
+	if paused:
+		_update_hud(0.0)
+		return
 	_clock += delta
+	if _e_down:
+		_e_hold += delta
+		if _e_hold >= HOLD_SECS:
+			_e_down = false
+			approach_enter(true)
 	if body != null and not body.self_driven:
 		body.step(delta)
 		# At a rack PilotBody sends no aim point, so his (top_level) model would keep its old heading: face the rack.
@@ -134,6 +155,14 @@ func tick(delta: float) -> void:
 			_rack(delta)
 		Mode.REP:
 			_handle(rep.advance(delta))
+		Mode.BEAT:
+			_beat_t += delta
+			if _beat_t >= BEAT_SECS:
+				body.lock_movement = false
+				mode = Mode.ROAM
+				hud.show_briefing("Range Officer" + ("  ·  practice" if objectives.practice else ""), BRIEFING)
+	if hud.briefing.visible and mode == Mode.ROAM and Vector2(body.velocity.x, body.velocity.z).length() > 0.6:
+		hud.briefing.visible = false
 	_update_hud(delta)
 
 
@@ -204,13 +233,19 @@ func at_mark() -> bool:
 
 
 func _roam() -> void:
-	if not body.armed and near_arms_rack():
-		start_rack(true)
-	elif body.armed and near_return_rack():
-		start_rack(false)
+	if objectives.active == &"" and walked_in():
+		enter_station(day.tries_left(STATION) <= 0, false)
+	elif objectives.active == STATION and body.armed and at_mark() and not objectives.is_done(&"booth"):
+		objectives.tick(&"booth")
 	elif body.armed and in_concourse():
 		_set_armed(false)   # range rifles never leave the range
 		toast("Rifle checked back in - range rifles stay on the range.")
+
+
+## He walked through the open Range entry without the approach card's E (counts the same as E).
+func walked_in() -> bool:
+	var e := anchor2("entry_gate")
+	return pos2().distance_to(e) < 2.5 and (pos2() - e).dot(CombineStations.inward(e)) < -0.4
 
 
 ## The rack sequence: the pickup clip (backwards when returning), the rifle changing hands part way.
@@ -278,20 +313,162 @@ func finish_rack() -> void:
 	body.end_override()
 	body.lock_movement = false
 	mode = Mode.ROAM
+	if objectives.active == STATION:
+		if _rack_arming:
+			objectives.tick(&"rifle")
+		else:
+			objectives.tick(&"return")
+			finish_station()
 
 
-func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).physical_keycode == KEY_E:
-		if interact():
-			get_viewport().set_input_as_handled()
+func _input(event: InputEvent) -> void:
+	if not (event is InputEventKey) or event.echo:
+		return
+	var key := (event as InputEventKey).physical_keycode
+	if key == KEY_E and not event.pressed:
+		if _e_down:
+			_e_down = false
+			approach_enter(false)
+		return
+	if not event.pressed:
+		return
+	var used := false
+	match key:
+		KEY_ESCAPE:
+			used = objectives.active != &""
+			if used:
+				set_paused(not paused)
+		KEY_TAB:
+			used = objectives.active == &"" and not paused
+			if used:
+				objectives.cycle()
+		KEY_E:
+			if paused:
+				return
+			if hud.briefing.visible:
+				hud.briefing.visible = false
+				used = true
+			elif approach_station() != &"":
+				used = true
+				if objectives.approach(approach_station())["practice_only"]:
+					approach_enter(true)
+				else:
+					_e_down = true
+					_e_hold = 0.0
+			else:
+				used = interact()
+	if used:
+		get_viewport().set_input_as_handled()
 
 
-## E: at the glowing mark with a rifle, starts a rep (practice once the tries are used). True when it did something.
+## E inside the Range: the arms rack (unarmed), the return rack (armed, strings done), or the glowing mark (armed).
+## True when it did something.
 func interact() -> bool:
-	if mode != Mode.ROAM or not at_mark() or not body.armed:
+	if mode != Mode.ROAM:
 		return false
-	start_rep(day.tries_left(STATION) <= 0)
+	if not body.armed and near_arms_rack():
+		start_rack(true)
+	elif body.armed and near_return_rack():
+		if objectives.active == STATION and not objectives.is_done(&"string_3"):
+			toast("RO: Shoot your strings before you rack that rifle.")
+			return true
+		start_rack(false)
+	elif at_mark() and body.armed:
+		start_rep(day.tries_left(STATION) <= 0)
+	else:
+		return false
 	return true
+
+
+# --- Station entry / exit ----------------------------------------------------------------------------------
+
+## The station whose entry he is standing at in the concourse (&"" when none): its approach card shows.
+func approach_station() -> StringName:
+	if mode != Mode.ROAM or objectives.active != &"" or not in_concourse():
+		return &""
+	for r in CombineObjectives.ROWS:
+		if facility.anchor(r["id"], "entry_gate") != null and pos2().distance_to(anchor2("entry_gate", r["id"])) < APPROACH_REACH:
+			return r["id"]
+	return &""
+
+
+## The approach card's E (scored, or practice with no tries left) / Hold E (practice). Only the Range is built.
+func approach_enter(practice: bool) -> bool:
+	var id := approach_station()
+	if id == &"":
+		return false
+	if id != STATION:
+		toast("%s opens in a later build." % CombineObjectives.row_def(id)["name"])
+		return false
+	enter_station(practice or day.tries_left(STATION) <= 0)
+	return true
+
+
+## Into the Range: past the entry (`step_in`), the doors seal behind him after a short beat and the RO briefs him.
+## Entering costs nothing: the try is spent when the range goes hot.
+func enter_station(practice: bool, step_in := true) -> void:
+	objectives.begin(STATION, practice)
+	objectives.tick(&"enter")
+	objectives.track(STATION)
+	visit_try = mini(day.tries_used(STATION) + 1, Combine.TRIES)
+	if step_in:
+		var e := anchor2("entry_gate")
+		var into := -CombineStations.inward(e)
+		teleport(e + into * 2.2, atan2(-into.x, -into.y))
+	facility.set_door(STATION, true, not manual)
+	body.lock_movement = true
+	body.velocity = Vector3.ZERO
+	_beat_t = 0.0
+	mode = Mode.BEAT
+
+
+## The rifle is back on the rack: the doors open and he walks out the exit.
+func finish_station() -> void:
+	facility.set_door(STATION, false, not manual)
+	objectives.end()
+	toast("Range complete. Exit's open - back to the concourse.")
+
+
+## Esc inside a station: the pause menu (Resume / Abort rep).
+func set_paused(on: bool) -> void:
+	paused = on
+	var cost := "Practice: nothing is kept."
+	if day.is_live(STATION):
+		cost = "The range is hot: aborting costs try %d of %d." % [day.tries_used(STATION), Combine.TRIES]
+	elif not objectives.practice:
+		cost = "Free: no try is used until the range goes hot."
+	hud.show_pause(on, cost)
+	if body.capture_mouse:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if on or mode == Mode.CARD else Input.MOUSE_MODE_CAPTURED
+
+
+## Abort rep: free before the range goes hot, the try is forfeited after. Back to the concourse, the rifle racked.
+func abort_rep() -> void:
+	var forfeited := day.is_live(STATION)
+	if forfeited:
+		day.forfeit_rep(STATION)
+	set_paused(false)
+	_close_card()
+	rep = null
+	for row in targets:
+		for t in row:
+			(t as FpsDrillTarget).set_up(false)
+	set_row_light(-1)
+	banner("", Color.WHITE)
+	if mode == Mode.RACK:
+		body.end_override()
+	body.lock_movement = false
+	if body.weapon != null:
+		body.weapon.set_trigger(false)
+	for i in 2:
+		for r: Node3D in rack_rifles[i]:
+			r.visible = i == 0
+	hud.briefing.visible = false
+	facility.set_door(STATION, false, false)
+	objectives.end()
+	go_concourse()
+	body.controls_enabled = true
+	toast("Rep aborted - try %d forfeited." % day.tries_used(STATION) if forfeited else "Rep aborted - no try used.")
 
 
 # --- The rep -----------------------------------------------------------------------------------------------
@@ -301,6 +478,14 @@ func start_rep(practice := false) -> void:
 	if not practice and day.tries_left(STATION) <= 0:
 		practice = true
 	_close_card()
+	if objectives.active != STATION:
+		objectives.begin(STATION, practice)
+	objectives.practice = practice
+	objectives.untick_from(&"string_1")
+	objectives.tick(&"booth")
+	if not practice:
+		visit_try = mini(day.tries_used(STATION) + 1, Combine.TRIES)
+	hud.briefing.visible = false
 	for row in targets:
 		for t in row:
 			(t as FpsDrillTarget).set_up(false)
@@ -319,6 +504,8 @@ func _handle(events: Array[Dictionary]) -> void:
 	for e in events:
 		match e["type"]:
 			"call":
+				if int(e["string"]) == 0 and not rep.practice:
+					day.begin_rep(STATION)   # the try is spent when the range goes hot, not at the door
 				set_row_light(int(e["string"]))
 				banner("RANGE IS HOT  -  %d m" % int(e["row_m"]), LIGHT_HOT)
 				toast("RO: Range is hot. %d meter targets, ten rounds. Stand by." % int(e["row_m"]))
@@ -329,6 +516,7 @@ func _handle(events: Array[Dictionary]) -> void:
 			"drop":
 				(targets[int(e["string"])][int(e["slot"])] as FpsDrillTarget).set_up(false)
 			"string_end":
+				objectives.tick(StringName("string_%d" % (int(e["string"]) + 1)))
 				toast("String %d: %d / %d hits." % [int(e["string"]) + 1, int(e["hits"]), CombineScoring.RANGE_TARGETS])
 				banner("CEASE FIRE", Color(1, 0.8, 0.2))
 			"done":
@@ -353,17 +541,12 @@ func _finish_rep() -> void:
 		mean += float(r["score"])
 	mean /= float(maxi(last_reps.size(), 1))
 	facility.notify_npcs(&"player_good_rep" if mean >= GOOD_REP else &"player_bad_rep")
-	_refresh_boards()
 	if facility.jumbotron() != null:
 		facility.jumbotron().board.set_rows(day.leaderboard(BOARD_PROGRESS))
 	body.weapon.set_trigger(false)
 	body.controls_enabled = false
 	show_card(last_reps)
 	rep_finished.emit(last_reps)
-
-
-func _refresh_boards() -> void:
-	facility.set_board(STATION, day.tries_left(STATION), day.station_score(STATION))
 
 
 # --- Scout card --------------------------------------------------------------------------------------------
@@ -397,7 +580,7 @@ func leave_booth() -> void:
 	body.unpin()
 	body.controls_enabled = true
 	mode = Mode.ROAM
-	toast("Walk the rear walkway to OUT 1 and rack your rifle.")
+	toast("Walk the rear walkway to the exit rack and return your rifle.")
 	if body.capture_mouse:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -535,92 +718,101 @@ func _build_mark() -> void:
 
 # --- HUD ---------------------------------------------------------------------------------------------------
 
-func _hud_label(size: int, color := Color.WHITE) -> Label:
-	var l := Label.new()
-	l.add_theme_font_size_override("font_size", size)
-	l.add_theme_color_override("font_color", color)
-	l.add_theme_color_override("font_outline_color", Color.BLACK)
-	l.add_theme_constant_override("outline_size", 6)
-	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud.add_child(l)
-	return l
-
-
-func _centered(l: Label, top: float, height: float) -> void:
-	l.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	l.offset_top = top
-	l.offset_bottom = top + height
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-
-
-func _build_hud() -> void:
-	hud = CanvasLayer.new()
-	hud.name = "Hud"
-	add_child(hud)
-	status_label = _hud_label(18)
-	status_label.position = Vector2(16, 12)
-	banner_label = _hud_label(44, LIGHT_HOT)
-	_centered(banner_label, 60, 60)
-	string_label = _hud_label(20, Color(0.85, 0.9, 1.0))
-	_centered(string_label, 120, 30)
-	toast_label = _hud_label(20, Color(1, 0.9, 0.6))
-	_centered(toast_label, 160, 30)
-	prompt_label = _hud_label(24, Color(1, 0.85, 0.2))
-	prompt_label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	prompt_label.offset_top = -120
-	prompt_label.offset_bottom = -84
-	prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var help := _hud_label(14, Color(1, 1, 1, 0.7))
-	help.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	help.offset_left = 16
-	help.offset_top = -30
-	help.text = "WASD move   Shift sprint   Mouse look   RMB aim   LMB fire   Q shoulder   E interact   Esc mouse"
-	crosshair = _hud_label(30)
-	crosshair.set_anchors_preset(Control.PRESET_CENTER)
-	crosshair.text = "+"
-	crosshair.offset_left = -10
-	crosshair.offset_top = -22
-
-
 func banner(text: String, color: Color) -> void:
-	if banner_label != null:
-		banner_label.text = text
-		banner_label.add_theme_color_override("font_color", color)
+	if hud != null:
+		hud.banner(text, color)
 
 
 func toast(text: String, secs := 3.5) -> void:
-	if toast_label != null:
-		toast_label.text = text
-	_toast_t = secs
+	if hud != null:
+		hud.toast(text, secs)
 
 
-## The prompt for where he stands (empty when there is nothing to do).
+## The key prompt for where he stands (empty when there is nothing to do; the approach card has its own).
 func prompt_text() -> String:
-	if mode != Mode.ROAM:
+	if mode != Mode.ROAM or objectives.active == &"" and in_concourse():
 		return ""
+	if not body.armed and near_arms_rack():
+		return "E  Pick up rifle"
+	if body.armed and near_return_rack() and (objectives.active != STATION or objectives.is_done(&"string_3")):
+		return "E  Return rifle"
 	if at_mark():
 		if not body.armed:
-			return "Pick up a rifle at the IN 1 arms rack first"
+			return "Pick up a rifle at the arms rack first"
 		var left := day.tries_left(STATION)
-		return "E  Start rep %d of %d" % [Combine.TRIES - left + 1, Combine.TRIES] if left > 0 else "E  Practice rep (no tries left)"
-	if in_concourse():
-		return "IN 1  Marksmanship Range  -  rifle issued at the gate"
+		if left <= 0 or objectives.practice:
+			return "E  Practice rep (unscored)"
+		return "E  Start rep %d of %d" % [Combine.TRIES - left + 1, Combine.TRIES]
 	return ""
+
+
+## Objective markers: every station's number above its entry in the concourse; inside, the next step's spot.
+func marker_list() -> Array:
+	var out: Array = []
+	if objectives.active == &"":
+		for r in CombineObjectives.ROWS:
+			var m := facility.anchor(r["id"], "marker")
+			if m != null:
+				out.append({"id": r["id"], "pos": m.global_position, "badge": r["badge"],
+					"state": objectives.marker_state(r["id"])})
+		return out
+	var spot: String = {&"rifle": "arms_rack", &"booth": "start_mark", &"return": "return_rack"}.get(objectives.current_step(), "")
+	if spot != "" and mode == Mode.ROAM:
+		var a := anchor2(spot)
+		out.append({"id": objectives.current_step(), "pos": Vector3(a.x, 1.7, a.y), "badge": "", "state": "tracked"})
+	return out
+
+
+## Best per string ("best 91") from his scored tries, for the steps widget.
+func string_bests() -> Dictionary:
+	var out := {}
+	var tasks := CombineObjectives.task_defs(STATION)
+	for r in day.runs(STATION):
+		if r["state"] != "done":
+			continue
+		for i in tasks.size():
+			var s := float(r["scores"].get(tasks[i]["task"], -1.0))
+			var id := StringName("string_%d" % (i + 1))
+			if s >= 0.0 and s > float(out.get(id, -1.0)):
+				out[id] = s
+	for k in out:
+		out[k] = "best %d" % roundi(out[k])
+	return out
 
 
 func _update_hud(delta: float) -> void:
 	if hud == null:
 		return
-	var best := day.station_score(STATION)
-	status_label.text = "1  MARKSMANSHIP RANGE    TRIES %d/%d    BEST %s    %s" % [day.tries_left(STATION), Combine.TRIES,
-		"--" if best < 0.0 else "%d" % roundi(best), "ARMED" if body.armed else "UNARMED"]
-	prompt_label.text = prompt_text()
-	crosshair.visible = body.armed and mode != Mode.CARD
+	hud.tick(delta)
+	hud.set_prompt(prompt_text())
+	hud.crosshair.visible = body.armed and mode != Mode.CARD and not paused
 	if mode == Mode.REP and rep != null:
-		string_label.text = "%sSTRING %d/3  -  %d m  -  HITS %d  -  TARGETS %d/%d" % ["PRACTICE  " if rep.practice else "",
+		hud.string_label.text = "%sSTRING %d/3  -  %d m  -  HITS %d  -  TARGETS %d/%d" % ["PRACTICE  " if rep.practice else "",
 			rep.string_index + 1, rep.row_m(), rep.hits(rep.string_index).size(), rep.popped(), CombineScoring.RANGE_TARGETS]
 	else:
-		string_label.text = ""
-	_toast_t -= delta
-	if _toast_t <= 0.0:
-		toast_label.text = ""
+		hud.string_label.text = ""
+	var at := approach_station()
+	hud.show_approach(objectives.approach(at) if at != &"" else {}, _e_hold / HOLD_SECS if _e_down else 0.0)
+	var markers := marker_list()
+	hud.markers.set_markers(markers)
+	var me := body.global_position if body.is_inside_tree() else body.position
+	if body.camera != null and body.camera.is_inside_tree():
+		hud.markers.update_view(body.camera, me)
+	_update_checklist(me)
+
+
+func _update_checklist(me: Vector3) -> void:
+	var sig := ""
+	if objectives.active == &"":
+		var m := facility.anchor(objectives.tracked_id(), "entry_gate")
+		var dist := -1.0 if m == null else Vector2(me.x, me.z).distance_to(Vector2(m.global_position.x, m.global_position.z))
+		sig = "day %s %s %d" % [objectives.rows(), objectives.footer(), roundi(dist)]
+		if sig != _hud_sig:
+			hud.checklist.show_day(objectives.rows(), objectives.footer(), dist)
+	else:
+		var sub := "Practice  ·  unscored" if objectives.practice else "Try %d of %d  ·  door sealed until you finish" % [visit_try, Combine.TRIES]
+		var bests := string_bests()
+		sig = "steps %s %s %s" % [sub, objectives.step_rows(), bests]
+		if sig != _hud_sig:
+			hud.checklist.show_steps("MARKSMANSHIP RANGE", sub, objectives.step_rows(), bests)
+	_hud_sig = sig

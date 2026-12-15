@@ -5,7 +5,9 @@ extends Node3D
 ##
 ## Later code reads it through named Marker3D anchors:
 ##   anchor(&"range", "booth_2"), anchor(&"concourse", "player_spawn"), anchor(&"hill", "hill_ring_a") ...
-##   Every station has entry_gate, exit_gate, start_mark, coach and board; rifle stations also arms_rack, return_rack.
+##   Every station has entry_gate, exit_gate, start_mark, coach and marker (the HUD objective point above its entry);
+##   rifle stations also arms_rack, return_rack. No floating text: each area has a flat name sign (signs()), each
+##   station a sliding door in both gates (set_door / door_closed).
 ##   npc_anchors(role) lists Marker3Ds (group "combine_npc_anchor") with metadata role, station, yaw (+ activity, armed...).
 ##   loop_points(id) is the station's one-way circuit, entry gate -> tasks -> exit gate, as world points.
 ## Usage: `var f := CombineFacility.create()` (builds immediately) or instance scenes/fps/combine/combine_facility.tscn.
@@ -17,10 +19,23 @@ const C_TASK := Color(0.25, 0.7, 1.0)
 const C_START := Color(0.3, 0.95, 1.0)
 const C_COACH := Color(1.0, 0.85, 0.2)
 const LABEL_PIXEL := 0.03
-## Station boards: 3 x 1.8 m, text at 1 cm per pixel so 4-5 lines fit below the gate signs.
-const BOARD_SIZE := Vector2(3.0, 1.8)
-const BOARD_PIXEL := 0.01
-const GATE_PIXEL := 0.02
+const C_FRAME := Color(0.3, 0.32, 0.35)
+const C_DOOR := Color(0.45, 0.47, 0.5)
+const DOOR_HEIGHT := 3.0
+const DOOR_TIME := 0.6
+## Height of the objective marker point above each station entry.
+const MARKER_HEIGHT := 4.2
+## Station name signs: on the concourse wall beside the entry, centre this high.
+const STATION_SIGN := Vector2(2.8, 0.8)
+const SIGN_HEIGHT := 2.55
+const AREA_SIGN := Vector2(1.9, 0.6)
+## The concourse areas' post signs: name, face centre, yaw (the face looks along +Z rotated by yaw).
+const CONCOURSE_SIGNS := [
+	{"text": "Warm-Up", "pos": Vector3(-4.2, 2.2, -8.7), "yaw": 0.0},
+	{"text": "Reload Bay", "pos": Vector3(-13.0, 2.2, -17.4), "yaw": 0.0},
+	{"text": "Check-In", "pos": Vector3(-16.2, 2.2, 15.5), "yaw": PI * 0.5},
+	{"text": "Scout Tables", "pos": Vector3(12.5, 2.4, 15.0), "yaw": PI},
+]
 
 ## Draw each station's loop (green out of the hub, blue tasks, orange back) on the floor.
 @export var show_loops := true
@@ -38,7 +53,8 @@ var _station_nodes: Dictionary = {}
 var _anchors: Dictionary = {}
 var _loops_root: Node3D
 var _npc_root: Node3D
-var _board_labels: Dictionary = {}
+var _doors: Dictionary = {}
+var _signs: Array[Node3D] = []
 var _jumbotron: JumbotronScreen
 
 
@@ -66,6 +82,7 @@ func build() -> void:
 	_anchors[&"concourse"] = {}
 	var con_node := _build_area(con, "Concourse", con["walls"], &"concourse")
 	add_child(con_node)
+	_concourse_signs(con_node)
 	var track := CombineStations.track()
 	var track_node := Node3D.new()
 	track_node.name = "Track"
@@ -222,16 +239,15 @@ func _build_station(s: Dictionary) -> Node3D:
 	node.set_meta(&"rifle", s["rifle"])
 	node.set_meta(&"number", s["number"])
 	_station_nodes[id] = node
-	_gate(node, s, s["entry"], true)
-	_gate(node, s, s["exit"], false)
-	_board(node, s)
+	_gate(node, s["entry"])
+	_gate(node, s["exit"])
+	_doors[id] = [_door(node, s["entry"]), _door(node, s["exit"])]
+	_station_sign(node, s)
+	var e: Vector2 = s["entry"]
+	var inn := CombineStations.inward(e)
+	_add_anchor(node.get_node("Anchors"), id, "marker", Vector3(e.x + inn.x * 0.4, MARKER_HEIGHT, e.y + inn.y * 0.4))
 	_disc(node, CombineStations.to_3d(s["anchors"]["start_mark"]), 0.8, C_START)
 	_disc(node, CombineStations.to_3d(s["anchors"]["coach"]), 0.45, C_COACH)
-	if s["rifle"]:
-		# Billboards that hide when the over-the-shoulder camera is right on top of them.
-		for r in [["arms_rack", "ARMS RACK", C_IN], ["return_rack", "RETURN RACK", C_OUT]]:
-			var l := _text(node, CombineStations.to_3d(s["anchors"][r[0]]) + Vector3(0, 2.1, 0), r[1], 26, true, r[2])
-			l.visibility_range_begin = 3.5
 	return node
 
 
@@ -417,66 +433,96 @@ func _mound(parent: Node3D, solids: StaticBody3D, m: Dictionary) -> void:
 	solids.add_child(cs)
 
 
-## A gate frame (glowing posts + header, IN / OUT sign facing the concourse) with a floor arrow strip.
-func _gate(parent: Node3D, s: Dictionary, g: Vector2, is_entry: bool) -> void:
+## A plain steel doorway frame (two posts and a header) around gate `g`.
+func _gate(parent: Node3D, g: Vector2) -> void:
 	var inn := CombineStations.inward(g)
 	var side := Vector2(inn.y, -inn.x)
-	var color := C_IN if is_entry else C_OUT
 	var w := CombineStations.GATE_WIDTH
-	var yaw := atan2(side.x, side.y)
 	for k in [-1.0, 1.0]:
-		var q: Vector2 = g + side * (w * 0.5 - 0.1) * k
-		_box(parent, null, Vector3(q.x, 1.6, q.y), Vector3(0.2, 3.2, 0.2), color, 0.0, true)
-	_box(parent, null, Vector3(g.x, 3.3, g.y), Vector3(0.2, 0.2, w), color, yaw, true)
-	# One single-sided sign per face, so neither side reads mirrored.
-	for k in [1.0, -1.0]:
-		var sign_pos := Vector3(g.x + inn.x * 0.25 * k, 3.8, g.y + inn.y * 0.25 * k)
-		var sign := _text(parent, sign_pos, ("IN " if is_entry else "OUT ") + str(s["number"]), 40, false, color,
-			atan2(inn.x * k, inn.y * k), GATE_PIXEL)
-		sign.double_sided = false
-	var a := g + inn * 2.5
-	_box(parent, null, Vector3(a.x, 0.04, a.y), Vector3(1.2, 0.01, 5.0), color, atan2(inn.x, inn.y), true)
+		var q: Vector2 = g + side * (w * 0.5 + 0.05) * k
+		_box(parent, null, Vector3(q.x, DOOR_HEIGHT * 0.5, q.y), Vector3(0.36, DOOR_HEIGHT, 0.36), C_FRAME)
+	_box(parent, null, Vector3(g.x, DOOR_HEIGHT + 0.1, g.y), Vector3(0.36, 0.2, w + 0.46), C_FRAME, atan2(side.x, side.y))
 
 
-## The 3D station board on the concourse wall between the gates (name, tries, best). The text wraps inside the board
-## and stays below the gate signs; set_board rewrites it live.
-func _board(parent: Node3D, s: Dictionary) -> void:
+## A sliding door in gate `g`: a solid panel that slides sideways into the wall when open. Starts open.
+func _door(parent: Node3D, g: Vector2) -> StaticBody3D:
+	var inn := CombineStations.inward(g)
+	var side := Vector2(inn.y, -inn.x)
+	var w := CombineStations.GATE_WIDTH
+	var body := StaticBody3D.new()
+	body.name = "Door"
+	body.collision_layer = 1
+	body.rotation.y = atan2(side.x, side.y)
+	body.set_meta(&"closed_pos", Vector3(g.x, 0, g.y))
+	body.set_meta(&"open_pos", Vector3(g.x + side.x * w, 0, g.y + side.y * w))
+	body.position = body.get_meta(&"open_pos")
+	var size := Vector3(0.1, DOOR_HEIGHT, w)
+	var cs := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	cs.shape = shape
+	cs.position.y = size.y * 0.5
+	cs.disabled = true
+	body.add_child(cs)
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.position.y = size.y * 0.5
+	mi.material_override = _mat(C_DOOR)
+	body.add_child(mi)
+	parent.add_child(body)
+	return body
+
+
+## The station's name sign on the concourse wall beside its entry (on the side away from its exit), facing the hub.
+func _station_sign(parent: Node3D, s: Dictionary) -> void:
 	var e: Vector2 = s["entry"]
-	var x: Vector2 = s["exit"]
 	var inn := CombineStations.inward(e)
-	var mid := (e + x) * 0.5 + inn * 0.35
-	var yaw := atan2(inn.x, inn.y)
-	var pos := Vector3(mid.x, BOARD_SIZE.y * 0.5 + 1.2, mid.y)
-	_box(parent, null, pos, Vector3(BOARD_SIZE.x, BOARD_SIZE.y, 0.1), Color(0.06, 0.08, 0.12), yaw)
-	var face := pos + Vector3(inn.x, 0, inn.y) * 0.07
-	var l := _text(parent, face, board_text(s, Combine.TRIES, -1.0), 26, false, CombineStations.C_TITLE, yaw,
-		BOARD_PIXEL, BOARD_SIZE.x - 0.3)
-	l.name = "BoardText"
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_board_labels[s["id"]] = l
-	_add_anchor(parent.get_node("Anchors"), s["id"], "board", pos, yaw)
+	var away := (e - (s["exit"] as Vector2)).normalized()
+	var p := e + away * (CombineStations.GATE_WIDTH * 0.5 + STATION_SIGN.x * 0.5 + 0.4) + inn * 0.16
+	_signs.append(CombineSign.build(parent, String(s["title"]).to_lower().capitalize(), Vector3(p.x, SIGN_HEIGHT, p.y),
+		atan2(inn.x, inn.y), STATION_SIGN))
 
 
-## The board text of station `s`: number and title, tries left, best score (0..100, < 0 = none yet).
-static func board_text(s: Dictionary, tries_left: int, best: float) -> String:
-	var txt := "%d  %s\nTRIES %d/%d\nBEST  %s" % [s["number"], s["title"], tries_left, Combine.TRIES,
-		"--" if best < 0.0 else "%d" % roundi(best)]
-	if s["rifle"]:
-		txt += "\nRIFLE ISSUED AT GATE"
-	return txt
+## Free-standing post signs naming the concourse areas.
+func _concourse_signs(parent: Node3D) -> void:
+	for d in CONCOURSE_SIGNS:
+		var pos: Vector3 = d["pos"]
+		var yaw: float = d["yaw"]
+		var face := Basis(Vector3.UP, yaw) * Vector3(0, 0, 1)
+		var side := Vector3(face.z, 0, -face.x)
+		for k in [-1.0, 1.0]:
+			var q: Vector3 = pos - face * 0.05 + side * (AREA_SIGN.x * 0.5 - 0.1) * k
+			_box(parent, null, Vector3(q.x, pos.y * 0.5, q.z), Vector3(0.08, pos.y, 0.08), C_FRAME)
+		_signs.append(CombineSign.build(parent, d["text"], pos, yaw, AREA_SIGN))
 
 
-## The board's Label3D for station `id`.
-func board_label(id: StringName) -> Label3D:
-	return _board_labels.get(id)
+## Every area-name sign (stations and concourse areas).
+func signs() -> Array[Node3D]:
+	return _signs
 
 
-## Rewrites station `id`'s board with its tries left and best score (0..100, < 0 = none yet).
-func set_board(id: StringName, tries_left: int, best: float) -> void:
-	var l := board_label(id)
-	if l != null:
-		l.text = board_text(CombineStations.find(id), tries_left, best)
+## Closes (or opens) both doors of station `id`. Animated doors slide over DOOR_TIME; the collider follows at once.
+func set_door(id: StringName, closed: bool, animate := true) -> void:
+	for d: StaticBody3D in _doors.get(id, []):
+		d.set_meta(&"closed", closed)
+		(d.get_child(0) as CollisionShape3D).disabled = not closed
+		var target: Vector3 = d.get_meta(&"closed_pos" if closed else &"open_pos")
+		if animate and d.is_inside_tree():
+			d.create_tween().tween_property(d, "position", target, DOOR_TIME).set_trans(Tween.TRANS_SINE)
+		else:
+			d.position = target
 
+
+func door_closed(id: StringName) -> bool:
+	var ds: Array = _doors.get(id, [])
+	return not ds.is_empty() and bool((ds[0] as Node).get_meta(&"closed", false))
+
+
+## The two door bodies of station `id` (entry, exit).
+func doors(id: StringName) -> Array:
+	return _doors.get(id, [])
 
 ## Puts a live JumbotronScreen on the concourse jumbotron (replacing the placeholder text). Returns the screen.
 func attach_jumbotron() -> JumbotronScreen:

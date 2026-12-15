@@ -1,8 +1,12 @@
-## Combine 2.0 Range vertical slice screenshots (CombineRangeSlice), played on a fixed clock:
-##   range_01 walking the concourse unarmed       range_02 armed at the IN 1 arms rack, range_02a..e the pickup from the side
-##   range_03..05 in the booth with the 10 / 25 / 50 m row hot   range_06 the scout card after the rep
-##   range_07 the jumbotron with his score         range_08 the station boards   range_09 the firing line from behind
-##   range_10 the return rack at OUT 1
+## Combine 2.0 Range vertical slice screenshots (CombineRangeSlice + the facility HUD), played on a fixed clock:
+##   range_01 the concourse unarmed: COMBINE DAY checklist (x/3) and numbered markers (mockup 6a)
+##   range_12 inside the Range: doors sealed, drill steps, RO briefing, rack marker and "E Pick up rifle" (mockup 6c)
+##   range_02a..e the pickup from the side, range_02 armed at the arms rack
+##   range_03..05 in the booth with the 10 / 25 / 50 m row hot (steps ticking)   range_06 the scout card after the rep
+##   range_10 returning the rifle at the exit rack   range_07 the jumbotron with his score
+##   range_13 the concourse after a try: Range struck at 1/3, the Lab tracked   range_11 the approach card (mockup 6b)
+##   range_08 / range_08b sign close-ups (Range wall sign, Warm-Up post sign)   range_09 the firing line from behind
+##   range_14 the pause menu (Abort rep)
 ##   godot --path . --windowed --script res://tools/shot_combine_range.gd -- <out dir> [WxH] [nonpcs]
 ## Needs a real window (not --headless). Output: <out dir>/range_*.png
 extends SceneTree
@@ -47,22 +51,34 @@ func _main() -> void:
 	cam.far = 600.0
 	var b := slice.body
 
-	# 1. The concourse, unarmed, walking toward the IN 1 gate.
+	# 1. The concourse, unarmed, walking toward the Range entry: checklist and markers.
 	b.script_input = {"move": Vector2(0, -1)}
 	_run(1.2)
 	b.pitch = -0.12
 	await _save("range_01_concourse_unarmed")
 	b.script_input = {}
 
-	# 2. Through the gate: the arms rack issues the rifle.
-	slice.teleport(slice.anchor2("arms_rack") + Vector2(0.6, 2.6), 0.0)
+	# 12. In through the approach card: the doors seal, the RO briefs, the rack has the marker and the prompt.
+	var e := slice.anchor2("entry_gate")
+	slice.teleport(e + CombineStations.inward(e) * 1.5)
 	_run(STEP)
+	slice.approach_enter(false)
+	_run(CombineRangeSlice.BEAT_SECS + STEP)
+	var rack2 := slice.anchor2("arms_rack")
+	slice.teleport(rack2 + Vector2(0.6, 2.6), 0.0)
+	_run(STEP)
+	b.look_at_point(Vector3(rack2.x, 0.9, rack2.y))
+	b.pitch = -0.2
+	_run(0.1)
+	await _save("range_12_inside_briefing")
+
+	# 2. E at the arms rack: the pickup as a frame sequence from the side (standing, bent, hands low, rising, upright).
+	slice.hud.briefing.visible = false
+	slice.interact()
 	b.pitch = -0.28
-	# The pickup as a frame sequence from the side (clip seconds: standing, bent, hands low on the rifle, rising, upright).
 	var side := Camera3D.new()
 	side.fov = 50.0
 	slice.add_child(side)
-	var rack2 := slice.anchor2("arms_rack")
 	var st2 := CombineRangeSlice.rack_stand_point(rack2, slice.pos2())
 	var stand := Vector3(st2.x, b.global_position.y, st2.y)
 	side.position = stand + Vector3(-3.2, 1.2, 0.3)
@@ -109,8 +125,17 @@ func _main() -> void:
 	slice.card.finish_animation()
 	await _save("range_06_scout_card")
 
-	# 7. Back to the concourse: the jumbotron has his score.
+	# 10. The exit rack takes the rifle; the doors open.
 	slice.leave_booth()
+	slice.teleport(slice.anchor2("return_rack") + Vector2(0.6, -2.2), 0.0)
+	_run(STEP)
+	b.pitch = -0.28
+	slice.interact()
+	_run(CombineRangeSlice.RACK_SECS * 0.4)
+	await _save("range_10_return_rack")
+	_run(CombineRangeSlice.RACK_SECS)
+
+	# 7. Back in the concourse: the jumbotron has his score.
 	slice.teleport(Vector2(-3.5, -4.0), 0.0)
 	_run(STEP)
 	b.look_at_point(Vector3(1.5, 6.0, -19.4))
@@ -118,22 +143,42 @@ func _main() -> void:
 	_run(0.2)
 	await _save("range_07_jumbotron")
 
-	# 8. The station boards between the gates (text inside the board, under the IN / OUT signs).
-	slice.teleport(Vector2(-10.5, -7.5), deg_to_rad(90.0))
+	# 13. The checklist after one try: the Range struck (1/3, best), Tab tracks the Lab (off-screen arrow).
+	slice.objectives.cycle()
+	slice.teleport(Vector2(-6.0, 2.0), deg_to_rad(80.0))
+	b.pitch = -0.1
+	_run(0.2)
+	await _save("range_13_concourse_after_try")
+
+	# 11. The approach card at the Range entry: try 1 starred, COMPLETED, E Enter uses try 2 of 3.
+	slice.objectives.track(&"range")
+	slice.teleport(e + CombineStations.inward(e) * 2.2, deg_to_rad(90.0))
 	_run(STEP)
-	b.look_at_point(Vector3(-19.6, 2.3, -7.5))
+	b.look_at_point(Vector3(e.x, 1.6, e.y))
 	_run(0.1)
-	await _save("range_08_station_board")
+	await _save("range_11_approach_card")
+
+	# 8. Sign close-ups: the Range's wall sign beside its entry, and a concourse post sign.
+	var free := Camera3D.new()
+	free.far = 600.0
+	free.fov = 50.0
+	slice.add_child(free)
+	slice.hud.visible = false
+	for pair in [["Marksmanship Range", "range_08_sign_range"], ["Warm-Up", "range_08b_sign_warmup"]]:
+		for s: Node3D in slice.facility.signs():
+			if s.get_meta("text") == pair[0]:
+				var front: Vector3 = s.global_basis.z
+				free.position = s.global_position + front * 2.6 + Vector3(0, -0.5, 0) + s.global_basis.x * 0.6
+				free.look_at(s.global_position)
+				free.current = true
+				await _save(pair[1])
+	slice.hud.visible = true
 
 	# 9. The firing line from behind: his booth, the prospects shooting beside him, the rows downrange.
 	slice.teleport(slice.anchor2("start_mark"))
 	slice.start_rep(true)
 	while not slice.rep.is_live() or slice.rep.popped() < 2:
 		_run(STEP)
-	var free := Camera3D.new()
-	free.far = 600.0
-	free.fov = 70.0
-	slice.add_child(free)
 	free.position = Vector3(-41.5, 4.2, -6.5)
 	free.look_at(Vector3(-50, 0.8, -30))
 	free.current = true
@@ -141,17 +186,11 @@ func _main() -> void:
 	free.current = false
 	cam.current = true
 
-	# 10. The return rack at OUT 1 takes the rifle.
-	while slice.mode == CombineRangeSlice.Mode.REP:
-		_run(STEP)
-	slice.leave_booth()
-	slice.teleport(slice.anchor2("return_rack") + Vector2(0.6, -2.2), 0.0)
-	_run(STEP)
-	b.pitch = -0.28
-	_run(CombineRangeSlice.RACK_SECS * 0.4)
-	await _save("range_10_return_rack")
+	# 14. Esc: the pause menu (practice, so Abort is free).
+	_run(0.3)
+	slice.set_paused(true)
+	await _save("range_14_pause_menu")
 	quit(0)
-
 
 func _run(secs: float) -> void:
 	var t := 0.0

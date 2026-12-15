@@ -12,6 +12,10 @@ extends RefCounted
 ## Tasks the station didn't report keep their best untouched. A practice rep (`practice = true`) is scored the same
 ## and shows where the band would have gone, but uses no try and records nothing.
 ##
+## A scored rep spends its try when its scored part starts (range hot, start gun): `begin_rep(station)`. The
+## record_rep that follows lands on that try; `forfeit_rep(station)` (aborted after the start) keeps it spent with the best
+## untouched. Without begin_rep, record_rep spends the try itself.
+##
 ## Leaderboard rows (`leaderboard(progress, station)`):
 ##   {name, is_player, overall (0..100), percentile (0..100), per_station (station -> 0..100, run stations only),
 ##    draft_round, + archetype, rank, stations_done, draft_range}
@@ -23,6 +27,10 @@ var field: CombineField
 var player_name := "You"
 ## Every rep result recorded, in order (practice reps included).
 var reps: Array[Dictionary] = []
+## Scored tries aborted after their start: {station, rep (1-based try)}.
+var forfeits: Array[Dictionary] = []
+## Stations whose scored rep has begun (begin_rep) and not yet been recorded or forfeited.
+var _live := {}
 
 
 static func make(c: Combine, seed_value: int, name := "You", npc_count := CombineField.NPC_COUNT) -> CombineDay:
@@ -43,9 +51,73 @@ func tries_left(station: StringName) -> int:
 	return combine.tries_left(CombineScoring.station_group(station))
 
 
+## Tries used at `station` (scored reps recorded, begun or forfeited).
+func tries_used(station: StringName) -> int:
+	return Combine.TRIES - tries_left(station)
+
+
+## The scored part of a rep at `station` has started: its try is spent now. False (nothing spent) with no try left or a
+## rep already live.
+func begin_rep(station: StringName) -> bool:
+	var group := CombineScoring.station_group(station)
+	if group == &"" or _live.has(station) or combine.tries_left(group) <= 0:
+		return false
+	combine.tries[group] = int(combine.tries.get(group, 0)) + 1
+	_live[station] = Combine.TRIES - combine.tries_left(group)
+	return true
+
+
+func is_live(station: StringName) -> bool:
+	return _live.has(station)
+
+
+## The live rep at `station` was aborted after its start: the try stays spent, the best is unchanged.
+func forfeit_rep(station: StringName) -> void:
+	if _live.has(station):
+		forfeits.append({"station": station, "rep": int(_live[station])})
+		_live.erase(station)
+
+
+## Every try at `station` in order, 1..TRIES: {rep, state ("done" / "forfeit" / "live" / "open"), scores (task ->
+## 0..100), mean (0..100, -1 if none), best (the try with the highest mean)}.
+func runs(station: StringName) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for i in Combine.TRIES:
+		out.append({"rep": i + 1, "state": "open", "scores": {}, "mean": -1.0, "best": false})
+	for r in reps:
+		if r["station"] == station and not r["practice"] and int(r["rep"]) in range(1, Combine.TRIES + 1):
+			var row: Dictionary = out[int(r["rep"]) - 1]
+			row["state"] = "done"
+			row["scores"][r["task"]] = float(r["score"])
+	for f in forfeits:
+		if f["station"] == station and int(f["rep"]) in range(1, Combine.TRIES + 1):
+			out[int(f["rep"]) - 1]["state"] = "forfeit"
+	if _live.has(station):
+		out[int(_live[station]) - 1]["state"] = "live"
+	var best := -1
+	for row in out:
+		if row["state"] == "open" and int(row["rep"]) <= tries_used(station):
+			row["state"] = "done"   # spent before this day was tracked (no rows)
+		if not (row["scores"] as Dictionary).is_empty():
+			var sum := 0.0
+			for k in row["scores"]:
+				sum += float(row["scores"][k])
+			row["mean"] = sum / float((row["scores"] as Dictionary).size())
+			if best < 0 or float(row["mean"]) > float(out[best]["mean"]):
+				best = int(row["rep"]) - 1
+	if best >= 0:
+		out[best]["best"] = true
+	return out
+
+
 func record_rep(station: StringName, raws: Dictionary, practice := false) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var group := CombineScoring.station_group(station)
+	# A begun rep lands on the try begin_rep spent.
+	var was_live := not practice and _live.has(station)
+	if was_live:
+		_live.erase(station)
+		combine.tries[group] = int(combine.tries.get(group, 0)) - 1
 	if group == &"" or (not practice and combine.tries_left(group) <= 0):
 		return out
 	var scored: Array[Dictionary] = []
@@ -59,6 +131,8 @@ func record_rep(station: StringName, raws: Dictionary, practice := false) -> Arr
 			scored.append(res)
 			scores[t["stat"]] = float(res["score"]) / 100.0
 	if scored.is_empty():
+		if was_live:
+			begin_rep(station)
 		return out
 	var target: Combine = _copy(combine) if practice else combine
 	var before := target.bands()
@@ -177,13 +251,21 @@ static func scout_line(stat: StringName, score: float, before: Vector2i, after: 
 ## 0..100 mean of a station's tasks' best reps, or -1 before its first rep.
 func station_score(station: StringName) -> float:
 	var group := CombineScoring.station_group(station)
-	if group == &"" or not combine.has_run(group):
+	if group == &"" or not combine.has_run(group) or tries_used(station) <= _unscored_tries(station):
 		return -1.0
 	var tasks := CombineScoring.station_tasks(station)
 	var total := 0.0
 	for t in tasks:
 		total += float(combine.best.get(t["stat"], 0.0))
 	return CombineScoring.to_100(total / float(maxi(tasks.size(), 1)))
+
+
+## Spent tries at `station` that never scored (forfeited, or live and not yet recorded).
+func _unscored_tries(station: StringName) -> int:
+	var n := 1 if _live.has(station) else 0
+	for f in forfeits:
+		n += 1 if f["station"] == station else 0
+	return n
 
 
 func player_row() -> Dictionary:

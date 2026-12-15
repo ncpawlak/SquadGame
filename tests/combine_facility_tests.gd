@@ -8,7 +8,7 @@ var _fails := 0
 var _checks := 0
 var _facility: CombineFacility
 
-const COMMON_ANCHORS := ["entry_gate", "exit_gate", "start_mark", "coach", "board"]
+const COMMON_ANCHORS := ["entry_gate", "exit_gate", "start_mark", "coach", "marker"]
 const STATION_ANCHORS := {
 	&"range": ["booth_0", "booth_1", "booth_2", "booth_3", "booth_4", "target_row_10", "target_row_25",
 		"target_row_50", "firing_line", "target_50_4"],
@@ -36,6 +36,9 @@ func _initialize() -> void:
 	test_tasks_in_loop_order()
 	test_required_anchors()
 	test_rifle_racks()
+	test_signs()
+	test_no_floating_text()
+	await test_doors()
 	test_npc_anchors()
 	test_viewer_scene_instantiates()
 	await test_npc_crowd()
@@ -50,6 +53,67 @@ func check(cond: bool, msg: String) -> void:
 		_fails += 1
 		push_error("FAIL: " + msg)
 		print("FAIL: " + msg)
+
+
+## Every area has one flat name sign whose text is only the area name and sits wholly inside its panel.
+func test_signs() -> void:
+	var names := {}
+	for sign in _facility.signs():
+		var l := CombineSign.label_of(sign)
+		var panel: Vector2 = sign.get_meta(&"panel_size")
+		var text := String(sign.get_meta(&"text"))
+		names[text] = true
+		check(l != null and l.billboard == BaseMaterial3D.BILLBOARD_DISABLED and not l.double_sided,
+			"%s sign is a flat one-sided plate" % text)
+		check(l.text.replace("\n", " ") == text, "%s sign shows only its name (%s)" % [text, l.text])
+		check(not text.to_upper().contains("IN ") and not text.contains("OUT") and not text.is_valid_int()
+			and not text.contains(":"), "%s sign has no IN/OUT, number or stat" % text)
+		var ext := CombineSign.text_extent(l)
+		var room := panel - Vector2(CombineSign.MARGIN, CombineSign.MARGIN) * 2.0
+		check(ext.x <= room.x and ext.y <= room.y, "%s text %s fits inside its panel %s" % [text, ext, panel])
+		check(absf(l.position.x) < 0.001 and absf(l.position.y) < 0.001, "%s text centred on its panel" % text)
+		var aabb := l.get_aabb()
+		if aabb.size.x > 0.0:
+			check(aabb.size.x <= panel.x and aabb.size.y <= panel.y,
+				"%s rendered text %s inside panel %s" % [text, aabb.size, panel])
+		check(ext.y >= 0.12, "%s text is legible (%.2f m tall)" % [text, ext.y])
+	for want in ["Marksmanship Range", "Weapons Lab", "Gauntlet", "Shoot House", "Hill", "Ruck Track", "Warm-Up",
+			"Reload Bay", "Check-In", "Scout Tables"]:
+		check(names.has(want), "a sign names %s" % want)
+	# Long names still fit a small panel (autofit shrinks or splits).
+	var tiny := CombineSign.fit_text("Marksmanship Range", Vector2(0.9, 0.35))
+	check(CombineSign.fits(CombineSign.extent(tiny["text"], tiny["font_size"], CombineSign.PIXEL, 0),
+		Vector2(0.9, 0.35)), "autofit keeps a long name inside a small panel")
+
+
+## No floating words: the only Label3Ds are the sign faces and the jumbotron placeholder.
+func test_no_floating_text() -> void:
+	for l: Label3D in _facility.find_children("*", "Label3D", true, false):
+		var on_sign := l.get_parent().is_in_group(CombineSign.GROUP)
+		var on_jumbo := l.global_position.z < -18.5 and l.global_position.y > 4.0
+		check(on_sign or on_jumbo, "no floating text: %s \"%s\"" % [l.get_path(), l.text.left(20)])
+		check(l.billboard == BaseMaterial3D.BILLBOARD_DISABLED, "%s is not billboarded" % l.text.left(20))
+
+
+## Station doors start open (passable), close solid in the gate and reopen.
+func test_doors() -> void:
+	for id in _facility.station_ids():
+		var ds := _facility.doors(id)
+		check(ds.size() == 2 and not _facility.door_closed(id), "%s has two open doors" % id)
+	_facility.set_door(&"range", true, false)
+	check(_facility.door_closed(&"range"), "range doors close")
+	await physics_frame
+	await physics_frame
+	var e := CombineStations.to_3d(CombineStations.find(&"range")["entry"]) + Vector3(0, 1.2, 0)
+	var inn := CombineStations.inward(CombineStations.find(&"range")["entry"])
+	var q := PhysicsRayQueryParameters3D.create(e + Vector3(inn.x, 0, inn.y) * 1.5, e - Vector3(inn.x, 0, inn.y) * 1.5)
+	var space := _facility.get_world_3d().direct_space_state
+	check(not space.intersect_ray(q).is_empty(), "a closed door blocks the range entry")
+	_facility.set_door(&"range", false, false)
+	await physics_frame
+	await physics_frame
+	check(space.intersect_ray(q).is_empty(), "an open door clears the range entry")
+	check(not _facility.door_closed(&"range"), "range doors reopen")
 
 
 func test_builds_all_stations() -> void:

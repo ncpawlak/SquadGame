@@ -1,7 +1,8 @@
 extends SceneTree
 ## Combine 2.0 Range vertical slice: the rep sequencer (CombineRangeRep), the player's kit (CombineKit) and the slice
 ## scene (CombineRangeSlice): the racks arm and disarm him, the booth rep records a try through CombineDay, practice uses
-## none, and the boards, jumbotron and scout card follow.
+## none, the jumbotron and scout card follow, and the facility HUD flow (approach card, sealed doors, live steps, the
+## try spent at range hot, Abort rep, the x/3 checklist and markers).
 ## Run: godot --headless --path . --script res://tests/combine_range_tests.gd   (ONLY=test_a,test_b for a subset)
 
 const DT := 1.0 / 30.0
@@ -168,7 +169,9 @@ func test_slice_starts_unarmed_in_the_concourse() -> void:
 	check(not s.body.armed, "walks the concourse unarmed")
 	check(not s.body.fire_gate.call(), "cannot fire off the line")
 	check(s.facility.jumbotron() != null, "the jumbotron screen is live")
-	check(s.facility.board_label(&"range").text.contains("TRIES 3/3"), "the station board shows 3 tries")
+	s.tick(DT)
+	check(s.hud.checklist.mode == "day" and s.hud.checklist.row_texts[0].contains("Marksmanship Range")
+		and s.hud.checklist.row_texts[0].ends_with("0/3"), "the checklist shows the Range at 0/3: %s" % [s.hud.checklist.row_texts])
 	check(s.targets.size() == 3 and s.targets[0].size() == 3, "3 pop-ups per row on his lane")
 	s.free()
 
@@ -177,7 +180,9 @@ func test_racks_arm_and_disarm() -> void:
 	var s := _slice()
 	s.teleport(s.anchor2("arms_rack") + Vector2(0, 2.4))
 	s.tick(DT)
-	check(s.mode == CombineRangeSlice.Mode.RACK, "passing the arms rack starts the pickup")
+	check(s.mode == CombineRangeSlice.Mode.ROAM, "walking past the rack does nothing on its own")
+	check(s.prompt_text() == "E  Pick up rifle", "the rack prompts E Pick up rifle: %s" % s.prompt_text())
+	check(s.interact() and s.mode == CombineRangeSlice.Mode.RACK, "E at the arms rack starts the pickup")
 	check(s.body.lock_movement, "he stands still for the pickup")
 	# The low-rack clip: he steps up to the rack face and the rifle changes hands at the hands-low moment (2.0 s of 4.1).
 	check(is_equal_approx(CombineRangeSlice.RACK_SECS * CombineRangeSlice.RACK_SWAP * CombineRangeSlice.RACK_RATE, 2.0),
@@ -197,12 +202,14 @@ func test_racks_arm_and_disarm() -> void:
 	check(not s.body.lock_movement, "free to walk again")
 	s.teleport(s.anchor2("return_rack") + Vector2(0, -2.0))
 	s.tick(DT)
-	check(s.mode == CombineRangeSlice.Mode.RACK, "the return rack takes the rifle")
+	check(s.prompt_text() == "E  Return rifle", "the return rack prompts E Return rifle")
+	check(s.interact() and s.mode == CombineRangeSlice.Mode.RACK, "E at the return rack takes the rifle")
 	_tick(s, CombineRangeSlice.RACK_SECS + 0.1)
 	check(not s.body.armed, "unarmed after the return rack")
 	check(s.rack_rifles[1].filter(func(r): return r.visible).size() == 1, "his rifle lies on the return rack")
 	# A rifle never leaves the range: walking into the concourse armed checks it back in.
 	s.teleport(s.anchor2("arms_rack") + Vector2(0, 2.4))
+	s.interact()
 	_tick(s, CombineRangeSlice.RACK_SECS + 0.2)
 	check(s.body.armed, "re-armed at the arms rack")
 	s.teleport(Vector2(0, 0))
@@ -222,6 +229,7 @@ func test_mark_needs_a_rifle() -> void:
 func test_booth_rep_records_a_try() -> void:
 	var s := _slice()
 	s.teleport(s.anchor2("arms_rack") + Vector2(0, 2.4))
+	s.interact()
 	_tick(s, CombineRangeSlice.RACK_SECS + 0.2)
 	s.teleport(s.anchor2("start_mark"))
 	s.tick(DT)
@@ -240,8 +248,8 @@ func test_booth_rep_records_a_try() -> void:
 		check(float(r["score"]) > 60.0, "bullseyes score well (%s %.1f)" % [r["stat"], float(r["score"])])
 		check(not r["practice"], "a scored rep")
 	check(s.card.tries_left == 2 and s.card.again_button != null, "the card offers Again (2 left)")
-	check(s.facility.board_label(&"range").text.contains("TRIES 2/3"), "the board shows 2 tries")
-	check(not s.facility.board_label(&"range").text.contains("BEST  --"), "the board shows his best")
+	var row: Dictionary = s.objectives.rows()[0]
+	check(row["used"] == 1 and row["struck"] and row["best"] > 0.0, "the checklist row is struck with his best: %s" % [row])
 	var board := s.facility.jumbotron().board
 	var mine: Array = board.rows.filter(func(r): return r["is_player"])
 	check(mine.size() == 1 and mine[0]["per_station"].has(&"range"), "the jumbotron has his range score")
@@ -291,4 +299,147 @@ func test_back_to_concourse_unpins() -> void:
 	check(s.mode == CombineRangeSlice.Mode.ROAM and s.card == null, "card closed")
 	check(not s.body.lock_movement and s.body.controls_enabled, "free to walk to the OUT gate")
 	check(s.body.armed, "still carrying the rifle to the return rack")
+	s.free()
+
+
+# --- Facility flow: approach, doors, steps, try at range hot, abort -----------------------------------------
+
+## Through the approach card's E: inside the Range, doors sealed, past the short beat.
+func _enter(s: CombineRangeSlice, practice := false) -> void:
+	s.teleport(s.anchor2("entry_gate") + CombineStations.inward(s.anchor2("entry_gate")) * 1.5)
+	s.tick(DT)
+	check(s.approach_station() == &"range", "the approach card shows at the Range entry")
+	s.approach_enter(practice)
+	_tick(s, CombineRangeSlice.BEAT_SECS + DT)
+
+
+func test_approach_card_and_doors() -> void:
+	var s := _slice()
+	s.teleport(s.anchor2("entry_gate") + CombineStations.inward(s.anchor2("entry_gate")) * 1.5)
+	s.tick(DT)
+	check(s.hud.approach.visible and s.hud.approach.title_label.text == "MARKSMANSHIP RANGE", "the approach card is up")
+	check(s.hud.approach.enter_prompt != null and not s.hud.approach.badge_label.visible, "E Enter, not yet completed")
+	check(s.objectives.approach(&"range")["enter_text"].contains("try 1 of 3"), "entering uses try 1 of 3")
+	check(s.approach_enter(false), "E enters the Range")
+	check(s.facility.door_closed(&"range") and s.mode == CombineRangeSlice.Mode.BEAT, "the doors seal behind him")
+	check(s.day.tries_left(&"range") == 3, "entering spends no try")
+	_tick(s, CombineRangeSlice.BEAT_SECS + DT)
+	check(s.mode == CombineRangeSlice.Mode.ROAM and s.hud.briefing.visible, "after the beat the RO briefs him")
+	check(not s.hud.approach.visible, "the approach card is gone inside")
+	check(s.hud.checklist.mode == "steps" and s.hud.checklist.row_texts[0] == "Enter the range", "the steps replace the checklist")
+	s.free()
+	# Another station: its card shows but it is not built yet.
+	var t := _slice()
+	t.teleport(t.anchor2("entry_gate", &"lab") + CombineStations.inward(t.anchor2("entry_gate", &"lab")) * 1.5)
+	t.tick(DT)
+	check(t.approach_station() == &"lab" and t.hud.approach.visible, "every station has an approach card")
+	check(not t.approach_enter(false) and t.objectives.active == &"", "the lab is not built yet")
+	t.free()
+
+
+func test_steps_tick_in_order_and_doors_reopen() -> void:
+	var s := _slice()
+	_enter(s)
+	check(s.objectives.current_step() == &"rifle", "first: the rifle")
+	check(s.marker_list().size() == 1 and s.marker_list()[0]["id"] == &"rifle", "the rack gets the marker")
+	s.teleport(s.anchor2("arms_rack") + Vector2(0, 2.4))
+	s.interact()
+	_tick(s, CombineRangeSlice.RACK_SECS + 0.2)
+	check(s.objectives.current_step() == &"booth", "then the booth")
+	s.teleport(s.anchor2("start_mark"))
+	s.tick(DT)
+	check(s.objectives.is_done(&"booth") and s.objectives.current_step() == &"string_1", "on the mark: string 1 next")
+	s.interact()
+	var seen: Array = []
+	while s.mode == CombineRangeSlice.Mode.REP:
+		s.tick(DT)
+		var c := s.objectives.current_step()
+		if seen.is_empty() or seen[-1] != c:
+			seen.append(c)
+	check(seen == [&"string_1", &"string_2", &"string_3", &"return"], "strings tick off live: %s" % [seen])
+	s.card.concourse_pressed.emit()
+	s.teleport(s.anchor2("return_rack") + Vector2(0, -2.0))
+	s.tick(DT)
+	check(s.facility.door_closed(&"range"), "doors stay sealed until the rifle is back")
+	s.interact()
+	_tick(s, CombineRangeSlice.RACK_SECS + 0.2)
+	check(not s.facility.door_closed(&"range") and s.objectives.active == &"", "the rifle racked, the doors open")
+	s.tick(DT)
+	check(s.hud.checklist.mode == "day", "back to the COMBINE DAY checklist")
+	s.free()
+
+
+func test_try_is_spent_at_range_hot() -> void:
+	var s := _slice()
+	_enter(s)
+	s.teleport(s.anchor2("start_mark"))
+	check(s.day.tries_left(&"range") == 3 and not s.day.is_live(&"range"), "no try spent before the call")
+	s.start_rep(false)
+	check(s.day.tries_left(&"range") == 2 and s.day.is_live(&"range"), "the RO's range-hot call spends the try")
+	_play_rep(s, true)
+	check(s.day.tries_left(&"range") == 2 and not s.day.is_live(&"range"), "the rep records into that same try")
+	check(s.day.runs(&"range")[0]["state"] == "done", "try 1 is done")
+	s.free()
+
+
+func test_abort_before_hot_is_free() -> void:
+	var s := _slice()
+	_enter(s)
+	s.set_paused(true)
+	check(s.hud.is_paused() and s.hud.pause_cost.text.begins_with("Free"), "pause: abort is free before range hot")
+	s.abort_rep()
+	check(s.day.tries_left(&"range") == 3, "no try used")
+	check(s.in_concourse() and not s.body.armed and s.objectives.active == &"", "back in the concourse, unarmed")
+	check(not s.facility.door_closed(&"range") and not s.hud.is_paused(), "doors open, menu closed")
+	s.free()
+
+
+func test_abort_after_hot_costs_the_try() -> void:
+	var s := _slice()
+	_enter(s)
+	s.start_rep(false)
+	_play_rep(s, true)
+	var best := s.day.station_score(&"range")
+	s.card.again_pressed.emit()
+	_tick(s, 0.5)
+	check(s.day.is_live(&"range"), "try 2 is live")
+	s.set_paused(true)
+	var at := s.rep.now
+	_tick(s, 1.0)
+	check(s.rep.now == at, "the rep is frozen while paused")
+	check(s.hud.pause_cost.text.contains("costs try 2"), "the menu says the abort costs the try")
+	s.abort_rep()
+	check(s.day.tries_left(&"range") == 1, "the aborted try is gone")
+	check(s.day.station_score(&"range") == best, "the best is unchanged")
+	check(s.day.runs(&"range")[1]["state"] == "forfeit", "try 2 is forfeited")
+	check(s.rack_rifles[0].filter(func(r): return r.visible).size() == CombineRangeSlice.RACK_RIFLES, "rifle back on the rack")
+	var card := s.objectives.approach(&"range")
+	check(card["runs"][0]["best"] and card["completed"], "the approach card stars try 1 and says completed")
+	s.free()
+
+
+func test_checklist_shows_attempts_and_markers() -> void:
+	var s := _slice()
+	s.tick(DT)
+	for t in s.hud.checklist.row_texts:
+		check(t.ends_with("/3"), "every row shows x/3: %s" % t)
+	var states := s.marker_list().map(func(m): return m["state"])
+	check(states.size() == CombineObjectives.ROWS.size() and states[0] == "tracked" and states.count("tracked") == 1,
+		"one marker per station, the Range tracked: %s" % [states])
+	s.start_rep(false)
+	_play_rep(s, false)
+	s.leave_booth()
+	s.objectives.end()
+	s.teleport(Vector2.ZERO)
+	s.tick(DT)
+	check(s.hud.checklist.row_texts[0].ends_with("1/3"), "struck, still showing 1/3: %s" % s.hud.checklist.row_texts[0])
+	check(s.objectives.cycle() == &"lab", "Tab tracks the next station not yet run")
+	s.tick(DT)
+	var m := s.marker_list()
+	check(m[0]["state"] == "done" and m[1]["state"] == "tracked", "done Range gets a check, the Lab is tracked")
+	for i in 2:
+		s.start_rep(false)
+		_play_rep(s, false)
+	var a := s.objectives.approach(&"range")
+	check(a["practice_only"] and a["enter_text"] == "", "no tries left: practice only")
 	s.free()
