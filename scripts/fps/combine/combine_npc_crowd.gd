@@ -186,7 +186,7 @@ func set_lab_drill(drilling: bool) -> int:
 			_lab_arrive(n, drilling, yaw)
 			continue
 		a.rotation.y = _yaw_to(from, to)
-		d.set_walking(true)
+		d.set_walking(true, LAB_WALK)   # stride-synced
 		_lab_walks.append({"n": n, "to": to, "yaw": yaw, "drilling": drilling})
 		moved += 1
 	return moved
