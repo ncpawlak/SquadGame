@@ -37,16 +37,34 @@ const ROLE_BOOTH_SHOOTER := &"booth_shooter"
 const ROLE_MINGLING := &"mingling_prospect"
 ## A recruit on a concourse bench (its "table" meta groups the ones who share a table or bench).
 const ROLE_SEATED_RECRUIT := &"seated_prospect"
+## A Shoot House instructor (coach, R3 caller, R4 shooters): holds his spot, gestures only.
+const ROLE_HOUSE_INSTRUCTOR := &"house_instructor"
 ## A prospect looping the Weapons Lab drill ("drill" meta = his task spot, "watch" = where he stands during the player's
 ## rep; armed). CombineLabStation clears them off when the player starts.
 const ROLE_LAB_PROSPECT := &"lab_prospect"
 const NPC_ROLES := [ROLE_WARMUP, ROLE_WAITING, ROLE_STANDING_SCOUT, ROLE_SEATED_SCOUT, ROLE_RANGE_OFFICER, ROLE_OPFOR_OUT,
-		ROLE_BOOTH_SHOOTER, ROLE_MINGLING, ROLE_SEATED_RECRUIT, ROLE_LAB_PROSPECT]
+		ROLE_BOOTH_SHOOTER, ROLE_MINGLING, ROLE_SEATED_RECRUIT, ROLE_LAB_PROSPECT, ROLE_HOUSE_INSTRUCTOR]
 ## Seated scouts sit on a chair this high (hips); the facility builds the chair under each seated_scout anchor. The
 ## concourse benches (seated_prospect) are the same height.
 const SEAT_HEIGHT := 0.45
 ## The Hill berm: a truncated cone (the only non-flat ground) with capture ring A on its top.
 const HILL_BERM := {"pos": Vector2(56, 32), "r_bottom": 18.0, "r_top": 6.0, "h": 3.0}
+## Chest-high cover on the Hill (trench walls, the flank's screen wall).
+const HILL_COVER_H := 1.3
+## The three ways from A to B for the retake (polylines from the south edge of A to the edge of ring B).
+const HILL_ROUTES := {
+	&"open": [Vector2(57, 36), Vector2(66, 44), Vector2(70.5, 59.2)],
+	&"trench": [Vector2(55, 36.5), Vector2(55, 46), Vector2(56, 52), Vector2(62, 60), Vector2(68.6, 61.8)],
+	&"flank": [Vector2(59.5, 34), Vector2(70, 34), Vector2(80, 36), Vector2(80, 50), Vector2(75, 59.6)],
+}
+## The hold's three counter-attack lanes: spawn, then the plywood the attackers move through, cover to cover.
+const HILL_LANES: Array = [
+	[Vector2(86, 22), Vector2(74, 24), Vector2(66, 30)],
+	[Vector2(86, 36), Vector2(80, 30), Vector2(70, 37)],
+	[Vector2(84, 70), Vector2(74, 50), Vector2(64, 41)],
+]
+## B's cover, held by its defenders in the retake.
+const HILL_B_COVER: Array = [Vector2(69.2, 66.9), Vector2(75.2, 66.3), Vector2(75.9, 59.2)]
 ## Weapons Lab: the 15 m paper's centre height, the 25 m steel's, and the reload bay's pop-up line (x) and slots (z).
 const LAB_PAPER_Y := 1.75
 const LAB_PLATE_Y := 1.3
@@ -232,12 +250,23 @@ static func seating() -> Array:
 	]
 
 
-## The ruck track: one lap around the whole facility, between an inner rail and an outer fence.
+## Height of the perimeter wall on the outer edge of the ruck track: it closes the facility off so the lap doesn't run
+## beside endless open ground. A placeholder that may change: tune it here, or set it to 0 to drop back to the
+## TRACK_FENCE_H rail.
+const TRACK_OUTER_WALL_H := 4.5
+## The low outer rail used when TRACK_OUTER_WALL_H is 0.
+const TRACK_FENCE_H := 1.5
+
+
+## The ruck track: one lap around the whole facility, between an inner rail and the outer perimeter wall.
 static func track() -> Dictionary:
 	var inner := Rect2(-80, -77, 172, 154)
 	var outer := Rect2(-86, -83, 184, 166)
 	var walls := rect_walls(inner, 1.0, [Vector2(0, -77)], C_LOW, 10.0)
-	walls.append_array(rect_walls(outer, 1.5, [], C_LOW))
+	if TRACK_OUTER_WALL_H > 0.0:
+		walls.append_array(rect_walls(outer, TRACK_OUTER_WALL_H, [], C_WALL))
+	else:
+		walls.append_array(rect_walls(outer, TRACK_FENCE_H, [], C_LOW))
 	var marks: Array = []
 	for r: Rect2 in [Rect2(-86, -83, 184, 6), Rect2(-86, 77, 184, 6), Rect2(-86, -77, 6, 154), Rect2(92, -77, 6, 154)]:
 		marks.append(_mark(r.get_center(), r.size, C_TRACK))
@@ -439,9 +468,9 @@ static func _shoot_house() -> Dictionary:
 	var anchors := {
 		"entry_gate": Vector2(-12, 20), "exit_gate": Vector2(12, 20),
 		"arms_rack": Vector2(-17.6, 23), "return_rack": Vector2(17.6, 23),
-		"start_mark": Vector2(-12, 23.5), "coach": Vector2(-9, 22),
+		"start_mark": Vector2(-12, 23.5), "coach": Vector2(-14.5, 21),
 		"room_1": Vector2(-12, 29), "room_2": Vector2(-12, 47), "room_3": Vector2(0, 47), "room_4": Vector2(12, 47),
-		"room_5": Vector2(12, 29), "buddy": Vector2(0, 52), "catwalk": Vector3(0, 3.25, 29),
+		"room_5": Vector2(12, 29), "buddy": Vector2(-5.4, 44.8), "catwalk": Vector3(0, 3.25, 29),
 	}
 	var boxes: Array = [
 		_rack(anchors["arms_rack"], false), _rack(anchors["return_rack"], false),
@@ -450,12 +479,59 @@ static func _shoot_house() -> Dictionary:
 		_box(Vector3(3.0, 0.5, 52.5), Vector3(2.0, 1.0, 1.2), C_PLY), _box(Vector3(15.5, 0.5, 42), Vector3(1.2, 1.0, 2.0), C_PLY),
 		_box(Vector3(8.5, 0.5, 26), Vector3(1.2, 1.0, 2.0), C_PLY),
 	]
+	# Pop-up spots (R1-R2 awareness, R5 shoot/no-shoot): the drill picks a seeded subset; "_back" spots sit behind the
+	# player as he steps in. R4 has two strobes.
+	var spots := {
+		"r1_spot_0": Vector2(-16.5, 36.5), "r1_spot_1": Vector2(-8.5, 34.3), "r1_spot_2": Vector2(-7.2, 27),
+		"r1_spot_3": Vector2(-17, 28), "r1_spot_back": Vector2(-7.5, 21.5),
+		"r2_spot_0": Vector2(-17, 55), "r2_spot_1": Vector2(-15.5, 53.4), "r2_spot_2": Vector2(-7.5, 54.5),
+		"r2_spot_3": Vector2(-17, 44), "r2_spot_back": Vector2(-16.5, 39.5),
+		"r5_spot_0": Vector2(7.5, 22), "r5_spot_1": Vector2(16.5, 22), "r5_spot_2": Vector2(8.5, 24.7),
+		"r5_spot_3": Vector2(16.5, 30), "r5_spot_4": Vector2(7.5, 32),
+		# Staff stand at fixed spots out of every firing lane (tests check it) and only turn to watch: R4's two
+		# instructors flank its entry door, behind him once he steps in.
+		"r4_instructor_0": Vector2(6.8, 44.2), "r4_instructor_1": Vector2(6.8, 49.8),
+		"r4_strobe_0": Vector3(12, 2.8, 55.7), "r4_strobe_1": Vector3(17.7, 2.8, 41),
+		"r4_spot_0": Vector2(16.8, 39.8), "r4_spot_1": Vector2(9, 40.5), "r4_spot_2": Vector2(16.5, 51), "r4_spot_3": Vector2(8.2, 52),
+		"r4_spot_4": Vector2(14.5, 44.5), "r4_spot_5": Vector2(17.2, 46.5),
+	}
+	anchors.merge(spots)
+	# R3 colour call: four unlit lightbox signs on the far (exit) wall flank the door; the drill lights one per round and
+	# colour-placarded pop-ups appear behind the cover between the player and that wall.
+	var signs := {"blue": [40.5, Color(0.18, 0.44, 0.88)], "green": [43.3, Color(0.18, 0.68, 0.29)],
+		"red": [50.7, C_RED], "yellow": [53.5, Color(0.91, 0.78, 0.16)]}
+	for k in signs:
+		var sp := Vector3(5.85, 2.2, signs[k][0])
+		anchors["r3_sign_" + k] = sp
+		boxes.append(_box(sp, Vector3(0.12, 0.8, 1.6), (signs[k][1] as Color).darkened(0.65), false))
+	# Targets fan out at distinct bearings from the door, clear of the sign sightlines, and the cover stands behind or
+	# beside them, never between: every colour face reads from the doorway (tests check it).
+	var r3_spots := {"r3_spot_0": Vector2(-1.96, 41.56), "r3_spot_1": Vector2(1.16, 41.34), "r3_spot_2": Vector2(4.41, 45.75),
+		"r3_spot_3": Vector2(2.43, 47.97), "r3_spot_4": Vector2(-0.26, 51.24), "r3_spot_5": Vector2(-0.25, 54.36),
+		"r3_spot_6": Vector2(-3.04, 53.85), "r3_spot_7": Vector2(0.66, 39.63)}
+	anchors.merge(r3_spots)
+	boxes.append_array([
+		_box(Vector3(-1.1, 1.2, 39.9), Vector3(0.2, 2.4, 2.4), C_PLY),            # tall partition
+		_box(Vector3(-2.5, 1.2, 55.3), Vector3(2.4, 2.4, 0.2), C_PLY),            # tall partition
+		_box(Vector3(1.2, 0.6, 52.7), Vector3(1.2, 1.2, 1.2), C_RACK),            # crate
+		_box(Vector3(-4.8, 0.6, 54.8), Vector3(1.2, 1.2, 1.2), C_RACK),           # crate stack
+		_box(Vector3(-4.8, 1.6, 54.9), Vector3(0.8, 0.8, 0.8), C_RACK),
+		_box(Vector3(2.6, 0.45, 39.9), Vector3(1.6, 0.9, 0.8), C_STEEL),          # barrel stack
+		_box(Vector3(2.6, 1.25, 39.9), Vector3(0.8, 0.7, 0.8), C_STEEL),
+	])
+	for k in ["r4_strobe_0", "r4_strobe_1"]:
+		boxes.append(_box(anchors[k], Vector3(0.3, 0.2, 0.3), C_WHITE, false, true))
 	for r in [[Vector3(0, 3.8, 19.6), Vector3(13, 1.0, 0.06)], [Vector3(0, 3.8, 38.4), Vector3(13, 1.0, 0.06)],
 			[Vector3(-6.4, 3.8, 29), Vector3(0.06, 1.0, 19)], [Vector3(6.4, 3.8, 29), Vector3(0.06, 1.0, 19)]]:
 		boxes.append(_box(r[0], r[1], C_STEEL, false))
 	var npc: Array = [
 		_npc(Vector2(-3, 26), ROLE_STANDING_SCOUT, Vector2(-12, 29), {"station": "shoot_house", "y": 3.25}),
 		_npc(Vector2(3, 33), ROLE_STANDING_SCOUT, Vector2(12, 29), {"station": "shoot_house", "y": 3.25}),
+		# The coach beside the entry gate, the R3 instructor by its door and R4's two instructors flanking its door.
+		_npc(anchors["coach"], ROLE_HOUSE_INSTRUCTOR, Vector2(-12, 26), {"station": "shoot_house"}),
+		_npc(anchors["buddy"], ROLE_HOUSE_INSTRUCTOR, Vector2(0, 47), {"station": "shoot_house"}),
+		_npc(anchors["r4_instructor_0"], ROLE_HOUSE_INSTRUCTOR, Vector2(12, 47), {"station": "shoot_house"}),
+		_npc(anchors["r4_instructor_1"], ROLE_HOUSE_INSTRUCTOR, Vector2(12, 47), {"station": "shoot_house"}),
 	]
 	return {
 		"id": &"shoot_house", "number": 5, "title": "SHOOT HOUSE", "group": &"awareness", "rifle": true,
@@ -475,6 +551,12 @@ static func _hill() -> Dictionary:
 	var walls: Array = [
 		_w(Vector2(20, 11), Vector2(28, 11), WALL_H),                            # attack lane | return lane
 		_w(Vector2(28, 11), Vector2(28, 62), WALL_H),
+		# Retake routes off the south side of A: the trench (two chest-high berm walls) and the flank's screen wall.
+		_w(Vector2(53.5, 50), Vector2(55, 55), HILL_COVER_H, [], C_BERM, GATE_WIDTH, 0.6),
+		_w(Vector2(55, 55), Vector2(61, 61.5), HILL_COVER_H, [], C_BERM, GATE_WIDTH, 0.6),
+		_w(Vector2(57, 50), Vector2(58, 53.5), HILL_COVER_H, [], C_BERM, GATE_WIDTH, 0.6),
+		_w(Vector2(58, 53.5), Vector2(63, 58.5), HILL_COVER_H, [], C_BERM, GATE_WIDTH, 0.6),
+		_w(Vector2(78.4, 39), Vector2(78.4, 52), HILL_COVER_H + 0.2, [], C_PLY),
 	]
 	var anchors := {
 		"entry_gate": Vector2(20, 6), "exit_gate": Vector2(20, 15),
@@ -491,6 +573,21 @@ static func _hill() -> Dictionary:
 		var p: Vector2 = a + Vector2(cos(ang), sin(ang)) * 6.5
 		anchors["opfor_defend_%d" % i] = p
 		boxes.append(_box(Vector3(p.x, ground_height(p.x, p.y) + 0.5, p.y), Vector3(1.6, 1.0, 0.4), C_PLY, false))
+	# Hold: plywood the counter-attack moves through cover to cover; retake: B's cover for its 2 defenders.
+	for c in [[74, 24, true], [66, 30, true], [80, 30, true], [70, 37, true], [74, 50, true]] + \
+			HILL_B_COVER.map(func(v: Vector2): return [v.x, v.y, v.y > 62.0]):
+		var size := Vector3(2.0, 1.0, 0.4) if c[2] else Vector3(0.4, 1.0, 2.0)
+		boxes.append(_box(Vector3(c[0], ground_height(c[0], c[1]) + 0.5, c[1]), size, C_PLY))
+	# Painted chevron lanes (grey-box: dots every 2.5 m) from the south edge of A toward B, one per retake route.
+	for route in HILL_ROUTES.values():
+		for i in range(1, route.size()):
+			var p0: Vector2 = route[i - 1]
+			var p1: Vector2 = route[i]
+			var n := floori(p0.distance_to(p1) / 2.5)
+			for k in n:
+				var q := p0.lerp(p1, float(k) / maxf(n, 1))
+				boxes.append(_box(Vector3(q.x, ground_height(q.x, q.y) + 0.06, q.y), Vector3(0.45, 0.02, 0.45),
+					C_ORANGE, false, true))
 	var rings: Array = [{"pos": a, "radius": 4.0, "color": C_ORANGE}, {"pos": b, "radius": 3.5, "color": C_RED}]
 	var npc: Array = [
 		_npc(Vector2(32, 9.5), ROLE_STANDING_SCOUT, a, {"station": "hill"}),
@@ -530,6 +627,16 @@ static func _ruck() -> Dictionary:
 		var q := p + Vector2(signf(p.x), signf(p.y)) * 2.6
 		boxes.append(_box(Vector3(q.x, 1.5, q.y), Vector3(0.1, 3.0, 0.1), C_STEEL, false))
 		boxes.append(_box(Vector3(q.x, 2.7, q.y + 0.5), Vector3(0.04, 0.6, 1.0), C_ORANGE, false))
+	# One line across the track at the lane divider is both start and finish: the lap leaves west of it and ends
+	# crossing it from the east. It's a thin box so it sits above the track surface mark. The toe line is in the
+	# out lane.
+	boxes.append(_box(Vector3(0, 0.05, -80), Vector3(0.4, 0.02, 6), C_WHITE, false))
+	var marks: Array = [_mark(anchors["start_mark"], Vector2(4.6, 0.25), C_WHITE)]
+	# Scouts stand against the back lane's east wall to see the finish, leaving the lane clear for the walk in.
+	var npc: Array = [
+		_npc(Vector2(4.2, -72), ROLE_STANDING_SCOUT, Vector2(2.5, -80), {"station": "ruck", "near_wall": true}),
+		_npc(Vector2(4.2, -68.5), ROLE_STANDING_SCOUT, Vector2(2.5, -80), {"station": "ruck", "near_wall": true}),
+	]
 	return {
 		"id": &"ruck", "number": 4, "title": "RUCK TRACK", "group": &"athletics", "rifle": false,
 		"floor": C_CONCOURSE, "area": area, "entry": anchors["entry_gate"], "exit": anchors["exit_gate"],
@@ -537,7 +644,7 @@ static func _ruck() -> Dictionary:
 			Vector2(95, 80), Vector2(95, -80), Vector2(2.5, -80), Vector2(2.5, -20)],
 		"tasks": ["start_mark", "checkpoint_0", "checkpoint_1", "checkpoint_2", "checkpoint_3", "track_finish"],
 		"extra_gaps": [Vector2(-2.5, -77), Vector2(2.5, -77)],
-		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": [], "labels": [], "npc": [],
+		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, "labels": [], "npc": npc,
 		"shot": {"eye": Vector3(0, 16, -24), "look": Vector3(0, 0, -80)},
 	}
 

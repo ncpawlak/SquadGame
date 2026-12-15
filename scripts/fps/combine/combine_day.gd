@@ -16,11 +16,19 @@ extends RefCounted
 ## record_rep that follows lands on that try; `forfeit_rep(station)` (aborted after the start) keeps it spent with the best
 ## untouched. Without begin_rep, record_rep spends the try itself.
 ##
+## Sub-stations (SUB_STATIONS) have their own TRIES but score some of another station's tasks: the Ruck Track runs the
+## Gauntlet's ruck task (Endurance) and its lap counts toward the Gauntlet's score, yet a lap spends a ruck try, never a
+## Gauntlet one (and a Gauntlet rep never spends a ruck try).
+##
 ## Leaderboard rows (`leaderboard(progress, station)`):
 ##   {name, is_player, overall (0..100), percentile (0..100), per_station (station -> 0..100, run stations only),
 ##    draft_round, + archetype, rank, stations_done, draft_range}
 ## A station's score is the mean of its tasks' best reps; overall is the mean over stations run. Draft rounds are
 ## 1..Draft.ROUNDS, or CombineField.UNDRAFTED. The player's projection uses only his visible bands.
+
+## Facility station -> {station (the scoring station its tasks belong to), tasks}: its own try budget (Combine.tries
+## under the sub-station's id).
+const SUB_STATIONS := {&"ruck": {"station": &"gauntlet", "tasks": [&"ruck"]}}
 
 var combine: Combine
 var field: CombineField
@@ -47,8 +55,27 @@ static func _raw_for(raws: Dictionary, task: StringName) -> Variant:
 	return raws.get(String(task))
 
 
+## The scoring station whose tasks `station` runs (itself unless it is a sub-station).
+static func scoring_station(station: StringName) -> StringName:
+	return SUB_STATIONS[station]["station"] if SUB_STATIONS.has(station) else station
+
+
+## The CombineScoring tasks `station` runs (a sub-station: only its own).
+static func station_tasks(station: StringName) -> Array:
+	var tasks := CombineScoring.station_tasks(scoring_station(station))
+	if SUB_STATIONS.has(station):
+		var own: Array = SUB_STATIONS[station]["tasks"]
+		tasks = tasks.filter(func(t: Dictionary) -> bool: return t["task"] in own)
+	return tasks
+
+
+## The Combine.tries key of `station`: its drill group, or a sub-station's own id.
+static func try_key(station: StringName) -> StringName:
+	return station if SUB_STATIONS.has(station) else CombineScoring.station_group(station)
+
+
 func tries_left(station: StringName) -> int:
-	return combine.tries_left(CombineScoring.station_group(station))
+	return combine.tries_left(try_key(station))
 
 
 ## Tries used at `station` (scored reps recorded, begun or forfeited).
@@ -59,11 +86,11 @@ func tries_used(station: StringName) -> int:
 ## The scored part of a rep at `station` has started: its try is spent now. False (nothing spent) with no try left or a
 ## rep already live.
 func begin_rep(station: StringName) -> bool:
-	var group := CombineScoring.station_group(station)
-	if group == &"" or _live.has(station) or combine.tries_left(group) <= 0:
+	var key := try_key(station)
+	if key == &"" or _live.has(station) or combine.tries_left(key) <= 0:
 		return false
-	combine.tries[group] = int(combine.tries.get(group, 0)) + 1
-	_live[station] = Combine.TRIES - combine.tries_left(group)
+	combine.tries[key] = int(combine.tries.get(key, 0)) + 1
+	_live[station] = Combine.TRIES - combine.tries_left(key)
 	return true
 
 
@@ -112,17 +139,18 @@ func runs(station: StringName) -> Array[Dictionary]:
 
 func record_rep(station: StringName, raws: Dictionary, practice := false) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	var group := CombineScoring.station_group(station)
+	var group := CombineScoring.station_group(scoring_station(station))
+	var key := try_key(station)
 	# A begun rep lands on the try begin_rep spent.
 	var was_live := not practice and _live.has(station)
 	if was_live:
 		_live.erase(station)
-		combine.tries[group] = int(combine.tries.get(group, 0)) - 1
-	if group == &"" or (not practice and combine.tries_left(group) <= 0):
+		combine.tries[key] = int(combine.tries.get(key, 0)) - 1
+	if key == &"" or (not practice and combine.tries_left(key) <= 0):
 		return out
 	var scored: Array[Dictionary] = []
 	var scores := {}
-	for t in CombineScoring.station_tasks(station):
+	for t in station_tasks(station):
 		var raw: Variant = _raw_for(raws, t["task"])
 		if raw is Dictionary:
 			var res := CombineScoring.score_task(t["task"], raw)
@@ -139,16 +167,21 @@ func record_rep(station: StringName, raws: Dictionary, practice := false) -> Arr
 	var best_before := target.best.duplicate()
 	var ovr_before := target.ovr_range()
 	var rnd_before := projected_round(target)
-	var rep := Combine.TRIES - combine.tries_left(group) + 1
-	scores.merge(_kept(target, group, scores))
-	target.record_try(group, scores)
+	var rep := Combine.TRIES - combine.tries_left(key) + 1
+	if key == group:
+		scores.merge(_kept(target, group, scores))
+		target.record_try(group, scores)
+	else:
+		for stat in scores:
+			target.best[stat] = maxf(float(target.best.get(stat, 0.0)), clampf(float(scores[stat]), 0.0, 1.0))
+		target.tries[key] = int(target.tries.get(key, 0)) + 1
 	var after := target.bands()
 	var rnd_after := projected_round(target)
 	for res in scored:
 		var stat: StringName = res["stat"]
 		var row := {
 			"station": station, "task": res["task"], "stat": stat, "raw": res["raw"], "score": res["score"],
-			"best": CombineScoring.to_100(float(target.best.get(stat, 0.0))), "tries_left": combine.tries_left(group),
+			"best": CombineScoring.to_100(float(target.best.get(stat, 0.0))), "tries_left": combine.tries_left(key),
 			"band_before": before.get(stat, Vector2i.ZERO), "band_after": after.get(stat, Vector2i.ZERO),
 			"draft_round_before": rnd_before, "draft_round_after": rnd_after,
 			"label": res["label"], "detail": res["detail"], "practice": practice, "rep": rep,
@@ -249,15 +282,24 @@ static func scout_line(stat: StringName, score: float, before: Vector2i, after: 
 # ---- leaderboard ----------------------------------------------------------------------------------------------------
 
 ## 0..100 mean of a station's tasks' best reps, or -1 before its first rep.
+## A station scores once it has a scored try of its own or of one of its sub-stations (a ruck lap posts a Gauntlet score).
 func station_score(station: StringName) -> float:
-	var group := CombineScoring.station_group(station)
-	if group == &"" or not combine.has_run(group) or tries_used(station) <= _unscored_tries(station):
+	if try_key(station) == &"" or not _has_score(station):
 		return -1.0
-	var tasks := CombineScoring.station_tasks(station)
+	var tasks := station_tasks(station)
 	var total := 0.0
 	for t in tasks:
 		total += float(combine.best.get(t["stat"], 0.0))
 	return CombineScoring.to_100(total / float(maxi(tasks.size(), 1)))
+
+
+func _has_score(station: StringName) -> bool:
+	if combine.has_run(try_key(station)) and tries_used(station) > _unscored_tries(station):
+		return true
+	for sub in SUB_STATIONS:
+		if SUB_STATIONS[sub]["station"] == station and _has_score(sub):
+			return true
+	return false
 
 
 ## Spent tries at `station` that never scored (forfeited, or live and not yet recorded).

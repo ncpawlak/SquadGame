@@ -53,7 +53,7 @@ const STATIONS := {
 	]},
 	SHOOT_HOUSE: {"group": Stats.MENTALITY, "label": "Shoot House", "short": "HOUSE", "tasks": [
 		{"task": &"rooms", "stat": Stats.AWARENESS, "label": "Room clear"},
-		{"task": &"buddy", "stat": Stats.TEAMWORK, "label": "Buddy call"},
+		{"task": &"buddy", "stat": Stats.TEAMWORK, "label": "Colour call"},
 		{"task": &"strobe", "stat": Stats.COMPOSURE, "label": "Strobe room"},
 	]},
 	HILL: {"group": Stats.OBJECTIVE, "label": "Hill", "short": "HILL", "tasks": [
@@ -86,6 +86,9 @@ const SPOT_PAR := 0.6
 const SPOT_LIMIT := 2.5
 const NO_SHOOT_PENALTY := 0.25
 const BUDDY_ROUNDS := 5
+## Colour call reaction (call -> first right hit): full credit at par, 80 % at the limit.
+const REACTION_PAR := 0.6
+const REACTION_LIMIT := 2.5
 const BREACH_OPFOR := 5
 const BREACH_PAR := 40.0
 const BREACH_LIMIT_MULT := 3.0
@@ -418,11 +421,13 @@ static func rooms(raw: Dictionary) -> Dictionary:
 	return {"score": FpsDrill.mean_value(vals, count), "detail": "%d rooms - %d / %d hits%s" % [vals.size(), hits, targets, tail]}
 
 
-## Buddy call: per round, the share of the called order engaged before the first mistake (FpsCalloutsDrill rules).
+## Colour call: per round, the share of the called order engaged before the first mistake (FpsCalloutsDrill rules).
+## A round may carry "reaction" (seconds from the call to the first right hit): slow reactions shave up to 20 % off it.
 static func buddy(raw: Dictionary) -> Dictionary:
 	var count := maxi(_i(raw, "round_count", BUDDY_ROUNDS), 1)
 	var vals: Array = []
 	var clean := 0
+	var reactions: Array[float] = []
 	for r in _a(raw, "rounds").slice(0, count):
 		if not r is Dictionary:
 			continue
@@ -431,10 +436,20 @@ static func buddy(raw: Dictionary) -> Dictionary:
 		var ok := 0
 		while ok < called.size() and ok < engaged.size() and engaged[ok] == called[ok]:
 			ok += 1
-		vals.append(FpsCalloutsDrill.round_value(ok, called.size()))
+		var v := FpsCalloutsDrill.round_value(ok, called.size())
+		if r.has("reaction") and float(r["reaction"]) >= 0.0:
+			reactions.append(float(r["reaction"]))
+			v *= lerpf(0.8, 1.0, FpsDrill.time_score(float(r["reaction"]), REACTION_PAR, REACTION_LIMIT))
+		vals.append(v)
 		if called.size() > 0 and ok == called.size():
 			clean += 1
-	return {"score": FpsCalloutsDrill.callouts_score(vals, count), "detail": "%d / %d calls followed" % [clean, count]}
+	var detail := "%d / %d calls followed" % [clean, count]
+	if not reactions.is_empty():
+		var sum := 0.0
+		for x in reactions:
+			sum += x
+		detail += " - %.2f s react" % (sum / reactions.size())
+	return {"score": FpsCalloutsDrill.callouts_score(vals, count), "detail": detail}
 
 
 ## Strobe room: how much of the calm R1-R2 baseline survives the strobe, alarm and sim rounds (FpsComposureDrill's

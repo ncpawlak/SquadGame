@@ -119,6 +119,8 @@ var rack_rifles: Array = [[], []]
 var _rack_props := {}
 var _mark: MeshInstance3D
 var _clock := 0.0
+## Station 4 (the ruck): it runs itself while active; the hooks below hand it the slice's input, HUD and pause.
+var ruck: CombineRuckStation
 
 
 func _ready() -> void:
@@ -141,6 +143,9 @@ func _ready() -> void:
 	add_child(hud)
 	hud.resume_pressed.connect(set_paused.bind(false))
 	hud.abort_pressed.connect(abort_rep)
+	ruck = CombineRuckStation.new()
+	add_child(ruck)
+	ruck.setup(self)
 	lab = CombineLabStation.new()
 	add_child(lab)
 	lab.setup(self)
@@ -181,6 +186,11 @@ func tick(delta: float) -> void:
 		body.step(delta)
 		body.drive_actor()
 		body.place_camera()
+	if ruck.owns():
+		ruck.tick(delta)
+		_update_hud(delta)
+		return
+	ruck.idle_tick(delta)
 	match mode:
 		Mode.ROAM:
 			_roam()
@@ -226,7 +236,7 @@ func _build_body() -> void:
 	body.weapon.spread_mult_hook = func(_d: float, _t: Node) -> float: return cone_mult(body.stats)
 	add_child(body)
 	CombineKit.dress(body, soldier)
-	body.set_weapon_overrides({"semi_only": true, "infinite_mag": true})
+	CombineKit.arm(body, true)
 	body.fire_gate = func() -> bool: return (rep != null and rep.is_live()) or (lab != null and lab.can_fire())
 	body.set_armed(false)
 	body.armed_changed.connect(func(a: bool) -> void: armed_changed.emit(a))
@@ -338,7 +348,7 @@ func start_rack(arming: bool) -> void:
 	body.play_override(RACK_CLIP, false, RACK_RATE if arming else -RACK_RATE, RACK_BLEND)
 	body.at_override_time(RACK_SWAP * RACK_CLIP_LEN, _swap_rack_rifle)
 	body.move_to(_rack_to, 0.0 if rack.y < stand.y else PI, RACK_STEP)   # square on to the rack face
-	toast("Rifle issued: standard 50 loadout, semi-auto." if arming else "Rifle returned. Back to the concourse.")
+	toast("Rifle issued: standard 50 loadout, full-auto." if arming else "Rifle returned. Back to the concourse.")
 
 
 ## Where he stands to reach the low rack at `rack` (racks run along x): square on to its face on his side, within its
@@ -440,6 +450,8 @@ func _on_interact() -> void:
 ## E inside a station: the arms rack (unarmed), the return rack (armed, rep done), or the glowing mark (armed); in
 ## the lab's rep, E sends the paper back. True when it did something.
 func interact() -> bool:
+	if ruck.owns():
+		return ruck.interact()
 	if mode == Mode.REP and station == &"lab":
 		return lab.interact()
 	if mode != Mode.ROAM:
@@ -475,6 +487,9 @@ func approach_enter(practice: bool) -> bool:
 	var id := approach_station()
 	if id == &"":
 		return false
+	if id == CombineRuckStation.ID:
+		ruck.enter(practice)
+		return true
 	if id not in BUILT:
 		toast("%s opens in a later build." % CombineObjectives.row_def(id)["name"])
 		return false
@@ -519,6 +534,8 @@ func set_paused(on: bool) -> void:
 		cost = "The %s is hot: aborting costs try %d of %d." % [cfg()["place"], day.tries_used(day_id()), Combine.TRIES]
 	elif not objectives.practice:
 		cost = "Free: no try is used until the %s goes hot." % cfg()["place"]
+	if ruck.owns():
+		cost = ruck.pause_cost()
 	hud.show_pause(on, cost)
 	if body.capture_mouse:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if on or mode == Mode.CARD else Input.MOUSE_MODE_CAPTURED
@@ -526,6 +543,10 @@ func set_paused(on: bool) -> void:
 
 ## Abort rep: free before the rep goes live, the try is forfeited after. Back to the concourse, the rifle racked.
 func abort_rep() -> void:
+	if ruck.owns():
+		set_paused(false)
+		ruck.abort()
+		return
 	var forfeited := day.is_live(day_id())
 	if forfeited:
 		day.forfeit_rep(day_id())
@@ -829,6 +850,8 @@ func toast(text: String, secs := 3.5) -> void:
 
 ## The key prompt for where he stands (empty when there is nothing to do; the approach card has its own).
 func prompt_text() -> String:
+	if ruck.owns():
+		return ruck.prompt_text()
 	if mode != Mode.ROAM or objectives.active == &"" and in_concourse():
 		return ""
 	if not body.armed and near_arms_rack():
@@ -855,6 +878,8 @@ func marker_list() -> Array:
 				out.append({"id": r["id"], "pos": m.global_position, "badge": r["badge"],
 					"state": objectives.marker_state(r["id"])})
 		return out
+	if ruck.owns():
+		return ruck.marker_list()
 	var spot: String = cfg()["spots"].get(objectives.current_step(), "")
 	if mode == Mode.REP:
 		spot = lab.walk_mark() if station == &"lab" else ""   # between the lab's tasks: the next task's mark
@@ -925,8 +950,11 @@ func _update_checklist(me: Vector3) -> void:
 			hud.checklist.show_day(objectives.rows(), objectives.footer(), dist)
 	else:
 		var sub := "Practice  ·  unscored" if objectives.practice else "Try %d of %d  ·  door sealed until you finish" % [visit_try, Combine.TRIES]
-		var bests := string_bests()
+		var bests := string_bests() if not ruck.owns() else ruck.step_bests()
+		var title: String = "RUCK TRACK" if ruck.owns() else cfg()["title"]
+		if ruck.owns():
+			sub = ruck.checklist_sub()
 		sig = "steps %s %s %s" % [sub, objectives.step_rows(), bests]
 		if sig != _hud_sig:
-			hud.checklist.show_steps(cfg()["title"], sub, objectives.step_rows(), bests)
+			hud.checklist.show_steps(title, sub, objectives.step_rows(), bests)
 	_hud_sig = sig

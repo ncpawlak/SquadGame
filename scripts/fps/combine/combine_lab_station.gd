@@ -324,7 +324,8 @@ func _pin_at(mark: String) -> void:
 	slice.body.pitch = -0.02
 
 
-## The rifle and his stance for `task` (&"" back to the slice's range settings: no reloads, endless mag, no sway).
+## The rifle and his stance for `task` (&"" back to the slice's range settings: full-auto, no reloads, endless mag, no sway).
+## Lab tasks are deliberately semi-auto: each trigger pull is one scored, timed shot.
 func _set_kit(task: StringName) -> void:
 	var b := slice.body
 	var w := b.weapon
@@ -337,6 +338,7 @@ func _set_kit(task: StringName) -> void:
 	if w.reloading and task != &"reload":
 		w.finish_reload_early()
 	w.refill()
+	w.fire_mode = &"auto" if task == &"" else &"semi"
 	w.sway_mult = FpsSwayDrill.SWAY_MULT if task == &"sway" else 1.0
 	w.steady = 1.0
 	b.hold_kneel = task == &"sway"
