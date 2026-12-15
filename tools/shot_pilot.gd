@@ -94,7 +94,7 @@ func _drive(secs: float) -> void:
 			inp["sprint"] = _t > 3.0 and _t < 8.0
 		if _die:
 			_dying(c, inp)
-		mode.script_input = inp
+		mode.body.script_input = inp
 		if _t > 1.5:
 			_shot("01_spawn")
 		if bool(inp["sprint"]) and _t > 4.5:
@@ -103,7 +103,7 @@ func _drive(secs: float) -> void:
 		if inp["fire"] and not inp["ads"] and mode.weapon.ammo < mode.weapon.mag_size() - 3 and not fired_once:
 			fired_once = true
 			_shot("03_hipfire")
-		if inp["fire"] and inp["ads"] and mode._ads > 0.95 and not ads_once:
+		if inp["fire"] and inp["ads"] and mode.body.ads > 0.95 and not ads_once:
 			ads_once = true
 			_shot("04_ads")
 		if int(box["kills"]) > kills:
@@ -118,10 +118,10 @@ func _drive(secs: float) -> void:
 		if c.alive:
 			dead_at = -1.0
 		if _t > 20.0 and not _saved.has("08_left_shoulder"):
-			mode.shoulder = -1.0
+			mode.body.shoulder = -1.0
 			_shot_later("08_left_shoulder", 0.3)
 		if _t > 21.0:
-			mode.shoulder = 1.0
+			mode.body.shoulder = 1.0
 		if mode.weapon.reloading and not _saved.has("09_reload"):
 			_shot_later("09_reload", 0.4)
 

@@ -1,0 +1,542 @@
+class_name PilotBody
+extends CharacterBody3D
+## One soldier a person drives over the shoulder: his capsule, the shoulder camera (ADS pulls it in), his rifle (FpsWeapon,
+## aim from his ratings), stamina, kneel, damage and his Mixamo actor (SoldierActor, gaits / reloads / hits). Needs no
+## match: a drill scene adds one, calls setup() and dress(), and it runs itself (self_driven). PilotMode wraps one inside the
+## franchise match, where the engine owns his health and death and the viewer owns his actor.
+##
+## Shaped like FpsPlayer (setup(Soldier), weapon, lock_movement, reload_enabled, controls_enabled, shot_fired, take_damage,
+## stamina_fraction, suppress), so FpsDrill drives either. `yaw` is where he looks (forward -Z); armed, his body (rotation.y)
+## faces it, unarmed it turns toward where he walks and the camera orbits freely. The camera and the actor are
+## top_level, so only the capsule turns with him.
+
+signal shot_fired(hit: Dictionary)
+signal reload_started(duration: float)
+signal reloaded
+## A second R while reloading (active reload): the drill decides, then weapon.finish_reload_early() / extend_reload().
+signal reload_tapped(progress: float)
+signal damaged(amount: float, from_pos: Vector3)
+## Health reached 0. He stays up (kneeling, controls off); whoever owns him decides what happens next (revive()).
+signal downed
+signal armed_changed(armed: bool)
+
+const MOUSE_SENS := 0.0025
+const SCALE := SoldierActor.BODY_SCALE
+const RADIUS := 0.35 * SCALE
+const HEIGHT := 1.8 * SCALE
+const EYE := 1.62 * SCALE
+const KNEEL_EYE := 1.05 * SCALE
+## Hits above this height on a soldier are headshots (KNEEL_HEAD while he kneels).
+const HEAD_Y := 1.55 * SCALE
+const KNEEL_HEAD := 1.0 * SCALE
+## Shoulder camera: back, right and up from his eye, and its field of view; ADS pulls it in.
+const CAM_BACK := 3.1
+const CAM_RIGHT := 0.95
+const CAM_UP := 0.3
+const FOV := 70.0
+const ADS_BACK := 1.9
+const ADS_RIGHT := 0.75
+const ADS_FOV := 50.0
+## The camera closer than this to his head (backed into a wall): his model is hidden so the view is not inside it.
+const HIDE_NEAR := 0.55
+const PITCH_MIN := deg_to_rad(-70.0)
+const PITCH_MAX := deg_to_rad(60.0)
+## How fast he turns toward where he walks while unarmed (1/s).
+const UNARMED_TURN := 10.0
+const LAYER_WORLD := 1
+const LAYER_SOLDIERS := 2
+
+var camera: Camera3D
+var weapon: FpsWeapon
+## His model. dress() makes one; PilotMode hands him the viewer's.
+var actor: SoldierActor
+var stats := {}
+var move := {}   ## FpsPlayer.derive_movement(stats)
+var max_health := 100.0
+var health := 100.0
+var stamina := 100.0
+var fatigue := 0.0
+var controls_enabled := true
+## Pinned (standing drills): he can look, aim and shoot, not walk.
+var lock_movement := false
+var reload_enabled := true
+var capture_mouse := true
+var is_downed := false
+var kneeling := false
+var sprinting := false
+var speed := 0.0
+var shoulder := 1.0
+## Where he looks (radians, forward -Z): the camera and his aim. Armed, his body faces it.
+var yaw := 0.0
+## Carrying the rifle (set_armed).
+var armed := true
+var pitch := -0.08
+var ads := 0.0
+## True: runs itself every frame (_process). PilotMode sets false and calls step(), drive_actor() and place_camera().
+var self_driven := true
+## False: fatigue is the owner's to set (the match uses his Combatant's); true: sprinting builds it from his ratings.
+var track_fatigue := true
+## Scripted input (tools / tests): when set, these replace the keyboard and mouse. Keys: move (Vector2), sprint, fire,
+## ads, reload, kneel, breath (bools).
+var script_input := {}
+## Optional Callable(sprinting: bool) -> float, his pace in m/s (the match uses the sim's own); default from his ratings.
+var pace_hook := Callable()
+## Optional Callable() -> bool: false holds his fire (between rounds).
+var fire_gate := Callable()
+var _shot_at := -1.0
+var _shot_end := Vector3.INF
+var _stamina_locked := false
+var _stamina_delay := 0.0
+var _hit := false
+var _clock := 0.0
+var _override := &""
+var _override_loop := false
+
+
+func _init() -> void:
+	add_to_group(&"damageable")
+	add_to_group(&"fps_player")
+	collision_layer = LAYER_SOLDIERS
+	collision_mask = LAYER_WORLD
+	var cs := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = RADIUS
+	cap.height = HEIGHT
+	cs.shape = cap
+	cs.position.y = HEIGHT * 0.5
+	add_child(cs)
+	camera = Camera3D.new()
+	camera.top_level = true
+	camera.fov = FOV
+	camera.near = 0.08
+	add_child(camera)
+	weapon = FpsWeapon.new()   # not in the tree: step() ticks it
+	weapon.setup(camera, {}, self)
+	weapon.collision_mask = LAYER_WORLD | LAYER_SOLDIERS
+	weapon.equip(&"rifle")
+	weapon.aim_source = _aim_source
+	weapon.fire_gate = _can_fire
+	weapon.fired.connect(_on_fired)
+	weapon.reload_started.connect(func(d: float) -> void: reload_started.emit(d))
+	weapon.reloaded.connect(func() -> void: reloaded.emit())
+	weapon.reload_tapped.connect(func(p: float) -> void: reload_tapped.emit(p))
+	setup_stats({})
+
+
+func _ready() -> void:
+	FpsPlayer.ensure_input_actions()
+	if self_driven:
+		camera.current = true
+		if capture_mouse:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _exit_tree() -> void:
+	if self_driven and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and weapon != null:
+		weapon.free()
+
+
+## FpsPlayer's setup: his feel from a soldier's ratings (a drill passes one with the standard loadout).
+func setup(soldier: Soldier) -> void:
+	setup_stats(soldier.effective_stats() if soldier != null else {})
+
+
+func setup_stats(p_stats: Dictionary) -> void:
+	stats = p_stats
+	move = FpsPlayer.derive_movement(stats)
+	stamina = move["stamina_max"]
+	weapon.apply_stats(stats)
+
+
+## Gives him his own model wearing `loadout` in a `main` / `trim` kit (a drill; in the match the viewer's actor is used).
+func dress(loadout: SoldierLoadout, main: Color, trim: Color, base := Color(0, 0, 0, 0)) -> void:
+	if actor != null and actor.get_parent() == self:
+		actor.queue_free()
+	actor = SoldierActor.new()
+	actor.top_level = true
+	actor.show_ring = false
+	actor.show_nameplate = false
+	actor.set_outfit(main, trim, base)
+	var g := actor.model as GltfSoldierModel
+	if g != null and loadout != null:
+		g.set_loadout(loadout)
+	add_child(actor)
+	actor.update_lod(Vector3.ZERO, 0)
+	actor.snap_to(Vector2(global_position.x, global_position.z))
+
+
+## Weapon overrides for drills: {semi_only: bool, infinite_mag: bool}.
+func set_weapon_overrides(o: Dictionary) -> void:
+	if o.get("semi_only", false):
+		weapon.fire_mode = &"semi"
+	if o.get("infinite_mag", false):
+		reload_enabled = false
+		weapon.mag_limit = 999
+		weapon.auto_reload = false
+		weapon.refill()
+
+
+## Puts him at `at` facing `p_yaw` (radians, forward -Z) and stopped.
+func spawn(at: Vector3, p_yaw: float) -> void:
+	position = at
+	face(p_yaw)
+	velocity = Vector3.ZERO
+	if actor != null:
+		actor.snap_to(Vector2(at.x, at.z))
+
+
+## Turns him and his view to `p_yaw`.
+func face(p_yaw: float) -> void:
+	yaw = p_yaw
+	rotation.y = p_yaw
+
+
+## With the rifle (default) or without (walking the career combine between drills): unarmed he cannot fire, aim or reload,
+## his model drops the M4 for the unarmed gaits, and he turns toward where he walks while the camera orbits freely.
+func set_armed(p_armed: bool) -> void:
+	if p_armed == armed:
+		return
+	armed = p_armed
+	weapon.set_trigger(false)
+	var g := actor.model as GltfSoldierModel if actor != null else null
+	if armed:
+		rotation.y = yaw
+		if actor != null:
+			actor.held_clip = _override
+		if g != null:
+			g.set_armed(true)
+	armed_changed.emit(armed)
+
+
+## Pins him to a spot (standing drills): he still looks, aims and shoots.
+func pin(at: Vector3, yaw: float) -> void:
+	spawn(at, yaw)
+	lock_movement = true
+
+
+func unpin() -> void:
+	lock_movement = false
+
+
+## Back on his feet after being downed: full health and stamina, controls on.
+func revive() -> void:
+	is_downed = false
+	controls_enabled = true
+	health = max_health
+	stamina = move["stamina_max"]
+	_stamina_locked = false
+
+
+func is_ads() -> bool:
+	return ads > 0.5
+
+
+func stamina_fraction() -> float:
+	return stamina / maxf(float(move["stamina_max"]), 0.001)
+
+
+func reload_progress() -> float:
+	return weapon.reload_progress()
+
+
+## Where his shots go now (the crosshair, with recoil, sway and flinch).
+func aim_direction() -> Vector3:
+	return -weapon.aim_transform().basis.z
+
+
+## The rifle's muzzle (his eye line when he has no model).
+func muzzle_origin() -> Vector3:
+	var m: Node3D = actor.model.get_muzzle() if actor != null and actor.model != null and actor.model.has_method(&"get_muzzle") \
+		else null
+	return m.global_position if m != null and m.is_inside_tree() else global_position + Vector3(0, _eye(), 0)
+
+
+# ---------------------------------------------------------------- input
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and controls_enabled and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		look((event as InputEventMouseMotion).relative)
+
+
+## Esc frees the mouse, a click takes it back, Q swaps the shoulder.
+func _unhandled_input(event: InputEvent) -> void:
+	if not controls_enabled:
+		return
+	if event is InputEventMouseButton and event.pressed and capture_mouse and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		get_viewport().set_input_as_handled()
+	elif event is InputEventKey and event.pressed and not event.echo:
+		match (event as InputEventKey).physical_keycode:
+			KEY_ESCAPE:
+				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+				get_viewport().set_input_as_handled()
+			KEY_Q:
+				shoulder = -shoulder
+				get_viewport().set_input_as_handled()
+
+
+func look(relative: Vector2) -> void:
+	var sens := MOUSE_SENS * lerpf(1.0, 0.6, ads)
+	yaw -= relative.x * sens
+	pitch = clampf(pitch - relative.y * sens, PITCH_MIN, PITCH_MAX)
+
+
+## Points the crosshair at world point `at` (tools / tests). The camera sits off his shoulder, so it settles twice.
+func look_at_point(at: Vector3) -> void:
+	for i in 2:
+		var d := at - camera.global_position if camera.is_inside_tree() else at - (position + Vector3(0, _eye(), 0))
+		yaw = atan2(-d.x, -d.z)
+		if armed:
+			rotation.y = yaw
+		pitch = clampf(atan2(d.y, Vector2(d.x, d.z).length()), PITCH_MIN, PITCH_MAX)
+		place_camera()
+
+
+## This frame's controls: {move, sprint, fire, ads, reload, kneel, breath}.
+func input_state() -> Dictionary:
+	if not script_input.is_empty():
+		return script_input
+	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	return {"move": Input.get_vector("fps_left", "fps_right", "fps_forward", "fps_back"),
+		"sprint": Input.is_action_pressed("fps_sprint"), "fire": captured and Input.is_action_pressed("fps_fire"),
+		"ads": captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT), "reload": Input.is_action_just_pressed("fps_reload"),
+		"kneel": Input.is_action_pressed("fps_crouch"), "breath": Input.is_action_pressed("fps_sprint") or (captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))}
+
+
+# ---------------------------------------------------------------- simulation
+
+func _process(delta: float) -> void:
+	if not self_driven:
+		return
+	step(delta)
+	drive_actor()
+	place_camera()
+
+
+## One frame of play: aim, movement, stamina and the rifle. `can_move` false holds him still (between rounds).
+func step(delta: float, can_move := true) -> void:
+	_clock += delta
+	var input := input_state() if controls_enabled else {}
+	var live := controls_enabled and not is_downed
+	var hands := live and armed and _override == &""   # free to aim, shoot and reload
+	ads = move_toward(ads, 1.0 if (hands and input.get("ads", false)) else 0.0, delta * 6.0)
+	kneeling = is_downed or (live and armed and bool(input.get("kneel", false)) and _override == &"")
+	var r := Vector2.ZERO
+	if live and can_move and not lock_movement and not kneeling and _override == &"":
+		r = _walk(delta, input)
+	else:
+		velocity.x = 0.0
+		velocity.z = 0.0
+		velocity.y = 0.0 if is_on_floor() or not is_inside_tree() else velocity.y - 9.8 * delta
+		if is_inside_tree():
+			move_and_slide()
+		_rest_stamina(delta)
+	speed = r.x
+	sprinting = r.y > 0.5
+	if not track_fatigue:
+		pass   # the owner sets fatigue (the match: his Combatant's)
+	elif sprinting:
+		fatigue = minf(1.0, fatigue + FpsRatings.fatigue_gain(stats) * delta)
+	else:
+		fatigue = maxf(0.0, fatigue - FpsRatings.fatigue_recover(stats) * delta)
+	weapon.move_fraction = clampf(speed / maxf(float(move["sprint_speed"]), 0.1), 0.0, 1.0)
+	weapon.crouched = kneeling
+	weapon.airborne = false
+	weapon.fatigue = fatigue
+	weapon.set_trigger(hands and bool(input.get("fire", false)) and not sprinting)
+	if hands and reload_enabled and input.get("reload", false):
+		if weapon.reloading:
+			weapon.reload_tap()
+		else:
+			weapon.reload()
+	weapon.tick(delta)
+	if armed:
+		rotation.y = yaw
+	elif speed > 0.4:
+		var to := atan2(-velocity.x, -velocity.z)
+		rotation.y = lerp_angle(rotation.y, to, 1.0 - exp(-UNARMED_TURN * delta))
+	_hold_override()
+
+
+## Vector2(speed m/s, sprinting 0/1). Agility widens the strafe, Endurance the stamina (FpsPlayer.derive_movement).
+func _walk(delta: float, input: Dictionary) -> Vector2:
+	var dir: Vector2 = input.get("move", Vector2.ZERO)
+	var moving := dir.length() > 0.1
+	var want_sprint := bool(input.get("sprint", false)) and moving and (dir.y < -0.1 or not armed) and ads < 0.5 \
+		and not weapon.reloading
+	var st := FpsPlayer.step_stamina(stamina, move, want_sprint and not _stamina_locked, _stamina_locked, _stamina_delay, delta)
+	stamina = st["stamina"]
+	_stamina_locked = st["locked"]
+	_stamina_delay = st["delay"]
+	var sprint := want_sprint and not _stamina_locked
+	var pace: float = pace_hook.call(sprint) if pace_hook.is_valid() else float(move["sprint_speed" if sprint else "walk_speed"])
+	if not sprint and ads > 0.5:
+		pace *= 0.6
+	var local := Vector3(dir.x * (float(move["strafe"]) if armed else 1.0), 0.0, dir.y)
+	var wish := Basis(Vector3.UP, yaw) * local.limit_length(1.0) * pace if moving else Vector3.ZERO
+	var accel: float = move["accel"]
+	velocity.x = move_toward(velocity.x, wish.x, accel * delta)
+	velocity.z = move_toward(velocity.z, wish.z, accel * delta)
+	velocity.y = 0.0 if is_on_floor() else velocity.y - 9.8 * delta
+	if is_inside_tree():
+		move_and_slide()
+	return Vector2(Vector2(velocity.x, velocity.z).length(), 1.0 if sprint else 0.0)
+
+
+func _rest_stamina(delta: float) -> void:
+	var st := FpsPlayer.step_stamina(stamina, move, false, _stamina_locked, _stamina_delay, delta)
+	stamina = st["stamina"]
+	_stamina_locked = st["locked"]
+	_stamina_delay = st["delay"]
+
+
+func _can_fire() -> bool:
+	return controls_enabled and armed and not is_downed and (not fire_gate.is_valid() or bool(fire_gate.call()))
+
+
+func _eye() -> float:
+	return lerpf(EYE, KNEEL_EYE, 1.0 if kneeling else 0.0)
+
+
+# ---------------------------------------------------------------- damage
+
+## A hit from `from_pos`: health, a flinch on his model and the rifle knocked about. Returns the damage taken.
+func apply_damage(amount: float, from_pos := Vector3.INF, head := false) -> float:
+	if is_downed or amount <= 0.0:
+		return 0.0
+	amount *= FpsRatings.damage_taken_mult(stats)
+	var applied := minf(amount, health)
+	health -= applied
+	weapon.suppress(minf(1.0, amount / 25.0))
+	_hit = true
+	if head and actor != null:
+		actor.notify_headshot()
+	damaged.emit(applied, from_pos)
+	if health <= 0.0:
+		is_downed = true
+		controls_enabled = false
+		weapon.set_trigger(false)
+		downed.emit()
+	return applied
+
+
+## The "damageable" contract (FpsWeapon, FpsBot): hit = {headshot, source, position, ...}.
+func take_damage(amount: float, hit: Dictionary = {}) -> float:
+	var src = hit.get("source", null)
+	var from: Vector3 = (src as Node3D).global_position if src is Node3D and (src as Node3D).is_inside_tree() \
+		else hit.get("position", Vector3.INF)
+	return apply_damage(amount, from, bool(hit.get("headshot", false)))
+
+
+func is_headshot(world_pos: Vector3) -> bool:
+	return world_pos.y - global_position.y >= (KNEEL_HEAD if kneeling else HEAD_Y)
+
+
+func suppress(amount: float) -> void:
+	if not is_downed:
+		weapon.suppress(amount)
+
+
+# ---------------------------------------------------------------- his model
+
+## Plays `clip` on his model in place of the locomotion (a sled push, a stance), looping it when `loop`.
+func play_override(clip: StringName, loop := false) -> void:
+	_override = clip
+	_override_loop = loop
+	var g := actor.model as GltfSoldierModel if actor != null else null
+	if actor != null:
+		actor.held_clip = clip
+	if g != null and g.animation_player().has_animation(clip):
+		g.play_clip(clip)
+
+
+func end_override() -> void:
+	_override = &""
+	if actor != null:
+		actor.held_clip = &""
+
+
+func _hold_override() -> void:
+	var g := actor.model as GltfSoldierModel if actor != null and _override != &"" else null
+	if g == null or not _override_loop:
+		return
+	var ap := g.animation_player()
+	if not ap.is_playing() or ap.current_animation_position >= ap.current_animation_length - 0.02:
+		g.play_clip(_override)
+
+
+## Hands his model this frame's snapshot (the gaits, reload, flinch, kneel and the aim pitch follow). `extra` overrides
+## keys (the match passes his id, team, health, life and the ground).
+func drive_actor(extra := {}) -> void:
+	if actor == null:
+		return
+	var p := Vector2(global_position.x, global_position.z) if is_inside_tree() else Vector2(position.x, position.z)
+	var alive := bool(extra.get("alive", true))
+	if extra.has("pos"):
+		p = extra["pos"]
+	actor.position = Vector3(p.x, global_position.y if is_inside_tree() else 0.0, p.y)
+	actor.drive_speed = speed if alive else 0.0
+	actor.drive_move = Vector3(velocity.x, 0.0, velocity.z)
+	var fwd := Vector2(-sin(rotation.y), -cos(rotation.y))
+	var firing := alive and _clock - _shot_at < 0.12
+	var aim := alive and armed and not sprinting and _override == &""
+	var s := {"pos": p, "prev_pos": p, "hp": health, "max_hp": max_health, "alive": alive,
+		"posture": &"ducked" if kneeling else MatchEngine.POSTURE_ADVANCE, "reload_ticks": 1 if weapon.reloading else 0,
+		"ammo": weapon.ammo, "firing": firing, "aim_pos": p + fwd * 20.0 if aim else Vector2.INF,
+		"target_pos": Vector2(_shot_end.x, _shot_end.z) if firing else Vector2.INF, "hit_recently": _hit and alive,
+		"aim_pitch": pitch if aim else 0.0}
+	s.merge(extra, true)
+	actor.push_snapshot(s)
+	_hit = false
+	var g := actor.model as GltfSoldierModel
+	if not armed and alive and _override == &"" and g != null:
+		actor.held_clip = &"unarmed"   # his gaits come from move_unarmed, not the rifle state machine
+		g.move_unarmed(speed)
+
+
+# ---------------------------------------------------------------- camera
+
+## Over the right (or left, Q) shoulder, pulled in front of any wall behind him; ADS pulls in and narrows. His model is
+## hidden if the camera ends up in his head.
+func place_camera() -> void:
+	var pivot := global_position + Vector3(0, _eye(), 0) if is_inside_tree() else position + Vector3(0, _eye(), 0)
+	var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
+	var want := pivot + basis * Vector3(lerpf(CAM_RIGHT, ADS_RIGHT, ads) * shoulder, CAM_UP, lerpf(CAM_BACK, ADS_BACK, ads))
+	var at := clear_view(pivot, want)
+	camera.global_transform = Transform3D(basis, at)
+	camera.fov = lerpf(FOV, ADS_FOV, ads)
+	if actor != null and actor.model != null:
+		actor.model.visible = at.distance_to(pivot) > HIDE_NEAR
+
+
+## A camera spot `want` looking at `pivot`, pulled in front of any wall between them (and a little off it).
+func clear_view(pivot: Vector3, want: Vector3) -> Vector3:
+	if not is_inside_tree():
+		return want
+	var q := PhysicsRayQueryParameters3D.create(pivot, want, LAYER_WORLD, [get_rid()])
+	var h := get_world_3d().direct_space_state.intersect_ray(q)
+	if h.is_empty():
+		return want
+	var hit: Vector3 = h["position"]
+	return hit - (hit - pivot).normalized() * minf(0.25, hit.distance_to(pivot) * 0.5)
+
+
+## Shots leave from the camera line but start level with him, so nothing between the camera and his shoulder is hit.
+func _aim_source() -> Transform3D:
+	var xf := camera.global_transform
+	var fwd := -xf.basis.z
+	var eye := (global_position if is_inside_tree() else position) + Vector3(0, _eye(), 0)
+	var ahead := maxf((eye - xf.origin).dot(fwd), 0.0)
+	return Transform3D(xf.basis, xf.origin + fwd * ahead)
+
+
+func _on_fired(result: Dictionary) -> void:
+	_shot_at = _clock
+	var src := _aim_source()
+	_shot_end = result["position"] if result["hit"] else src.origin - src.basis.z * 80.0
+	shot_fired.emit(result)

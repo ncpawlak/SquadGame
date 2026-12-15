@@ -40,7 +40,7 @@ func begin(now: float) -> void:
 	died_at = now
 	subject = -1
 	_lost_at = -1.0
-	_yaw = mode._yaw
+	_yaw = mode.body.yaw
 	_ease_from(PULL_S)
 
 

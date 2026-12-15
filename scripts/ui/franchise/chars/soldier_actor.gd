@@ -23,6 +23,7 @@
 ##                         whatever way he moves (backpedal, strafe, diagonals); not engaged he faces his travel.
 ##   cover_rect: Rect2     the prop he hides behind (absent = none), with cover_h its height in metres: a low cover is
 ##                         peeked over (pop up and duck), a tall one is leaned round (the side comes from the geometry)
+##   aim_pitch: float      radians his rifle points up (+) or down (-) (player mode); the spine bends to it
 ## A kill is announced separately with notify_kill() just before the snapshot that has alive = false.
 class_name SoldierActor
 extends Node3D
@@ -66,6 +67,8 @@ var tick_seconds := ENGINE_TICK
 ## (m/s, picks the gait) and drive_move his travel direction (world space, picks the direction-aware gait).
 var drive_speed := -1.0
 var drive_move := Vector3.ZERO
+## Set by a controller playing a one-off clip on his model (PilotBody.play_override): the state machine leaves it alone.
+var held_clip := &""
 var _driven_from := Vector3.ZERO
 ## Set true by the viewer for a goal / round / match win; overrides everything but death and hit.
 var celebrating := false
@@ -422,7 +425,9 @@ func _process(delta: float) -> void:
 		_kill_head = false
 	model.set_hint(_hint(sight))
 	var g := model as GltfSoldierModel
-	if g != null and standby != GltfSoldierModel.Standby.OFF and state in [SoldierModel.IDLE, SoldierModel.AIM] and not firing:
+	if held_clip != &"" and _alive:
+		pass   # the controller's clip plays on
+	elif g != null and standby != GltfSoldierModel.Standby.OFF and state in [SoldierModel.IDLE, SoldierModel.AIM] and not firing:
 		if g.standby() != standby:
 			g.set_standby(standby)
 	else:
@@ -551,6 +556,7 @@ func _hint(sight: Variant) -> Dictionary:
 	if sight != null and _aiming:
 		var chest := Vector3((sight as Vector3).x, CHEST, (sight as Vector3).z) - (position + Vector3(0, CHEST * 0.9, 0))
 		h["aim"] = b.inverse() * chest
+	h["pitch"] = float(_snap.get("aim_pitch", 0.0)) if _alive else 0.0
 	return h
 
 

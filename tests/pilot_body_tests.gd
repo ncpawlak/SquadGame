@@ -1,0 +1,170 @@
+extends SceneTree
+## PilotBody on its own (no match): the contract the career combine drills drive - pin, walk, damage and downed, reload
+## signals, weapon overrides, unarmed and clip overrides.
+## Run: godot --headless --path . --script res://tests/pilot_body_tests.gd   (ONLY=test_a,test_b for a subset)
+
+var _failures := 0
+var _passes := 0
+var _current := ""
+
+
+func _init() -> void:
+	_run()
+
+
+func _run() -> void:
+	await process_frame
+	var tests: Array = []
+	for method in get_method_list():
+		if String(method["name"]).begins_with("test_"):
+			tests.append(String(method["name"]))
+	var only := OS.get_environment("ONLY")
+	if only != "":
+		tests = tests.filter(func(x): return only.split(",").has(x))
+	for t in tests:
+		_current = t
+		var before := _failures
+		await call(t)
+		print("  %s  %s" % ["PASS" if _failures == before else "FAIL", t])
+		if _failures == before:
+			_passes += 1
+	print("\n%d passed, %d failed" % [_passes, tests.size() - _passes])
+	quit(0 if _passes == tests.size() else 1)
+
+
+func check(cond: bool, msg: String) -> void:
+	if not cond:
+		_failures += 1
+		print("    [%s] %s" % [_current, msg])
+
+
+## A body on the standard drill loadout standing on a floor, dressed in his own model.
+func _body() -> PilotBody:
+	var floor := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(200, 1, 200)
+	cs.shape = box
+	cs.position.y = -0.5
+	floor.add_child(cs)
+	root.add_child(floor)
+	var b := PilotBody.new()
+	b.capture_mouse = false
+	var s := Soldier.new()
+	s.stats = FpsDrill.standard_stats()
+	b.setup(s)
+	root.add_child(b)
+	b.dress(null, Color(0.2, 0.3, 0.6), Color(0.1, 0.1, 0.1))
+	b.spawn(Vector3.ZERO, 0.0)
+	b.tree_exited.connect(floor.queue_free)
+	return b
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+
+func test_walks_forward_and_pin_holds() -> void:
+	var b := _body()
+	b.script_input = {"move": Vector2(0, -1)}
+	await _frames(30)
+	check(b.position.z < -0.1, "walks toward -Z facing yaw 0 (z %.2f)" % b.position.z)
+	check(b.speed > 0.5, "moving speed reported (%.2f)" % b.speed)
+	b.pin(Vector3(5, 0, 5), PI * 0.5)
+	await _frames(20)
+	check(Vector2(b.position.x, b.position.z).distance_to(Vector2(5, 5)) < 0.01, "pinned body stays put")
+	check(is_equal_approx(b.rotation.y, PI * 0.5), "pin faces the given yaw")
+	b.unpin()
+	await _frames(20)
+	check(b.position.x < 4.9, "unpinned at yaw 90 walks toward -X (x %.2f)" % b.position.x)
+	b.queue_free()
+
+
+func test_damage_downs_but_stays_alive() -> void:
+	var b := _body()
+	var hits := []
+	var downs := [0]
+	b.damaged.connect(func(a: float, _from: Vector3) -> void: hits.append(a))
+	b.downed.connect(func() -> void: downs[0] += 1)
+	var took := b.apply_damage(30.0, Vector3(0, 1, -10))
+	check(took > 0.0 and b.health < b.max_health, "damage lowers health")
+	check(hits.size() == 1, "damaged emitted")
+	b.apply_damage(500.0, Vector3(0, 1, -10))
+	b.apply_damage(10.0, Vector3(0, 1, -10))
+	check(b.health == 0.0 and b.is_downed, "health 0 downs him")
+	check(downs[0] == 1, "downed emitted once (%d)" % downs[0])
+	check(not b.controls_enabled and b.is_inside_tree(), "downed: controls off, body still there")
+	await _frames(3)
+	check(b.kneeling, "downed body kneels")
+	b.revive()
+	check(not b.is_downed and b.health == b.max_health and b.controls_enabled, "revive restores him")
+	check(b.take_damage(10.0, {"headshot": true, "position": Vector3(0, 2, 0)}) > 0.0, "damageable take_damage contract")
+	b.queue_free()
+
+
+func test_reload_signals_and_active_tap() -> void:
+	var b := _body()
+	var got := {"started": 0, "tapped": -1.0, "done": 0}
+	b.reload_started.connect(func(_d: float) -> void: got["started"] += 1)
+	b.reload_tapped.connect(func(p: float) -> void: got["tapped"] = p)
+	b.reloaded.connect(func() -> void: got["done"] += 1)
+	b.weapon.ammo = 3
+	b.script_input = {"reload": true}
+	await _frames(1)
+	b.script_input = {"move": Vector2.ZERO}
+	check(got["started"] == 1 and b.weapon.reloading, "R starts a reload")
+	await _frames(5)
+	check(b.reload_progress() > 0.0 and b.reload_progress() < 1.0, "progress 0..1 (%.2f)" % b.reload_progress())
+	b.script_input = {"reload": true}
+	await _frames(1)
+	b.script_input = {"move": Vector2.ZERO}
+	check(got["tapped"] > 0.0, "second R while reloading is reported to the drill")
+	b.weapon.finish_reload_early()
+	check(got["done"] == 1 and b.weapon.ammo == b.weapon.mag_size(), "drill finishes it early")
+	b.queue_free()
+
+
+func test_weapon_overrides() -> void:
+	var b := _body()
+	b.set_weapon_overrides({"semi_only": true, "infinite_mag": true})
+	check(b.weapon.fire_mode == &"semi", "semi only")
+	check(not b.reload_enabled and b.weapon.mag_size() == 999 and not b.weapon.auto_reload, "infinite magazine")
+	b.queue_free()
+
+
+func test_unarmed_blocks_rifle_and_turns_to_travel() -> void:
+	var b := _body()
+	var flips := []
+	b.armed_changed.connect(func(a: bool) -> void: flips.append(a))
+	b.set_armed(false)
+	check(flips == [false], "armed_changed(false)")
+	b.script_input = {"move": Vector2(1, 0), "fire": true, "ads": true}
+	var ammo := b.weapon.ammo
+	await _frames(40)
+	check(b.weapon.ammo == ammo and b.ads == 0.0, "unarmed: no fire, no ADS")
+	check(absf(b.yaw) < 0.001, "the view stays where it was")
+	check(absf(wrapf(b.rotation.y + PI * 0.5, -PI, PI)) < 0.3, "body turns toward his travel (+X): %.2f" % b.rotation.y)
+	var g := b.actor.model as GltfSoldierModel
+	check(g != null and not g._rifle.visible, "rifle hidden")
+	check(b.actor.held_clip == &"unarmed", "actor's rifle states held off")
+	check(g.animation_player().current_animation in [&"walk_unarmed", &"jog_unarmed", &"run_unarmed", &"sprint_unarmed"],
+		"unarmed gait (%s)" % g.animation_player().current_animation)
+	b.set_armed(true)
+	check(flips == [false, true] and g._rifle.visible and b.actor.held_clip == &"", "armed again")
+	await _frames(2)
+	check(is_equal_approx(b.rotation.y, b.yaw), "armed body faces the view")
+	b.queue_free()
+
+
+func test_clip_override() -> void:
+	var b := _body()
+	b.script_input = {"move": Vector2(0, -1)}
+	b.play_override(&"breathing_idle", true)
+	await _frames(10)
+	check(b.actor.held_clip == &"breathing_idle", "actor held on the clip")
+	check(b.speed == 0.0, "no locomotion during an override")
+	b.end_override()
+	await _frames(10)
+	check(b.actor.held_clip == &"" and b.speed > 0.0, "locomotion back after end_override")
+	b.queue_free()
