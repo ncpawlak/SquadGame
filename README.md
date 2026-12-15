@@ -221,6 +221,15 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   bone-following camera presets, bare-body / covered-skin / x-ray / bone debug views, a part-rule inspector that saves the
   `.tres`, auto-reload when a fitter rewrites a part). `godot --path . res://tools/outfit_lab.tscn -- --shots <dir> --parts a,b
   --pose idle_aiming@0.5 --views full_34,hand_R` saves screenshots without the UI (see its header).
+  **Combine NPCs** (`chars/combine_npc_schedule.gd`, `chars/combine_npc_director.gd`): `CombineNpcSchedule` is the seeded,
+  headless clip picker for the Combine Center's unarmed NPCs (roles `warmup_prospect`, `waiting_prospect`, `standing_scout`,
+  `seated_scout`, `range_officer`, `opfor_out`): a base loop, a random beat every 4-10 s, chains such as push-ups
+  (in, loop ×N, out) or sit-ups (`situp_out` backwards, loop, out), a random start offset per NPC, and reactions to
+  `player_good_rep` / `player_bad_rep` plus the `player_at_table` mode. `CombineNpcDirector` plays it on a
+  `GltfSoldierModel` or `SoldierActor` (rifle hidden): `CombineNpcDirector.attach(soldier, role, seed)`, or
+  `for_anchor(marker)` for a facility Marker3D with a `role` meta; pass the player's events with `notify(event, active)`.
+  `godot --path . --windowed --script res://tools/shot_combine_npcs.gd -- <dir>` films every role on a grey floor, with the
+  events fired part way through (overview frames and a contact sheet per role).
 - **Each week**: all teams train at each soldier's intensity, every match is played, XP is awarded, then fatigue
   and injuries update. AI teams train every week on Auto (rest the exhausted, ease veterans, push fresh young players) and auto-spend skill points. Home → **Weekly Training** opens the
   intensity screen; **Confirm & Train** runs this week's training right away and shows the results (XP gained, the
@@ -657,6 +666,26 @@ A 3D first-person layer built on Godot's 3D renderer, used for the combine drill
   Role-driven bots (`FpsBot`, `FpsRoleBrain`) follow the sim's role goals, standoffs, flank routes and cover-to-cover bounding.
   Individual respawns, a scoreboard, spectating and a pause menu with **sim the rest** (finishes the match with
   `MatchEngine.start_from`); the result is a normal `MatchResult`, so it flows through stats and the ledger like a simulated match.
+- **Combine Center grey-box** (`fps/combine/`, Combine 2.0): `CombineFacility` builds the walkable 3D facility from primitives out of
+  the data in `CombineStations`. It has a concourse hub (jumbotron, check-in, scout tables, warm-up mats) ringed by 1 Range (one firing
+  line, target rows at 10/25/50 m), 2 Weapons Lab, 3 Gauntlet (40 m dash, cones, 20 m sled), 4 Shoot House (5 rooms around a raised
+  scout catwalk) and 5 Hill (berm with A/B rings, attack and return lanes), plus the ruck gate onto a perimeter track. Every station is a
+  one-way loop: its IN and OUT gates sit side by side on the concourse wall. Rifle stations (Range, Lab, Shoot House, Hill) have an
+  arms rack at the entry and a return rack at the exit. Each station has a glowing start mark, a coach spot and a board.
+  Later code reads named `Marker3D` anchors (`anchor(&"range", "booth_2")`, `entry_gate`, `start_mark`, `hill_ring_a`, ...) and NPC
+  anchors (`npc_anchors(role)`, group `combine_npc_anchor`, meta `role`/`station`/`yaw` plus `activity`, `near_wall`, `seat_height`,
+  `dead_zone`) for `CombineNpcDirector`. `CombineFacility.create(loops, pins, npcs)` with `npcs = true` (off by default, so tests
+  and fast builds skip ~50 Mixamo models) puts a live directed soldier on every anchor through `CombineNpcCrowd`
+  (`fps/combine/combine_npc_crowd.gd`). The crowd steps NPCs within 30 m of the camera every frame, steps those within 90 m at
+  5 Hz, and freezes the rest. `notify_npcs(event)` passes `player_good_rep`, `player_bad_rep` and `player_at_table` to every
+  director. Recruits (`warmup_prospect`, `waiting_prospect`) wear the fitted long sleeve and gloves, the kit's pants and boots, the fitted helmet and headset, and get a random 3D head, facial hair
+  and hair colour, plus a procedural buzz-cut or crop scalp shell (`CombineRecruitLook`, seeded by the anchor name, so the look is stable). Body skin is tinted to the head's measured face tone. Scouts, range officers and OPFOR
+  wear the camo-sleeved long-sleeve combat shirt, pants and boots (`CombineNpcCrowd.STAFF_GEAR`).
+  Walk it with `scenes/fps/combine/combine_facility_viewer.tscn`. Keys: free fly by default, G walk mode, 1-6 station
+  gates, T top-down, L loop paths; NPC events B good rep, V bad rep, J at the table on/off. Screenshots:
+  `godot --path . --windowed --script res://tools/shot_combine_facility.gd -- <out dir> [WxH] [noloops] [npcs]` (a top-down plan
+  plus per-station shots; with `npcs`, the live NPCs: top-down, concourse, range firing line, range officer, Hill dead zone and
+  4 recruit close-ups).
 
 ## Tests
 
@@ -725,9 +754,11 @@ godot --headless --path . --script res://tests/career_growth_tests.gd  # cap rai
 godot --headless --path . --script res://tests/fps_core_tests.gd  # first-person core: player, weapon, damage (ONLY=test_a,test_b)
 godot --headless --path . --script res://tests/fps_drill_tests.gd  # 3D combine drills (also fps_drill_shooting/movement/objective_tests)
 godot --headless --path . --script res://tests/fps_match_tests.gd  # first-person hill match rules and bots (also fps_arena/bot_role/match_game/play_tests)
+godot --headless --path . --script res://tests/combine_facility_tests.gd  # Combine Center grey-box: gates on the concourse wall, walkable loops, anchors, racks, NPC anchors
 godot --headless --path . --script res://tests/fantasy_draft_ui.gd  # fantasy draft room and Set Roster tile
 godot --headless --path . --script res://tests/fx_tests.gd  # UI animation helpers and CapBar end states
 godot --headless --path . --script res://tests/gltf_soldier_tests.gd  # Mixamo-rigged Meshy soldier: asset, clip choice, rifle, team colours
+godot --headless --path . --script res://tests/combine_npc_tests.gd  # Combine NPC director: role clips exist, chains, seeded schedules, events
 godot --headless --path . --script res://tests/outfit_lab_tests.gd  # Outfit Lab: loads, dresses, poses
 godot --headless --path . --script res://tests/face_match_tests.gd  # portrait -> 3D head, beard and facial-hair colour
 # soldier_model/soldier_anim/soldier_facing_tests pin their actors to SoldierV2Model (the glTF rifle is posed by skeleton modifiers headless runs don't tick)
