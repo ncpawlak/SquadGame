@@ -50,6 +50,7 @@ func _run() -> void:
 	_test_walk_rate()
 	_test_mingle_unjams()
 	_test_facility_clearance()
+	_test_range_officer_holds_his_spot()
 	print("combine_npc_tests: %s" % ("PASS" if _fail == 0 else "%d FAIL" % _fail))
 	quit(1 if _fail > 0 else 0)
 
@@ -636,3 +637,31 @@ func _test_facility_clearance() -> void:
 	_check(hits.is_empty(), "facility: no NPC bone inside a wall or prop %s" % [hits.keys().slice(0, 6)])
 	_check(overlaps.is_empty(), "facility: no two NPCs overlap over 1 s %s" % [overlaps.keys().slice(0, 6)])
 	f.free()
+
+
+## The Range RO directs from his spot: once directed, no clip of his role (the goalkeeper-directing loops included,
+## pinned in place) carries his hips more than 0.3 m off the anchor, on either soldier scene, at the actor's scale.
+func _test_range_officer_holds_his_spot() -> void:
+	var was := GltfSoldierModel.base_body
+	for base in [false, true]:
+		GltfSoldierModel.base_body = base
+		var m := GltfSoldierModel.new()
+		root.add_child(m)
+		CombineNpcDirector.attach(m, &"range_officer", 1)
+		var ap := m.animation_player()
+		var sk := m.skeleton()
+		var hips := sk.find_bone("mixamorig_Hips")
+		_check(hips >= 0, "the rig has its hips")
+		for c in CombineNpcSchedule.clips_of(&"range_officer"):
+			var a := ap.get_animation(c)
+			var worst := 0.0
+			var t := 0.0
+			while t <= a.length:
+				ap.play(c)
+				ap.seek(t, true)
+				var p := sk.get_bone_global_pose(hips).origin * SoldierActor.BODY_SCALE
+				worst = maxf(worst, Vector2(p.x, p.z).length())
+				t += 0.1
+			_check(worst <= 0.3, "RO %s keeps him on his spot (%.2f m%s)" % [c, worst, ", base body" if base else ""])
+		m.free()
+	GltfSoldierModel.base_body = was
