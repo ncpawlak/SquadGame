@@ -714,6 +714,9 @@ A 3D first-person layer built on Godot's 3D renderer, used for the combine drill
   The scout card offers Again (N left), Practice (scored, uses no try) and Back to concourse; the station board and the jumbotron
   (`CombineFacility.attach_jumbotron`, `CombineDay.leaderboard`) update live, and the NPCs hear `player_good_rep` / `player_bad_rep`.
   Prospects shoot in the booths beside him (`booth_shooter` role, armed). The old first-person range drills are unchanged.
+  The crosshair (`CombineCrosshair`, in the facility HUD every station shares) opens with the live spread (bloom, movement,
+  ratings) and with sway above his idle sway (a tight crosshair is a steady one), and sits where the shot goes (recoil, sway
+  and flinch move it), with a reload ring. The extra sway widens only the drawn gap, not the shot cone.
   Screenshots: `godot --path . --windowed --script res://tools/shot_combine_range.gd -- <out dir> [WxH] [nonpcs]`.
 
 ## Tests
