@@ -243,7 +243,8 @@ var _look_soldier: Soldier
 ## breathes and fidgets with empty hands (UNARMED) or holds rifle_idle (ARMED) instead of the match idle or aim; moving,
 ## firing or any other state hands him back to the match clips. Other models ignore it.
 var standby := GltfSoldierModel.Standby.OFF
-
+## A CombineNpcDirector picks his clips (CombineNpcDirector.attach sets it): the actor leaves the model's clip alone.
+var directed := false
 
 func _apply_look3d() -> void:
 	var g := model as GltfSoldierModel
@@ -427,6 +428,8 @@ func _process(delta: float) -> void:
 	var g := model as GltfSoldierModel
 	if held_clip != &"" and _alive:
 		pass   # the controller's clip plays on
+	elif directed:
+		pass
 	elif g != null and standby != GltfSoldierModel.Standby.OFF and state in [SoldierModel.IDLE, SoldierModel.AIM] and not firing:
 		if g.standby() != standby:
 			g.set_standby(standby)

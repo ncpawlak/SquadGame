@@ -365,9 +365,13 @@ func play(clip_name: String) -> void:
 	_sync_clip_ui()
 
 
-## The rifle is drawn (and the hands IK onto it) when it is switched on and the clip holds one.
+## The rifle is drawn (and the hands IK onto it) when it is switched on and the clip holds one (not UNARMED_CLIPS, nor a
+## clip imported with the "unarmed" meta, like tools/combine_clips.json's).
 func _armed() -> bool:
-	return rifle_on and not StringName(clip) in GltfSoldierModel.UNARMED_CLIPS
+	if not rifle_on or StringName(clip) in GltfSoldierModel.UNARMED_CLIPS:
+		return false
+	var a := model.animation_player().get_animation(clip)
+	return a == null or not a.get_meta("unarmed", false)
 
 
 func set_playing(on: bool) -> void:
