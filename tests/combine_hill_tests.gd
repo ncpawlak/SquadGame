@@ -1,0 +1,235 @@
+extends SceneTree
+## Combine 2.0 Hill: the OPFOR bot (CombineOpfor) and the rep sequencer (CombineHillRep): breach -> hold -> rotate and
+## retake, ring capture, downed, route lock, exposure and cover, seeded determinism and the scoring raws.
+## Run: godot --headless --path . --script res://tests/combine_hill_tests.gd   (ONLY=test_a,test_b for a subset)
+
+const DT := 1.0 / 30.0
+
+var _failures := 0
+var _passes := 0
+
+
+func _init() -> void:
+	_run()
+
+
+func _run() -> void:
+	await process_frame
+	var tests: Array = []
+	for method in get_method_list():
+		if String(method["name"]).begins_with("test_"):
+			tests.append(String(method["name"]))
+	var only := OS.get_environment("ONLY")
+	if only != "":
+		tests = tests.filter(func(x): return only.split(",").has(x))
+	for t in tests:
+		var before := _failures
+		await call(t)
+		print("  %s  %s" % ["PASS" if _failures == before else "FAIL", t])
+		if _failures == before:
+			_passes += 1
+	print("\n%d passed, %d failed" % [_passes, tests.size() - _passes])
+	quit(0 if _passes == tests.size() else 1)
+
+
+func check(cond: bool, msg: String) -> void:
+	if not cond:
+		_failures += 1
+		print("    FAIL: " + msg)
+
+
+static func _at(p: Vector2) -> Vector3:
+	return CombineStations.to_3d(p)
+
+
+## Runs `rep` for `secs` with the recruit at `p`; returns the events.
+func _run_for(rep: CombineHillRep, secs: float, p: Vector2, hp := 100.0) -> Array:
+	var ev: Array = []
+	for i in roundi(secs / DT):
+		ev.append_array(rep.advance(DT, _at(p), hp))
+	return ev
+
+
+func _types(ev: Array) -> Array:
+	return ev.map(func(e): return e["type"])
+
+
+func _kill_all(rep: CombineHillRep) -> void:
+	for o in rep.opfor:
+		if o.alive:
+			rep.player_shot(o.id)
+			rep.damage_opfor(o.id, 200.0)
+
+
+func test_sight_over_berm_and_cover() -> void:
+	var a := CombineHillRep.ring_a()
+	# Across the crest, foot to foot, the berm blocks; on top you see down the slope.
+	check(not CombineHillRep.sight(_at(Vector2(38, 32)) + Vector3.UP * 1.5, _at(Vector2(74, 32)) + Vector3.UP * 1.5),
+		"berm blocks foot to foot")
+	check(CombineHillRep.sight(_at(a) + Vector3.UP * 1.5, _at(Vector2(48, 44)) + Vector3.UP * 1.5), "sees down the slope")
+	# Crouched behind plywood at (74,24) (on the far side from A) is hidden from A; standing he's seen.
+	var behind := Vector2(74.8, 23.6)
+	check(not CombineHillRep.sight(_at(a) + Vector3.UP * 1.5, _at(behind) + Vector3.UP * 0.8), "crouched behind ply hidden")
+	check(CombineHillRep.sight(_at(a) + Vector3.UP * 1.5, _at(behind) + Vector3.UP * 1.55), "standing behind ply seen")
+	check(CombineHillRep.near_cover(behind), "near cover by the plywood")
+	check(not CombineHillRep.near_cover(Vector2(64, 46)), "open lane is not cover")
+
+
+func test_opfor_defender_peeks_and_fires() -> void:
+	var spots: Array = [Vector2(62, 32), Vector2(56, 38)]
+	var o := CombineOpfor.new(0, CombineOpfor.Kind.DEFEND, spots, 0, CombineHillRep.ring_a(), 3)
+	check(o.pos.distance_to(CombineHillRep.ring_a()) < spots[0].distance_to(CombineHillRep.ring_a()), "defender stands inside his cover")
+	var fires := 0
+	var hidden := 0
+	for i in 600:
+		for e in o.tick(DT, Vector3(75, 1.5, 32), func(_a, _b): return true):
+			fires += 1 if e["type"] == "fire" else 0
+		hidden += 1 if o.crouched() else 0
+	check(fires > 3, "defender fires on peeks (%d)" % fires)
+	check(hidden > 100 and hidden < 550, "defender alternates hide and peek (%d / 600 hidden)" % hidden)
+	var blind := CombineOpfor.new(1, CombineOpfor.Kind.DEFEND, spots, 0, CombineHillRep.ring_a(), 3)
+	var f2 := 0
+	for i in 600:
+		f2 += blind.tick(DT, Vector3(75, 1.5, 32), func(_a, _b): return false).size()
+	check(f2 == 0, "no fire without sight")
+
+
+func test_opfor_repositions_when_flanked() -> void:
+	var spots: Array = [Vector2(62, 32), Vector2(56, 38)]
+	var o := CombineOpfor.new(0, CombineOpfor.Kind.DEFEND, spots, 0, CombineHillRep.ring_a(), 3)
+	check(o.flanked(Vector2(56, 46)), "recruit to the south flanks the east spot")
+	var moved := false
+	for i in 300:
+		for e in o.tick(DT, Vector3(56, 1.5, 46), func(_a, _b): return false):
+			moved = moved or e["type"] == "reposition"
+	check(moved and o.spot == 1, "repositions to the spot facing him")
+
+
+func test_opfor_attacker_advances_cover_to_cover() -> void:
+	var lane: Array = CombineStations.HILL_LANES[0]
+	var o := CombineOpfor.new(0, CombineOpfor.Kind.ATTACK, lane.duplicate(), 0, CombineHillRep.ring_a(), 1)
+	check(o.pos == lane[0] and o.is_moving(), "attacker spawns and runs")
+	for i in 30 * 30:
+		o.tick(DT, Vector3(56, 4.5, 32), func(_a, _b): return false)
+	check(o.spot == lane.size() - 1, "attacker reached his last cover (spot %d)" % o.spot)
+	check(o.pos.distance_to(o.stand_spot(o.spot)) < 0.1, "standing behind it")
+
+
+func test_hit_chance_falls_with_range() -> void:
+	check(CombineOpfor.hit_chance(5.0) > CombineOpfor.hit_chance(30.0), "closer is likelier")
+	check(CombineOpfor.hit_chance(100.0) >= CombineOpfor.HIT_FAR - 0.001, "floor at long range")
+
+
+func test_full_rep_captures_all() -> void:
+	var rep := CombineHillRep.new(5)
+	var ev: Array = rep.start()
+	check(rep.phase == CombineHillRep.Phase.BREACH and rep.opfor.size() == 5, "breach with 5 defenders")
+	check(_types(ev).count("spawn") == 5, "spawn events")
+	_run_for(rep, 2.0, Vector2(40, 10))
+	for i in 3:
+		rep.player_shot(-1)
+	_kill_all(rep)
+	ev = _run_for(rep, 1.0, CombineHillRep.ring_a())
+	check(rep.phase == CombineHillRep.Phase.BREACH and rep.capture_frac() > 0.2, "capturing A")
+	ev = _run_for(rep, 2.5, CombineHillRep.ring_a(), 76.0)
+	check(_types(ev).has("captured") and rep.phase == CombineHillRep.Phase.CALL, "A captured -> call")
+	var r: Dictionary = rep.raws()["breach"]
+	check(r["captured"] and r["kills"] == 5 and r["shots"] == 8 and r["hits"] == 5, "breach raw %s" % r)
+	check(absf(float(r["secs"]) - 5.0) < 0.1 and is_equal_approx(float(r["health"]), 76.0), "secs and health")
+	_run_for(rep, CombineHillRep.CALL_SECS + 0.1, CombineHillRep.ring_a())
+	check(rep.phase == CombineHillRep.Phase.ANCHOR, "hold")
+	# Hold the full minute in the ring, shooting everyone who arrives.
+	var steps := roundi((CombineScoring.ANCHOR_SECS + 0.2) / DT)
+	for i in steps:
+		rep.advance(DT, _at(CombineHillRep.ring_a()))
+		if rep.phase != CombineHillRep.Phase.ANCHOR:
+			break
+		for o in rep.opfor:
+			if o.alive and o.spot >= 1 and not o.is_moving():
+				rep.damage_opfor(o.id, 200.0)
+	check(rep.phase == CombineHillRep.Phase.RADIO, "radio after the hold")
+	var an: Dictionary = rep.raws()["anchor"]
+	check(an["kills"] == 5 and float(an["held"]) > 59.0 and not an["downed"], "anchor raw %s" % an)
+	_run_for(rep, CombineHillRep.RADIO_SECS + 0.1, CombineHillRep.ring_a())
+	check(rep.phase == CombineHillRep.Phase.RETAKE and rep.opfor.size() == CombineHillRep.B_DEFENDERS, "retake vs 2")
+	# Walk the trench to B.
+	var route: Array = CombineStations.HILL_ROUTES[&"trench"]
+	var locked := false
+	for i in range(1, route.size()):
+		var a: Vector2 = route[i - 1]
+		var b: Vector2 = route[i]
+		var n := ceili(a.distance_to(b) / (4.0 * DT))
+		for k in n:
+			for e in rep.advance(DT, _at(a.lerp(b, float(k + 1) / n))):
+				locked = locked or (e["type"] == "route" and e["route"] == &"trench")
+	check(locked and rep.route == &"trench", "trench locked")
+	check(rep.arrive_secs > 0.0 and rep.arrive_secs < CombineHillRep.B_CLOCK, "arrived (%.1f s)" % rep.arrive_secs)
+	_run_for(rep, 1.0, route[-1])
+	_kill_all(rep)
+	ev = _run_for(rep, 3.5, CombineHillRep.ring_b())
+	check(_types(ev).has("done") and rep.is_done() and rep.retaken, "B retaken, rep done")
+	var scores := rep.task_scores()
+	check(scores.size() == 3, "three scored tasks")
+	for k in scores:
+		check(scores[k] > 30.0 and scores[k] <= 100.0, "%s score %.2f" % [k, scores[k]])
+	check(rep.raws()["retake"]["route"] == "trench", "route in raw")
+
+
+func test_downed_in_hold_ends_early_and_continues() -> void:
+	var rep := CombineHillRep.new(9)
+	rep.start()
+	_kill_all(rep)
+	_run_for(rep, 3.2, CombineHillRep.ring_a())
+	_run_for(rep, CombineHillRep.CALL_SECS + 0.1, CombineHillRep.ring_a())
+	_run_for(rep, 10.0, CombineHillRep.ring_a())
+	rep.player_downed()
+	check(rep.phase == CombineHillRep.Phase.DOWNED and rep.opfor.size() > 0, "downed in the hold")
+	var ev: Array = _run_for(rep, CombineHillRep.DOWNED_SECS + 0.1, CombineHillRep.ring_a())
+	check(_types(ev).has("revive") and rep.phase == CombineHillRep.Phase.RADIO, "up after 3 s, on to the radio")
+	var an: Dictionary = rep.raws()["anchor"]
+	check(an["downed"] and float(an["held"]) < 11.0, "partial hold %s" % an)
+	check(CombineScoring.anchor(an)["score"] < 0.5, "partial credit")
+
+
+func test_breach_timeout_and_downed_uncaptured() -> void:
+	var rep := CombineHillRep.new(2)
+	rep.start()
+	_run_for(rep, CombineScoring.BREACH_PAR * CombineScoring.BREACH_LIMIT_MULT + 0.2, Vector2(30, 6))
+	check(rep.phase == CombineHillRep.Phase.CALL and not rep.raws()["breach"]["captured"], "timed out uncaptured")
+	var rep2 := CombineHillRep.new(2)
+	rep2.start()
+	rep2.player_downed()
+	_run_for(rep2, CombineHillRep.DOWNED_SECS + 0.1, Vector2(30, 6))
+	check(rep2.phase == CombineHillRep.Phase.CALL and not rep2.raws()["breach"]["captured"], "downed -> call")
+
+
+func test_retake_clock_runs_out() -> void:
+	var rep := CombineHillRep.new(4)
+	rep.start()
+	_kill_all(rep)
+	_run_for(rep, 3.2, CombineHillRep.ring_a())
+	_run_for(rep, CombineHillRep.CALL_SECS + CombineScoring.ANCHOR_SECS + CombineHillRep.RADIO_SECS + 0.3, Vector2(40, 10))
+	check(rep.phase == CombineHillRep.Phase.RETAKE, "retake")
+	_run_for(rep, CombineHillRep.B_CLOCK + 0.1, Vector2(40, 10))
+	var r: Dictionary = rep.raws()["retake"]
+	check(rep.is_done() and not r["retaken"] and r["route"] == "direct", "B lost %s" % r)
+
+
+func test_route_progress() -> void:
+	check(CombineHillRep.route_progress(&"open", Vector2(66, 44)) > 10.0, "on the open lane")
+	check(CombineHillRep.route_progress(&"open", Vector2(40, 10)) < 0.0, "off every lane")
+	check(CombineHillRep.route_progress(&"flank", Vector2(80, 40)) > 20.0, "far along the flank")
+
+
+func test_seeded_same() -> void:
+	var outs: Array = []
+	for n in 2:
+		var rep := CombineHillRep.new(13)
+		rep.start()
+		var log := []
+		for i in 400:
+			for e in rep.advance(DT, _at(Vector2(44, 20))):
+				if e["type"] == "fire":
+					log.append([i, e["opfor"], e["hit"]])
+		outs.append(log)
+	check(outs[0] == outs[1] and not outs[0].is_empty(), "same seed, same fire (%d)" % outs[0].size())

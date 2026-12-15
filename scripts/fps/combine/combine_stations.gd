@@ -52,6 +52,14 @@ const HILL_ROUTES := {
 	&"trench": [Vector2(55, 36.5), Vector2(55, 46), Vector2(56, 52), Vector2(62, 60), Vector2(68.6, 61.8)],
 	&"flank": [Vector2(59.5, 34), Vector2(70, 34), Vector2(80, 36), Vector2(80, 50), Vector2(75, 59.6)],
 }
+## The hold's three counter-attack lanes: spawn, then the plywood the attackers move through, cover to cover.
+const HILL_LANES: Array = [
+	[Vector2(86, 22), Vector2(74, 24), Vector2(66, 30)],
+	[Vector2(86, 36), Vector2(80, 30), Vector2(70, 37)],
+	[Vector2(84, 70), Vector2(74, 50), Vector2(64, 41)],
+]
+## B's cover, held by its defenders in the retake.
+const HILL_B_COVER: Array = [Vector2(69.2, 66.9), Vector2(75.2, 66.3), Vector2(75.9, 59.2)]
 
 const C_WALL := Color(0.58, 0.59, 0.61)
 const C_LOW := Color(0.42, 0.44, 0.47)
@@ -466,8 +474,8 @@ static func _hill() -> Dictionary:
 		anchors["opfor_defend_%d" % i] = p
 		boxes.append(_box(Vector3(p.x, ground_height(p.x, p.y) + 0.5, p.y), Vector3(1.6, 1.0, 0.4), C_PLY, false))
 	# Hold: plywood the counter-attack moves through cover to cover; retake: B's cover for its 2 defenders.
-	for c in [[74, 24, true], [66, 30, true], [80, 30, true], [70, 37, true], [74, 50, true],
-			[69.2, 66.9, true], [75.2, 66.3, true], [75.9, 59.2, false]]:
+	for c in [[74, 24, true], [66, 30, true], [80, 30, true], [70, 37, true], [74, 50, true]] + \
+			HILL_B_COVER.map(func(v: Vector2): return [v.x, v.y, v.y > 62.0]):
 		var size := Vector3(2.0, 1.0, 0.4) if c[2] else Vector3(0.4, 1.0, 2.0)
 		boxes.append(_box(Vector3(c[0], ground_height(c[0], c[1]) + 0.5, c[1]), size, C_PLY))
 	# Painted chevron lanes (grey-box: dots every 2.5 m) from the south edge of A toward B, one per retake route.
