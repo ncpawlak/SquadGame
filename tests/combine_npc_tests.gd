@@ -76,7 +76,7 @@ func _test_clips_exist() -> void:
 			_check(missing.is_empty(), "%s: every %s clip exists in %s %s" % [r, r, path.get_file(), missing])
 			_check(armed.is_empty(), "%s: every clip is empty-handed %s" % [r, armed])
 		anim.get_parent().queue_free()
-	_check(CombineNpcSchedule.ROLE_IDS.size() == 10 and CombineNpcSchedule.ROLES.size() == 10, "ten roles")
+	_check(CombineNpcSchedule.ROLE_IDS.size() == 11 and CombineNpcSchedule.ROLES.size() == 11, "eleven roles")
 	_check(CombineNpcSchedule.is_armed(&"booth_shooter") and not CombineNpcSchedule.is_armed(&"waiting_prospect"),
 			"only booth shooters carry the rifle")
 

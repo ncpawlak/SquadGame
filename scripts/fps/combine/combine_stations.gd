@@ -37,11 +37,13 @@ const ROLE_BOOTH_SHOOTER := &"booth_shooter"
 const ROLE_MINGLING := &"mingling_prospect"
 ## A recruit on a concourse bench (its "table" meta groups the ones who share a table or bench).
 const ROLE_SEATED_RECRUIT := &"seated_prospect"
+## A Shoot House instructor (coach, R3 caller, R4 shooters): holds his spot, gestures only.
+const ROLE_HOUSE_INSTRUCTOR := &"house_instructor"
 ## A prospect looping the Weapons Lab drill ("drill" meta = his task spot, "watch" = where he stands during the player's
 ## rep; armed). CombineLabStation clears them off when the player starts.
 const ROLE_LAB_PROSPECT := &"lab_prospect"
 const NPC_ROLES := [ROLE_WARMUP, ROLE_WAITING, ROLE_STANDING_SCOUT, ROLE_SEATED_SCOUT, ROLE_RANGE_OFFICER, ROLE_OPFOR_OUT,
-		ROLE_BOOTH_SHOOTER, ROLE_MINGLING, ROLE_SEATED_RECRUIT, ROLE_LAB_PROSPECT]
+		ROLE_BOOTH_SHOOTER, ROLE_MINGLING, ROLE_SEATED_RECRUIT, ROLE_LAB_PROSPECT, ROLE_HOUSE_INSTRUCTOR]
 ## Seated scouts sit on a chair this high (hips); the facility builds the chair under each seated_scout anchor. The
 ## concourse benches (seated_prospect) are the same height.
 const SEAT_HEIGHT := 0.45
@@ -432,9 +434,9 @@ static func _shoot_house() -> Dictionary:
 	var anchors := {
 		"entry_gate": Vector2(-12, 20), "exit_gate": Vector2(12, 20),
 		"arms_rack": Vector2(-17.6, 23), "return_rack": Vector2(17.6, 23),
-		"start_mark": Vector2(-12, 23.5), "coach": Vector2(-9, 22),
+		"start_mark": Vector2(-12, 23.5), "coach": Vector2(-14.5, 21),
 		"room_1": Vector2(-12, 29), "room_2": Vector2(-12, 47), "room_3": Vector2(0, 47), "room_4": Vector2(12, 47),
-		"room_5": Vector2(12, 29), "buddy": Vector2(0, 52), "catwalk": Vector3(0, 3.25, 29),
+		"room_5": Vector2(12, 29), "buddy": Vector2(-5.4, 44.8), "catwalk": Vector3(0, 3.25, 29),
 	}
 	var boxes: Array = [
 		_rack(anchors["arms_rack"], false), _rack(anchors["return_rack"], false),
@@ -443,12 +445,59 @@ static func _shoot_house() -> Dictionary:
 		_box(Vector3(3.0, 0.5, 52.5), Vector3(2.0, 1.0, 1.2), C_PLY), _box(Vector3(15.5, 0.5, 42), Vector3(1.2, 1.0, 2.0), C_PLY),
 		_box(Vector3(8.5, 0.5, 26), Vector3(1.2, 1.0, 2.0), C_PLY),
 	]
+	# Pop-up spots (R1-R2 awareness, R5 shoot/no-shoot): the drill picks a seeded subset; "_back" spots sit behind the
+	# player as he steps in. R4 has two strobes.
+	var spots := {
+		"r1_spot_0": Vector2(-16.5, 36.5), "r1_spot_1": Vector2(-8.5, 34.3), "r1_spot_2": Vector2(-7.2, 27),
+		"r1_spot_3": Vector2(-17, 28), "r1_spot_back": Vector2(-7.5, 21.5),
+		"r2_spot_0": Vector2(-17, 55), "r2_spot_1": Vector2(-15.5, 53.4), "r2_spot_2": Vector2(-7.5, 54.5),
+		"r2_spot_3": Vector2(-17, 44), "r2_spot_back": Vector2(-16.5, 39.5),
+		"r5_spot_0": Vector2(7.5, 22), "r5_spot_1": Vector2(16.5, 22), "r5_spot_2": Vector2(8.5, 24.7),
+		"r5_spot_3": Vector2(16.5, 30), "r5_spot_4": Vector2(7.5, 32),
+		# Staff stand at fixed spots out of every firing lane (tests check it) and only turn to watch: R4's two
+		# instructors flank its entry door, behind him once he steps in.
+		"r4_instructor_0": Vector2(6.8, 44.2), "r4_instructor_1": Vector2(6.8, 49.8),
+		"r4_strobe_0": Vector3(12, 2.8, 55.7), "r4_strobe_1": Vector3(17.7, 2.8, 41),
+		"r4_spot_0": Vector2(16.8, 39.8), "r4_spot_1": Vector2(9, 40.5), "r4_spot_2": Vector2(16.5, 51), "r4_spot_3": Vector2(8.2, 52),
+		"r4_spot_4": Vector2(14.5, 44.5), "r4_spot_5": Vector2(17.2, 46.5),
+	}
+	anchors.merge(spots)
+	# R3 colour call: four unlit lightbox signs on the far (exit) wall flank the door; the drill lights one per round and
+	# colour-placarded pop-ups appear behind the cover between the player and that wall.
+	var signs := {"blue": [40.5, Color(0.18, 0.44, 0.88)], "green": [43.3, Color(0.18, 0.68, 0.29)],
+		"red": [50.7, C_RED], "yellow": [53.5, Color(0.91, 0.78, 0.16)]}
+	for k in signs:
+		var sp := Vector3(5.85, 2.2, signs[k][0])
+		anchors["r3_sign_" + k] = sp
+		boxes.append(_box(sp, Vector3(0.12, 0.8, 1.6), (signs[k][1] as Color).darkened(0.65), false))
+	# Targets fan out at distinct bearings from the door, clear of the sign sightlines, and the cover stands behind or
+	# beside them, never between: every colour face reads from the doorway (tests check it).
+	var r3_spots := {"r3_spot_0": Vector2(-1.96, 41.56), "r3_spot_1": Vector2(1.16, 41.34), "r3_spot_2": Vector2(4.41, 45.75),
+		"r3_spot_3": Vector2(2.43, 47.97), "r3_spot_4": Vector2(-0.26, 51.24), "r3_spot_5": Vector2(-0.25, 54.36),
+		"r3_spot_6": Vector2(-3.04, 53.85), "r3_spot_7": Vector2(0.66, 39.63)}
+	anchors.merge(r3_spots)
+	boxes.append_array([
+		_box(Vector3(-1.1, 1.2, 39.9), Vector3(0.2, 2.4, 2.4), C_PLY),            # tall partition
+		_box(Vector3(-2.5, 1.2, 55.3), Vector3(2.4, 2.4, 0.2), C_PLY),            # tall partition
+		_box(Vector3(1.2, 0.6, 52.7), Vector3(1.2, 1.2, 1.2), C_RACK),            # crate
+		_box(Vector3(-4.8, 0.6, 54.8), Vector3(1.2, 1.2, 1.2), C_RACK),           # crate stack
+		_box(Vector3(-4.8, 1.6, 54.9), Vector3(0.8, 0.8, 0.8), C_RACK),
+		_box(Vector3(2.6, 0.45, 39.9), Vector3(1.6, 0.9, 0.8), C_STEEL),          # barrel stack
+		_box(Vector3(2.6, 1.25, 39.9), Vector3(0.8, 0.7, 0.8), C_STEEL),
+	])
+	for k in ["r4_strobe_0", "r4_strobe_1"]:
+		boxes.append(_box(anchors[k], Vector3(0.3, 0.2, 0.3), C_WHITE, false, true))
 	for r in [[Vector3(0, 3.8, 19.6), Vector3(13, 1.0, 0.06)], [Vector3(0, 3.8, 38.4), Vector3(13, 1.0, 0.06)],
 			[Vector3(-6.4, 3.8, 29), Vector3(0.06, 1.0, 19)], [Vector3(6.4, 3.8, 29), Vector3(0.06, 1.0, 19)]]:
 		boxes.append(_box(r[0], r[1], C_STEEL, false))
 	var npc: Array = [
 		_npc(Vector2(-3, 26), ROLE_STANDING_SCOUT, Vector2(-12, 29), {"station": "shoot_house", "y": 3.25}),
 		_npc(Vector2(3, 33), ROLE_STANDING_SCOUT, Vector2(12, 29), {"station": "shoot_house", "y": 3.25}),
+		# The coach beside the entry gate, the R3 instructor by its door and R4's two instructors flanking its door.
+		_npc(anchors["coach"], ROLE_HOUSE_INSTRUCTOR, Vector2(-12, 26), {"station": "shoot_house"}),
+		_npc(anchors["buddy"], ROLE_HOUSE_INSTRUCTOR, Vector2(0, 47), {"station": "shoot_house"}),
+		_npc(anchors["r4_instructor_0"], ROLE_HOUSE_INSTRUCTOR, Vector2(12, 47), {"station": "shoot_house"}),
+		_npc(anchors["r4_instructor_1"], ROLE_HOUSE_INSTRUCTOR, Vector2(12, 47), {"station": "shoot_house"}),
 	]
 	return {
 		"id": &"shoot_house", "number": 5, "title": "SHOOT HOUSE", "group": &"awareness", "rifle": true,
