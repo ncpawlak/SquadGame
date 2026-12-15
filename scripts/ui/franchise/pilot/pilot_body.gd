@@ -87,6 +87,10 @@ var script_input := {}
 var pace_hook := Callable()
 ## Optional Callable() -> bool: false holds his fire (between rounds).
 var fire_gate := Callable()
+## The gamepad (PilotInput): its state folds into input_state, its right stick turns him in step().
+var pad := PilotInput.new()
+## Optional Callable() -> bool: the crosshair is on an enemy (pad aim assist slows the look there).
+var aim_on_target := Callable()
 var _shot_at := -1.0
 var _shot_end := Vector3.INF
 var _stamina_locked := false
@@ -131,12 +135,7 @@ func _init() -> void:
 
 
 func _ready() -> void:
-	FpsPlayer.ensure_input_actions()
-	if not InputMap.has_action(&"fps_interact"):
-		InputMap.add_action(&"fps_interact")
-		var ev := InputEventKey.new()
-		ev.physical_keycode = KEY_E
-		InputMap.action_add_event(&"fps_interact", ev)
+	PilotInput.ensure_actions()
 	if self_driven:
 		camera.current = true
 		if capture_mouse:
@@ -314,7 +313,7 @@ func _input(event: InputEvent) -> void:
 		look((event as InputEventMouseMotion).relative)
 
 
-## Esc frees the mouse, a click takes it back, Q swaps the shoulder.
+## Esc frees the mouse, a click takes it back, Q (pad RB) swaps the shoulder.
 func _unhandled_input(event: InputEvent) -> void:
 	if not controls_enabled:
 		return
@@ -329,12 +328,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_Q:
 				shoulder = -shoulder
 				get_viewport().set_input_as_handled()
+	elif PilotInput.pressed(event, &"pad_shoulder"):
+		shoulder = -shoulder
+		get_viewport().set_input_as_handled()
 
 
 func look(relative: Vector2) -> void:
-	var sens := MOUSE_SENS * lerpf(1.0, 0.6, ads)
+	var sens := MOUSE_SENS * PilotInput.mouse_sens * lerpf(1.0, 0.6, ads)
 	yaw -= relative.x * sens
-	pitch = clampf(pitch - relative.y * sens, PITCH_MIN, PITCH_MAX)
+	pitch = clampf(pitch - relative.y * sens * (-1.0 if PilotInput.invert_y else 1.0), PITCH_MIN, PITCH_MAX)
 
 
 ## Points the crosshair at world point `at` (tools / tests). The camera sits off his shoulder, so it settles twice.
@@ -353,11 +355,11 @@ func input_state() -> Dictionary:
 	if not script_input.is_empty():
 		return script_input
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
-	return {"move": Input.get_vector("fps_left", "fps_right", "fps_forward", "fps_back"),
+	return pad.merge({"move": Input.get_vector("fps_left", "fps_right", "fps_forward", "fps_back"),
 		"sprint": Input.is_action_pressed("fps_sprint"), "fire": captured and Input.is_action_pressed("fps_fire"),
 		"ads": captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT), "reload": Input.is_action_just_pressed("fps_reload"),
 		"kneel": Input.is_action_pressed("fps_crouch"), "breath": Input.is_action_pressed("fps_sprint") or (captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)),
-		"interact": InputMap.has_action(&"fps_interact") and Input.is_action_just_pressed(&"fps_interact")}
+		"interact": InputMap.has_action(&"fps_interact") and Input.is_action_just_pressed(&"fps_interact")})
 
 
 # ---------------------------------------------------------------- simulation
@@ -375,6 +377,10 @@ func step(delta: float, can_move := true) -> void:
 	_clock += delta
 	var input := input_state() if controls_enabled else {}
 	var live := controls_enabled and not is_downed
+	if live and script_input.is_empty():
+		var turn := pad.look_delta(delta, ads, aim_on_target)
+		yaw += turn.x
+		pitch = clampf(pitch + turn.y, PITCH_MIN, PITCH_MAX)
 	var hands := live and armed and _override == &""   # free to aim, shoot and reload
 	ads = move_toward(ads, 1.0 if (hands and input.get("ads", false)) else 0.0, delta * 6.0)
 	kneeling = is_downed or (live and armed and bool(input.get("kneel", false)) and _override == &"")

@@ -28,6 +28,12 @@ var viewer_camo: bool = false
 var sim_subs_hold: bool = false
 ## The Stamina option: off = no soldier ever tires (match or week), no stamina penalties, injury-risk bumps or auto-subs.
 var stamina_on: bool = true
+## Player mode look: mouse and gamepad sensitivity (multipliers, PilotInput.SENS_STEPS), inverted vertical look, and the
+## gamepad's aim assist (a slowdown over enemies, never a pull). The hub pushes them into PilotInput before a match.
+var look_sensitivity: float = 1.0
+var pad_sensitivity: float = 1.0
+var invert_look: bool = false
+var aim_assist: bool = true
 
 
 func to_dict() -> Dictionary:
@@ -44,6 +50,10 @@ func to_dict() -> Dictionary:
 		"viewer_recap": viewer_recap,
 		"sim_subs_hold": sim_subs_hold,
 		"stamina_on": stamina_on,
+		"look_sensitivity": look_sensitivity,
+		"pad_sensitivity": pad_sensitivity,
+		"invert_look": invert_look,
+		"aim_assist": aim_assist,
 	}
 
 
@@ -62,6 +72,10 @@ static func from_dict(d: Dictionary) -> FranchiseSettings:
 	s.viewer_recap = bool(d.get("viewer_recap", s.viewer_recap))
 	s.sim_subs_hold = bool(d.get("sim_subs_hold", s.sim_subs_hold))
 	s.stamina_on = bool(d.get("stamina_on", s.stamina_on))
+	s.look_sensitivity = clampf(float(d.get("look_sensitivity", s.look_sensitivity)), 0.25, 3.0)
+	s.pad_sensitivity = clampf(float(d.get("pad_sensitivity", s.pad_sensitivity)), 0.25, 3.0)
+	s.invert_look = bool(d.get("invert_look", s.invert_look))
+	s.aim_assist = bool(d.get("aim_assist", s.aim_assist))
 	return s
 
 
