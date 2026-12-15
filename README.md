@@ -649,6 +649,17 @@ A 3D first-person layer built on Godot's 3D renderer, used for the combine drill
 - **Drills** (`fps/drills/`): short/medium/long range, popup targets, grouping, sway hold, steady aim, obstacle course and maze, active
   reload, under fire, squad callouts, sled push, ruck run, door breach, hill hold and hill defense, run through `FpsCombineRunner`
   over the combine screen and the warm-up page.
+- **Combine 2.0 scoring core** (`fps/combine/`, headless): the scoring behind the 3D Combine Center's five stations (Range, Weapons
+  Lab, Gauntlet, Shoot House, Hill). `CombineScoring` holds the station and task table and one pure scorer per task. Each scorer takes
+  a raw result Dictionary (times, shots, hits, call order, health…) and returns a 0-100 score, its stat and a detail line. Scorers
+  reuse the FpsDrill math wherever a task matches an old drill. `CombineDay` wraps the career's `Combine`:
+  - Each station rep is one try of its group. Ratings, bands and the OVR cap stay identical to the old combine.
+  - Each rep result has the band before and after, the best score, tries left, a scout line and the projected draft round before
+    and after. A practice rep uses no try.
+  - It also builds the jumbotron leaderboard, with overall, per-station, percentile and draft-round values.
+
+  `CombineField` generates a seeded draft class. That class sets the round yardstick and supplies 31 NPC prospects whose station
+  scores come from their ratings, so the leaderboard is reproducible per seed.
 - **Match** (`fps/match/`): a playable best-of-3 (team deathmatch, hill, sudden death) on the same `ArenaMap` field the 2D viewer draws.
   Role-driven bots (`FpsBot`, `FpsRoleBrain`) follow the sim's role goals, standoffs, flank routes and cover-to-cover bounding.
   Individual respawns, a scoreboard, spectating and a pause menu with **sim the rest** (finishes the match with
@@ -711,6 +722,7 @@ godot --headless --path . --script res://tests/ability_tests.gd  # player abilit
 godot --headless --path . --script res://tools/ability_distribution.gd  # dev tool: how many players qualify for each ability at candidate cut-offs
 godot --headless --path . --script res://tests/player_mode_tests.gd  # player mode 1: archetypes, created soldier, saves
 godot --headless --path . --script res://tests/combine_tests.gd  # player mode 2: combine tasks, bands, cap, talent roll
+godot --headless --path . --script res://tests/combine_scoring_tests.gd  # Combine 2.0: station scorers, bands per rep, draft round, NPC field, leaderboard
 godot --headless --path . --script res://tests/player_draft_tests.gd  # player mode 3: report, draft night, undrafted path
 godot --headless --path . --script res://tests/player_career_tests.gd  # player mode 4: grades, coach, AI-run club, growth caps
 godot --headless --path . --script res://tests/player_legacy_tests.gd  # player mode 5: Hall path, milestones, retirement
