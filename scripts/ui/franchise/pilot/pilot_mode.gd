@@ -34,6 +34,7 @@ var camera: Camera3D
 var weapon: FpsWeapon
 var colliders: FpsArena
 var hud: PilotHud
+var menu: PilotMenu
 var spectate: PilotSpectate
 var _root: Node3D
 var _proxies := {}   # soldier id -> Proxy
@@ -108,9 +109,11 @@ func _exit_tree() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
-## Every key is his while he plays (the watch keys - speed, views, pause - do not apply); Esc frees the mouse, Q swaps the
-## shoulder. While he is down, left / right click switch the teammate followed.
+## Every key is his while he plays (the watch keys - speed, views, pause - do not apply); Esc opens the menu (PilotMenu),
+## Q swaps the shoulder. While he is down, left / right click switch the teammate followed.
 func _unhandled_input(event: InputEvent) -> void:
+	if menu != null:
+		return
 	if event is InputEventMouseButton and event.pressed and spectate.spectating() \
 			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		match (event as InputEventMouseButton).button_index:
@@ -125,7 +128,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match (event as InputEventKey).physical_keycode:
 			KEY_ESCAPE:
-				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+				open_menu()
 			KEY_Q:
 				body.shoulder = -body.shoulder
 		get_viewport().set_input_as_handled()
@@ -137,9 +140,39 @@ func look_at_point(at: Vector3) -> void:
 		body.look_at_point(at)
 
 
-## The match is live (not between rounds, at a card or over): he may move and shoot.
+## The match is live (not between rounds, at a card, paused or over): he may move and shoot.
 func _fighting() -> bool:
-	return not viewer.engine.finished and not viewer._hold and viewer._clock >= viewer._hold_until
+	return not viewer.engine.finished and not viewer._hold and not viewer.paused and viewer._clock >= viewer._hold_until
+
+
+## Pauses the match under the Esc menu.
+func open_menu() -> void:
+	if menu == null and not viewer.engine.finished:
+		menu = PilotMenu.open(self)
+
+
+## Hands him back to the match AI and the viewer back to watching (the menu's Hand over / Sim to End). The engine's AI
+## picks him up at its next tick and the viewer animates his actor from snapshots again.
+func release() -> void:
+	if viewer._pilot != self:
+		return
+	viewer._pilot = null
+	viewer._bar.visible = true
+	var a: SoldierActor = viewer.actors.get(pilot.soldier_id)
+	if a != null:
+		a.drive_speed = -1.0
+		a.drive_move = Vector3.ZERO
+		a.held_clip = &""
+		if a.model != null:
+			a.model.visible = true
+	if menu != null:
+		menu.queue_free()
+		menu = null
+	hud.queue_free()
+	_root.queue_free()
+	viewer.cam.camera.current = true
+	viewer.cam.snap()
+	queue_free()   # _exit_tree detaches MatchPilot and frees the mouse
 
 
 ## His pace is the sim's own (his Speed, fatigue and the weather, MatchEngine._step_rate) so he is no faster than the
@@ -160,7 +193,7 @@ func frame(delta: float) -> void:
 	var alive := c != null and c.alive
 	if c != null and Vector2(body.position.x, body.position.z).distance_to(c.pos) > TELEPORT_M:
 		body.spawn(Vector3(c.pos.x, 0.0, c.pos.y), body.yaw)
-	body.controls_enabled = alive
+	body.controls_enabled = alive and menu == null
 	body.fatigue = c.fatigue if c != null else 0.0
 	body.actor = viewer.actors.get(pilot.soldier_id)
 	body.step(delta, _fighting())
@@ -213,6 +246,12 @@ func on_kill(e: Dictionary) -> void:
 	if int(e["victim"]) == pilot.soldier_id:
 		spectate.killer_id = int(e["killer"])
 		spectate.headshot = bool(e.get("headshot", false))
+
+
+## A shot event from the engine: a burst at him shows where it came from.
+func on_shot(e: Dictionary) -> void:
+	if int(e.get("target", -1)) == pilot.soldier_id and hud != null:
+		hud.incoming(e["from"], int(e.get("hits", 0)) > 0)
 
 
 ## A camera spot `want` looking at `pivot`, pulled in front of any wall between them (PilotSpectate).

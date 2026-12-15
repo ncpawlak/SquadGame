@@ -38,6 +38,8 @@ const CELEBRATE_S := 2.2
 ## CLUTCH_SCALE for CLUTCH_S real seconds with ease in/out. Playback only: the engine still steps the same ticks.
 const CLUTCH_S := 1.2
 const CLUTCH_SCALE := 0.3
+## Player mode: soldiers closer than this to the shoulder camera show no nameplate.
+const PILOT_PLATE_MIN_M := 4.5
 const CLUTCH_IN := 0.2
 const CLUTCH_OUT := 0.4
 
@@ -965,6 +967,8 @@ func _consume_events() -> void:
 					(actors[e["target"]] as SoldierActor).notify_headshot()
 				cam.notify_event(&"shot", shooter.pos)
 				_shot_fx(e)
+				if _pilot != null:
+					_pilot.on_shot(e)
 			"kill":
 				var v: MatchEngine.Combatant = _by_id[e["victim"]]
 				var killer: MatchEngine.Combatant = _by_id.get(e["killer"])
@@ -1186,10 +1190,11 @@ func _declutter_plates() -> void:
 	var dist := {}
 	for id in ids:
 		var a: SoldierActor = actors[id]
-		a.show_nameplate = _pilot == null or id != _pilot.camera_subject()   # (not the one in front of the camera)
 		var wp := a.position + Vector3(0, 2.9, 0)
-		pos[id] = c3.unproject_position(wp) if not c3.is_position_behind(wp) else Vector2(-9999, -9999)
 		dist[id] = c3.global_position.distance_to(wp)
+		# Player mode: not the one in front of the camera, nor anyone right by the shoulder camera (a huge plate).
+		a.show_nameplate = _pilot == null or (id != _pilot.camera_subject() and dist[id] > PILOT_PLATE_MIN_M)
+		pos[id] = c3.unproject_position(wp) if not c3.is_position_behind(wp) else Vector2(-9999, -9999)
 	var k := _vp.size.x / 1600.0
 	for i in ids.size():
 		for j in range(i + 1, ids.size()):

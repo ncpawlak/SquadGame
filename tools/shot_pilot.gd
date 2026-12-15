@@ -39,9 +39,14 @@ func _main() -> void:
 	for i in 20: await process_frame
 	_open()
 	for i in 10: await process_frame
+	var sid := mode.pilot.soldier_id
+	if args.size() > 3 and args[3] == "menu":
+		await _menu_run()
+		quit(0)
+		return
 	await _drive(secs)
-	var c := mode.pilot.combatant()
-	var box: Dictionary = viewer.engine._result.box[mode.pilot.soldier_id]
+	var c: MatchEngine.Combatant = viewer._by_id.get(sid)
+	var box: Dictionary = viewer.engine._result.box[sid]
 	print("PILOT %s  shots %d hits %d heads %d kills %d deaths %d damage %.0f" % [c.soldier.tag() if c else "?",
 		box["shots"], box["hits"], box["headshots"], box["kills"], box["deaths"], box["damage"]])
 	quit(0)
@@ -64,6 +69,33 @@ func _open() -> void:
 	viewer = v3
 	mode = v3._pilot as PilotMode
 	print("piloting ", v3.engine.squads[team][0].soldier.tag(), " for ", v3.user_team.abbrev)
+
+
+## "menu": the HUD with shots coming in and enemies off screen, then the Esc menu, then Hand over to AI (watching again).
+func _menu_run() -> void:
+	var c := mode.pilot.combatant()
+	for i in 150: await process_frame   # past the round start
+	c.hp = 62.0
+	mode.weapon.ammo = 4
+	var foes: Array = viewer.engine.squads[1 - c.team]
+	mode.body.yaw = atan2(-(foes[0].pos.x - c.pos.x), -(foes[0].pos.y - c.pos.y)) + PI * 0.75   # enemies behind-left
+	for k in 3:
+		mode.hud.incoming(foes[k].pos, k != 2)
+	for i in 4: await process_frame
+	await _save("16_hud")
+	mode.weapon.reload()
+	for i in 20: await process_frame
+	await _save("17_reload")
+	mode.open_menu()
+	for i in 10: await process_frame
+	await _save("18_menu")
+	print("paused ", viewer.paused, " body locked ", not mode.body.controls_enabled)
+	var sid := mode.pilot.soldier_id
+	mode.menu._hand_over()
+	for i in 240: await process_frame
+	await _save("19_handed_over")
+	print("released ", viewer._pilot == null, " paused ", viewer.paused, " engine pilot ", viewer.engine.get("pilot"),
+		" alive ", viewer._by_id[sid].alive)
 
 
 func _drive(secs: float) -> void:
