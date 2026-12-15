@@ -302,6 +302,80 @@ func test_back_to_concourse_unpins() -> void:
 	s.free()
 
 
+# --- Crosshair: opens with spread and sway, sits where the shot goes ------------------------------------------
+
+## Armed on the mark with a practice rep live, so he can fire.
+func _live_on_mark() -> CombineRangeSlice:
+	var s := _slice()
+	s.teleport(s.anchor2("arms_rack") + Vector2(0, 2.4))
+	s.interact()
+	_tick(s, CombineRangeSlice.RACK_SECS + 0.2)
+	s.teleport(s.anchor2("start_mark"))
+	s.tick(DT)
+	s.start_rep(true)
+	var guard := 0
+	while not s.rep.is_live() and guard < 2000:
+		guard += 1
+		s.tick(DT)
+	return s
+
+
+func test_crosshair_opens_after_firing() -> void:
+	var s := _live_on_mark()
+	var ch := s.hud.crosshair
+	check(ch.visible, "armed on the line, the crosshair shows")
+	var w := s.body.weapon
+	var rest := ch.gap()
+	check(rest > CombineCrosshair.GAP_MIN and rest < 40.0, "at rest it is tight but not clamped: %.1f" % rest)
+	var shots := [0]
+	s.body.shot_fired.connect(func(_h: Dictionary) -> void: shots[0] += 1)
+	s.body.script_input = {"fire": true}
+	s.tick(DT)
+	s.body.script_input = {}
+	check(shots[0] == 1 and w.bloom > 0.0, "he fired and the shot blooms the spread")
+	var fired := ch.gap()
+	check(fired > rest, "the crosshair opens after a shot: %.2f -> %.2f" % [rest, fired])
+	_tick(s, 1.0)
+	check(is_equal_approx(ch.gap(), rest), "and closes again as the bloom recovers: %.2f" % ch.gap())
+	s.free()
+
+
+func test_crosshair_opens_with_heavy_sway_only_on_screen() -> void:
+	var s := _live_on_mark()
+	var ch := s.hud.crosshair
+	var w := s.body.weapon
+	check(is_equal_approx(CombineCrosshair.display_spread(w), w.current_spread(CombineCrosshair.SPREAD_AT)),
+		"idle sway adds nothing: standing still the crosshair is the shot cone")
+	var rest := ch.gap()
+	var cone := w.current_spread(CombineCrosshair.SPREAD_AT)
+	w.sway_mult = FpsSwayDrill.SWAY_MULT
+	check(ch.gap() > rest + 4.0, "heavy sway opens the crosshair: %.1f -> %.1f" % [rest, ch.gap()])
+	check(is_equal_approx(w.current_spread(CombineCrosshair.SPREAD_AT), cone), "the shot cone is unchanged (display only)")
+	w.steady = 1.0 / FpsSwayDrill.SWAY_MULT
+	check(is_equal_approx(ch.gap(), rest), "a held breath that steadies the sway closes it again")
+	s.free()
+
+
+func test_crosshair_follows_the_aim_offset() -> void:
+	var s := _live_on_mark()
+	var ch := s.hud.crosshair
+	var w := s.body.weapon
+	var mid := ch._view() * 0.5
+	w.recoil = Vector2(2.0, -1.0)
+	var want := mid + FpsHud.aim_to_pixels(w.aim_offset(), s.body.camera.fov, ch._view().y)
+	check(ch.aim_point().distance_to(want) < 0.01, "drawn at the centre plus the aim offset")
+	check(ch.aim_point().y < mid.y - 10.0, "recoil climb lifts it")
+	check(ch.aim_point().x > mid.x + 5.0, "a negative yaw offset moves it right, as the shot goes")
+	# The shot line through the drawn point: the aim transform's forward projects onto the crosshair.
+	var cam := s.body.camera
+	var fwd := -w.aim_transform().basis.z
+	var local := cam.global_basis.inverse() * fwd
+	var k := ch._view().y * 0.5 / tan(deg_to_rad(cam.fov) * 0.5)
+	var proj := mid + Vector2(local.x / -local.z, -local.y / -local.z) * k
+	check(proj.distance_to(ch.aim_point()) < 1.5, "the shot goes where the crosshair is: %s vs %s" % [proj, ch.aim_point()])
+	s.free()
+
+
 # --- Facility flow: approach, doors, steps, try at range hot, abort -----------------------------------------
 
 ## Through the approach card's E: inside the Range, doors sealed, past the short beat.
