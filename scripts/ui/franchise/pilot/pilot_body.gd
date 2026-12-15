@@ -49,6 +49,8 @@ const PITCH_MAX := deg_to_rad(60.0)
 const UNARMED_TURN := 10.0
 const LAYER_WORLD := 1
 const LAYER_SOLDIERS := 2
+## How far the crosshair's world point is looked for (metres); past it, the point on the camera line this far out.
+const AIM_REACH := 120.0
 
 var camera: Camera3D
 var weapon: FpsWeapon
@@ -304,6 +306,18 @@ func muzzle_origin() -> Vector3:
 	var m: Node3D = actor.model.get_muzzle() if actor != null and actor.model != null and actor.model.has_method(&"get_muzzle") \
 		else null
 	return m.global_position if m != null and m.is_inside_tree() else global_position + Vector3(0, _eye(), 0)
+
+
+## The world point under the crosshair (the camera line, no recoil): the first wall or soldier on it, else AIM_REACH out.
+## His model faces it and lines its rifle up on it, so the barrel points where his tracers go.
+func crosshair_point() -> Vector3:
+	var src := _aim_source()
+	var end := src.origin - src.basis.z * AIM_REACH
+	if not is_inside_tree() or not camera.is_inside_tree():
+		return end
+	var q := PhysicsRayQueryParameters3D.create(src.origin, end, LAYER_WORLD | LAYER_SOLDIERS, [get_rid()])
+	var h := get_world_3d().direct_space_state.intersect_ray(q)
+	return end if h.is_empty() else h["position"]
 
 
 # ---------------------------------------------------------------- input
@@ -569,10 +583,14 @@ func drive_actor(extra := {}) -> void:
 	var firing := alive and _clock - _shot_at < 0.12
 	var aim := alive and armed and not sprinting and _override == &""
 	var heading := aim or (alive and _override != &"")   # a clip override keeps his model on his heading
+	var at := crosshair_point() if aim else Vector3.INF
+	var aim_pos := Vector2(at.x, at.z) if aim and Vector2(at.x, at.z).distance_to(p) > 2.0 \
+		else (p + fwd * 20.0 if heading else Vector2.INF)
 	var s := {"pos": p, "prev_pos": p, "hp": health, "max_hp": max_health, "alive": alive,
 		"posture": &"ducked" if kneeling else MatchEngine.POSTURE_ADVANCE, "reload_ticks": 1 if weapon.reloading else 0,
-		"ammo": weapon.ammo, "firing": firing, "aim_pos": p + fwd * 20.0 if heading else Vector2.INF,
-		"target_pos": Vector2(_shot_end.x, _shot_end.z) if firing else Vector2.INF, "hit_recently": _hit and alive,
+		"ammo": weapon.ammo, "firing": firing, "aim_pos": aim_pos, "aim_point": at,
+		"target_pos": Vector2(_shot_end.x, _shot_end.z) if firing else Vector2.INF,
+		"target_point": _shot_end if firing else Vector3.INF, "hit_recently": _hit and alive,
 		"aim_pitch": pitch if aim else 0.0}
 	s.merge(extra, true)
 	actor.push_snapshot(s)

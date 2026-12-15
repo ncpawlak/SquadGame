@@ -202,6 +202,25 @@ func test_drill_hooks() -> void:
 	b.queue_free()
 
 
+## Issue #191: the camera sits off his shoulder, so a barrel along his body's facing points beside the crosshair. Aiming
+## (hip and ADS, level and pitched), the M4's barrel lines up on the crosshair's world point, where the tracers go.
+func test_rifle_lines_up_on_crosshair() -> void:
+	var b := _body()
+	var g := b.actor.model as GltfSoldierModel
+	for c in [[Vector3(2, 1.6, -25), false], [Vector3(-4, 4.0, -18), true], [Vector3(6, 0.4, -12), false]]:
+		b.script_input = {"ads": c[1]}
+		var t0 := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - t0 < 1000:
+			b.look_at_point(c[0])
+			await process_frame
+		var at := b.crosshair_point()
+		var m := g.get_muzzle()
+		var barrel := -m.global_basis.z.normalized()
+		var off := rad_to_deg(barrel.angle_to(at - m.global_position))
+		check(off < 0.75, "barrel within 0.75 deg of the crosshair line (%.2f deg, ads %s)" % [off, c[1]])
+	b.queue_free()
+
+
 func test_dress_with_look() -> void:
 	var b := _body()
 	var s := Soldier.new()

@@ -24,6 +24,9 @@
 ##   cover_rect: Rect2     the prop he hides behind (absent = none), with cover_h its height in metres: a low cover is
 ##                         peeked over (pop up and duck), a tall one is leaned round (the side comes from the geometry)
 ##   aim_pitch: float      radians his rifle points up (+) or down (-) (player mode); the spine bends to it
+##   aim_point: Vector3    the world point he aims at (player mode: the crosshair's); his rifle is turned onto it while
+##                         engaged. Vector3.INF or absent = none
+##   target_point: Vector3 the world point his shot lands (player mode); his tracers end there. Absent: near target_pos
 ## A kill is announced separately with notify_kill() just before the snapshot that has alive = false.
 class_name SoldierActor
 extends Node3D
@@ -557,6 +560,8 @@ func _hint(sight: Variant) -> Dictionary:
 		var chest := Vector3((sight as Vector3).x, CHEST, (sight as Vector3).z) - (position + Vector3(0, CHEST * 0.9, 0))
 		h["aim"] = b.inverse() * chest
 	h["pitch"] = float(_snap.get("aim_pitch", 0.0)) if _alive else 0.0
+	var ap: Variant = _snap.get("aim_point", Vector3.INF)
+	h["aim_point"] = ap if ap is Vector3 and _alive and _aiming else Vector3.INF
 	return h
 
 
@@ -625,7 +630,10 @@ func _do_fire(delta: float, firing: bool) -> void:
 	if _fire_left <= 0.0:
 		_fire_left = clampf(tick_seconds * 0.3, 0.05, 0.2)
 		var end: Variant = null
-		if _target != null:
+		var tp3: Variant = _snap.get("target_point", Vector3.INF)
+		if tp3 is Vector3 and (tp3 as Vector3).x < INF:
+			end = tp3
+		elif _target != null:
 			var tp: Vector3 = _target
 			end = Vector3(tp.x, CHEST, tp.z) + Vector3(randf_range(-0.3, 0.3), randf_range(-0.2, 0.2), randf_range(-0.3, 0.3))
 		fx.fire(model.get_muzzle(), end)
