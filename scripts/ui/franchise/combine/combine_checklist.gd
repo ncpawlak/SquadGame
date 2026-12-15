@@ -44,7 +44,7 @@ func show_day(rows: Array, footer: String, dist_m := -1.0) -> void:
 		var attempts := "%d/%d" % [int(r["used"]), int(r["tries"])]
 		var right_top := "" if float(r["best"]) < 0.0 else "%d" % roundi(float(r["best"]))
 		var sub := ""
-		if tracked or String(r["badge"]) == "E":
+		if tracked or r["id"] == &"ruck":
 			sub = r["sub"]
 		var right_mid := "%d m" % roundi(dist_m) if tracked and dist_m >= 0.0 else ""
 		_row(r["badge"], r["name"], sub, state, r["struck"], tracked, right_top, right_mid, attempts)

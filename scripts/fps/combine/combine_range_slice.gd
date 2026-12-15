@@ -180,6 +180,8 @@ func _build_body() -> void:
 	body.fire_gate = func() -> bool: return rep != null and rep.is_live()
 	body.set_armed(false)
 	body.armed_changed.connect(func(a: bool) -> void: armed_changed.emit(a))
+	if facility != null and facility.npc_crowd() != null:
+		facility.npc_crowd().player = body
 
 
 func pos2() -> Vector2:

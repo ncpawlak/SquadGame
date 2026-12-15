@@ -7,6 +7,8 @@ extends Node
 ##   mid   (<= FREEZE_M) stepped at MID_HZ with the time it skipped, so its schedule keeps pace
 ##   far   (beyond)     frozen on its last pose; picks up again when the camera comes back
 ## notify(event, active) passes a player event (player_good_rep, player_bad_rep, player_at_table) to every director.
+## The mingling_prospect anchors are moved by a CombineMingle (seeded by mingle_seed): they wander the concourse and
+## stand in loose groups; the director walks them (walk_unarmed) while they move and idles/chats them otherwise.
 
 const NEAR_M := 30.0
 const FREEZE_M := 90.0
@@ -14,7 +16,7 @@ const MID_HZ := 5.0
 ## Every NPC is on the base body (GltfSoldierModel.base_body). Recruits (the prospect roles, booth shooters included) wear the fitted long sleeve
 ## with a random head, facial hair and hair (CombineRecruitLook), rolled from the anchor's name so a facility always
 ## looks the same; everyone else (scouts, range officers, OPFOR) wears STAFF_GEAR.
-const RECRUIT_ROLES := [&"warmup_prospect", &"waiting_prospect", &"booth_shooter"]
+const RECRUIT_ROLES := [&"warmup_prospect", &"waiting_prospect", &"booth_shooter", &"mingling_prospect"]
 ## The camo-sleeved long-sleeve combat shirt, pants and boots.
 const STAFF_GEAR := ["shirt_combat_torso", "shirt_combat_sleeve_long_L", "shirt_combat_sleeve_long_R",
 		"pants_multicam", "boots_coyote"]
@@ -26,6 +28,12 @@ var camera: Camera3D
 ## Off: every NPC steps every frame whatever the distance (screenshot tools).
 var lod := true
 var _npcs: Array[Dictionary] = []   # {model, director, anchor, pending, tier}
+## The minglers' walks and groups (null when there are no mingling_prospect anchors).
+var mingle: CombineMingle
+var mingle_seed := 7
+## Minglers keep clear of him (null: no one).
+var player: Node3D
+var _minglers: Array[Dictionary] = []
 
 
 ## Spawns a directed NPC on every anchor in `anchors`. Returns how many were made.
@@ -59,6 +67,11 @@ func populate(anchors: Array[Marker3D]) -> int:
 		_npcs.append({"model": m, "director": d, "anchor": a, "pending": -pending, "tier": Tier.NEAR})
 		d.step(0.0)
 		m.advance(0.0)
+		if d.role == CombineStations.ROLE_MINGLING:
+			_minglers.append(_npcs[-1])
+	if not _minglers.is_empty():
+		mingle = CombineMingle.new(mingle_seed, _minglers.size())
+		_place_minglers()
 	return _npcs.size()
 
 
@@ -110,6 +123,11 @@ func _process(delta: float) -> void:
 
 ## Advances every NPC by `dt` according to its tier from the camera (all near when there is no camera).
 func step(dt: float) -> void:
+	if mingle != null:
+		if is_instance_valid(player):
+			mingle.player_pos = Vector2(player.global_position.x, player.global_position.z)
+		mingle.step(dt)
+		_place_minglers()
 	var cam := camera if camera != null else get_viewport().get_camera_3d() if is_inside_tree() else null
 	for n in _npcs:
 		var m: GltfSoldierModel = n["model"]
@@ -131,3 +149,13 @@ func step(dt: float) -> void:
 func _advance(n: Dictionary, dt: float) -> void:
 	(n["director"] as CombineNpcDirector).step(dt)
 	(n["model"] as GltfSoldierModel).advance(dt)
+
+
+## Puts each mingler's anchor on his CombineMingle spot and heading, walking or not.
+func _place_minglers() -> void:
+	for i in _minglers.size():
+		var a: Node3D = _minglers[i]["anchor"]
+		var p := mingle.position(i)
+		a.position = Vector3(p.x, CombineStations.ground_height(p.x, p.y), p.y)
+		a.rotation.y = mingle.yaw(i)
+		(_minglers[i]["director"] as CombineNpcDirector).set_walking(mingle.is_walking(i))

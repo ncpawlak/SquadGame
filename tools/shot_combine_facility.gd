@@ -95,6 +95,7 @@ func _npc_shots(vp: SubViewport, cam: Camera3D, facility: CombineFacility) -> vo
 	cam.projection = Camera3D.PROJECTION_PERSPECTIVE
 	cam.fov = 70.0
 	await _shot(vp, cam, "combine_npc_02_concourse_eye", Vector3(-12, 1.65, 11), Vector3(8, 1.2, -16))
+	await _shot(vp, cam, "combine_npc_02b_mingle", Vector3(-3, 7.5, 15), Vector3(8, 0, -3))
 	var ro := facility.npc_anchors(CombineStations.ROLE_RANGE_OFFICER)
 	if not ro.is_empty():
 		var p := ro[0].global_position
@@ -108,7 +109,24 @@ func _npc_shots(vp: SubViewport, cam: Camera3D, facility: CombineFacility) -> vo
 	facility.notify_npcs(&"player_good_rep")
 	_run_to(10.5)
 	await _shot(vp, cam, "combine_npc_06_concourse_good_rep", Vector3(-12, 1.65, 11), Vector3(8, 1.2, -16))
+	_run_to(40.0)
+	await _shot(vp, cam, "combine_npc_06b_mingle_later", Vector3(-3, 7.5, 15), Vector3(8, 0, -3))
+	var g := _biggest_group()
+	var back := (Vector3(0, 0, 4) - g).normalized() * 4.5 if g.distance_to(Vector3(0, 0, 4)) > 1.0 else Vector3(0, 0, 4.5)
+	await _shot(vp, cam, "combine_npc_06c_mingle_eye", g + back + Vector3(0, 1.7, 0), g + Vector3(0, 1.0, 0))
 	await _recruit_closeups(vp, cam, facility)
+
+
+## The middle of the concourse minglers' biggest standing group (the concourse centre when there is none).
+func _biggest_group() -> Vector3:
+	var best := Vector2.ZERO
+	var n := 0
+	for id in _crowd.mingle.groups:
+		var g: Dictionary = _crowd.mingle.groups[id]
+		if g["members"].size() > n:
+			n = g["members"].size()
+			best = g["center"]
+	return Vector3(best.x, 0, best.y)
 
 
 ## Faces of a few prospects (random head, facial hair and scalp hair), aimed at the head bone.

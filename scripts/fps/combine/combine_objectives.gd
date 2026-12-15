@@ -3,7 +3,7 @@ extends RefCounted
 ## Combine 2.0 facility objectives (HUD mockups 6a-6c): the numbered "COMBINE DAY" checklist, which station is tracked
 ## (Tab cycles), each station's approach card data, and the live drill steps of the station being run.
 ##
-## Every station is one row with a badge (its number; the ruck is "E", Endurance) and a scoring station (CombineDay /
+## Every station is one row with a badge (its number, 1-6 in checklist order) and a scoring station (CombineDay /
 ## CombineScoring id). Attempts show as used/TRIES; a row is struck through once a scored try is spent and can still be
 ## improved. A station registers its drill steps with register_steps(id, steps); the Range's are built in.
 ##   var o := CombineObjectives.new(day)
@@ -14,9 +14,9 @@ const ROWS := [
 	{"id": &"range", "badge": "1", "name": "Marksmanship Range", "station": &"range"},
 	{"id": &"lab", "badge": "2", "name": "Weapons Lab", "station": &"weapons_lab"},
 	{"id": &"gauntlet", "badge": "3", "name": "Gauntlet", "station": &"gauntlet"},
-	{"id": &"ruck", "badge": "E", "name": "Ruck Track", "station": &"gauntlet", "sub": "Endurance", "tasks": [&"ruck"]},
-	{"id": &"shoot_house", "badge": "4", "name": "Shoot House", "station": &"shoot_house"},
-	{"id": &"hill", "badge": "5", "name": "Hill", "station": &"hill"},
+	{"id": &"ruck", "badge": "4", "name": "Ruck Track", "station": &"gauntlet", "sub": "Endurance", "tasks": [&"ruck"]},
+	{"id": &"shoot_house", "badge": "5", "name": "Shoot House", "station": &"shoot_house"},
+	{"id": &"hill", "badge": "6", "name": "Hill", "station": &"hill"},
 ]
 ## Minutes a station takes, for the approach card.
 const MINUTES := {&"range": 3, &"lab": 4, &"gauntlet": 4, &"ruck": 6, &"shoot_house": 5, &"hill": 6}

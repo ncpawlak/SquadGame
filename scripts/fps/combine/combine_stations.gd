@@ -33,8 +33,10 @@ const ROLE_RANGE_OFFICER := &"range_officer"
 const ROLE_OPFOR_OUT := &"opfor_out"
 ## A prospect shooting in a Range booth beside the player (armed: aims downrange, reloads).
 const ROLE_BOOTH_SHOOTER := &"booth_shooter"
+## A recruit milling about the concourse (CombineMingle walks and groups him; the anchor is only his first spot).
+const ROLE_MINGLING := &"mingling_prospect"
 const NPC_ROLES := [ROLE_WARMUP, ROLE_WAITING, ROLE_STANDING_SCOUT, ROLE_SEATED_SCOUT, ROLE_RANGE_OFFICER, ROLE_OPFOR_OUT,
-		ROLE_BOOTH_SHOOTER]
+		ROLE_BOOTH_SHOOTER, ROLE_MINGLING]
 ## Seated scouts sit on a chair this high (hips); the facility builds the chair under each seated_scout anchor.
 const SEAT_HEIGHT := 0.45
 ## The Hill berm: a truncated cone (the only non-flat ground) with capture ring A on its top.
@@ -177,6 +179,10 @@ static func concourse() -> Dictionary:
 		_npc(Vector2(19.4, 0.0), ROLE_WARMUP, Vector2(0, 0), {"near_wall": true, "activity": "lean_wall"}),
 		_npc(Vector2(6.0, -19.4), ROLE_WARMUP, Vector2(6, 0), {"near_wall": true}),
 	]
+	# Recruits milling about between drills: CombineMingle moves them (wandering, standing in loose groups).
+	for p: Vector2 in [Vector2(4, -2), Vector2(6, -1), Vector2(9, -6), Vector2(11, -5), Vector2(14, 0), Vector2(15, 2),
+			Vector2(5, 7), Vector2(7, 6), Vector2(-6, 7), Vector2(12, -12), Vector2(3, 12)]:
+		npc.append(_npc(p, ROLE_MINGLING, Vector2.ZERO))
 	# Two prospects queue against the wall beside each entry gate (on the side away from the exit gate).
 	for s in all():
 		var e: Vector2 = s["entry"]
@@ -384,7 +390,7 @@ static func _shoot_house() -> Dictionary:
 		_npc(Vector2(3, 33), ROLE_STANDING_SCOUT, Vector2(12, 29), {"station": "shoot_house", "y": 3.25}),
 	]
 	return {
-		"id": &"shoot_house", "number": 4, "title": "SHOOT HOUSE", "group": &"awareness", "rifle": true,
+		"id": &"shoot_house", "number": 5, "title": "SHOOT HOUSE", "group": &"awareness", "rifle": true,
 		"floor": C_PLY.darkened(0.25), "area": area, "entry": anchors["entry_gate"], "exit": anchors["exit_gate"],
 		"loop": [Vector2(-12, 20), Vector2(-12, 23.5), Vector2(-12, 29), Vector2(-12, 38), Vector2(-12, 47), Vector2(-6, 47),
 			Vector2(0, 47), Vector2(6, 47), Vector2(12, 47), Vector2(12, 38), Vector2(12, 29), Vector2(12, 20)],
@@ -429,7 +435,7 @@ static func _hill() -> Dictionary:
 			{"station": "hill", "dead_zone": dead, "walk_m": 6.0}))
 	var marks: Array = [_mark(dead, Vector2(12, 8), Color(0.3, 0.3, 0.32))]
 	return {
-		"id": &"hill", "number": 5, "title": "HILL", "group": &"objective", "rifle": true,
+		"id": &"hill", "number": 6, "title": "HILL", "group": &"objective", "rifle": true,
 		"floor": C_TURF, "area": area, "entry": anchors["entry_gate"], "exit": anchors["exit_gate"],
 		"loop": [Vector2(20, 6), Vector2(34, 6), Vector2(44, 20), a, b, Vector2(52, 68), Vector2(24, 68), Vector2(24, 15),
 			Vector2(20, 15)],
@@ -457,7 +463,7 @@ static func _ruck() -> Dictionary:
 		boxes.append(_box(Vector3(q.x, 1.5, q.y), Vector3(0.1, 3.0, 0.1), C_STEEL, false))
 		boxes.append(_box(Vector3(q.x, 2.7, q.y + 0.5), Vector3(0.04, 0.6, 1.0), C_ORANGE, false))
 	return {
-		"id": &"ruck", "number": 6, "title": "RUCK TRACK", "group": &"athletics", "rifle": false,
+		"id": &"ruck", "number": 4, "title": "RUCK TRACK", "group": &"athletics", "rifle": false,
 		"floor": C_CONCOURSE, "area": area, "entry": anchors["entry_gate"], "exit": anchors["exit_gate"],
 		"loop": [Vector2(-2.5, -20), Vector2(-2.5, -73), Vector2(-2.5, -80), Vector2(-83, -80), Vector2(-83, 80),
 			Vector2(95, 80), Vector2(95, -80), Vector2(2.5, -80), Vector2(2.5, -20)],

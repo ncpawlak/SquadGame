@@ -9,8 +9,12 @@ extends Node
 
 signal cue_started(cue: Dictionary)
 
+const WALK_CLIP := &"walk_unarmed"
+
 var role: StringName
 var schedule: CombineNpcSchedule
+## Walking (set_walking): the walk loop plays and the schedule waits.
+var walking := false
 ## Manual: _process does nothing and the owner calls step(dt) (driven models, tools, tests).
 var manual := false
 var model: GltfSoldierModel
@@ -65,8 +69,11 @@ func _process(delta: float) -> void:
 		step(delta)
 
 
-## Advances the schedule by `dt` and starts the cue that begins now, if any.
+## Advances the schedule by `dt` and starts the cue that begins now, if any. While walking (set_walking) the schedule
+## waits and the walk loop plays on.
 func step(dt: float) -> void:
+	if walking:
+		return
 	var cue := schedule.advance(dt)
 	if not cue.is_empty():
 		model.direct_clip(cue["clip"], cue["blend"], cue["rate"], cue["at"])
@@ -86,4 +93,19 @@ func notify(event: StringName, active := true) -> bool:
 
 ## The clip playing now.
 func current_clip() -> StringName:
+	if walking:
+		return WALK_CLIP
 	return schedule.current().get("clip", &"")
+
+
+## Walks (WALK_CLIP from a random point of it; the owner moves the body) or stops: a stop drops the schedule's cue so
+## a fresh idle starts at once, desynced. Used by CombineNpcCrowd for the concourse minglers.
+func set_walking(on: bool) -> void:
+	if on == walking:
+		return
+	walking = on
+	if on:
+		model.direct_clip(WALK_CLIP, CombineNpcSchedule.BLEND, 1.0, schedule.random_offset(WALK_CLIP))
+	else:
+		schedule.interrupt()
+		step(0.0)

@@ -24,7 +24,7 @@ const MIN_HOLD := 1.5    # a beat never cuts a hold with less than this left
 const FALLBACK := &"breathing_idle"
 
 const ROLE_IDS: Array[StringName] = [&"warmup_prospect", &"waiting_prospect", &"standing_scout", &"seated_scout",
-		&"range_officer", &"opfor_out", &"booth_shooter"]
+		&"range_officer", &"opfor_out", &"booth_shooter", &"mingling_prospect"]
 const EVENTS: Array[StringName] = [&"player_good_rep", &"player_bad_rep", &"player_at_table"]
 
 const ROLES := {
@@ -113,6 +113,31 @@ const ROLES := {
 			{"w": 2.0, "chain": [{"c": "reload"}]},
 		],
 	},
+	# A recruit milling about the concourse between drills (CombineMingle walks him and groups him; the director plays
+	# walk_unarmed while he walks). Standing, he idles and chats: nods, head shakes, shrugs, explains, points.
+	&"mingling_prospect": {
+		"gap": Vector2(2.5, 6.0),
+		"activities": [
+			{"w": 4.0, "chain": [{"c": "breathing_idle", "hold": [6.0, 14.0], "beats": true}]},
+			{"w": 1.0, "chain": [{"c": "standby_look_around"}]},
+			{"w": 1.0, "chain": [{"c": "standby_bored"}]},
+			{"w": 1.0, "chain": [{"c": "standby_shoulder_rub"}]},
+			{"w": 1.0, "chain": [{"c": "standby_neck_stretch"}]},
+		],
+		"beats": [
+			{"w": 3.0, "chain": [{"c": "nod"}]},
+			{"w": 2.0, "chain": [{"c": "head_no"}]},
+			{"w": 2.0, "chain": [{"c": "shrug"}]},
+			{"w": 3.0, "chain": [{"c": "explain"}]},
+			{"w": 1.0, "chain": [{"c": "point"}]},
+			{"w": 1.0, "chain": [{"c": "cheer_clap", "n": 2}]},
+			{"w": 1.0, "chain": [{"c": "standby_look_around"}]},
+		],
+		"events": {
+			&"player_good_rep": [{"w": 1.0, "chain": [{"c": "cheer_clap", "n": [2, 3]}]}],
+			&"player_bad_rep": [{"w": 1.0, "chain": [{"c": "head_no"}]}, {"w": 1.0, "chain": [{"c": "shrug"}]}],
+		},
+	},
 }
 ## Roles that carry the rifle (the rest walk with it hidden).
 const ARMED_ROLES: Array[StringName] = [&"booth_shooter"]
@@ -137,7 +162,7 @@ func _init(role_id: StringName, seed_value: int, clips: Dictionary) -> void:
 	_def = ROLES[role]
 	_clips = clips
 	_rng.seed = seed_value
-	_beat_in = _roll(GAP)
+	_beat_in = _roll(_gap())
 
 
 static func is_role(role_id: StringName) -> bool:
@@ -227,6 +252,25 @@ func notify(event: StringName, active := true) -> bool:
 	return true
 
 
+## Drops the cue playing and the queued ones: the next advance starts a fresh activity at a random point of it (desynced
+## like the first), e.g. when a walking mingler stops.
+func interrupt() -> void:
+	_queue.clear()
+	_left = 0.0
+	_first = true
+	_cue = {}
+
+
+## A random start point of `clip` (s), from this schedule's numbers.
+func random_offset(clip: StringName) -> float:
+	return _offset(clip) if _clips.has(clip) else 0.0
+
+
+## Seconds between beats: the role's "gap" or GAP.
+func _gap() -> Vector2:
+	return _def.get("gap", GAP)
+
+
 ## Plays `chain` now and then the rest of the current hold.
 func _cut_in(chain: Array) -> void:
 	var rest := _cue.duplicate()
@@ -239,7 +283,7 @@ func _cut_in(chain: Array) -> void:
 		_queue.push_front(cues[i])
 	_left = 0.0
 	if _def.has("beats"):
-		_beat_in = _roll(GAP)    # no random beat straight after a reaction either
+		_beat_in = _roll(_gap())    # no random beat straight after a reaction either
 
 
 func _next() -> Dictionary:
@@ -273,7 +317,7 @@ func _refill() -> void:
 		_queue.append_array(_expand(_pick(_def["modes"][ev], "mode:" + ev), false))
 		return
 	if _def.has("beats") and _beat_in <= 0.0:
-		_beat_in = _roll(GAP)
+		_beat_in = _roll(_gap())
 		_queue.append_array(_expand(_pick(_def["beats"], "beats"), true))
 		return
 	_queue.append_array(_expand(_pick(_def["activities"], "activities"), false))

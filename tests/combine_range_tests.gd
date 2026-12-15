@@ -423,6 +423,11 @@ func test_checklist_shows_attempts_and_markers() -> void:
 	s.tick(DT)
 	for t in s.hud.checklist.row_texts:
 		check(t.ends_with("/3"), "every row shows x/3: %s" % t)
+	var badges := s.marker_list().map(func(m): return m["badge"])
+	var rows := s.hud.checklist.row_texts.map(func(t: String): return t.get_slice(" ", 0))
+	check(badges == ["1", "2", "3", "4", "5", "6"] and rows == badges,
+		"stations numbered 1-6 with no gaps, the same on the checklist and the markers: %s / %s" % [rows, badges])
+	check(s.hud.checklist.row_texts[3].begins_with("4  Ruck Track"), "the Ruck Track is number 4")
 	var states := s.marker_list().map(func(m): return m["state"])
 	check(states.size() == CombineObjectives.ROWS.size() and states[0] == "tracked" and states.count("tracked") == 1,
 		"one marker per station, the Range tracked: %s" % [states])

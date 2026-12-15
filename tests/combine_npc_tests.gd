@@ -39,6 +39,8 @@ func _run() -> void:
 	_test_opfor()
 	_test_director()
 	_test_recruit_headgear()
+	_test_mingle()
+	_test_mingle_crowd()
 	print("combine_npc_tests: %s" % ("PASS" if _fail == 0 else "%d FAIL" % _fail))
 	quit(1 if _fail > 0 else 0)
 
@@ -65,7 +67,7 @@ func _test_clips_exist() -> void:
 			_check(missing.is_empty(), "%s: every %s clip exists in %s %s" % [r, r, path.get_file(), missing])
 			_check(armed.is_empty(), "%s: every clip is empty-handed %s" % [r, armed])
 		anim.get_parent().queue_free()
-	_check(CombineNpcSchedule.ROLE_IDS.size() == 7 and CombineNpcSchedule.ROLES.size() == 7, "seven roles")
+	_check(CombineNpcSchedule.ROLE_IDS.size() == 8 and CombineNpcSchedule.ROLES.size() == 8, "eight roles")
 	_check(CombineNpcSchedule.is_armed(&"booth_shooter") and not CombineNpcSchedule.is_armed(&"waiting_prospect"),
 			"only booth shooters carry the rifle")
 
@@ -299,6 +301,91 @@ func _test_recruit_headgear() -> void:
 		elif not CombineNpcCrowd.STAFF_GEAR.all(func(p: String) -> bool: return p in worn):
 			bare.append("%s/%s (staff)" % [m.get_parent().name, role])
 	_check(bare.is_empty(), "kit: every recruit (armed or not) wears the recruit kit incl. helmet + headset %s" % [bare])
+	crowd.free()
+	for mk in anchors:
+		mk.free()
+
+
+## The concourse minglers (CombineMingle, pure): from one seed they wander, form groups of 2-4 that others walk over
+## to join, never stand in a station doorway or on top of each other, and replay exactly.
+func _test_mingle() -> void:
+	var m := CombineMingle.new(7, 11)
+	var start: Array[Vector2] = []
+	for i in m.agents.size():
+		start.append(m.position(i))
+	var in_door := []
+	var min_gap := INF
+	var max_groups := 0
+	var biggest := 0
+	var walked := 0.0
+	for k in 1200:
+		m.step(0.1)
+		max_groups = maxi(max_groups, m.formed_groups())
+		for id in m.groups:
+			biggest = maxi(biggest, m.groups[id]["members"].size())
+		for i in m.agents.size():
+			var p := m.position(i)
+			if not CombineMingle.doorway_clear(p):
+				in_door.append("%d@%s" % [i, p])
+			for j in range(i + 1, m.agents.size()):
+				min_gap = minf(min_gap, p.distance_to(m.position(j)))
+	for i in m.agents.size():
+		walked = maxf(walked, start[i].distance_to(m.position(i)))
+	_check(walked > 3.0, "mingle: wanderers move (furthest %.1f m)" % walked)
+	_check(max_groups >= 1 and m.joins >= 1, "mingle: groups form and walkers join them (%d groups, %d joins)" % [max_groups, m.joins])
+	_check(biggest <= CombineMingle.MAX_GROUP, "mingle: groups stay 2-4 (biggest %d)" % biggest)
+	_check(in_door.is_empty(), "mingle: no recruit ever in a station doorway %s" % [in_door.slice(0, 4)])
+	_check(min_gap >= CombineMingle.SEPARATION * 0.9, "mingle: recruits never overlap (closest %.2f m)" % min_gap)
+	var a := CombineMingle.new(7, 11)
+	var b := CombineMingle.new(7, 11)
+	for k in 300:
+		a.step(0.1)
+		b.step(0.1)
+	var same := true
+	for i in a.agents.size():
+		same = same and a.position(i) == b.position(i)
+	_check(same, "mingle: the same seed replays the same walks")
+	m.player_pos = Vector2(5, 5)
+	_check(not m.is_free_spot(Vector2(5.5, 5)) and not m.is_free_spot(Vector2(-16, 0.5)), "mingle: no spot by the player or a doorway")
+
+
+## The minglers in a crowd: their anchors walk with the walk clip, the standing ones play varied idles and chats
+## (not in lockstep), in the recruit kit.
+func _test_mingle_crowd() -> void:
+	var anchors: Array[Marker3D] = []
+	for i in 8:
+		var mk := Marker3D.new()
+		mk.name = "M%d" % i
+		mk.set_meta("role", "mingling_prospect")
+		root.add_child(mk)
+		anchors.append(mk)
+	var crowd := CombineNpcCrowd.new()
+	crowd.lod = false
+	root.add_child(crowd)
+	crowd.populate(anchors)
+	_check(crowd.mingle != null and crowd.mingle.agents.size() == 8, "mingle crowd: one mingler per anchor")
+	var clips := {}
+	var walk_ok := true
+	var moved := 0.0
+	var p0 := anchors[0].position
+	var lockstep := true
+	for k in 300:
+		crowd.step(0.1)
+		var standing := {}
+		for i in anchors.size():
+			var d := crowd.directors()[i]
+			if crowd.mingle.is_walking(i):
+				walk_ok = walk_ok and d.current_clip() == CombineNpcDirector.WALK_CLIP
+			else:
+				clips[d.current_clip()] = true
+				standing[d.current_clip()] = true
+		if standing.size() >= 2:
+			lockstep = false
+		for mk in anchors:
+			moved = maxf(moved, mk.position.distance_to(p0))
+	_check(moved > 1.0, "mingle crowd: anchors move with the walks")
+	_check(walk_ok, "mingle crowd: walkers play %s" % CombineNpcDirector.WALK_CLIP)
+	_check(clips.size() >= 4 and not lockstep, "mingle crowd: idle/chat clips vary across recruits %s" % [clips.keys()])
 	crowd.free()
 	for mk in anchors:
 		mk.free()
