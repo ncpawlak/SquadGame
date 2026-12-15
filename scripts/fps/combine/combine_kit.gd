@@ -1,10 +1,11 @@
 class_name CombineKit
 extends RefCounted
-## The player's Combine kit (combine plan, "Combine kit"): the base body's own tank top (GltfSoldierModel.base_body) with
-## pants, coyote boots, the fitted helmet and headset; no vest, gloves or sleeves. His face stays his own: the head and
-## facial hair SoldierLook3D gives him (FaceMatch plus his Data Edit changes) and his hair colour.
+## The player's Combine kit (combine plan, "Combine kit"), the recruits' kit on the base body (GltfSoldierModel.base_body):
+## the fitted long sleeve and gloves, coyote boots, the fitted helmet and headset (CombineRecruitLook.GEAR), with his own
+## pants pick; no vest. His face stays his own: the head and facial hair SoldierLook3D gives him (FaceMatch plus his Data
+## Edit changes), his hair colour, and the body's bare skin matched to that face.
 
-const PARTS := ["boots_coyote", "helmet_shell", "headset_shell"]
+const PARTS := ["longsleeve_shell", "glove_shell_L", "glove_shell_R", "boots_coyote", "helmet_shell", "headset_shell"]
 const SLOT_HEAD := &"face"
 const SLOT_BEARD := &"lower_face"
 const SLOT_PANTS := &"legs"
@@ -36,5 +37,10 @@ static func dress(body: PilotBody, s: Soldier, main := Color(0.25, 0.3, 0.22), t
 	GltfSoldierModel.base_body = was_base
 	GltfSoldierModel.default_loadout = was_loadout
 	var g := body.actor.model as GltfSoldierModel if body.actor != null else null
-	if g != null and s != null:
-		g.set_hair(SoldierLook3D.hair_for(s))
+	if g == null or s == null:
+		return
+	g.set_hair(SoldierLook3D.hair_for(s))
+	var head := String(player_loadout(s).part_in(SLOT_HEAD))
+	var body_mat := g.body_instance().material_override as ShaderMaterial if g.body_instance() != null else null
+	if head != "" and body_mat != null:
+		body_mat.set_shader_parameter("skin_ratio", CombineRecruitLook.skin_ratio_for(head))

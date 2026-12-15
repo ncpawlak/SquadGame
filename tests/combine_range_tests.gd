@@ -153,6 +153,8 @@ func test_kit_is_combine_kit_with_his_face() -> void:
 	var own := SoldierLook3D.loadout_for(s)
 	for id in CombineKit.PARTS:
 		check(l.part_ids().has(StringName(id)), "wears %s" % id)
+	for id in CombineRecruitLook.GEAR:
+		check(id.begins_with("pants") or id in CombineKit.PARTS, "shares the recruits' %s" % id)
 	check(l.part_in(&"legs") != &"", "wears pants")
 	check(l.part_in(&"face") == own.part_in(&"face"), "keeps his own head")
 	check(l.part_ids().size() <= CombineKit.PARTS.size() + 3, "only the kit, his pants, head and facial hair: %s" % [l.part_ids()])
