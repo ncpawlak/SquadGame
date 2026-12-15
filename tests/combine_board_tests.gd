@@ -255,8 +255,10 @@ func test_core_rep_extras() -> void:
 func test_core_row_extras() -> void:
 	check(CombineBoard.arch_text({"arch_short": "MARK"}) == "MARK", "arch_short used")
 	check(CombineBoard.arch_text({}) == "", "no archetype, no tag")
-	var a: Dictionary = Archetypes.all()[0]
-	check(CombineBoard.arch_text({"archetype": StringName(a["id"])}) == String(a["name"]).left(4).to_upper(), "tag from id")
+	check(CombineBoard.arch_text({"archetype": &"objective_hunter"}) == "OBJ", "short code from id")
+	check(CombineBoard.arch_text({"archetype": &"runner", "arch_short": "RUNR"}) == "RUNR", "core arch_short wins")
+	for x in Archetypes.all():
+		check(CombineBoard.arch_text({"archetype": StringName(x["id"])}).length() == 3, "3-letter code for %s" % x["id"])
 	var rows := CombineBoard.stub_leaderboard(10)
 	rows.reverse()
 	var j := Jumbotron.new()

@@ -119,15 +119,25 @@ static func detail_text(rep: Dictionary) -> String:
 	return raw_text(rep["raw"]) if rep["raw"] is Dictionary else ""
 
 
-## Four-letter archetype tag for the board: the row's arch_short, else from its archetype id, else "".
+## Board tags for archetype ids (the archetype data has no short code; the first letters read badly: RUNN, OBJE).
+const ARCH_SHORT := {
+	&"breacher": "BRE", &"bruiser": "BRU", &"rusher": "RSH", &"gunslinger": "GUN", &"wall": "WAL",
+	&"sniper": "SNP", &"shotcaller": "SHC", &"marksman": "MRK", &"anchor": "ANC", &"overwatch": "OVW",
+	&"runner": "RUN", &"skirmisher": "SKR", &"objective_hunter": "OBJ", &"scout": "SCT", &"utility": "UTL",
+}
+
+
+## Archetype tag for the board: the row's arch_short when the core sends one, else ARCH_SHORT for its archetype id.
 static func arch_text(row: Dictionary) -> String:
 	if String(row.get("arch_short", "")) != "":
 		return String(row["arch_short"])
 	var id := StringName(str(row.get("archetype", "")))
 	if id == &"":
 		return ""
+	if ARCH_SHORT.has(id):
+		return ARCH_SHORT[id]
 	var a := Archetypes.find(id)
-	return String(a.get("name", id)).left(4).to_upper()
+	return String(a.get("name", id)).left(3).to_upper()
 
 
 ## Rounds as a rank where smaller is better (undrafted sorts after the last round).
@@ -309,7 +319,7 @@ static func stub_leaderboard(count := 32, seed := 7, player_name := "J. Carter",
 			var a: Dictionary = archs[rng.randi() % archs.size()]
 			row["archetype"] = StringName(a["id"])
 			if not is_player:
-				row["arch_short"] = String(a.get("name", "")).left(4).to_upper()
+				row["arch_short"] = arch_text({"archetype": StringName(a["id"])})
 		rows.append(row)
 	return rank_rows(rows)
 
