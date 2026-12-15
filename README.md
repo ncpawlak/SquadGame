@@ -221,6 +221,15 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   bone-following camera presets, bare-body / covered-skin / x-ray / bone debug views, a part-rule inspector that saves the
   `.tres`, auto-reload when a fitter rewrites a part). `godot --path . res://tools/outfit_lab.tscn -- --shots <dir> --parts a,b
   --pose idle_aiming@0.5 --views full_34,hand_R` saves screenshots without the UI (see its header).
+  **Combine NPCs** (`chars/combine_npc_schedule.gd`, `chars/combine_npc_director.gd`): `CombineNpcSchedule` is the seeded,
+  headless clip picker for the Combine Center's unarmed NPCs (roles `warmup_prospect`, `waiting_prospect`, `standing_scout`,
+  `seated_scout`, `range_officer`, `opfor_out`): a base loop, a random beat every 4-10 s, chains such as push-ups
+  (in, loop ×N, out) or sit-ups (`situp_out` backwards, loop, out), a random start offset per NPC, and reactions to
+  `player_good_rep` / `player_bad_rep` plus the `player_at_table` mode. `CombineNpcDirector` plays it on a
+  `GltfSoldierModel` or `SoldierActor` (rifle hidden): `CombineNpcDirector.attach(soldier, role, seed)`, or
+  `for_anchor(marker)` for a facility Marker3D with a `role` meta; pass the player's events with `notify(event, active)`.
+  `godot --path . --windowed --script res://tools/shot_combine_npcs.gd -- <dir>` films every role on a grey floor, with the
+  events fired part way through (overview frames and a contact sheet per role).
 - **Each week**: all teams train at each soldier's intensity, every match is played, XP is awarded, then fatigue
   and injuries update. AI teams train every week on Auto (rest the exhausted, ease veterans, push fresh young players) and auto-spend skill points. Home → **Weekly Training** opens the
   intensity screen; **Confirm & Train** runs this week's training right away and shows the results (XP gained, the
@@ -740,6 +749,7 @@ godot --headless --path . --script res://tests/combine_facility_tests.gd  # Comb
 godot --headless --path . --script res://tests/fantasy_draft_ui.gd  # fantasy draft room and Set Roster tile
 godot --headless --path . --script res://tests/fx_tests.gd  # UI animation helpers and CapBar end states
 godot --headless --path . --script res://tests/gltf_soldier_tests.gd  # Mixamo-rigged Meshy soldier: asset, clip choice, rifle, team colours
+godot --headless --path . --script res://tests/combine_npc_tests.gd  # Combine NPC director: role clips exist, chains, seeded schedules, events
 godot --headless --path . --script res://tests/outfit_lab_tests.gd  # Outfit Lab: loads, dresses, poses
 godot --headless --path . --script res://tests/face_match_tests.gd  # portrait -> 3D head, beard and facial-hair colour
 # soldier_model/soldier_anim/soldier_facing_tests pin their actors to SoldierV2Model (the glTF rifle is posed by skeleton modifiers headless runs don't tick)

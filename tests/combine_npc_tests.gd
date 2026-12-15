@@ -1,0 +1,267 @@
+extends SceneTree
+## Combine Center NPC idle director (CombineNpcSchedule / CombineNpcDirector): every clip the roles use exists in both
+## soldier scenes and is unarmed, chains are well-formed (in, loop xN, out back to standing), schedules are
+## deterministic per seed and desynced across seeds, beats keep their gap, player events switch states, and the
+## director hides the rifle on a model, an actor and a facility anchor.
+## Run: godot --headless --path . --script res://tests/combine_npc_tests.gd
+
+const SCENES := ["res://assets/characters/soldier/soldier_mixamo.scn", "res://assets/characters/soldier/soldier_base_body.scn"]
+## The clip each floor clip must follow in a chain ("<" = played backwards).
+const FOLLOWS := {
+	"pushup": ["pushup_in"], "pushup_out": ["pushup"],
+	"situp": ["situp_out<"], "sit_floor_a": ["situp_out<"], "sit_floor_b": ["situp_out<"],
+	"situp_out": ["situp", "sit_floor_a", "sit_floor_b"],
+}
+const FLOOR := ["pushup_in", "pushup", "situp", "sit_floor_a", "sit_floor_b", "situp_out<"]
+
+var _fail := 0
+var _clips := {}
+
+
+func _init() -> void:
+	_run.call_deferred()
+
+
+func _check(ok: bool, what: String) -> void:
+	if not ok:
+		_fail += 1
+		printerr("  FAIL ", what)
+	else:
+		print("  ok   ", what)
+
+
+func _run() -> void:
+	_test_clips_exist()
+	_test_chains()
+	_test_determinism()
+	_test_beats()
+	_test_events()
+	_test_opfor()
+	_test_director()
+	print("combine_npc_tests: %s" % ("PASS" if _fail == 0 else "%d FAIL" % _fail))
+	quit(1 if _fail > 0 else 0)
+
+
+func _anim_of(path: String) -> AnimationPlayer:
+	var rig: Node = (load(path) as PackedScene).instantiate()
+	root.add_child(rig)
+	return rig.find_children("*", "AnimationPlayer", true, false)[0]
+
+
+func _test_clips_exist() -> void:
+	for path in SCENES:
+		var anim := _anim_of(path)
+		if _clips.is_empty():
+			_clips = CombineNpcDirector.clip_table(anim)
+		for r in CombineNpcSchedule.ROLE_IDS:
+			var missing := []
+			var armed := []
+			for c in CombineNpcSchedule.clips_of(r):
+				if not anim.has_animation(c):
+					missing.append(c)
+				elif not (c in GltfSoldierModel.UNARMED_CLIPS or anim.get_animation(c).get_meta("unarmed", false)):
+					armed.append(c)
+			_check(missing.is_empty(), "%s: every %s clip exists in %s %s" % [r, r, path.get_file(), missing])
+			_check(armed.is_empty(), "%s: every clip is empty-handed %s" % [r, armed])
+		anim.get_parent().queue_free()
+	_check(CombineNpcSchedule.ROLE_IDS.size() == 6 and CombineNpcSchedule.ROLES.size() == 6, "six roles")
+
+
+func _test_chains() -> void:
+	for r in CombineNpcSchedule.ROLE_IDS:
+		var bad := []
+		for chain in CombineNpcSchedule.chains_of(r):
+			if chain.is_empty():
+				bad.append("empty chain")
+			var prev := ""
+			for s in chain:
+				var before := prev    # alternatives in one step all follow the previous step
+				for c in (s["c"] if s["c"] is Array else [s["c"]]):
+					prev = before
+					var key: String = c + ("<" if s.get("rate", 1.0) < 0.0 else "")
+					var loops: bool = _clips[StringName(c)][1]
+					if s.has("hold") and not loops:
+						bad.append("hold on one-shot " + c)
+					if s.get("rate", 1.0) < 0.0 and loops:
+						bad.append("reversed loop " + c)
+					if s.get("beats", false) and not s.has("hold"):
+						bad.append("beats on a non-hold " + c)
+					var n: Variant = s.get("n", 1)
+					if (n is Array and (n[0] < 1 or n[0] > n[1])) or (n is int and n < 1):
+						bad.append("bad count " + c)
+					if FOLLOWS.has(key) and not prev in FOLLOWS[key]:
+						bad.append("%s after '%s'" % [key, prev])
+					prev = key
+			if prev in FLOOR:
+				bad.append("chain ends on the floor: " + prev)
+		_check(bad.is_empty(), "%s: chains well-formed %s" % [r, bad])
+
+
+## The cues `role_id` plays over `secs` seconds at 30 fps: [clip, start time, cue].
+func _run_schedule(role_id: StringName, seed_value: int, secs: float, events := {}) -> Array:
+	var s := CombineNpcSchedule.new(role_id, seed_value, _clips)
+	var out := []
+	var t := 0.0
+	var frame := 0
+	while t < secs:
+		if events.has(frame):
+			s.notify(events[frame][0], events[frame][1])
+		var c := s.advance(0.0 if frame == 0 else 1.0 / 30.0)
+		t = frame / 30.0
+		if not c.is_empty():
+			out.append([c["clip"], t, c])
+		frame += 1
+	return out
+
+
+func _sig(cues: Array) -> String:
+	return ",".join(cues.map(func(c): return "%s@%.2f+%.3f" % [c[0], c[1], c[2]["at"]]))
+
+
+func _test_determinism() -> void:
+	for r in CombineNpcSchedule.ROLE_IDS:
+		var a := _run_schedule(r, 7, 240.0)
+		var b := _run_schedule(r, 7, 240.0)
+		_check(_sig(a) == _sig(b) and a.size() > 1, "%s: same seed, same %d cues" % [r, a.size()])
+		var pool := CombineNpcSchedule.clips_of(r)
+		_check(a.all(func(c): return c[0] in pool), "%s: only plays its own clips" % r)
+	var firsts := {}
+	for seed_value in 6:
+		var c: Dictionary = _run_schedule(&"warmup_prospect", seed_value, 0.1)[0][2]
+		firsts["%s %.3f" % [c["clip"], c["at"]]] = true
+	_check(firsts.size() == 6, "six warm-up prospects start out of step %s" % [firsts.keys()])
+	_check(_sig(_run_schedule(&"warmup_prospect", 1, 120.0)) != _sig(_run_schedule(&"warmup_prospect", 2, 120.0)),
+			"different seeds, different warm-ups")
+	var warm := _run_schedule(&"warmup_prospect", 3, 900.0)
+	var names: Array = warm.map(func(c): return String(c[0]))
+	var acts := ["jog_circle", "jumping_jacks", "air_squat", "pushup", "situp", "standby_neck_stretch"]
+	_check(acts.all(func(a): return a in names), "a warm-up prospect gets through laps, jacks, squats, push-ups, sit-ups and stretches")
+	var i := names.find("standby_neck_stretch")
+	_check(i >= 0 and names.slice(i, i + 3) == ["standby_neck_stretch", "standby_arm_stretch", "standby_shoulder_rub"],
+			"the stretch set plays neck, arm, shoulder back to back")
+	var si := names.find("situp")
+	_check(si > 0 and warm[si - 1][0] == &"situp_out" and warm[si - 1][2]["rate"] < 0.0, "sit-ups start from situp_out played backwards")
+	var pi := names.find("pushup")
+	_check(pi > 0 and names[pi - 1] == "pushup_in" and names[pi + 1] == "pushup_out", "push-ups go in, loop, out")
+	var reps: float = warm[pi][2]["dur"] / _clips[&"pushup"][0]
+	_check(reps >= 3.99 and reps <= 8.01, "a push-up set is 4-8 reps (%.1f)" % reps)
+
+
+func _test_beats() -> void:
+	var cues := _run_schedule(&"standing_scout", 11, 300.0)
+	var beats := []
+	for k in cues.size():
+		if cues[k][2]["beat"] and (k == 0 or not cues[k - 1][2]["beat"]):
+			beats.append(cues[k])
+	var gaps_ok := true
+	for k in range(1, beats.size()):
+		if beats[k][1] - beats[k - 1][1] < CombineNpcSchedule.GAP.x - 0.05:
+			gaps_ok = false
+	_check(beats.size() >= 15, "a standing scout has a beat every 4-10 s (%d in 300 s)" % beats.size())
+	_check(gaps_ok, "beats are at least %.0f s apart" % CombineNpcSchedule.GAP.x)
+	var back := true
+	for k in cues.size() - 1:
+		if cues[k][2]["beat"] and not cues[k + 1][2]["beat"] and cues[k + 1][0] != &"scout_tablet":
+			back = false
+	_check(back, "after each beat the scout goes back to his tablet")
+	var seated := _run_schedule(&"seated_scout", 4, 200.0)
+	_check(seated.all(func(c): return c[0] == &"scout_write_seated"), "a seated scout just writes (no standing beats)")
+
+
+## A schedule stepped until it is in a standing hold (one a beat or reaction may cut into).
+func _in_hold(role_id: StringName, seed_value: int) -> CombineNpcSchedule:
+	var s := CombineNpcSchedule.new(role_id, seed_value, _clips)
+	s.advance(0.0)
+	for k in 6000:
+		if s.current().get("beats", false) and s.time_left() > CombineNpcSchedule.MIN_HOLD:
+			break
+		s.advance(0.1)
+	return s
+
+
+func _test_events() -> void:
+	var s := _in_hold(&"standing_scout", 5)
+	_check(_hit(s, &"player_good_rep") and s.current()["clip"] in [&"nod", &"cheer_clap"], "good rep: the scout nods or claps (%s)" % s.current()["clip"])
+	for k in 100:
+		s.advance(0.1)
+	_check(s.current()["clip"] == &"scout_tablet", "then back to the tablet")
+	s = _in_hold(&"standing_scout", 6)
+	_check(_hit(s, &"player_bad_rep") and s.current()["clip"] in [&"head_no", &"shrug"], "bad rep: head shake or shrug")
+	s = _in_hold(&"waiting_prospect", 8)
+	_check(s.current()["clip"] == &"breathing_idle", "waiting prospect found standing")
+	_check(_hit(s, &"player_good_rep") and s.current()["clip"] == &"cheer_clap", "good rep: waiting prospects clap")
+	s = _in_hold(&"range_officer", 2)
+	_check(_hit(s, &"player_good_rep") and s.current()["clip"] == &"point", "good rep: the range officer points")
+	var w := CombineNpcSchedule.new(&"warmup_prospect", 1, _clips)
+	w.advance(0.0)
+	_check(not w.notify(&"player_good_rep"), "a prospect mid-set ignores the rep")
+	var t := CombineNpcSchedule.new(&"seated_scout", 3, _clips)
+	t.advance(0.0)
+	_check(t.current()["clip"] == &"scout_write_seated", "seated scout writes")
+	_check(_hit(t, &"player_at_table") and t.current()["clip"] == &"scout_talk_seated", "player at the table: he talks")
+	var talks := true
+	for k in 1200:
+		var c := t.advance(0.1)
+		if not c.is_empty() and c["clip"] != &"scout_talk_seated":
+			talks = false
+	_check(talks and t.is_active(&"player_at_table"), "he keeps talking while the player stays (2 min)")
+	_check(not t.notify(&"player_at_table"), "a repeated at-table event changes nothing")
+	_check(_hit(t, &"player_at_table", false) and t.current()["clip"] == &"scout_write_seated", "player leaves: back to writing")
+
+
+## Sends `event` and steps 0 s so the reaction starts, as the director does.
+func _hit(s: CombineNpcSchedule, event: StringName, active := true) -> bool:
+	var changed := s.notify(event, active)
+	s.advance(0.0)
+	return changed
+
+
+func _test_opfor() -> void:
+	var cues := _run_schedule(&"opfor_out", 9, 120.0)
+	_check(cues[0][0] == &"out_wave" and cues[1][0] == &"limp_walk" and cues[1][2]["move"] > 0.0,
+			"OPFOR out: waves, then limps off")
+	_check(cues.slice(2).all(func(c): return c[0] in [&"out_idle_a", &"out_idle_b"]) and cues.size() > 4,
+			"then waits in the dead zone (out_idle_a / b)")
+
+
+func _test_director() -> void:
+	var m := GltfSoldierModel.new()
+	root.add_child(m)
+	var d := CombineNpcDirector.attach(m, &"standing_scout", 1)
+	d.manual = true
+	d.step(0.0)
+	_check(not m.rifle_node().visible and not m.rifle_rig().active, "director: unarmed role hides the rifle")
+	_check(m.current_clip() == &"scout_tablet" and m.animation_player().current_animation == "scout_tablet", "director: plays the schedule's clip")
+	_check(d.notify(&"player_good_rep") and m.current_clip() == d.current_clip() and m.current_clip() != &"scout_tablet",
+			"director: an event plays at once")
+	var actor := SoldierActor.new()
+	root.add_child(actor)
+	actor.snap_to(Vector2.ZERO)
+	var ad := CombineNpcDirector.attach(actor, &"warmup_prospect", 4)
+	ad.manual = true
+	ad.step(0.0)
+	for k in 30:
+		actor._process(1.0 / 30.0)
+	var g := actor.model as GltfSoldierModel
+	_check(actor.directed and g.current_clip() == ad.current_clip() and not g.rifle_node().visible,
+			"director on a SoldierActor: the actor leaves his clip alone, rifle hidden")
+	var mk := Marker3D.new()
+	mk.name = "ScoutAnchor"
+	mk.set_meta("role", "seated_scout")
+	root.add_child(mk)
+	var am := CombineNpcDirector.for_anchor(mk)
+	var dir := am.get_node("NpcDirector") as CombineNpcDirector
+	dir.manual = true
+	dir.step(0.0)
+	_check(dir.role == &"seated_scout" and am.current_clip() == &"scout_write_seated", "anchor: role from the marker's meta")
+	var o := GltfSoldierModel.new()
+	root.add_child(o)
+	var od := CombineNpcDirector.attach(o, &"opfor_out", 3)
+	od.manual = true
+	od.step(0.0)
+	while od.current_clip() == &"out_wave":
+		od.step(0.1)
+	var z0 := o.position.z
+	for k in 10:
+		od.step(0.1)
+	_check(od.current_clip() == &"limp_walk" and o.position.z < z0 - 1.0, "OPFOR limps forward at about 1.25 m/s")

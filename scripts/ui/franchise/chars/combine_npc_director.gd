@@ -1,0 +1,89 @@
+class_name CombineNpcDirector
+extends Node
+## Plays a CombineNpcSchedule (the clip picker for Combine Center NPCs) on a GltfSoldierModel or a SoldierActor: each
+## cue cross-fades in through GltfSoldierModel.direct_clip, the rifle hidden for the unarmed roles. Attach one with
+## attach(soldier, role, seed), or build a soldier on a facility anchor (a Marker3D with a "role" meta) with for_anchor.
+## Player events go through notify(): player_good_rep, player_bad_rep, player_at_table (true / false).
+## While a cue walks (OPFOR limp_walk) a bare model is moved forward (-Z) by the cue's speed; an actor is the caller's
+## to move.
+
+signal cue_started(cue: Dictionary)
+
+var role: StringName
+var schedule: CombineNpcSchedule
+## Manual: _process does nothing and the owner calls step(dt) (driven models, tools, tests).
+var manual := false
+var model: GltfSoldierModel
+var _body: Node3D
+var _walks := false
+
+
+## Directs `target` (a GltfSoldierModel, or a SoldierActor wearing one) as `role_id` with random numbers from `seed_value`.
+## The first clip starts on the first step (so the model's own _ready can't restart it).
+static func attach(target: Node3D, role_id: StringName, seed_value: int) -> CombineNpcDirector:
+	var actor := target as SoldierActor
+	var m := target as GltfSoldierModel
+	if actor != null:
+		m = actor.model as GltfSoldierModel
+		actor.directed = true
+	if m == null:
+		push_error("CombineNpcDirector needs a GltfSoldierModel")
+		return null
+	var d := CombineNpcDirector.new()
+	d.name = "NpcDirector"
+	d.role = role_id
+	d.model = m
+	d._body = target
+	d._walks = actor == null
+	d.schedule = CombineNpcSchedule.new(role_id, seed_value, clip_table(m.animation_player()))
+	m.set_directed(CombineNpcSchedule.is_armed(role_id))
+	target.add_child(d)
+	return d
+
+
+## A soldier for a facility NPC anchor: an unarmed GltfSoldierModel added under `anchor`, directed by its "role" meta
+## (a CombineNpcSchedule.ROLE_IDS id) and seeded by `seed_value`, or by the anchor's name when it is -1.
+static func for_anchor(anchor: Node3D, seed_value := -1) -> GltfSoldierModel:
+	var role_id := StringName(anchor.get_meta("role", "waiting_prospect"))
+	var m := GltfSoldierModel.new()
+	anchor.add_child(m)
+	attach(m, role_id, seed_value if seed_value >= 0 else String(anchor.name).hash())
+	return m
+
+
+## clip -> [length s, loops] for every clip in `anim`'s library.
+static func clip_table(anim: AnimationPlayer) -> Dictionary:
+	var out := {}
+	for n in anim.get_animation_list():
+		var a := anim.get_animation(n)
+		out[StringName(n)] = [a.length, a.loop_mode != Animation.LOOP_NONE]
+	return out
+
+
+func _process(delta: float) -> void:
+	if not manual:
+		step(delta)
+
+
+## Advances the schedule by `dt` and starts the cue that begins now, if any.
+func step(dt: float) -> void:
+	var cue := schedule.advance(dt)
+	if not cue.is_empty():
+		model.direct_clip(cue["clip"], cue["blend"], cue["rate"], cue["at"])
+		cue_started.emit(cue)
+	var speed: float = schedule.current().get("move", 0.0)
+	if _walks and speed > 0.0:
+		_body.translate_object_local(Vector3(0, 0, -speed * dt))
+
+
+## Tells this NPC what the player did (see CombineNpcSchedule.notify); the reaction starts at once.
+func notify(event: StringName, active := true) -> bool:
+	var changed := schedule.notify(event, active)
+	if changed:
+		step(0.0)
+	return changed
+
+
+## The clip playing now.
+func current_clip() -> StringName:
+	return schedule.current().get("clip", &"")

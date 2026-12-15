@@ -13,6 +13,7 @@
     "combine_facility_tests":     {"tags": ["fast", "fps"]},
     "code_lint_tests":            {"tags": ["fast"]},
     "combine_tests":              {"tags": ["fast"]},
+    "combine_npc_tests":          {"tags": ["fast", "ui"]},
     "data_edit_tests":            {"tags": ["fast"]},
     "engine_golden":              {"tags": ["fast", "sim"]},
     "fantasy_draft_ui":           {"tags": ["fast", "ui"]},
