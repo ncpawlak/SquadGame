@@ -46,6 +46,10 @@ func _run() -> void:
 	_test_mingle_crowd()
 	_test_group_beats()
 	_test_seated()
+	_test_clip_filters()
+	_test_walk_rate()
+	_test_mingle_unjams()
+	_test_facility_clearance()
 	print("combine_npc_tests: %s" % ("PASS" if _fail == 0 else "%d FAIL" % _fail))
 	quit(1 if _fail > 0 else 0)
 
@@ -503,3 +507,132 @@ func _pool_clips(role_id: StringName, key: String) -> Array:
 			for c in (s["c"] if s["c"] is Array else [s["c"]]):
 				out.append(StringName(c))
 	return out
+
+## The schedule never plays a clip its placement rules out (the FALLBACK idle aside), avoids one a neighbour plays,
+## and never plays the same clip twice running from separate picks.
+func _test_clip_filters() -> void:
+	var banned := ["jog_circle", "pushup_in", "pushup", "pushup_out", "situp_out", "situp", "sit_floor_a",
+			"sit_floor_b", "lean_wall_a", "lean_wall_b"]
+	var s := CombineNpcSchedule.new(&"warmup_prospect", 3, _clips)
+	s.placement = func(c: StringName) -> bool: return not String(c) in banned
+	s.taken = func(c: StringName) -> bool: return c == &"jumping_jacks"
+	var seen := {}
+	for k in 9000:
+		var c := s.advance(0.0 if k == 0 else 0.1)
+		if not c.is_empty():
+			seen[String(c["clip"])] = true
+	var played := banned.filter(func(c: String) -> bool: return seen.has(c))
+	_check(played.is_empty() and seen.size() >= 3, "filters: placement rules out floor/wall clips %s (played %s)" % [played, seen.keys()])
+	_check(not seen.has("jumping_jacks"), "filters: a clip a neighbour plays is skipped while others fit")
+	var none := CombineNpcSchedule.new(&"waiting_prospect", 3, _clips)
+	none.placement = func(_c: StringName) -> bool: return false
+	var only := {}
+	for k in 600:
+		var c := none.advance(0.0 if k == 0 else 0.1)
+		if not c.is_empty():
+			only[c["clip"]] = true
+	_check(only.keys() == [CombineNpcSchedule.FALLBACK], "filters: nothing fits -> the fallback idle %s" % [only.keys()])
+	var repeats := []
+	for seed_value in 6:
+		var cues := _run_schedule(&"waiting_prospect", seed_value, 400.0)
+		for i in range(1, cues.size()):
+			if cues[i][0] == cues[i - 1][0]:
+				repeats.append("%s@%.0f" % [cues[i][0], cues[i][1]])
+	_check(repeats.is_empty(), "filters: no clip twice running %s" % [repeats.slice(0, 4)])
+
+
+## A walker's stride keeps pace with his ground speed, and the player's unarmed gait is the one nearest his pace.
+func _test_walk_rate() -> void:
+	var mk := Marker3D.new()
+	mk.name = "W"
+	mk.set_meta("role", "mingling_prospect")
+	root.add_child(mk)
+	var m := CombineNpcDirector.for_anchor(mk)
+	m.scale = Vector3.ONE * SoldierActor.BODY_SCALE
+	var d := m.get_node("NpcDirector") as CombineNpcDirector
+	d.manual = true
+	d.set_walking(true, 1.4)
+	var nat := GltfSoldierModel.stride_speed(m.animation_player().get_animation(CombineNpcDirector.WALK_CLIP),
+			m.skeleton()) * m.scale.x
+	var rate := m.animation_player().speed_scale
+	_check(absf(rate * nat - 1.4) < 0.05, "walk rate: stride %.2f m/s at %.2fx matches 1.4 m/s" % [nat, rate])
+	d.set_walking(true, 0.7)
+	_check(absf(m.animation_player().speed_scale - rate * 0.5) < 0.05, "walk rate: half the speed, half the rate")
+	_check(m.unarmed_gait(1.5) == &"walk_unarmed" and m.unarmed_gait(4.4) != &"walk_unarmed",
+			"unarmed gait: walk when slow, a faster gait at the player's 4.4 m/s pace")
+	mk.free()
+
+
+## Two recruits walking head-on through each other's spot pass (or give up and pick again) instead of jamming.
+func _test_mingle_unjams() -> void:
+	var m := CombineMingle.new(11, 2)
+	for i in 2:
+		m._leave(i)
+	m.agents[0]["pos"] = Vector2(8, 4)
+	m.agents[1]["pos"] = Vector2(12, 4)
+	m._go(0, Vector2(12.5, 4), -1, -1)
+	m._go(1, Vector2(7.5, 4), -1, -1)
+	var stuck := 0.0
+	var worst := 0.0
+	var furthest := 0.0
+	var gap := INF
+	var last := [m.position(0), m.position(1)]
+	for k in 200:
+		m.step(0.05)
+		var slow := true
+		for i in 2:
+			slow = slow and m.position(i).distance_to(last[i]) < 0.005 and m.agents[i]["state"] == CombineMingle.State.WALK
+			last[i] = m.position(i)
+		stuck = stuck + 0.05 if slow else 0.0
+		worst = maxf(worst, stuck)
+		if k < 100:
+			furthest = maxf(furthest, m.position(0).x)
+			gap = minf(gap, m.position(0).distance_to(m.position(1)))
+	_check(worst <= CombineMingle.STUCK_TIME + 0.1, "mingle: head-on walkers never stand jammed (longest %.2f s)" % worst)
+	_check(furthest > 12.0 and gap >= CombineMingle.SEPARATION * 0.9, "mingle: they step round each other and pass (x %.1f, closest %.2f m)" % [furthest, gap])
+
+
+## The whole facility with NPCs for 20 s: no NPC's bones go into a wall or prop, and no two NPCs stand inside each
+## other for more than a second.
+func _test_facility_clearance() -> void:
+	var f := CombineFacility.create(false, false, true)
+	root.add_child(f)
+	var crowd := f.npc_crowd()
+	crowd.lod = false
+	var solids := crowd.obstacles.filter(func(o: AABB) -> bool:
+		return o.end.y > CombineNpcCrowd.FLOOR_TOP and o.position.y < CombineNpcCrowd.BODY_TOP).map(
+		func(o: AABB) -> AABB: return o.grow(-0.05) if o.size[o.size.min_axis_index()] > 0.12 else o)
+	var bones := ["mixamorig_Hips", "mixamorig_Head", "mixamorig_LeftHand", "mixamorig_RightHand",
+			"mixamorig_LeftFoot", "mixamorig_RightFoot"]
+	var models := crowd.models()
+	var dirs := crowd.directors()
+	var hits := {}
+	var close := {}
+	var overlaps := {}
+	var dt := 0.1
+	for k in 200:
+		crowd.step(dt)
+		var hips: Array[Vector2] = []
+		for i in models.size():
+			var m := models[i]
+			var skel := m.skeleton()
+			var placed: bool = dirs[i].role in CombineNpcCrowd.PLACED_ROLES
+			for bn in bones:
+				var b := skel.find_bone(bn)
+				var p := skel.global_transform * skel.get_bone_global_pose(b).origin
+				if bn == bones[0]:
+					hips.append(Vector2(p.x, p.z))
+				if placed:
+					continue
+				for o in solids:
+					if o.has_point(p):
+						hits["%s %s %s" % [dirs[i].role, dirs[i].current_clip(), bn.trim_prefix("mixamorig_")]] = true
+		for i in hips.size():
+			for j in range(i + 1, hips.size()):
+				var key := i * 1000 + j
+				close[key] = close.get(key, 0.0) + dt if hips[i].distance_to(hips[j]) < 0.45 else 0.0
+				if close[key] > 1.0:
+					overlaps["%s/%s" % [dirs[i].role, dirs[j].role]] = true
+	_check(hits.is_empty(), "facility: no NPC bone inside a wall or prop %s" % [hits.keys().slice(0, 6)])
+	_check(overlaps.is_empty(), "facility: no two NPCs overlap over 1 s %s" % [overlaps.keys().slice(0, 6)])
+	f.free()
