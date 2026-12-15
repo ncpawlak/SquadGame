@@ -29,6 +29,34 @@ func _step(m: GltfSoldierModel, secs: float) -> void:
 		await process_frame
 
 
+## The Combine Center clips (tools/combine_clips.json, added with --add-clips): every entry and alias is in the scene,
+## empty-handed, loops or plays once as listed, loops and stripped one-shots stay in place, slices are cut to length and
+## the 8-way jog set moves the way it is named.
+func _combine_clips(anim: AnimationPlayer, skel: Skeleton3D) -> void:
+	var hips := NodePath("%s:mixamorig_Hips" % anim.get_node(anim.root_node).get_path_to(skel))
+	var entries: Array = JSON.parse_string(FileAccess.get_file_as_string("res://tools/combine_clips.json"))
+	for e: Dictionary in entries:
+		for n in [e.name] + e.get("alias", []):
+			var a := anim.get_animation(n)
+			if a == null:
+				_check(false, "combine clip %s" % n)
+				continue
+			_check(a.get_meta("unarmed", false) and (a.loop_mode != Animation.LOOP_NONE) == e.loop,
+					"combine clip %s: empty hands, %s" % [n, "loops" if e.loop else "once"])
+			var t := a.find_track(hips, Animation.TYPE_POSITION_3D)
+			if (e.loop or e.get("strip", false)) and t >= 0:
+				var d: Vector3 = a.position_track_interpolate(t, a.length) - a.position_track_interpolate(t, 0.0)
+				_check(Vector2(d.x, d.z).length() < 0.05, "%s stays in place (drift %.3f m)" % [n, Vector2(d.x, d.z).length()])
+			if e.has("slice"):
+				_check(is_equal_approx(a.length, e.slice[1] - e.slice[0]), "%s cut to %.2f s (got %.2f)" % [n, e.slice[1] - e.slice[0], a.length])
+	_check(anim.get_animation(&"run_unarmed") == anim.get_animation(&"sprint_unarmed"), "run_unarmed shares the sprint clip")
+	for d in GltfSoldierModel.DIRS:
+		var a := anim.get_animation("jog_unarmed" if d == "forward" else "jog_%s" % d)
+		_check(a != null and (a.get_meta("move", Vector2.ZERO) as Vector2).distance_to(GltfSoldierModel.DIRS[d]) < 0.35,
+				"jog_%s moves %s" % [d, d])
+	_check(float(anim.get_animation(&"sprint_launch").get_meta("travel", 0.0)) > 1.4, "sprint_launch keeps its 1.6 m travel as a meta")
+
+
 func _run() -> void:
 	# --- the asset
 	var rig: Node3D = GltfSoldierModel.SCENE.instantiate()
@@ -42,7 +70,8 @@ func _run() -> void:
 	_check(tris >= 36000, "full-resolution mesh kept (%d tris)" % tris)
 	_check(RenderingServer.mesh_get_surface(mi.mesh.get_rid(), 0).get("lods", []).size() == 0, "no generated LODs")
 	var anim: AnimationPlayer = rig.find_children("*", "AnimationPlayer", true, false)[0]
-	_check(anim.get_animation_list().size() == 66, "66 clips (got %d)" % anim.get_animation_list().size())
+	_check(anim.get_animation_list().size() == 119, "119 clips (got %d)" % anim.get_animation_list().size())
+	_combine_clips(anim, skel)
 	var wu := anim.get_animation(GltfSoldierModel.WALK_UNARMED)
 	_check(wu != null and wu.loop_mode != Animation.LOOP_NONE and float(wu.get_meta("speed", 0.0)) > 0.5,
 			"walk_unarmed loops in place with a walking speed")

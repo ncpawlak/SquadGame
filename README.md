@@ -188,7 +188,11 @@ Title → **Franchise** (New / Continue / Load) → pick one of 20 teams → fra
   **3D soldier (the default in matches):** `assets/characters/soldier/soldier_mixamo.scn` is the Meshy AI
   soldier re-rigged on Mixamo (41 bones with thumbs and index fingers, full 36k-tri mesh, no LODs, 2048 textures) with 49
   Mixamo Pro Rifle Pack clips plus reload, hit reactions and victory, built by `tools/build_mixamo_soldier.gd` (loops made
-  in place; also writes the team mask and `assets/weapons/m4/`). `chars/gltf_soldier_model.gd` (`GltfSoldierModel`) plays
+  in place; also writes the team mask and `assets/weapons/m4/`). Combine clips (unarmed gaits, sled push, drills,
+  scout/coach gestures, injured "out" poses) are added from `tools/combine_clips.json` with
+  `--script res://tools/build_mixamo_soldier.gd -- --add-clips <fbx dir> tools/combine_clips.json` (entries: `file`,
+  `name`, `loop`, optional `slice` [from, to] s, `strip` hips drift, `alias`, `armed`; clips get `unarmed` meta unless
+  armed). Preview any clip in the Outfit Lab's POSE dropdown. `chars/gltf_soldier_model.gd` (`GltfSoldierModel`) plays
   it in the broadcast viewer: 8-direction walk / run / sprint / crouch-walk clips picked from the move hint, the gait
   (walk / run / sprint) chosen by ground speed so the clip plays near 1x and the feet don't slide, idle / aim / crouch-aim / reload / victory, hit reactions by the state he was hit in, and a deterministic
   death clip by the killing shot's direction.   The M4 is placed each frame by a `RifleRig` skeleton modifier (`chars/gltf_rifle_rig.gd`; the leg layer and foot plant modifiers are `gltf_leg_layer.gd` and `gltf_foot_plant.gd`): along the line between the palms, with the stock pinned in the

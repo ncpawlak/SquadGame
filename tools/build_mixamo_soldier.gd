@@ -6,6 +6,12 @@ extends SceneTree
 ##   godot --headless --path . --script res://tools/build_mixamo_soldier.gd -- --add-clip <clip.fbx> <name> [once]
 ##                 adds (or replaces) one Mixamo animation-only clip (FBX, "without skin") in both built scenes,
 ##                 without the source downloads; it loops unless `once`
+##   godot --headless --path . --script res://tools/build_mixamo_soldier.gd -- --add-clips <source dir> <manifest.json>
+##                 the same for every entry of a manifest (tools/combine_clips.json), saving each scene once. An entry is
+##                 {"file": "<fbx name without .fbx>", "name", "loop", optional "slice": [from, to] (seconds kept),
+##                 "strip": true (a one-shot's straight hips travel removed and kept in the metas like a loop's, plus
+##                 "travel" in metres, so code moves the body), "alias": [more names for the same clip]}. Each gets the
+##                 meta "unarmed" (empty hands: the Outfit Lab hides the rifle) unless the entry has "armed": true
 ## The source dir holds:
 ##   character.fbx   the Meshy soldier re-rigged on Mixamo (skin, 41-bone mixamorig skeleton with fingers)
 ##   *.fbx           animation-only clips: the Mixamo Pro Rifle Pack names ("idle.fbx", "run forward left.fbx", ...) plus
@@ -57,6 +63,10 @@ func _init() -> void:
 		return
 	if args[0] == "--add-clip":
 		_add_clip(args)
+		quit()
+		return
+	if args[0] == "--add-clips":
+		_add_clips(args)
 		quit()
 		return
 	src = args[0].replace("\\", "/").trim_suffix("/") + "/"
@@ -177,30 +187,97 @@ func _add_clip(args: PackedStringArray) -> void:
 	if args.size() < 3:
 		printerr("usage: -- --add-clip <clip.fbx> <name> [once]")
 		return
-	var c := _load_fbx(args[1].replace("\\", "/"))
-	if c == null:
+	var a := _clip(args[1].replace("\\", "/"), not args.has("once"))
+	if a != null:
+		_save_clips({args[2]: a})
+
+
+func _add_clips(args: PackedStringArray) -> void:
+	if args.size() < 3:
+		printerr("usage: -- --add-clips <source dir> <manifest.json>")
 		return
+	var dir := args[1].replace("\\", "/").trim_suffix("/") + "/"
+	var entries: Array = JSON.parse_string(FileAccess.get_file_as_string(args[2].replace("\\", "/")))
+	var clips := {}
+	for e: Dictionary in entries:
+		var a := _clip(dir + e.file + ".fbx", e.loop, e.get("slice", []), e.get("strip", false))
+		if a == null:
+			printerr("missing ", e.file)
+			continue
+		a.set_meta("unarmed", not e.get("armed", false))
+		for n in [e.name] + e.get("alias", []):
+			clips[n] = a
+		print("%-20s %6.2f s  %-4s speed %.2f m/s move %s travel %.2f m" % [e.name, a.length, "loop" if e.loop else "once",
+				a.get_meta("speed"), a.get_meta("move"), a.get_meta("travel", 0.0)])
+	_save_clips(clips)
+
+
+func _clip(path: String, loops: bool, slice := [], strip := false) -> Animation:
+	var c := _load_fbx(path)
+	if c == null:
+		return null
 	var ap: AnimationPlayer = c.find_children("*", "AnimationPlayer", true, false)[0]
 	var a: Animation = ap.get_animation(ap.get_animation_list()[0]).duplicate(true)
 	c.free()
-	_fix_clip(a, not args.has("once"))
+	if slice.size() == 2:
+		_slice(a, slice[0], minf(slice[1], a.length))
+	_fix_clip(a, loops, strip)
+	return a
+
+
+## name -> Animation, added (or replaced) in both built scenes.
+func _save_clips(clips: Dictionary) -> void:
 	for file in ["soldier_mixamo.scn", "soldier_base_body.scn"]:
 		var root := (load(OUT + file) as PackedScene).instantiate()
 		var player: AnimationPlayer = root.find_children("*", "AnimationPlayer", true, false)[0]
 		var lib := player.get_animation_library("")
-		if lib.has_animation(args[2]):
-			lib.remove_animation(args[2])
-		lib.add_animation(args[2], a)
+		for n in clips:
+			if lib.has_animation(n):
+				lib.remove_animation(n)
+			lib.add_animation(n, clips[n])
 		var ps := PackedScene.new()
 		ps.pack(root)
 		ResourceSaver.save(ps, OUT + file, ResourceSaver.FLAG_COMPRESS)
 		root.free()
-		print("%s: %s %.2f s %s" % [file, args[2], a.length, "loop" if a.loop_mode != Animation.LOOP_NONE else "once"])
+		print("%s: %d clips added, %d in all" % [file, clips.size(), lib.get_animation_list().size()])
+
+
+## Keeps [from, to] of every track, shifted to start at 0, with keys sampled at both cuts.
+func _slice(a: Animation, from: float, to: float) -> void:
+	for t in a.get_track_count():
+		var keep := []
+		for k in a.track_get_key_count(t):
+			var kt := a.track_get_key_time(t, k)
+			if kt > from + 0.0005 and kt < to - 0.0005:
+				keep.append([kt - from, a.track_get_key_value(t, k)])
+		var head: Variant = _sample(a, t, from)
+		var tail: Variant = _sample(a, t, to)
+		while a.track_get_key_count(t) > 0:
+			a.track_remove_key(t, 0)
+		a.track_insert_key(t, 0.0, head)
+		for kv in keep:
+			a.track_insert_key(t, kv[0], kv[1])
+		a.track_insert_key(t, to - from, tail)
+	a.length = to - from
+
+
+func _sample(a: Animation, t: int, time: float) -> Variant:
+	match a.track_get_type(t):
+		Animation.TYPE_POSITION_3D:
+			return a.position_track_interpolate(t, time)
+		Animation.TYPE_ROTATION_3D:
+			return a.rotation_track_interpolate(t, time)
+		Animation.TYPE_SCALE_3D:
+			return a.scale_track_interpolate(t, time)
+		Animation.TYPE_BLEND_SHAPE:
+			return a.blend_shape_track_interpolate(t, time)
+	return a.value_track_interpolate(t, time)
 
 
 ## Metres, and loops kept in place: the hips' straight-line travel over the clip is removed (the sway stays) and kept as
 ## the clip's speed and direction, so the sim's positions move the soldier and the playback rate can follow them.
-func _fix_clip(a: Animation, loops: bool) -> void:
+## `strip` does the same to a one-shot (a launch, getting up) and also keeps the travel's length as the meta "travel".
+func _fix_clip(a: Animation, loops: bool, strip := false) -> void:
 	a.loop_mode = Animation.LOOP_LINEAR if loops else Animation.LOOP_NONE
 	a.set_meta("speed", 0.0)
 	a.set_meta("move", Vector2.ZERO)
@@ -216,7 +293,7 @@ func _fix_clip(a: Animation, loops: bool) -> void:
 		var last: Vector3 = a.track_get_key_value(t, n - 1)
 		var drift := Vector3(last.x - first.x, 0, last.z - first.z)
 		var span := a.track_get_key_time(t, n - 1)
-		if not loops or span <= 0.0:
+		if not (loops or strip) or span <= 0.0:
 			continue
 		for k in n:
 			var f := a.track_get_key_time(t, k) / span
@@ -225,6 +302,8 @@ func _fix_clip(a: Animation, loops: bool) -> void:
 			a.set_meta("speed", drift.length() / span)
 			# Mixamo faces +Z with its left on +X; the model turns it to face -Z: right = -x, back = -z.
 			a.set_meta("move", Vector2(-drift.x, -drift.z).normalized())
+			if strip:
+				a.set_meta("travel", drift.length())
 
 
 ## Team mask in UV space: each triangle goes to the shirt (spine, shoulders, arms, the hips above the belt) or the trousers
