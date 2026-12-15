@@ -22,8 +22,13 @@ const LABEL_PIXEL := 0.03
 @export var show_loops := true
 ## Draw a small pin at each NPC anchor (grey prospects, green scouts, orange range officer).
 @export var show_npc_pins := true
+## Put a live, directed soldier (CombineNpcCrowd) on every NPC anchor. Off by default: ~30 Mixamo models are slow to
+## load, so tests and fast builds keep the bare anchors. The pins hide when the soldiers are on.
+@export var spawn_npcs := false
 
 var _built := false
+var _crowd: CombineNpcCrowd
+var _pins_root: Node3D
 var _mats: Dictionary = {}
 var _station_nodes: Dictionary = {}
 var _anchors: Dictionary = {}
@@ -31,11 +36,12 @@ var _loops_root: Node3D
 var _npc_root: Node3D
 
 
-static func create(loops := true, pins := true) -> CombineFacility:
+static func create(loops := true, pins := true, npcs := false) -> CombineFacility:
 	var f := CombineFacility.new()
 	f.name = "CombineFacility"
 	f.show_loops = loops
 	f.show_npc_pins = pins
+	f.spawn_npcs = npcs
 	f.build()
 	return f
 
@@ -71,6 +77,9 @@ func build() -> void:
 	_npc_root = Node3D.new()
 	_npc_root.name = "NpcAnchors"
 	add_child(_npc_root)
+	_pins_root = Node3D.new()
+	_pins_root.name = "Pins"
+	_npc_root.add_child(_pins_root)
 	_add_npcs(con["npc"], &"concourse")
 	for s in CombineStations.all():
 		_add_npcs(s["npc"], s["id"])
@@ -80,9 +89,33 @@ func build() -> void:
 	for s in CombineStations.all():
 		_draw_loop(s)
 	_loops_root.visible = show_loops
+	if spawn_npcs:
+		populate_npcs()
 
 
 # --- Public API -------------------------------------------------------------------------------------------
+
+## Spawns the directed NPCs (CombineNpcCrowd) on every anchor, once, and hides the pins. Returns the crowd.
+func populate_npcs() -> CombineNpcCrowd:
+	if _crowd != null:
+		return _crowd
+	_crowd = CombineNpcCrowd.new()
+	_crowd.name = "NpcCrowd"
+	add_child(_crowd)
+	_crowd.populate(npc_anchors())
+	_pins_root.visible = false
+	return _crowd
+
+
+## The NPC crowd, or null when NPCs were not spawned.
+func npc_crowd() -> CombineNpcCrowd:
+	return _crowd
+
+
+## Passes a player event (player_good_rep, player_bad_rep, player_at_table) to every NPC; returns how many reacted.
+func notify_npcs(event: StringName, active := true) -> int:
+	return _crowd.notify(event, active) if _crowd != null else 0
+
 
 func station_ids() -> Array:
 	return CombineStations.ids()
@@ -461,7 +494,7 @@ func _npc_pin(pos: Vector3, role: StringName) -> void:
 	mi.position = pos + Vector3(0, base + h * 0.5, 0)
 	mi.material_override = _mat(color)
 	mi.name = "Pin"
-	_npc_root.add_child(mi)
+	_pins_root.add_child(mi)
 
 
 ## The station loop on the floor: first leg green (out of the hub), task legs blue, last leg orange (back to the hub).

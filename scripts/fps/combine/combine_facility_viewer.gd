@@ -5,6 +5,8 @@ extends Node3D
 ##   RMB / click  capture mouse (Esc releases)      WASD move, Space/C up/down (fly), Shift sprint
 ##   G  walk / fly        1-6  jump to a station's gates        0  concourse        T  top-down
 ##   L  toggle loop paths  H  toggle this help
+## NPCs (CombineNpcCrowd) live on every anchor; the player's events go to all of them:
+##   B  good rep (player_good_rep)   V  bad rep (player_bad_rep)   J  at the scouts' table / left it (player_at_table)
 
 const FLY_SPEED := 14.0
 const WALK_SPEED := 5.0
@@ -21,11 +23,13 @@ var _yaw := 0.0
 var _pitch := -0.35
 var _help: Label
 var _status: Label
+var _at_table := false
+var _last_event := ""
 
 
 func _ready() -> void:
 	CombineFacility.add_environment(self)
-	facility = CombineFacility.create()
+	facility = CombineFacility.create(true, true, true)
 	add_child(facility)
 	body = CharacterBody3D.new()
 	body.name = "Walker"
@@ -59,7 +63,8 @@ func _build_hud() -> void:
 	_help.add_theme_color_override("font_outline_color", Color.BLACK)
 	_help.add_theme_constant_override("outline_size", 4)
 	var lines := ["COMBINE CENTER grey-box", "RMB capture mouse  Esc release  WASD move  Space/C up/down  Shift sprint",
-		"G walk/fly  0 concourse  T top-down  L loops  H help"]
+		"G walk/fly  0 concourse  T top-down  L loops  H help",
+		"NPC events:  B good rep  V bad rep  J at table on/off"]
 	var i := 1
 	for s in CombineStations.all():
 		lines.append("%d  %s%s" % [i, s["title"], "  (rifle)" if s["rifle"] else ""])
@@ -98,6 +103,13 @@ func _on_key(key: Key) -> void:
 			_help.visible = not _help.visible
 		KEY_0:
 			_go_concourse()
+		KEY_B:
+			_event(&"player_good_rep", true)
+		KEY_V:
+			_event(&"player_bad_rep", true)
+		KEY_J:
+			_at_table = not _at_table
+			_event(&"player_at_table", _at_table)
 		KEY_T:
 			_set_walking(false)
 			camera.position = Vector3(6, 210, 0)
@@ -108,6 +120,12 @@ func _on_key(key: Key) -> void:
 			var ids := facility.station_ids()
 			if n >= 0 and n < ids.size():
 				_go_station(ids[n])
+
+
+## Sends a player event to every NPC director and notes it in the status line.
+func _event(event: StringName, active: bool) -> void:
+	var n := facility.notify_npcs(event, active)
+	_last_event = "%s%s -> %d reacted" % [event, "" if active else " (off)", n]
 
 
 func _go_concourse() -> void:
@@ -163,6 +181,10 @@ func _physics_process(delta: float) -> void:
 		camera.position += move * delta
 	var p := camera.position
 	_status.text = "%s   x %.1f  z %.1f  y %.1f   %s" % ["WALK" if walking else "FLY", p.x, p.z, p.y, _where(p)]
+	var crowd := facility.npc_crowd()
+	if crowd != null:
+		var t := crowd.tier_counts()
+		_status.text += "   NPCs %d (near %d  5 Hz %d  frozen %d)   %s" % [crowd.count(), t[0], t[1], t[2], _last_event]
 
 
 func _where(p: Vector3) -> String:

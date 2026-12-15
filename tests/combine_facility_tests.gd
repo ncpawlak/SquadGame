@@ -38,6 +38,7 @@ func _initialize() -> void:
 	test_rifle_racks()
 	test_npc_anchors()
 	test_viewer_scene_instantiates()
+	await test_npc_crowd()
 	print("combine_facility_tests: %d checks, %d failures" % [_checks, _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -251,6 +252,62 @@ func test_viewer_scene_instantiates() -> void:
 		if v:
 			v.free()
 
+
+## The live NPCs: one directed soldier per anchor, pins hidden, and the camera-distance LOD (near steps every frame,
+## mid in 1/MID_HZ batches, far frozen).
+func test_npc_crowd() -> void:
+	check(_facility.npc_crowd() == null, "no NPCs unless asked for")
+	var f := CombineFacility.create(false, true, true)
+	root.add_child(f)
+	var crowd := f.npc_crowd()
+	check(crowd != null, "npcs=true builds the crowd")
+	if crowd == null:
+		return
+	crowd.set_process(false)
+	var anchors := f.npc_anchors()
+	check(crowd.count() == anchors.size(), "one NPC per anchor (%d / %d)" % [crowd.count(), anchors.size()])
+	check(not f.get_node("NpcAnchors/Pins").visible, "pins hidden under live NPCs")
+	for m in crowd.models():
+		check(m.get_parent() is Marker3D and m.get_parent().is_in_group(CombineFacility.NPC_GROUP),
+			"%s stands on an anchor" % m.get_parent().name)
+		check(m.is_driven(), "%s is driven by the crowd" % m.get_parent().name)
+	var cam := Camera3D.new()
+	root.add_child(cam)
+	crowd.camera = cam
+	var near := crowd.models()[0]
+	cam.global_position = near.global_position + Vector3(0, 2, 3)
+	var mid: GltfSoldierModel = null
+	var far: GltfSoldierModel = null
+	for m in crowd.models():
+		var d := cam.global_position.distance_to(m.global_position)
+		if mid == null and d > CombineNpcCrowd.NEAR_M + 2.0 and d < CombineNpcCrowd.FREEZE_M - 2.0:
+			mid = m
+		if far == null and d > CombineNpcCrowd.FREEZE_M + 2.0:
+			far = m
+	check(mid != null and far != null, "anchors at mid and far range from the concourse")
+	if mid == null or far == null:
+		return
+	var pos := func(m: GltfSoldierModel) -> float: return m.animation_player().current_animation_position
+	var n0: float = pos.call(near)
+	var f0: float = pos.call(far)
+	var mid_moved := false
+	var mid_steps := 0
+	var m_last: float = pos.call(mid)
+	for i in 12:
+		crowd.step(0.05)
+		if not is_equal_approx(pos.call(mid), m_last):
+			mid_steps += 1
+			m_last = pos.call(mid)
+			mid_moved = true
+	check(not is_equal_approx(pos.call(near), n0), "near NPC animates every frame")
+	check(mid_moved and mid_steps <= 4, "mid NPC steps in batches (%d of 12 frames)" % mid_steps)
+	check(is_equal_approx(pos.call(far), f0), "far NPC is frozen")
+	var t := crowd.tier_counts()
+	check(t[0] >= 1 and t[1] >= 1 and t[2] >= 1, "all three tiers in use %s" % [t])
+	check(f.notify_npcs(&"player_good_rep") > 0, "player_good_rep reaches the NPCs")
+	cam.free()
+	f.free()
+	await process_frame
 
 func _loop_samples(pts: Array) -> Array:
 	var out: Array = []

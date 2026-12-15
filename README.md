@@ -674,9 +674,14 @@ A 3D first-person layer built on Godot's 3D renderer, used for the combine drill
   arms rack at the entry and a return rack at the exit. Each station has a glowing start mark, a coach spot and a board.
   Later code reads named `Marker3D` anchors (`anchor(&"range", "booth_2")`, `entry_gate`, `start_mark`, `hill_ring_a`, ...) and NPC
   anchors (`npc_anchors(role)`, group `combine_npc_anchor`, meta `role`/`station`/`yaw` plus `activity`, `near_wall`, `seat_height`,
-  `dead_zone`) for `CombineNpcDirector`. Walk it with `scenes/fps/combine/combine_facility_viewer.tscn` (free fly; G walk mode,
-  1-6 station gates, T top-down, L loop paths). Screenshots:
-  `godot --path . --windowed --script res://tools/shot_combine_facility.gd -- <out dir>` (a top-down plan plus per-station shots).
+  `dead_zone`) for `CombineNpcDirector`. `CombineFacility.create(loops, pins, npcs)` with `npcs = true` (off by default, so tests
+  and fast builds skip ~50 Mixamo models) puts a live directed soldier on every anchor through `CombineNpcCrowd`
+  (`fps/combine/combine_npc_crowd.gd`). The crowd steps NPCs within 30 m of the camera every frame, steps those within 90 m at
+  5 Hz, and freezes the rest. `notify_npcs(event)` passes `player_good_rep`, `player_bad_rep` and `player_at_table` to every
+  director. Walk it with `scenes/fps/combine/combine_facility_viewer.tscn`. Keys: free fly by default, G walk mode, 1-6 station
+  gates, T top-down, L loop paths; NPC events B good rep, V bad rep, J at the table on/off. Screenshots:
+  `godot --path . --windowed --script res://tools/shot_combine_facility.gd -- <out dir> [WxH] [noloops] [npcs]` (a top-down plan
+  plus per-station shots; with `npcs`, the live NPCs: top-down, concourse, range firing line, range officer, Hill dead zone).
 
 ## Tests
 

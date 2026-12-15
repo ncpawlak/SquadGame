@@ -1,12 +1,18 @@
 ## Combine 2.0 facility grey-box screenshots: a top-down plan of the whole Combine Center (loops drawn), an oblique
 ## overview, the concourse (high and at eye level) and one shot per station from its data `shot` camera.
-##   godot --path . --windowed --script res://tools/shot_combine_facility.gd -- <out dir> [WxH] [noloops]
+##   godot --path . --windowed --script res://tools/shot_combine_facility.gd -- <out dir> [WxH] [noloops] [npcs]
+## npcs: the live NPCs (CombineNpcCrowd) instead, after a few seconds of their schedules and the player's events:
+## combine_npc_* top-down, concourse from above and at eye level, the range firing line, the Hill dead zone.
 ## Needs a real window (not --headless). Output: <out dir>/combine_*.png
 extends SceneTree
+
+const STEP := 1.0 / 30.0
 
 var out := "shots/combine_facility"
 var size := Vector2i(1600, 1000)
 var loops := true
+var _crowd: CombineNpcCrowd
+var _t := 0.0
 
 
 func _init() -> void:
@@ -27,12 +33,17 @@ func _main() -> void:
 	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(vp)
 	CombineFacility.add_environment(vp)
-	var facility := CombineFacility.create(loops)
+	var npcs := "npcs" in args
+	var facility := CombineFacility.create(loops, true, npcs)
 	vp.add_child(facility)
 	var cam := Camera3D.new()
 	cam.far = 900.0
 	vp.add_child(cam)
 	cam.current = true
+	if npcs:
+		await _npc_shots(vp, cam, facility)
+		quit(0)
+		return
 	# Top-down plan, north (-Z) up.
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	cam.keep_aspect = Camera3D.KEEP_HEIGHT
@@ -62,6 +73,47 @@ func _shot(vp: SubViewport, cam: Camera3D, file: String, eye: Vector3, look: Vec
 	cam.position = eye
 	cam.look_at(look)
 	await _save(vp, file)
+
+
+## The live NPCs, stepped by hand on a fixed clock (no LOD, so every one is mid-schedule in every frame).
+func _npc_shots(vp: SubViewport, cam: Camera3D, facility: CombineFacility) -> void:
+	_crowd = facility.npc_crowd()
+	_crowd.lod = false
+	_crowd.set_process(false)
+	print("npcs: %d" % _crowd.count())
+	_run_to(3.0)
+	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	cam.keep_aspect = Camera3D.KEEP_HEIGHT
+	cam.size = 176.0
+	cam.position = Vector3(6, 250, 0)
+	cam.look_at(Vector3(6, 0, 0), Vector3(0, 0, -1))
+	await _save(vp, "combine_npc_00_top_down")
+	cam.size = 46.0
+	cam.position = Vector3(0, 120, 0)
+	cam.look_at(Vector3(0, 0, 0), Vector3(0, 0, -1))
+	await _save(vp, "combine_npc_01_concourse_top")
+	cam.projection = Camera3D.PROJECTION_PERSPECTIVE
+	cam.fov = 70.0
+	await _shot(vp, cam, "combine_npc_02_concourse_eye", Vector3(-12, 1.65, 11), Vector3(8, 1.2, -16))
+	var ro := facility.npc_anchors(CombineStations.ROLE_RANGE_OFFICER)
+	if not ro.is_empty():
+		var p := ro[0].global_position
+		var fwd := -ro[0].global_basis.z
+		await _shot(vp, cam, "combine_npc_03_range_firing_line", p - fwd * 5.0 + Vector3(0, 3.0, 0), p + fwd * 12.0)
+		await _shot(vp, cam, "combine_npc_04_range_officer", p + fwd * 4.5 + Vector3(0, 2.0, 0), p + Vector3(0, 1.0, 0))
+	_run_to(9.0)
+	var dz := facility.anchor(&"hill", "dead_zone")
+	var c := dz.global_position if dz != null else Vector3(83, 0, 9)
+	await _shot(vp, cam, "combine_npc_05_hill_dead_zone", c + Vector3(0, 6, 17), c + Vector3(0, 0.5, 1))
+	facility.notify_npcs(&"player_good_rep")
+	_run_to(10.5)
+	await _shot(vp, cam, "combine_npc_06_concourse_good_rep", Vector3(-12, 1.65, 11), Vector3(8, 1.2, -16))
+
+
+func _run_to(t: float) -> void:
+	while _t < t:
+		_crowd.step(STEP)
+		_t += STEP
 
 
 func _save(vp: SubViewport, file: String) -> void:
