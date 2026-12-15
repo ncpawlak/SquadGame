@@ -134,6 +134,10 @@ const STANDBY_GAP := Vector2(2.0, 6.0)
 const STANDBY_BLEND := 0.4
 ## The empty-handed walk (Mixamo "Walking") used by stroll().
 const WALK_UNARMED := &"walk_unarmed"
+## Unarmed gaits faster than the walk and the speed (m/s) each starts at, fastest first; any the scene lacks is skipped.
+const UNARMED_GAITS := [[&"sprint_unarmed", 4.2], [&"run_unarmed", 3.0], [&"jog_unarmed", 2.0]]
+## walk_unarmed standing in for a missing faster gait plays up to this fast.
+const UNARMED_RATE_MAX := 2.6
 ## Standing upper-body clips that can play while he moves (reload on the move, peeking out, a stumble, celebrating):
 ## their legs stand still, so while he is moving LegLayer poses the hips and legs from the gait clip for his speed and
 ## direction (LEG_BONES), stride-matched like locomotion, fading in and out at LEG_RATE per second.
@@ -212,6 +216,9 @@ var _legs_w := 0.0
 var _legs_on := false
 var _legs_mod := GltfLegLayer.new()
 var _plant_mod := GltfFootPlant.new()
+var _pitch_mod := GltfAimPitch.new()
+## Radians his rifle points up (+) or down (-) (hint "pitch", player mode); GltfAimPitch bends the spine to it.
+var aim_pitch := 0.0
 var _since_gait := 9.0
 var _standby := Standby.OFF
 var _standby_wait := 0.0
@@ -339,6 +346,9 @@ func _ready() -> void:
 	_plant_mod.name = "FootPlant"
 	_plant_mod.setup(self)
 	_skel.add_child(_plant_mod)
+	_pitch_mod.name = "AimPitch"
+	_pitch_mod.setup(self)
+	_skel.add_child(_pitch_mod)
 	_rig_mod.name = "RifleRig"
 	_rig_mod.setup(self)
 	_skel.add_child(_rig_mod)
@@ -527,6 +537,7 @@ func set_hint(hint: Dictionary) -> void:
 	_move = hint.get("move", Vector2.ZERO)
 	_engaged = hint.get("engaged", false)
 	_head_hit = hint.get("head_hit", false)
+	aim_pitch = hint.get("pitch", 0.0)
 
 
 ## Standby on (Standby.UNARMED / ARMED / CHEER) or off; off draws the rifle again and leaves the clip to set_state.
@@ -850,6 +861,35 @@ func stroll(speed: float, blend := 0.2) -> void:
 	_anim.speed_scale = clampf(speed / natural, RATE_MIN, RATE_MAX) if natural > 0.0 else 1.0
 	_standby_wait = INF
 
+
+## Moves without the rifle at `speed` m/s (player mode in the career combine; the caller moves him and plays this every frame):
+## breathing_idle standing, else the unarmed gait for the pace. Scenes without jog / run / sprint_unarmed fall back to
+## walk_unarmed played faster. set_armed(true) gives the rifle back.
+func move_unarmed(speed: float, blend := 0.2) -> void:
+	set_armed(false)
+	_legs_on = false
+	var clip := &"breathing_idle"
+	if speed > 0.4:
+		clip = WALK_UNARMED
+		for g in UNARMED_GAITS:
+			if speed >= g[1] and _anim.has_animation(g[0]):
+				clip = g[0]
+				break
+	if not _anim.has_animation(clip):
+		return
+	if clip != _clip:
+		_play(clip, blend, true)
+	var natural := _natural(clip) if clip != &"breathing_idle" else 0.0
+	var top := RATE_MAX if clip != WALK_UNARMED else UNARMED_RATE_MAX
+	_anim.speed_scale = clampf(speed / natural, RATE_MIN, top) if natural > 0.0 else 1.0
+
+
+## Shows or hides the M4 and the arms' IK onto it (unarmed: move_unarmed; armed: set_state takes over again).
+func set_armed(armed: bool) -> void:
+	_rifle.visible = armed
+	_rig_mod.active = armed
+	if armed:
+		_rig_mod.snap()
 
 # Read access for tools (tools/outfit_lab.gd).
 func skeleton() -> Skeleton3D:

@@ -10,6 +10,8 @@ extends RefCounted
 ## Everything built is shared: tucked meshes per (part, tucker), materials per part, and covered bodies per (body mesh,
 ## set of drawn parts), so soldiers in the same loadout cost one copy.
 
+const CULL_MARGIN := 1.0
+
 static var _bodies := {}
 static var _tucked := {}
 static var _materials := {}
@@ -94,7 +96,11 @@ static func dress(skel: Skeleton3D, body: MeshInstance3D, base_mesh: ArrayMesh, 
 		mi.skeleton = mi.get_path_to(skel)
 		mi.material_override = _material(p, mesh, variant)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# Skinned part AABBs come out too tight in a posed rig, so close cameras
+		# (pilot, kill cam) culled helmets/vests while the body still drew.
+		mi.extra_cull_margin = CULL_MARGIN
 		out.append(mi)
+	body.extra_cull_margin = CULL_MARGIN
 	body.mesh = _covered_body(base_mesh, ",".join(ids), hide)
 	return out
 

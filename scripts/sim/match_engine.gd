@@ -656,6 +656,8 @@ class Combatant:
 ## Bursts fired with an empty magazine or mid-reload (must stay 0; the tests read it).
 var ammo_violations := 0
 var record := false
+## A person driving one soldier in place of the AI (player mode, see MatchPilot); null = everyone is the AI.
+var pilot: MatchPilot = null
 ## Visual events since the viewer last drained them. Each has "t" (type) plus details.
 var visual_events: Array[Dictionary] = []
 ## [team 0 combatants, team 1 combatants]
@@ -1384,7 +1386,7 @@ func _tick_sudden_death() -> void:
 	var order := _everyone.duplicate()
 	_shuffle(order)
 	for c: Combatant in order:
-		if not c.alive:
+		if not c.alive or (pilot != null and pilot.tick(c)):
 			continue
 		_advance_state(c)
 		var enemies: Array = squads[1 - c.team]
@@ -1454,7 +1456,7 @@ func _tick_arena() -> void:
 	var order := _everyone.duplicate()
 	_shuffle(order)
 	for c: Combatant in order:
-		if not c.alive:
+		if not c.alive or (pilot != null and pilot.tick(c)):
 			continue
 		_advance_state(c)
 		var enemies: Array = squads[1 - c.team]
@@ -2863,23 +2865,7 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 			dmg *= 2.2
 			box["headshots"] += 1
 			any_headshot = true
-		# Strength: absorbs hits.
-		dmg *= 1.0 - target.stat(Stats.STRENGTH) / 100.0 * 0.25
-		if target.hp < 50.0:
-			dmg *= 1.0 - Abilities.GUARD[target.ab(&"stand_fast")]
-		if _mode == MODE_KOTH and target.on_point():
-			dmg *= 1.0 - target.stat(Stats.ANCHOR) / 100.0 * 0.35
-		dmg = minf(dmg, target.hp)
-		target.hp -= dmg
-		box["damage"] += dmg
-		c.damage_to[target.soldier.id] = c.damage_to.get(target.soldier.id, 0.0) + dmg
-		target.soldier.add_usage(Stats.STRENGTH, dmg / 50.0)
-		if target.hp <= 0.0:
-			killed = true
-			_kill(c, target, allies, enemies, band, dist, headshot)
-		elif target.hp < SAVE_HP:
-			target.endangered_by = c
-			target.endangered_tick = _tick
+		killed = MatchHits.land(self, c, target, allies, enemies, band, dist, dmg, headshot)
 	if record:
 		_emit_shot(c, target, target_pos, shots, hits, killed, any_headshot, covered)
 	if not killed:

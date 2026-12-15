@@ -23,6 +23,7 @@
 ##                         whatever way he moves (backpedal, strafe, diagonals); not engaged he faces his travel.
 ##   cover_rect: Rect2     the prop he hides behind (absent = none), with cover_h its height in metres: a low cover is
 ##                         peeked over (pop up and duck), a tall one is leaned round (the side comes from the geometry)
+##   aim_pitch: float      radians his rifle points up (+) or down (-) (player mode); the spine bends to it
 ## A kill is announced separately with notify_kill() just before the snapshot that has alive = false.
 class_name SoldierActor
 extends Node3D
@@ -62,6 +63,13 @@ var callsign := "":
 var team_color := Color.WHITE
 ## Seconds of viewer time per engine tick: 0.5 / viewer speed. Set with set_playback_speed().
 var tick_seconds := ENGINE_TICK
+## Player mode (PilotMode): >= 0 means a person drives him. The controller sets his position every frame; this is his speed
+## (m/s, picks the gait) and drive_move his travel direction (world space, picks the direction-aware gait).
+var drive_speed := -1.0
+var drive_move := Vector3.ZERO
+## Set by a controller playing a one-off clip on his model (PilotBody.play_override): the state machine leaves it alone.
+var held_clip := &""
+var _driven_from := Vector3.ZERO
 ## Set true by the viewer for a goal / round / match win; overrides everything but death and hit.
 var celebrating := false
 ## Splash / snow-kick particles at the feet in a weather patch. The viewer turns this off on the Low quality tier.
@@ -149,6 +157,8 @@ const RING_DRAIN := 0.9         # trailing HP drain, fraction of full HP per sec
 ## Ground ring (see ground_ring.gdshader): the viewer sets the screen-up direction, a distance-based scale and the
 ## followed soldier's emphasis.
 var ring_scale := 1.0
+## Off for the soldier a player-mode camera sits behind (his ring would fill the bottom of the screen).
+var show_ring := true
 var emphasised := false
 var _ring: MeshInstance3D
 var _ring_mat: ShaderMaterial
@@ -382,11 +392,15 @@ func push_snapshot(s: Dictionary) -> void:
 func _process(delta: float) -> void:
 	_elapsed += delta
 	var t := clampf(_elapsed / maxf(tick_seconds, 0.01), 0.0, 1.0)
-	var prev := position
-	position = _from.lerp(_to, t)
+	var prev := _driven_from if drive_speed >= 0.0 else position
+	if drive_speed >= 0.0:   # player mode: the controller placed him this frame
+		_driven_from = position
+		t = 0.0
+	else:
+		position = _from.lerp(_to, t)
 	var moved := position - prev
 	var inst := moved.length() / maxf(delta, 0.0001)
-	_speed = lerpf(_speed, inst if t < 1.0 else 0.0, 1.0 - exp(-14.0 * delta))
+	_speed = drive_speed if drive_speed >= 0.0 else lerpf(_speed, inst if t < 1.0 else 0.0, 1.0 - exp(-14.0 * delta))
 	_hit_left = maxf(_hit_left - delta, 0.0)
 	if _hit_left <= 0.0:
 		_hit_head = false
@@ -411,7 +425,9 @@ func _process(delta: float) -> void:
 		_kill_head = false
 	model.set_hint(_hint(sight))
 	var g := model as GltfSoldierModel
-	if g != null and standby != GltfSoldierModel.Standby.OFF and state in [SoldierModel.IDLE, SoldierModel.AIM] and not firing:
+	if held_clip != &"" and _alive:
+		pass   # the controller's clip plays on
+	elif g != null and standby != GltfSoldierModel.Standby.OFF and state in [SoldierModel.IDLE, SoldierModel.AIM] and not firing:
 		if g.standby() != standby:
 			g.set_standby(standby)
 	else:
@@ -531,7 +547,7 @@ func _hint(sight: Variant) -> Dictionary:
 		h["lean_side"] = side
 	else:
 		h["over"] = false
-	var mv := _to - _from
+	var mv := drive_move if drive_speed >= 0.0 else _to - _from
 	if _speed > RUN_SPEED_MIN and mv.length() > 0.01:
 		var l := b.inverse() * mv.normalized()
 		h["move"] = Vector2(l.x, l.z)
@@ -540,6 +556,7 @@ func _hint(sight: Variant) -> Dictionary:
 	if sight != null and _aiming:
 		var chest := Vector3((sight as Vector3).x, CHEST, (sight as Vector3).z) - (position + Vector3(0, CHEST * 0.9, 0))
 		h["aim"] = b.inverse() * chest
+	h["pitch"] = float(_snap.get("aim_pitch", 0.0)) if _alive else 0.0
 	return h
 
 
@@ -683,7 +700,7 @@ func _update_ring(delta: float) -> void:
 	_hp_trail = maxf(_hp, _hp_trail - delta * RING_DRAIN) if _hp_trail > _hp else _hp
 	var want := 1.0 if _alive else 0.0
 	_ring_alpha = move_toward(_ring_alpha, want, delta * (6.0 if _alive else 4.0))
-	_ring.visible = _ring_alpha > 0.01
+	_ring.visible = show_ring and _ring_alpha > 0.01
 	if not _ring.visible:
 		return
 	var pop := 1.0 + (0.3 * sin(PI * _spawn_left / SPAWN_TIME) if _spawn_left > 0.0 else 0.0)

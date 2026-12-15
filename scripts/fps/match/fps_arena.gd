@@ -39,7 +39,8 @@ var _built := false
 
 
 ## `opts` (all optional): arena3d (bool, draw with Arena3D), weather (Weather), home / away (team abbreviations),
-## team_colors (Array of 2 Colors), quality (Arena3D.Quality).
+## team_colors (Array of 2 Colors), quality (Arena3D.Quality), colliders_only (bool: just the colliders, no visuals, no
+## light, no nav mesh; for a scene that already draws the field, e.g. player mode in the franchise viewer).
 static func make(p_field: ArenaMap, opts := {}) -> FpsArena:
 	var a := FpsArena.new()
 	a.name = "FpsArena"
@@ -49,7 +50,11 @@ static func make(p_field: ArenaMap, opts := {}) -> FpsArena:
 
 
 func uses_arena3d() -> bool:
-	return bool(_opts.get("arena3d", false))
+	return bool(_opts.get("arena3d", false)) or colliders_only()
+
+
+func colliders_only() -> bool:
+	return bool(_opts.get("colliders_only", false))
 
 
 static func to3(p: Vector2, y := 0.0) -> Vector3:
@@ -100,6 +105,8 @@ func build() -> void:
 		_build_prop(p)
 	for s in field.cover_spots:
 		_cover3.append(to3(s))
+	if colliders_only():
+		return
 	_bake_nav()
 	if uses_arena3d():
 		_build_visuals()
