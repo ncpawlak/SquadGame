@@ -52,7 +52,9 @@ const GOOD_REP := 60.0
 const BOARD_PROGRESS := 3.0 / 6.0
 const CALL_SECS := 1.6
 const PARS := {&"dash": CombineScoring.DASH_PAR, &"cones": CombineScoring.CONE_PAR, &"sled": FpsSledDrill.PAR_TIME}
-const HELP := "WASD move   Shift sprint   Mouse look   E interact   Space drive the sled   Esc pause"
+const HELP := "WASD move (A/D turn while walking)   Shift sprint   Mouse look   E interact   Space drive the sled   Esc pause"
+## A/D while moving forward turns his heading (rad/s at full stick), so he steers without the mouse.
+const KEY_TURN := 2.4
 
 @export var spawn_npcs := true
 @export var seed_value := 2026
@@ -146,6 +148,7 @@ func tick(delta: float) -> void:
 		if _e_hold >= HOLD_SECS:
 			_e_down = false
 			approach_enter(true)
+	steer_turn(delta)
 	if body != null and not body.self_driven:
 		body.step(delta)
 		body.drive_actor()
@@ -247,7 +250,43 @@ func walked_in() -> bool:
 	return pos2().distance_to(e) < 2.5 and (pos2() - e).dot(CombineStations.inward(e)) < -0.4
 
 
+## A/D (left stick x) while moving forward turns his heading, so he can steer without the mouse (an unarmed
+## PilotBody only crabs sideways relative to the camera). Off on the dash and sled rails and in the stance.
+func steer_turn(delta: float) -> void:
+	if body == null or not body.controls_enabled or body.lock_movement or not can_turn():
+		return
+	var mv: Vector2 = body.script_input.get("move", Vector2.ZERO) if not body.script_input.is_empty() \
+		else Input.get_vector("fps_left", "fps_right", "fps_forward", "fps_back")
+	if mv.y < -0.1 and absf(mv.x) > 0.1:
+		body.yaw -= mv.x * KEY_TURN * delta
+
+
+## Free to turn: everywhere but the stance, the dash and the sled.
+func can_turn() -> bool:
+	if mode == Mode.BEAT or mode == Mode.CARD:
+		return false
+	if mode != Mode.REP or rep == null:
+		return true
+	return not rep.phase in [CombineGauntletRep.Phase.SET, CombineGauntletRep.Phase.DASH, CombineGauntletRep.Phase.SLED]
+
+
+## Wants the mouse captured for look (not paused, no card up).
+func wants_mouse() -> bool:
+	return body != null and body.capture_mouse and not paused and mode != Mode.CARD
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN and wants_mouse():
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
 func _input(event: InputEvent) -> void:
+	# A click anywhere takes the mouse back for look (before any HUD panel can swallow it).
+	if event is InputEventMouseButton and event.pressed and wants_mouse() \
+			and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		get_viewport().set_input_as_handled()
+		return
 	if not (event is InputEventKey) or event.echo:
 		return
 	var key := (event as InputEventKey).physical_keycode

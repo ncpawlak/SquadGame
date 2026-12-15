@@ -226,6 +226,41 @@ func test_slice_starts_unarmed_and_others_stay_shut() -> void:
 	s.queue_free()
 
 
+func test_slice_turns_while_walking() -> void:
+	var s := _slice()
+	var b := s.body
+	b.script_input = {"move": Vector2(0.7, -0.7), "sprint": false}
+	var y0 := b.yaw
+	_tick(s, 0.5)
+	check(b.yaw < y0 - 0.6, "W+D turns his heading right in the concourse (%.2f -> %.2f)" % [y0, b.yaw])
+	b.script_input = {"move": Vector2(0, -1), "sprint": false}
+	_tick(s, 0.3)
+	var heading := atan2(-b.velocity.x, -b.velocity.z)
+	check(absf(angle_difference(heading, b.yaw)) < 0.15, "and W then carries him along the new heading")
+	_enter(s)
+	_tick(s, 0.5)
+	check(s.mode == CombineGauntletSlice.Mode.ROAM and s.can_turn(), "inside, briefed and free to turn")
+	b.script_input = {"move": Vector2(0, -1), "sprint": false}
+	y0 = b.yaw
+	for i in 15:
+		b.look(Vector2(20, 0))
+		s.tick(DT)
+	check(b.yaw < y0 - 0.3, "mouse look turns him while walking inside the Gauntlet")
+	b.script_input = {"move": Vector2(-0.7, -0.7), "sprint": false}
+	y0 = b.yaw
+	_tick(s, 0.5)
+	check(b.yaw > y0 + 0.5, "W+A turns him left inside")
+	b.script_input = {}
+	s.teleport(s.anchor2("start_mark"))
+	_tick(s, 0.1)
+	s.interact()
+	b.script_input = {"move": Vector2(1, 0), "sprint": false}
+	y0 = b.yaw
+	_tick(s, 0.3)
+	check(not s.can_turn() and is_equal_approx(b.yaw, y0), "no keyboard turn in the stance")
+	s.queue_free()
+
+
 func test_enter_seals_doors_and_the_try_is_spent_at_go() -> void:
 	var s := _slice()
 	_enter(s)
