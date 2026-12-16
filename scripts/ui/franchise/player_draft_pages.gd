@@ -1,8 +1,8 @@
 class_name PlayerDraftPages
 extends RefCounted
 ## Player mode phase 3 (#101): the draft screens. `report` is the scouting report and projected pick, `night` is the
-## live pick-by-pick reveal, `offers` is where an undrafted player picks a Green Team deal, `landing` is where the
-## career begins. The rules live in PlayerDraft.
+## live pick-by-pick reveal, `landing` is the rookie contract and where the career begins (an undrafted player goes
+## to FreeAgentPages first). The rules live in PlayerDraft.
 
 static func _frame(title: String, subtitle: String) -> Array:
 	var root := VBoxContainer.new()
@@ -83,34 +83,6 @@ static func report(season: Season, on_enter: Callable) -> Control:
 ## The animated playback of `res` (PlayerDraft.run's result). See DraftNightStage.
 static func night(season: Season, res: Dictionary, on_done: Callable) -> Control:
 	return DraftNightStage.make(season, res, on_done)
-
-# --- undrafted offers ------------------------------------------------------------------------
-
-static func offers(season: Season, on_signed: Callable) -> Control:
-	var f := _frame("UNDRAFTED", "")
-	var root: VBoxContainer = f[1]
-	root.name = "DraftOffers"
-	root.add_child(UiKit.display(_who(season), 22, FrontEnd.CAREER))
-	var salary := Contracts.green_salary_for(season.player)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 18)
-	root.add_child(row)
-	for t in PlayerDraft.undrafted_offers(season):
-		var card := FrontEnd.glass(20)
-		card.custom_minimum_size = Vector2(320, 240)
-		var v := VBoxContainer.new()
-		v.add_theme_constant_override("separation", 6)
-		card.add_child(v)
-		v.add_child(UiKit.team_logo(t, 64))
-		v.add_child(UiKit.display(t.name.to_upper(), 24, Color.WHITE, true))
-		v.add_child(UiKit.label("Team OVR %d" % t.team_ovr(), 15, UiKit.MUTED))
-		v.add_child(UiKit.label("Green Team deal: %s" % Contracts.money(salary), 15, UiKit.TEXT))
-		v.add_child(UiKit.action_button("Sign with them", func():
-			var err := PlayerDraft.sign_undrafted(season, t)
-			if err == "":
-				on_signed.call(), 18))
-		row.add_child(card)
-	return f[0]
 
 
 # --- contract (landing) -----------------------------------------------------------------

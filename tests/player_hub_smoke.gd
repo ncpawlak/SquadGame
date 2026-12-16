@@ -37,8 +37,8 @@ func _init() -> void:
 	season.player_combine_done = true
 	PlayerDraft.begin(season)
 	PlayerDraft.run(season)
-	if season.player_draft_state == PlayerDraft.STATE_OFFERS:
-		PlayerDraft.sign_undrafted(season, PlayerDraft.undrafted_offers(season)[0])
+	if PlayerFreeAgency.is_free_agent(season):
+		PlayerFreeAgency.sign_best(season)
 	app.season = season
 	app.show_player_landing()
 	await process_frame

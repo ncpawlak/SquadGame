@@ -255,14 +255,28 @@ func show_draft_report() -> void:
 
 func show_draft_night() -> void:
 	var res := PlayerDraft.run(season)
-	_set_screen(PlayerDraftPages.night(season, res, _after_draft_night))
+	_set_screen(PlayerDraftPages.night(season, res, func(): (show_free_agency if PlayerFreeAgency.is_free_agent(season) else show_player_landing).call()))
 
 
-func _after_draft_night() -> void:
-	if season.player_draft_state == PlayerDraft.STATE_OFFERS:
-		_set_screen(PlayerDraftPages.offers(season, show_player_landing))
+## Player mode, undrafted: the free agency hub (train, work out, wait for an offer) until he signs, or Career Over
+## once he is still unsigned when year 2's season starts (Main menu or a new career).
+func show_free_agency() -> void:
+	if PlayerFreeAgency.is_over(season):
+		_set_screen(FreeAgentPages.career_over(season, show_title, show_career_start))
 	else:
-		show_player_landing()
+		_set_screen(FreeAgentPages.hub(season, _fa_sim_week, show_player_landing, show_free_agency))
+
+
+## Free agency: the league plays a week (or an offseason step) without him, he trains, then autosave and redraw.
+func _fa_sim_week() -> void:
+	var ls := LoadingScreen.make(null, "Free agency", "")
+	add_child(ls)
+	await ls.step("Around the league", 0.2, 1.0)
+	PlayerFreeAgency.advance(season)
+	var err := SaveSystem.autosave(season)
+	ls.queue_free()
+	show_free_agency()
+	if err != "": toast("Autosave failed: " + err)
 
 
 ## Where the career begins; the button opens the hub on Week 1.
@@ -673,9 +687,14 @@ func load_franchise(slot: int) -> void:
 	await ls.step("Opening your front office", 0.9, 1.0)
 	season = loaded
 	season.settings.apply()
-	show_hub()
+	PlayerFreeAgency.normalize(season)
+	if PlayerFreeAgency.is_free_agent(season) or PlayerFreeAgency.is_over(season):
+		show_free_agency()
+	else:
+		show_hub()
 	ls.queue_free()
-	toast("Loaded %s %d." % [loaded.user_team().name, loaded.year])
+	var team := loaded.user_team()
+	toast("Loaded %s %d." % [team.name if team != null else "free agency", loaded.year])
 
 
 func show_hub() -> void:

@@ -125,29 +125,154 @@ func test_a_strong_player_is_drafted_and_lands() -> void:
 	check(PlayerDraft.story(s) != "", "no story")
 
 
-func test_a_weak_player_goes_undrafted_and_picks_a_team() -> void:
+## An undrafted player on the market (seed 2027, floor-level combine).
+func _free_agent(seed_value := 2027) -> Season:
+	var s := _season(seed_value, 0.0)
+	PlayerDraft.begin(s)
+	PlayerDraft.run(s)
+	return s
+
+
+func test_a_weak_player_goes_undrafted_into_free_agency() -> void:
 	var s := _season(2027, 0.0)
 	PlayerDraft.begin(s)
 	var res := PlayerDraft.run(s)
 	check(res["pick"] == 0 and res["team"] == null, "a floor-level combine should go undrafted")
-	check(s.player_draft_state == PlayerDraft.STATE_OFFERS, "should be choosing offers")
-	check(s.player_team == null, "no club yet")
-	var offers := PlayerDraft.undrafted_offers(s)
-	check(offers.size() == PlayerDraft.OFFERS, "wrong offer count")
-	var seen := {}
-	for t in offers:
-		seen[t] = true
-	check(seen.size() == offers.size(), "duplicate offers")
-	check(PlayerDraft.sign_undrafted(s, s.league.teams[0] if not offers.has(s.league.teams[0]) else s.league.teams[1]) != "" or offers.size() == s.league.teams.size(), "signed with a team that made no offer")
-	check(s.player_team == null, "a refused signing must not land him")
-	var err := PlayerDraft.sign_undrafted(s, offers[1])
+	check(PlayerFreeAgency.is_free_agent(s), "should be a free agent, state %s" % s.player_draft_state)
+	check(s.player_team == null and s.user_team() == null, "no club yet")
+	for t in s.league.teams:
+		check(not t.org().has(s.player), "he is in the %s org" % t.abbrev)
+		check(not t.user_controlled, "%s is user-controlled" % t.abbrev)
+	check(not s.league.free_agents.has(s.player), "he must stay out of the league pool (AI clubs never sign him)")
+	check(s.past_drafts.has(s.player_draft) and s.player.player_controlled, "the class did not settle")
+	check((s.player_fa["workouts"] as Array).size() == PlayerFreeAgency.WORKOUTS, "no workouts offered")
+	check(PlayerDraft.story(s).contains("free agent"), "story still talks about offers")
+
+
+func test_free_agency_is_reproducible() -> void:
+	var a := _free_agent()
+	var b := _free_agent()
+	for i in 6:
+		var wa: String = a.player_fa["workouts"][0]
+		PlayerFreeAgency.work_out(a, wa)
+		PlayerFreeAgency.work_out(b, b.player_fa["workouts"][0])
+		PlayerFreeAgency.advance(a)
+		PlayerFreeAgency.advance(b)
+	check(JSON.stringify(a.player_fa) == JSON.stringify(b.player_fa), "same seed, different free agency")
+	check(int(a.player_fa["weeks"]) == 6 and int(a.player_fa["tryouts"]) == 6, "weeks/tryouts not counted")
+
+
+func test_free_agency_training_can_raise_ovr() -> void:
+	var s := _free_agent()
+	var p := s.player
+	p.plan = {WeeklyPlan.PRACTICE: WeeklyPlan.WEEK_MAX}
+	var ovr0 := p.best_ovr()
+	var spent := 0
+	for i in 10:
+		PlayerFreeAgency.advance(s)
+		for g in Stats.UPGRADABLE_GROUPS:
+			while PlayerFreeAgency.upgrade(s, g) == "":
+				spent += 1
+	check(spent > 0, "ten weeks of practice earned no affordable upgrade")
+	check(p.best_ovr() > ovr0, "spending skill points did not raise OVR (%d -> %d)" % [ovr0, p.best_ovr()])
+
+
+func test_an_offer_can_be_declined_or_signed() -> void:
+	var s := _free_agent()
+	var fa := s.player_fa
+	var abbrevs: Array = s.league.teams.map(func(t: Team): return t.abbrev)
+	fa["interest"][abbrevs[0]] = PlayerFreeAgency.OFFER_AT
+	fa["interest"][abbrevs[1]] = PlayerFreeAgency.OFFER_AT
+	PlayerFreeAgency._make_offers(s)
+	check((fa["offers"] as Array).size() == 2, "two clubs at the bar should offer, got %d" % (fa["offers"] as Array).size())
+	check(PlayerFreeAgency.accept(s, abbrevs[2]) != "", "signed with a club that made no offer")
+	check(PlayerFreeAgency.decline(s, abbrevs[0]) == "", "decline failed")
+	check((fa["declined"] as Array).has(abbrevs[0]) and PlayerFreeAgency.is_free_agent(s), "decline should keep him on the market")
+	check(PlayerFreeAgency.accept(s, abbrevs[0]) != "", "a declined offer must be gone")
+	var team := s.league.team_by_abbrev(abbrevs[1])
+	var err := PlayerFreeAgency.accept(s, abbrevs[1])
 	check(err == "", "signing failed: %s" % err)
-	check(s.player_team == offers[1] and offers[1].green_team.has(s.player), "not on the Green Team")
-	check(s.player_draft_state == PlayerDraft.STATE_DONE and s.user_team() == offers[1], "not done or not the user's team")
+	check(s.player_draft_state == PlayerDraft.STATE_DONE and s.user_team() == team, "not landed")
+	check(team.green_team.has(s.player) and s.player.contract != null and s.player.contract.green, "not on a Green Team deal")
+	check(team.green_team.size() <= Team.GREEN_SIZE, "green team over the limit")
 	check(s.player_pick == 0, "pick should stay 0")
-	check(offers[1].green_team.size() <= Team.GREEN_SIZE, "green team over the limit")
-	check(offers[1].green_team.has(s.player), "he was cut by the trim")
-	check(PlayerDraft.sign_undrafted(s, offers[0]) != "", "a second signing must be refused")
+	check(PlayerFreeAgency.accept(s, abbrevs[1]) != "", "a second signing must be refused")
+
+
+func test_offers_expire() -> void:
+	var s := _free_agent()
+	var a: String = s.league.teams[0].abbrev
+	s.player_fa["interest"][a] = PlayerFreeAgency.OFFER_AT
+	PlayerFreeAgency._make_offers(s)
+	for i in PlayerFreeAgency.OFFER_WEEKS:
+		PlayerFreeAgency.advance(s)
+	check(PlayerFreeAgency._offer_from(s.player_fa, a).is_empty(), "the offer should have expired")
+	check(float(s.player_fa["interest"][a]) < PlayerFreeAgency.OFFER_AT, "an expired club should cool off")
+
+
+func test_unsigned_by_year_two_ends_the_career() -> void:
+	var s := _free_agent()
+	var start := s.year
+	var xp_before := s.player.xp
+	var age_before := s.player.age
+	var guard := 0
+	while PlayerFreeAgency.is_free_agent(s) and guard < 80:
+		guard += 1
+		s.player_fa["offers"] = []   # he turns everything down
+		for k in s.player_fa["interest"]:
+			s.player_fa["interest"][k] = 0.0
+		PlayerFreeAgency.advance(s)
+	check(PlayerFreeAgency.is_over(s), "should be career over after %d steps, state %s" % [guard, s.player_draft_state])
+	check(s.year == start + 1 and s.phase != Season.PHASE_OFFSEASON, "the deadline is year 2's season")
+	check(s.player.retired_year == s.year and s.player.contract == null, "not retired")
+	check(s.retirements.any(func(r): return r["soldier"] == s.player and r["reason"] == Retirement.REASON_UNSIGNED), "no retirement record")
+	check(s.player.age > age_before, "he should have aged a year")
+	check(s.player.xp != xp_before or s.player.best_ovr() >= int(s.player_fa["peak"]) - 5, "he never trained")
+	check(PlayerFreeAgency.advance(s).is_empty() and PlayerFreeAgency.is_over(s), "advance after the end is a no-op")
+
+
+func test_a_long_free_agency_can_end_either_way() -> void:
+	# The model on its own (workouts every week, no declines): a floor player may or may not sign, but a good one should.
+	var good := _season(2030, 0.45)
+	PlayerDraft.begin(good)
+	PlayerDraft.run(good)
+	if not PlayerFreeAgency.is_free_agent(good):
+		return
+	var guard := 0
+	while PlayerFreeAgency.is_free_agent(good) and (good.player_fa["offers"] as Array).is_empty() and guard < 40:
+		guard += 1
+		for w in good.player_fa["workouts"].duplicate():
+			PlayerFreeAgency.work_out(good, w)
+		if (good.player_fa["offers"] as Array).is_empty():
+			PlayerFreeAgency.advance(good)
+	check(not (good.player_fa["offers"] as Array).is_empty(), "a near-draftable free agent never got an offer in %d weeks" % guard)
+
+
+func test_free_agency_survives_save() -> void:
+	var s := _free_agent()
+	PlayerFreeAgency.work_out(s, s.player_fa["workouts"][0])
+	PlayerFreeAgency.advance(s)
+	var text := SaveSystem.to_text(s)
+	var loaded := SaveSystem.from_text(text)
+	check(loaded != null, "from_text returned null")
+	if loaded == null:
+		return
+	check(PlayerFreeAgency.is_free_agent(loaded) and loaded.player_team == null, "free agency lost")
+	check(JSON.stringify(loaded.player_fa) == JSON.stringify(s.player_fa), "free agency state changed")
+	PlayerFreeAgency.advance(s)
+	PlayerFreeAgency.advance(loaded)
+	check(JSON.stringify(loaded.player_fa) == JSON.stringify(s.player_fa), "a loaded save plays out differently")
+
+
+func test_a_legacy_offers_save_moves_into_free_agency() -> void:
+	var s := _season(2027, 0.0)
+	PlayerDraft.begin(s)
+	s.player_draft.sim_to_end()
+	s.player_draft_state = PlayerDraft.STATE_OFFERS
+	check(PlayerFreeAgency.normalize(s), "normalize should act on an offers save")
+	check(PlayerFreeAgency.is_free_agent(s) and s.past_drafts.has(s.player_draft), "not moved into free agency")
+	check(not PlayerFreeAgency.normalize(s), "normalize must be idempotent")
+	check(PlayerFreeAgency.sign_best(s) == "" and s.user_team() != null, "sign_best should land him")
 
 
 func test_the_draft_is_reproducible() -> void:
