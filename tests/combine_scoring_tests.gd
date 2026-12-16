@@ -259,7 +259,7 @@ func test_field_is_deterministic_per_seed() -> void:
 func test_npc_scores_track_ratings() -> void:
 	var f := CombineField.build(5, 31)
 	for n in f.npcs:
-		check(n["station_scores"].size() == 5, "npc has all stations")
+		check(n["station_scores"].size() == CombineDay.BOARD_ORDER.size(), "npc has all stations")
 		for s in n["station_scores"]:
 			var v: float = n["station_scores"][s]
 			check(v >= 0.0 and v <= 100.0, "score out of range")
@@ -277,7 +277,7 @@ func test_round_for_value_and_posting_progress() -> void:
 	check(f.round_for_value(-999.0) == CombineField.UNDRAFTED, "nothing goes undrafted")
 	check(f.round_for_value(f.class_values[f.picks_per_round + 1]) == 2, "pick 22 goes round 2")
 	var n: Dictionary = f.npcs[0]
-	check(CombineField.posted(n, 1.0).size() == 5, "all posted at end of day")
+	check(CombineField.posted(n, 1.0).size() == CombineDay.BOARD_ORDER.size(), "all posted at end of day")
 	check(CombineField.posted(n, 0.0).size() <= 1, "at most one posted at open")
 	check(CombineField.round_text(CombineField.UNDRAFTED) == "Undrafted" and CombineField.round_text(2) == "Rd 2", "round text")
 

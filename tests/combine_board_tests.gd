@@ -145,8 +145,8 @@ func test_text_helpers() -> void:
 
 func test_columns_for() -> void:
 	var cols := CombineBoard.columns_for([{"per_station": {&"ruck": 50.0}}, {"per_station": {"zipline": 3.0}}])
-	check(cols.size() == 7, "five defaults + unknowns in first-seen order: %s" % [cols])
-	check(cols[5] == &"ruck" and cols[6] == &"zipline", "unknowns after the walking order: %s" % [cols])
+	check(cols.size() == 7, "six defaults + unknowns: %s" % [cols])
+	check(cols[3] == &"ruck" and cols[6] == &"zipline", "ruck after the Gauntlet, unknowns last: %s" % [cols])
 
 
 func test_jumbotron_player_beyond_max_rows() -> void:
@@ -161,7 +161,7 @@ func test_jumbotron_player_beyond_max_rows() -> void:
 	check(j.player_index == rows.size() - 1, "player is last, got %d" % j.player_index)
 	check(j.shown.size() == 7 and j.shown[5] == -1 and j.shown[6] == j.player_index, "top 5, ..., player: %s" % [j.shown])
 	check(j.player_row != null and j.proj_label.text == "Undrafted", "player row built with his range: %s" % j.proj_label.text)
-	check(j.subtitle_label.text == "32 prospects - 3 of 5 stations complete", "subtitle: %s" % j.subtitle_label.text)
+	check(j.subtitle_label.text == "32 prospects - 3 of 6 stations complete", "subtitle: %s" % j.subtitle_label.text)
 	j.free()
 
 
