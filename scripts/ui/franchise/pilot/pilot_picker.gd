@@ -30,6 +30,7 @@ var use_3d := true
 ## The GM's outfit picks (TeamKit.picked_outfits), so the five wear what they will wear in the match.
 var picks: Dictionary = {}
 var selected := -1
+var hovered := -1
 var cards: Array = []   # PanelContainer per man, in order()
 var go_button: Button
 var back_button: Button
@@ -173,7 +174,8 @@ func _card(sid: StringName, so: Soldier, idx: int) -> PanelContainer:
 	p.name = "Card_" + so.tag()
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p.mouse_filter = Control.MOUSE_FILTER_STOP
-	p.mouse_entered.connect(func() -> void: select(idx))   # hover picks him; the old card leaves an afterimage
+	p.mouse_entered.connect(func() -> void: hover(idx))
+	p.mouse_exited.connect(func() -> void: unhover(idx))
 	p.gui_input.connect(func(e: InputEvent) -> void:
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 			if e.double_click:
@@ -250,16 +252,31 @@ func select(i: int) -> void:
 	selected = i
 	_refresh()
 	if old >= 0 and old != i:
-		_afterimage(cards[old])
+		_afterimage(cards[old], _plate(true))
 
 
-## The old card's gold plate fades and shrinks away as the selection moves on (UiKit._hook_unselect's afterimage).
-func _afterimage(card: Control) -> void:
+## Mouse over a card: a lighter plate (a click selects him); leaving it fades the plate out as an afterimage.
+func hover(i: int) -> void:
+	hovered = i
+	_refresh()
+
+
+func unhover(i: int) -> void:
+	if hovered != i:
+		return
+	hovered = -1
+	_refresh()
+	if i != selected and i < cards.size():
+		_afterimage(cards[i], _plate(false, true))
+
+
+## A card's plate fades and shrinks away (UiKit._hook_unselect's afterimage): the old selection, or a card the mouse left.
+func _afterimage(card: Control, sb: StyleBox) -> void:
 	if Fx.is_reduced() or not card.is_inside_tree() or card.size.x < 2.0:
 		return
 	var g := Panel.new()
 	g.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	g.add_theme_stylebox_override("panel", _plate(true))
+	g.add_theme_stylebox_override("panel", sb)
 	g.set_anchors_preset(Control.PRESET_FULL_RECT)
 	g.z_index = 1
 	card.add_child(g)
@@ -270,7 +287,9 @@ func _afterimage(card: Control) -> void:
 	tw.chain().tween_callback(g.queue_free)
 
 
-func _plate(on: bool) -> StyleBox:
+func _plate(on: bool, hot := false) -> StyleBox:
+	if hot and not on:
+		return UiKit.flat(Color(0.07, 0.085, 0.13, 0.95), 8, 2, Color(1, 1, 1, 0.45))
 	return UiKit.flat(Color(0.08, 0.1, 0.16, 0.96) if on else Color(0.04, 0.05, 0.08, 0.92), 8, 3 if on else 1,
 		UiKit.GOLD if on else Color(1, 1, 1, 0.12))
 
@@ -323,7 +342,7 @@ func _input(event: InputEvent) -> void:
 
 func _refresh() -> void:
 	for i in cards.size():
-		(cards[i] as PanelContainer).add_theme_stylebox_override("panel", _plate(i == selected))
+		(cards[i] as PanelContainer).add_theme_stylebox_override("panel", _plate(i == selected, i == hovered))
 	if go_button == null:
 		return
 	var so := selected_soldier()
