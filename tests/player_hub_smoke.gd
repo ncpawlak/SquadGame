@@ -44,7 +44,7 @@ func _init() -> void:
 	await process_frame
 	var begin: Button = null
 	for b in app.screen.find_children("*", "Button", true, false):
-		if b.text == "Begin your rookie season":
+		if b.text == "Sign and report to camp":
 			begin = b
 	_check(begin != null, "landing has a begin button")
 	begin.pressed.emit()

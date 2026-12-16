@@ -4,11 +4,6 @@ extends RefCounted
 ## live pick-by-pick reveal, `offers` is where an undrafted player picks a Green Team deal, `landing` is where the
 ## career begins. The rules live in PlayerDraft.
 
-const REVEAL_SECS := 0.09
-const SUSPENSE_SECS := 0.55
-const SUSPENSE_PICKS := 3
-
-
 static func _frame(title: String, subtitle: String) -> Array:
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 14)
@@ -85,99 +80,9 @@ static func report(season: Season, on_enter: Callable) -> Control:
 
 # --- draft night -----------------------------------------------------------------------------
 
-## The live reveal of `res` (PlayerDraft.run's result): picks appear one at a time, slower just before yours.
+## The animated playback of `res` (PlayerDraft.run's result). See DraftNightStage.
 static func night(season: Season, res: Dictionary, on_done: Callable) -> Control:
-	var f := _frame("DRAFT NIGHT", "")
-	var root: VBoxContainer = f[1]
-	root.name = "DraftNight"
-	var picks: Array = res["picks"]
-	var mine: int = int(res["pick"])
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	var glass := FrontEnd.glass(16)
-	glass.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	glass.add_child(scroll)
-	root.add_child(glass)
-	var list := VBoxContainer.new()
-	list.add_theme_constant_override("separation", 3)
-	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(list)
-	var foot := HBoxContainer.new()
-	foot.add_theme_constant_override("separation", 20)
-	root.add_child(foot)
-
-	var st := {"i": 0, "done": false}
-	var timer := Timer.new()
-	timer.one_shot = false
-	timer.wait_time = REVEAL_SECS
-	root.add_child(timer)
-
-	var show_row := func(row: Dictionary):
-		var q: Prospect = row["prospect"]
-		var is_me: bool = q.soldier == season.player
-		var h := HBoxContainer.new()
-		h.add_theme_constant_override("separation", 12)
-		var no := UiKit.label("%d." % row["pick"], 17, UiKit.GOLD if is_me else UiKit.MUTED)
-		no.custom_minimum_size.x = 44
-		h.add_child(no)
-		var tm := UiKit.label(String(row["team"].abbrev), 17, row["team"].color.lightened(0.35))
-		tm.custom_minimum_size.x = 60
-		h.add_child(tm)
-		var nm := UiKit.label(q.soldier.full_name() if not is_me else "%s  (YOU)" % q.soldier.full_name(), 17, Color.WHITE if is_me else UiKit.TEXT)
-		nm.custom_minimum_size.x = 300
-		h.add_child(nm)
-		h.add_child(UiKit.label(String(Scheme.ROLE_NAMES[q.listed_role]), 15, UiKit.MUTED))
-		if is_me:
-			var pc := PanelContainer.new()
-			pc.add_theme_stylebox_override("panel", UiKit.flat(Color(UiKit.GOLD, 0.2), 6, 2, UiKit.GOLD))
-			pc.add_child(h)
-			list.add_child(pc)
-		else:
-			list.add_child(h)
-		scroll.scroll_vertical = 1000000
-
-	var finish := func():
-		if st["done"]:
-			return
-		st["done"] = true
-		timer.stop()
-		for c in foot.get_children():
-			c.queue_free()
-		foot.add_child(UiKit.display("SELECTED" if mine > 0 else "UNDRAFTED", 40, UiKit.GOLD if mine > 0 else UiKit.BAD, true))
-		var msg := UiKit.label(PlayerDraft.story(season), 18, UiKit.TEXT)
-		msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		msg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		msg.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		foot.add_child(msg)
-		var go := UiKit.primary_button("Continue", on_done, 22)
-		go.custom_minimum_size = Vector2(240, 52)
-		foot.add_child(go)
-
-	var step := func():
-		if st["done"]:
-			return
-		if st["i"] >= picks.size():
-			finish.call()
-			return
-		var row: Dictionary = picks[st["i"]]
-		show_row.call(row)
-		st["i"] += 1
-		if mine > 0 and row["pick"] == mine:
-			finish.call()
-			return
-		var until: int = mine - st["i"]
-		timer.wait_time = SUSPENSE_SECS if (mine > 0 and until >= 0 and until < SUSPENSE_PICKS) else REVEAL_SECS
-
-	timer.timeout.connect(step)
-	var skip := UiKit.button("Skip to my pick", func():
-		while not st["done"]:
-			step.call(), 18)
-	skip.custom_minimum_size = UiKit.NAV_SECONDARY_SIZE
-	foot.add_child(skip)
-	timer.autostart = true
-	return f[0]
-
+	return DraftNightStage.make(season, res, on_done)
 
 # --- undrafted offers ------------------------------------------------------------------------
 
@@ -208,39 +113,111 @@ static func offers(season: Season, on_signed: Callable) -> Control:
 	return f[0]
 
 
-# --- landing --------------------------------------------------------
+# --- contract (landing) -----------------------------------------------------------------
 
+## Rookie deal + player card after the draft (or after signing as a free agent). The Green Team deal is what
+## Contracts/GreenTeam already do: up to GreenTeam.MAX_SEASONS seasons at the slot salary, no option.
 static func landing(season: Season, on_continue: Callable) -> Control:
 	var team := season.player_team
-	var s := season.player
-	var page := VBoxContainer.new()
-	page.name = "DraftLanding"
-	var root := HBoxContainer.new()
-	root.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	root.add_theme_constant_override("separation", 70)
-	page.add_child(root)
-	var shell := FrontEnd.backdrop_wrap(FrontEnd.margin(page, 80, 60))
-	var crest := FrontEnd.team_accent(team.abbrev)
-	var art := FrontEnd.disc_art(crest, UiKit.logo_tex(team.abbrev), 380, false)
-	art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	root.add_child(art)
-	var col := VBoxContainer.new()
-	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	col.add_theme_constant_override("separation", 6)
-	root.add_child(col)
-	col.add_child(UiKit.display("YOUR CAREER BEGINS", 24, FrontEnd.CAREER))
-	col.add_child(UiKit.display(team.name.to_upper(), 76, Color.WHITE, true))
-	col.add_child(UiKit.display(_who(season), 24, UiKit.TEXT))
-	var how := "Drafted with pick %d" % season.player_pick if season.player_pick > 0 else "Signed as an undrafted free agent"
-	var pad := Control.new()
-	pad.custom_minimum_size.y = 10
-	col.add_child(pad)
-	col.add_child(UiKit.label("%s  ·  Green Team deal: %s" % [how, Contracts.money(s.contract.salary)], 20, UiKit.MUTED))
-	var pad2 := Control.new()
-	pad2.custom_minimum_size.y = 30
-	col.add_child(pad2)
-	var go := UiKit.primary_button("Begin your rookie season", on_continue, 24)
-	go.custom_minimum_size = Vector2(380, 58)
-	page.add_child(UiKit.nav_footer(go))
+	var root := VBoxContainer.new()
+	root.name = "DraftLanding"
+	root.add_theme_constant_override("separation", 14)
+	var shell := FrontEnd.backdrop_wrap(FrontEnd.margin(root, 40, 28))
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 16)
+	root.add_child(top)
+	top.add_child(UiKit.team_logo(team, 72))
+	top.add_child(FrontEnd.title_block("WELCOME TO THE %s" % team.name.to_upper(), "YOUR ROOKIE DEAL", UiKit.accent_of(team), 44))
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 16)
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(cols)
+	cols.add_child(_card_panel(season))
+	cols.add_child(_contract_panel(season))
+	cols.add_child(_start_panel(season))
+	var go := UiKit.primary_button("Sign and report to camp", on_continue, 22)
+	go.custom_minimum_size = Vector2(360, 54)
+	root.add_child(UiKit.nav_footer(go))
 	return shell
+
+
+static func _card_panel(season: Season) -> Control:
+	var s := season.player
+	var team := season.player_team
+	var l := FrontEnd.glass(20)
+	l.custom_minimum_size.x = 420
+	var lv := VBoxContainer.new()
+	lv.add_theme_constant_override("separation", 10)
+	l.add_child(lv)
+	var pc := CenterContainer.new()
+	lv.add_child(pc)
+	pc.add_child(Portrait.new(s, 200, UiKit.GOLD, team))
+	var nm := UiKit.display("%s \"%s\" %s" % [s.first_name, s.callsign, s.last_name], 28, Color.WHITE, true)
+	nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lv.add_child(nm)
+	var arch := season.player_archetype
+	lv.add_child(UiKit.label("%s  ·  %s  ·  Age %d" % [Archetypes.find(arch)["name"], Scheme.ROLE_NAMES[Archetypes.role_of(arch)], s.age], 17, UiKit.MUTED))
+	var how := "Signed as an undrafted free agent"
+	if season.player_pick > 0:
+		var per := maxi(1, season.player_draft.order.size() / Draft.ROUNDS) if season.player_draft != null else Season.TEAM_COUNT
+		how = "Drafted %s overall  ·  Round %d" % [UiKit.ordinal(season.player_pick), (season.player_pick - 1) / per + 1]
+	lv.add_child(UiKit.label(how, 17, UiKit.GOOD))
+	var story := s.backstory if s.backstory != &"" else Backstory.DEFAULT
+	lv.add_child(UiKit.label("Dev  %s  (%s)" % [Soldier.dev_stars(s.dev), Backstory.story_name(story)], 17, UiKit.GOLD))
+	lv.add_child(UiKit.label("OVR %d" % s.best_ovr(), 22, UiKit.ovr_color(s.best_ovr())))
+	return l
+
+
+static func _contract_panel(season: Season) -> Control:
+	var s := season.player
+	var mid := FrontEnd.glass(20)
+	mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var mv := VBoxContainer.new()
+	mv.name = "Contract"
+	mv.add_theme_constant_override("separation", 10)
+	mid.add_child(mv)
+	mv.add_child(UiKit.display("CONTRACT", 22, FrontEnd.CAREER, true))
+	var rows := [["Team", season.player_team.name], ["Length", "%d seasons (Green Team rookie deal)" % GreenTeam.MAX_SEASONS],
+		["Salary", "%s / season" % Contracts.money(s.contract.salary)], ["Option", "None"],
+		["Role", "Green Team: earn your call-up to the main roster"]]
+	for row in rows:
+		var h := HBoxContainer.new()
+		var k := UiKit.label(row[0], 17, UiKit.MUTED)
+		k.custom_minimum_size.x = 150
+		h.add_child(k)
+		h.add_child(UiKit.label(row[1], 17, UiKit.TEXT))
+		mv.add_child(h)
+	mv.add_child(UiKit.display("STARTING RATINGS", 22, FrontEnd.CAREER, true))
+	for g in PlayerCreate.STAT_GROUPS:
+		var row2 := HBoxContainer.new()
+		var gl := UiKit.label(String(Stats.GROUP_LABELS[g]), 15, UiKit.MUTED)
+		gl.custom_minimum_size.x = 120
+		row2.add_child(gl)
+		for stat in Stats.GROUPS[g]:
+			var v2 := s.get_stat(stat)
+			var cell := UiKit.label("%s %d" % [Stats.ABBREV[stat], v2], 16, UiKit.ovr_color(v2))
+			cell.custom_minimum_size.x = 92
+			row2.add_child(cell)
+		mv.add_child(row2)
+	return mid
+
+
+static func _start_panel(season: Season) -> Control:
+	var s := season.player
+	var story := s.backstory if s.backstory != &"" else Backstory.DEFAULT
+	var r := FrontEnd.glass(20)
+	r.custom_minimum_size.x = 400
+	var rv := VBoxContainer.new()
+	rv.add_theme_constant_override("separation", 10)
+	r.add_child(rv)
+	rv.add_child(UiKit.display("YOUR START", 22, FrontEnd.CAREER, true))
+	rv.add_child(UiKit.display(Backstory.story_name(story).to_upper(), 30, Color.WHITE, true))
+	if season.player_prospect != null:
+		var line := UiKit.label(PlayerDraft.story(season), 16, UiKit.TEXT)
+		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rv.add_child(line)
+	for fx in Backstory.effects(story):
+		var ll := UiKit.label("• " + String(fx[0]), 16, UiKit.GOOD if int(fx[1]) > 0 else (UiKit.BAD if int(fx[1]) < 0 else UiKit.TEXT))
+		ll.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rv.add_child(ll)
+	return r

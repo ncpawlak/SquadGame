@@ -176,3 +176,9 @@ func test_draft_state_survives_save() -> void:
 		check(loaded.player_team != null and loaded.league.teams.has(loaded.player_team), "player team is not the league's team object")
 		check(loaded.player_team.green_team.has(loaded.player), "player not on the loaded team")
 	check(loaded.player_prospect != null and loaded.player_prospect.soldier == loaded.player, "prospect lost its soldier")
+
+
+func test_draft_night_beats_skip_to_the_players_pick() -> void:
+	check(DraftNightStage.beats(60, 13) == [1, 2, 3, 0, 11, 12, 13], "mid first round: top 3, skip, lead-in, his pick")
+	check(DraftNightStage.beats(60, 4) == [1, 2, 3, 4], "an early pick plays straight through")
+	check(DraftNightStage.beats(60, 0) == [1, 2, 3, 0, 59, 60], "undrafted: top 3, skip, the last picks")
