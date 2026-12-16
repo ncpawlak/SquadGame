@@ -15,23 +15,28 @@ enum State { HIDE, PEEK, MOVE, DOWN }
 const RATING := 50
 const MAX_HP := 100.0
 ## Sim round damage per hit on the recruit.
-const DAMAGE := 12.0
+const DAMAGE := 10.0
 ## Hit chance per round at point blank and how it falls off with range (50-rated aim error).
-const HIT_CLOSE := 0.42
-const HIT_FAR := 0.12
+const HIT_CLOSE := 0.34
+const HIT_FAR := 0.09
 const HIT_FAR_M := 45.0
 ## Seconds from seeing the recruit to the first round.
-const REACTION := 0.55
-## Full-auto: a peek empties a burst of BURST rounds at 600 rpm; each later round climbs off (BURST_CLIMB per round).
-const BURST := 6
-const BURST_GAP := 0.1
-const BURST_CLIMB := 0.85
+const REACTION := 0.8
+## Full-auto: a peek empties a burst of BURST rounds every BURST_GAP; each later round climbs off (BURST_CLIMB per round).
+const BURST := 5
+const BURST_GAP := 0.13
+const BURST_CLIMB := 0.82
 ## An attacker bounding between covers fires on the move when he can see the recruit (suppressing his advance):
 ## one round every MOVE_FIRE_GAP at MOVE_HIT_MULT his standing hit chance.
-const MOVE_FIRE_GAP := 0.3
-const MOVE_HIT_MULT := 0.5
+const MOVE_FIRE_GAP := 0.4
+const MOVE_HIT_MULT := 0.4
 const PEEK_SECS := Vector2(1.2, 2.0)
-const HIDE_SECS := Vector2(1.4, 2.6)
+const HIDE_SECS := Vector2(1.8, 3.0)
+## Staggered engagement: at most MAX_PEEKERS of a team peek at once (the rest wait behind cover PEEK_WAIT more), and
+## each soldier's first peek is held back STAGGER s per id so a fresh team doesn't open up all together.
+const MAX_PEEKERS := 2
+const PEEK_WAIT := Vector2(0.5, 1.0)
+const STAGGER := 0.6
 const RUN_SPEED := 3.2
 ## Eye heights over the ground, standing (peek / move) and crouched behind 1 m cover.
 const EYE_UP := 1.55
@@ -75,7 +80,7 @@ func _init(p_id := 0, p_kind := Kind.DEFEND, p_spots: Array = [], first := 0, p_
 	face_from = p_face_from
 	rng.seed = seed_v * 7919 + p_id * 104729 + 17
 	pos = stand_spot(spot) if not spots.is_empty() else Vector2.ZERO
-	_timer = rng.randf_range(HIDE_SECS.x, HIDE_SECS.y) * 0.5
+	_timer = rng.randf_range(HIDE_SECS.x, HIDE_SECS.y) * 0.5 + (p_id % 5) * STAGGER
 	if kind == Kind.ATTACK and not spots.is_empty():
 		# spots[0] is where he spawns; he runs straight for the first cover.
 		pos = spots[0]
@@ -172,6 +177,8 @@ func tick(dt: float, player_eye: Vector3, sight: Callable, player_alive := true)
 					spot += 1
 					_advance()
 					ev.append({"type": "move", "opfor": id, "to": _goal})
+				elif _peekers() >= MAX_PEEKERS:
+					_timer = rng.randf_range(PEEK_WAIT.x, PEEK_WAIT.y)
 				else:
 					state = State.PEEK
 					_timer = rng.randf_range(PEEK_SECS.x, PEEK_SECS.y)
@@ -233,3 +240,13 @@ func _held(i: int) -> bool:
 		if o != self and o.alive and o.spots == spots and o.spot == i:
 			return true
 	return false
+
+
+## Living mates out peeking right now.
+func _peekers() -> int:
+	var n := 0
+	for m in mates:
+		var o := m as CombineOpfor
+		if o != self and o.alive and o.state == State.PEEK:
+			n += 1
+	return n

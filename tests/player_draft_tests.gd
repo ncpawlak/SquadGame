@@ -307,3 +307,10 @@ func test_draft_night_beats_skip_to_the_players_pick() -> void:
 	check(DraftNightStage.beats(60, 13) == [1, 2, 3, 0, 11, 12, 13], "mid first round: top 3, skip, lead-in, his pick")
 	check(DraftNightStage.beats(60, 4) == [1, 2, 3, 4], "an early pick plays straight through")
 	check(DraftNightStage.beats(60, 0) == [1, 2, 3, 0, 59, 60], "undrafted: top 3, skip, the last picks")
+
+
+func test_draft_night_pace_holds_and_slows_toward_his_pick() -> void:
+	var base := DraftNightStage.clock_secs(1, 13)
+	check(DraftNightStage.clock_secs(10, 13) == base and DraftNightStage.clock_secs(40, 0) == base, "every other pick gets the same clock, late picks too")
+	check(DraftNightStage.clock_secs(12, 13) > base and DraftNightStage.clock_secs(11, 13) > base, "the picks just before his run longer")
+	check(DraftNightStage.clock_secs(13, 13) > DraftNightStage.clock_secs(12, 13), "his own pick runs longest")

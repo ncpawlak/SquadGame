@@ -126,3 +126,81 @@ func test_leaving_is_deterministic() -> void:
 	check(a.combine.best == b.combine.best, "same seed, same simmed marks")
 	a.queue_free()
 	b.queue_free()
+
+
+## Gate `id`'s opening, `depth` m into the station (negative: still in the concourse).
+func _at_gate(s: Node3D, id: StringName, depth: float) -> void:
+	var e: Vector2 = s.anchor2("entry_gate", id)
+	s.teleport(e - CombineStations.inward(e) * depth)
+
+
+func test_out_of_order_station_shows_its_check_and_carries_across_swaps() -> void:
+	var c := _center()
+	_at_gate(c.slice, &"gauntlet", -1.5)
+	c.slice.approach_enter(false)
+	await process_frame
+	check(c.slice is CombineGauntletSlice, "the Gauntlet scene is live")
+	c.day.begin_rep(&"gauntlet")
+	var o: CombineObjectives = c.slice.objectives
+	check(o.marker_state(&"gauntlet") == "done", "a scored try in: the gauntlet shows its check (%s)" % o.marker_state(&"gauntlet"))
+	o.end()
+	check(o.tracked_id() == &"ruck", "done: tracks the next station not yet run (%s)" % o.tracked_id())
+	var struck := o.rows().filter(func(r: Dictionary) -> bool: return r["struck"]).map(func(r: Dictionary) -> StringName: return r["id"])
+	check(struck == [&"gauntlet"], "only the gauntlet row is struck: %s" % [struck])
+	o.track(&"lab")
+	c.open(&"hill", true)
+	check(c.slice.objectives.tracked_id() == &"lab", "the tracked row survives the swap (%s)" % c.slice.objectives.tracked_id())
+	check(c.slice.objectives.marker_state(&"gauntlet") == "done", "the gauntlet check shows in the Hill scene too")
+	c.open(&"range", true)
+	check(c.slice.objectives.tracked_id() == &"lab", "and back in the Range scene (%s)" % c.slice.objectives.tracked_id())
+	c.queue_free()
+
+
+func test_walking_through_a_gate_starts_nothing() -> void:
+	var c := _center()
+	for id in [&"range", &"gauntlet", &"ruck", &"lab"]:
+		for depth in [-0.3, 0.2, 0.4]:
+			_at_gate(c.slice, id, depth)
+			_tick(c, 0.2)
+			check(c.slice.objectives.active == &"", "%s at %.1f m: not entered" % [id, depth])
+			check(c.slice.in_concourse(), "%s at %.1f m: held in the concourse" % [id, depth])
+			check(c.slice.approach_station() == id, "%s at %.1f m: its approach card is up (%s)" % [id, depth, c.slice.approach_station()])
+	c.open(&"shoot_house", true)
+	for id in [&"shoot_house", &"hill"]:
+		_at_gate(c.slice, id, 0.3)
+		_tick(c, 0.2)
+		check(c.slice.objectives.active == &"", "%s (swapped scene): not entered" % id)
+		check(c.slice.approach_station() == id, "%s (swapped scene): its approach card is up" % id)
+	for st in CombineScoring.STATION_ORDER:
+		check(c.day.tries_used(st) == 0, "no try spent at %s" % st)
+	c.queue_free()
+
+
+func test_back_in_after_a_scored_try_starts_at_the_mark_with_a_rifle() -> void:
+	var c := _center()
+	for id in [&"range", &"shoot_house", &"hill"]:
+		c.open(id, false)
+		c.day.begin_rep(CombineObjectives.row_def(id)["station"])
+		_at_gate(c.slice, id, -1.5)
+		check(c.slice.approach_enter(false), "%s: E enters" % id)
+		var o: CombineObjectives = c.slice.objectives
+		check(o.active == id and o.is_done(&"enter") and o.is_done(&"rifle"), "%s: enter and rifle stay ticked" % id)
+		check(c.slice.body.armed, "%s: rifle in hand" % id)
+		check(c.slice.pos2().distance_to(c.slice.anchor2("start_mark", id)) < 0.5, "%s: on the start mark" % id)
+		check(not c.slice.body.lock_movement, "%s: free to start" % id)
+		check(c.day.tries_used(CombineObjectives.row_def(id)["station"]) == 1, "%s: entering spends no try" % id)
+	c.queue_free()
+
+func test_back_in_the_gauntlet_or_ruck_after_a_scored_try_starts_at_the_line() -> void:
+	var c := _center()
+	for id in [&"ruck", &"gauntlet"]:
+		c.open(id, false)
+		c.day.begin_rep(id)
+		_at_gate(c.slice, id, -1.5)
+		check(c.slice.approach_enter(false), "%s: E enters" % id)
+		check(c.slice.objectives.active == id, "%s: entered" % id)
+		var m: Vector2 = c.slice.anchor2("start_mark", id) - (Vector2(2, 0) if id == &"gauntlet" else Vector2.ZERO)
+		check(c.slice.pos2().distance_to(m) < 0.5, "%s: at the start line (%s)" % [id, c.slice.pos2()])
+		check(not c.slice.body.lock_movement, "%s: free to start" % id)
+		check(c.day.tries_used(id) == 1, "%s: entering spends no try" % id)
+	c.queue_free()

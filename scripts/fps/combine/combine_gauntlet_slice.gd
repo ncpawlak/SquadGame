@@ -258,14 +258,8 @@ func near_sled() -> bool:
 
 
 func _roam() -> void:
-	if objectives.active == &"" and walked_in():
-		enter_station(day.tries_left(STATION) <= 0, false)
-
-
-## He walked through the open entry without the approach card's E (counts the same as E).
-func walked_in() -> bool:
-	var e := anchor2("entry_gate")
-	return pos2().distance_to(e) < 2.5 and (pos2() - e).dot(CombineStations.inward(e)) < -0.4
+	if objectives.active == &"":
+		CombineRangeSlice.hold_at_gates(self)
 
 
 ## Wants the mouse captured for look (not paused, no card up).
@@ -385,8 +379,14 @@ func enter_station(practice: bool, step_in := true) -> void:
 		teleport(e + into * 2.2, atan2(-into.x, -into.y))
 	_reset_props()
 	facility.set_door(STATION, true, not manual)
-	body.lock_movement = true
 	body.velocity = Vector3.ZERO
+	if objectives.completed(STATION):
+		var m := anchor2("start_mark")
+		teleport(m - Vector2(2.0, 0), -PI * 0.5)   # another go: behind the start mark, as Again does
+		body.lock_movement = false
+		mode = Mode.ROAM
+		return
+	body.lock_movement = true
 	_beat_t = 0.0
 	mode = Mode.BEAT
 

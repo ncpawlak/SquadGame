@@ -263,16 +263,11 @@ func current_room() -> int:
 
 
 func _roam() -> void:
-	if objectives.active == &"" and walked_in():
-		enter_station(day.tries_left(STATION) <= 0, false)
-	elif body.armed and in_concourse():
+	if objectives.active == &"":
+		CombineRangeSlice.hold_at_gates(self)
+	if body.armed and in_concourse():
 		body.set_armed(false)
 		toast("Rifle checked back in - shoot house rifles stay in the house.")
-
-
-func walked_in() -> bool:
-	var e := anchor2("entry_gate")
-	return pos2().distance_to(e) < 2.5 and (pos2() - e).dot(CombineStations.inward(e)) < -0.4
 
 
 # --- Racks (they run along z against the side walls) ------------------------------------------------------
@@ -440,10 +435,26 @@ func enter_station(practice: bool, step_in := true) -> void:
 		teleport(e + into * 2.2, atan2(-into.x, -into.y))
 	props.reset()
 	facility.set_door(STATION, true, not manual)
-	body.lock_movement = true
 	body.velocity = Vector3.ZERO
+	if objectives.completed(STATION):
+		redo_at_mark()
+		return
+	body.lock_movement = true
 	_beat_t = 0.0
 	mode = Mode.BEAT
+
+
+## Back in for another go after a scored try: rifle in hand on the room 1 mark, ready for E (not back to the rack).
+func redo_at_mark() -> void:
+	_rack_arming = true
+	_rack_swapped = false
+	var rack := anchor2("arms_rack")
+	_rack_to = Vector3(rack.x, 0, rack.y)
+	_swap_rack_rifle()
+	objectives.tick(&"rifle")
+	teleport(anchor2("start_mark"), PI)
+	body.lock_movement = false
+	mode = Mode.ROAM
 
 
 func finish_station() -> void:

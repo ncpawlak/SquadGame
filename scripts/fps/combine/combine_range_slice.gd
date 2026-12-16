@@ -24,6 +24,9 @@ enum Mode { ROAM, RACK, REP, CARD, BEAT }
 const BUILT: Array[StringName] = [&"range", &"lab"]
 const PLAYER_BOOTH := 2
 const RACK_REACH := 3.2
+## An entry gate's half-width and how far on the concourse side he is held at a gate he hasn't chosen to enter (m).
+const GATE_HALF := 2.5
+const GATE_HOLD := 0.5
 const MARK_REACH := 1.2
 ## The approach card shows within this of a station entry; Hold E this long enters as practice.
 const APPROACH_REACH := 3.0
@@ -311,29 +314,31 @@ func at_mark() -> bool:
 
 
 func _roam() -> void:
-	var walked := walked_in_station()
-	if objectives.active == &"" and walked != &"":
-		station = walked
-		enter_station(day.tries_left(day_id()) <= 0, false)
+	if objectives.active == &"":
+		hold_at_gates(self)
 	elif objectives.active == station and station == &"range" and body.armed and at_mark() and not objectives.is_done(&"booth"):
 		objectives.tick(&"booth")
-	elif body.armed and in_concourse():
+	if body.armed and in_concourse():
 		body.set_armed(false)   # range rifles never leave the range
 		toast("Rifle checked back in - range rifles stay on the range.")
 
 
-## The built station whose open entry he just walked through (&"" when none).
-func walked_in_station() -> StringName:
-	for id in BUILT:
-		if walked_in(id):
-			return id
-	return &""
-
-
-## He walked through the open entry of `id` without the approach card's E (counts the same as E).
-func walked_in(id: StringName = &"range") -> bool:
-	var e := anchor2("entry_gate", id)
-	return pos2().distance_to(e) < 2.5 and (pos2() - e).dot(CombineStations.inward(e)) < -0.4
+## Between stations every open entry is a threshold, not a trigger: walking into one holds him on the concourse side,
+## that station's approach card up, until he chooses (E / Hold E). Nothing starts and no try is spent by walking in.
+## `s` is any station scene (pos2, anchor2, teleport, facility). True when it held him.
+static func hold_at_gates(s: Node3D) -> bool:
+	var p: Vector2 = s.pos2()
+	for r in CombineObjectives.ROWS:
+		if s.facility.anchor(r["id"], "entry_gate") == null:
+			continue
+		var e: Vector2 = s.anchor2("entry_gate", r["id"])
+		var inn := CombineStations.inward(e)
+		var depth := (p - e).dot(inn)
+		var side := (p - e) - inn * depth
+		if side.length() < GATE_HALF and depth < GATE_HOLD and depth > -GATE_HOLD * 2.0:
+			s.teleport(e + side + inn * GATE_HOLD)
+			return true
+	return false
 
 
 ## The rack sequence: the pickup clip (backwards when returning), the rifle changing hands part way.
@@ -503,7 +508,8 @@ func approach_enter(practice: bool) -> bool:
 
 
 ## Into the station: past the entry (`step_in`), the doors seal behind him after a short beat and the RO / coach
-## briefs him. Entering costs nothing: the try is spent when the rep goes live.
+## briefs him. Entering costs nothing: the try is spent when the rep goes live. Back in a station he has already run, he
+## goes straight to its start mark with a rifle (redo_at_mark).
 func enter_station(practice: bool, step_in := true) -> void:
 	rack_rifles = _rack_props.get(station, [[], []])
 	objectives.begin(station, practice)
@@ -515,10 +521,29 @@ func enter_station(practice: bool, step_in := true) -> void:
 		var into := -CombineStations.inward(e)
 		teleport(e + into * 2.2, atan2(-into.x, -into.y))
 	facility.set_door(station, true, not manual)
-	body.lock_movement = true
 	body.velocity = Vector3.ZERO
+	if objectives.completed(station):
+		redo_at_mark()
+		return
+	body.lock_movement = true
 	_beat_t = 0.0
 	mode = Mode.BEAT
+
+
+## Back in for another go at a station he has already run: rifle in hand on the start mark, ready for E (he isn't
+## sent back to the rack and the briefing).
+func redo_at_mark() -> void:
+	_rack_arming = true
+	_rack_swapped = false
+	var rack := anchor2("arms_rack")
+	_rack_to = Vector3(rack.x, 0, rack.y)
+	_swap_rack_rifle()
+	objectives.tick(&"rifle")
+	if station == &"lab":
+		lab.clear_prospects(true)
+	teleport(anchor2("start_mark"), 0.0 if station == &"range" else CombineLabStation.FACING["reload_bay"])
+	body.lock_movement = false
+	mode = Mode.ROAM
 
 
 ## The rifle is back on the rack: the doors open and he walks out the exit.

@@ -643,6 +643,7 @@ func my_player() -> Control:
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cols.add_child(left)
 	left.add_child(UiKit.heading("Ratings", 22))
+	left.get_child(-1).add_child(GlowLabel.make("  %d SKILL POINT%s" % [p.skill_points, "" if p.skill_points == 1 else "S"], 18, UiKit.INFO))
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 10)
@@ -709,9 +710,6 @@ func _hero(s: Season, p: Soldier, team: Team) -> Control:
 	var sub := _label("base %d  ·  gear %+d" % [p.base_ovr(), gear], 13, UiKit.GOOD if gear > 0 else Color(1, 1, 1, 0.6))
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ovr.add_child(sub)
-	var sp := _label("%d skill points" % p.skill_points, 14, UiKit.INFO)
-	sp.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ovr.add_child(sp)
 	h.add_child(ovr)
 	return panel
 

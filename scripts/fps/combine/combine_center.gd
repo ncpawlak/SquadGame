@@ -62,9 +62,11 @@ func _ready() -> void:
 func open(station: StringName, keep_spot := false) -> void:
 	var at := Vector3.ZERO
 	var yaw := 0.0
+	var tracked := -1
 	if slice != null:
 		at = slice.body.global_position
 		yaw = slice.body.yaw
+		tracked = slice.objectives.tracked
 		remove_child(slice)
 		slice.queue_free()
 	var s: Node3D = scene_for(station).new()
@@ -77,6 +79,9 @@ func open(station: StringName, keep_spot := false) -> void:
 	s.set("router", route)
 	add_child(s)
 	slice = s
+	if tracked >= 0:
+		slice.objectives.tracked = tracked   # the checklist's tracked row is the player's, not the scene's
+	slice.objectives.track_next()
 	_place_desk_sign()
 	slice.body.interact_pressed.connect(_on_interact)
 	if keep_spot:

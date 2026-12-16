@@ -1,15 +1,25 @@
 class_name DraftNightStage
 extends Control
 ## Animated Draft Night for player mode. Presentation only: PlayerDraft.run has already decided every pick and this
-## plays `res` back. Shows picks 1-3, fast-forwards, the two picks before yours, then yours (gold card, confetti,
-## a Congratulations popup). Undrafted: the last picks, "the draft is over", then the UNDRAFTED card. A ticker lists
-## every pick as it goes; Skip (or reduced motion) jumps straight to the end.
+## plays `res` back. Shows picks 1-3, rolls through the middle at a steady pace, the two picks before yours (the clock
+## runs longer as yours nears), then yours (THE PICK IS IN, gold card, confetti, a Congratulations popup). Undrafted:
+## the last picks, "the draft is over", then the UNDRAFTED card. Every pick gets a beat: the team on the clock, THE
+## PICK IS IN, then the card slides in and the name is revealed. A ticker lists every pick as it goes; Skip (or
+## reduced motion) jumps straight to the end.
 
-const CLOCK_SECS := 1.5
-const MY_CLOCK_SECS := 2.6
-const CARD_SECS := 1.7
-const FF_SECS := 1.3
-const OVER_SECS := 1.6
+const CLOCK_SECS := 3.0
+const NEAR_CLOCK_SECS := 3.8
+const MY_CLOCK_SECS := 5.5
+const PICK_IN_SECS := 1.4
+const MY_PICK_IN_SECS := 2.4
+const CARD_SECS := 3.6
+const FF_PER_PICK := 0.45
+const FF_MIN_SECS := 3.0
+const FF_MAX_SECS := 10.0
+const FF_HOLD := 0.9
+const OVER_SECS := 2.4
+const SLIDE_SECS := 0.55
+const CONGRATS_DELAY := 3.0
 const LEAD_IN := 2
 
 var season: Season
@@ -52,6 +62,21 @@ static func beats(total: int, mine: int) -> Array:
 	return out
 
 
+## Seconds a team spends on the clock: the same for every pick, longer for the picks just before the player's, and
+## longest for his own. Never shortens as the night goes on.
+static func clock_secs(pick: int, mine: int) -> float:
+	if mine > 0 and pick == mine:
+		return MY_CLOCK_SECS
+	if mine > 0 and pick < mine and pick >= mine - LEAD_IN:
+		return NEAR_CLOCK_SECS
+	return CLOCK_SECS
+
+
+## Seconds the roll through `picks` skipped picks takes: a steady FF_PER_PICK each, held between the bounds.
+static func ff_secs(picks: int) -> float:
+	return clampf(picks * FF_PER_PICK, FF_MIN_SECS, FF_MAX_SECS)
+
+
 func _build() -> void:
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 14)
@@ -83,7 +108,8 @@ func _build() -> void:
 	_ticker.name = "Ticker"
 	_ticker.add_theme_constant_override("separation", 26)
 	_ticker_scroll.add_child(_ticker)
-	_ticker.resized.connect(func(): _ticker_scroll.scroll_horizontal = int(_ticker.size.x))
+	var hb := _ticker_scroll.get_h_scroll_bar()
+	hb.changed.connect(func(): _ticker_scroll.scroll_horizontal = int(hb.max_value))
 	_ticker.add_child(UiKit.label("  PICKS  ·  %d rounds, %d picks" % [Draft.ROUNDS, d.order.size()], 14, FrontEnd.CAREER))
 
 
@@ -112,15 +138,21 @@ func _play() -> void:
 	var mine := int(res["pick"])
 	for b in beats(_picks().size(), mine):
 		if b == 0:
-			_set_stage(_ff_card())
-			if not await _wait(FF_SECS):
+			var to := _ff_to()
+			var secs := ff_secs(to - 3)
+			_set_stage(_ff_card(to, secs))
+			if not await _wait(secs + FF_HOLD):
 				return
 			continue
 		var row := _row(b)
 		_ticker_to(b - 1)
 		var is_me: bool = b == mine
-		_set_stage(_clock_card(row["team"], b, is_me))
-		if not await _wait(MY_CLOCK_SECS if is_me else CLOCK_SECS):
+		var clock := clock_secs(b, mine)
+		_set_stage(_clock_card(row["team"], b, is_me, clock))
+		if not await _wait(clock):
+			return
+		_set_stage(_pick_in_card(row["team"], b, is_me))
+		if not await _wait(MY_PICK_IN_SECS if is_me else PICK_IN_SECS):
 			return
 		if is_me:
 			_finish()
@@ -157,16 +189,31 @@ func _finish() -> void:
 		_set_stage(_undrafted_card())
 
 
+## Swap the stage: the old slide leaves to the left and fades, the new one eases in from the right.
 func _set_stage(c: Control) -> void:
+	var w := maxf(_stage.size.x, 400.0)
+	var reduced := Fx.is_reduced()
 	for ch in _stage.get_children():
-		ch.queue_free()
+		if reduced or not ch is Control:
+			ch.queue_free()
+			continue
+		var out := ch.create_tween().set_parallel()
+		out.tween_property(ch, "position:x", -w * 0.22, 0.3).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+		out.tween_property(ch, "modulate:a", 0.0, 0.25)
+		out.chain().tween_callback(ch.queue_free)
 	c.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_stage.add_child(c)
-	if not _finished or not Fx.is_reduced():
-		UiKit.fade_in(c, 0.0, 0.2)
+	if reduced:
+		return
+	c.position.x = w * 0.3
+	c.modulate.a = 0.0
+	var tw := c.create_tween().set_parallel()
+	tw.tween_property(c, "position:x", 0.0, SLIDE_SECS).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT).set_delay(0.08)
+	tw.tween_property(c, "modulate:a", 1.0, 0.3).set_delay(0.08)
 
 
 func _ticker_to(n: int) -> void:
+	var newest: Label = null
 	while _shown < mini(n, _picks().size()):
 		var row: Dictionary = _picks()[_shown]
 		var q: Prospect = row["prospect"]
@@ -174,7 +221,79 @@ func _ticker_to(n: int) -> void:
 		var t: Team = row["team"]
 		var l := UiKit.label("%d. %s  %s" % [row["pick"], t.abbrev, q.soldier.full_name() + ("  (YOU)" if me else "")], 15, UiKit.GOLD if me else UiKit.TEXT)
 		_ticker.add_child(l)
+		UiKit.fade_in(l, 0.0, 0.35)
+		newest = l
 		_shown += 1
+	if newest != null:
+		Fx.pop(newest, 1.35, 0.4)
+		_glow(newest, 0.0, 0.9)
+
+
+## Brighten a control's own drawing (self_modulate) and ease back, so it never fights a fade on modulate.
+func _glow(c: CanvasItem, delay: float, dur_s := 0.7, boost := 0.9) -> void:
+	if Fx.is_reduced():
+		return
+	var tw := c.create_tween()
+	tw.tween_interval(delay)
+	tw.tween_property(c, "self_modulate", Color(1.0 + boost, 1.0 + boost, 1.0 + boost * 0.7), dur_s * 0.2).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(c, "self_modulate", Color.WHITE, dur_s * 0.8).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+
+
+## Type a label on, left to right, after `delay`.
+func _type_on(l: Label, delay: float, dur_s: float) -> void:
+	if Fx.is_reduced():
+		return
+	l.visible_ratio = 0.0
+	var tw := l.create_tween()
+	tw.tween_interval(delay)
+	tw.tween_property(l, "visible_ratio", 1.0, dur_s)
+
+
+## A bright diagonal band that sweeps across `c` once, after `delay` (start it after the slide has settled).
+func _shine(c: Control, delay: float, col := Color(1, 1, 1, 0.16)) -> void:
+	if Fx.is_reduced():
+		return
+	var tw := c.create_tween()
+	tw.tween_interval(delay)
+	tw.tween_callback(func():
+		var clip := Control.new()
+		clip.top_level = true
+		clip.clip_contents = true
+		clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		clip.z_index = 30
+		c.add_child(clip)
+		var r := c.get_global_rect()
+		clip.global_position = r.position
+		clip.size = r.size
+		var band := ColorRect.new()
+		band.color = col
+		band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		band.size = Vector2(maxf(36.0, r.size.y * 0.14), r.size.y * 2.2)
+		band.rotation = 0.35
+		band.position = Vector2(-band.size.x * 2.5, -r.size.y * 0.6)
+		var mat := CanvasItemMaterial.new()
+		mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+		band.material = mat
+		clip.add_child(band)
+		var t2 := clip.create_tween()
+		t2.tween_property(band, "position:x", r.size.x + band.size.x, 0.8).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		t2.tween_callback(clip.queue_free))
+
+
+## A full-screen colour flash (the room's cameras going off).
+func _screen_flash(col: Color, delay := 0.0, dur_s := 0.9) -> void:
+	if Fx.is_reduced():
+		return
+	var r := ColorRect.new()
+	r.color = Color(col, 0.0)
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(r)
+	var tw := r.create_tween()
+	tw.tween_interval(delay)
+	tw.tween_property(r, "color:a", col.a, dur_s * 0.12)
+	tw.tween_property(r, "color:a", 0.0, dur_s * 0.88).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_callback(r.queue_free)
 
 
 func _round_text(pick: int) -> String:
@@ -189,7 +308,7 @@ func _centered(v: Control) -> Control:
 	return c
 
 
-func _clock_card(t: Team, pick: int, mine: bool) -> Control:
+func _clock_card(t: Team, pick: int, mine: bool, secs: float) -> Control:
 	var v := VBoxContainer.new()
 	v.name = "OnTheClock"
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -204,37 +323,95 @@ func _clock_card(t: Team, pick: int, mine: bool) -> Control:
 	var pk := UiKit.display("%s  ·  ON THE CLOCK" % _round_text(pick), 26, UiKit.accent_of(t), true)
 	pk.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(pk)
-	var secs := MY_CLOCK_SECS if mine else CLOCK_SECS
 	var clock := UiKit.display("0:%02d" % ceili(secs * 4.0), 40, UiKit.GOLD, true)
 	clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(clock)
-	var tw := clock.create_tween()
-	tw.tween_method(func(x: float): clock.text = "0:%02d" % ceili(x), secs * 4.0, 0.0, secs)
+	Fx.stamp(disc, 0.1, 0.35)
+	_type_on(nm, 0.3, 0.5)
+	UiKit.fade_in(pk, 0.6, 0.35)
+	UiKit.fade_in(clock, 0.75, 0.3)
+	var last := [ceili(secs * 4.0)]
+	var tick := func(x: float) -> void:
+		var n := ceili(x)
+		clock.text = "0:%02d" % n
+		if n != last[0]:
+			last[0] = n
+			if n <= 5:
+				clock.add_theme_color_override("font_color", UiKit.BAD)
+				Fx.pop(clock, 1.18, 0.22)
+	clock.create_tween().tween_method(tick, secs * 4.0, 0.0, secs)
 	if mine:
 		var hint := UiKit.label("Your phone is buzzing…", 20, UiKit.MUTED)
 		hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		v.add_child(hint)
-		Fx.wobble(disc, 0.03, 0.4)
+		UiKit.fade_in(hint, 1.4, 0.5)
+		for at in [0.6, 1.9, 3.2, 4.5]:
+			Fx.wobble(disc, 0.03, at)
 	return _centered(v)
 
 
-func _ff_card() -> Control:
+## The beat between the clock running out and the card: the commissioner has the card.
+func _pick_in_card(t: Team, pick: int, mine: bool) -> Control:
+	var v := VBoxContainer.new()
+	v.name = "PickIsIn"
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", 16)
+	var lc := CenterContainer.new()
+	v.add_child(lc)
+	var disc := UiKit.logo_disc(t, 150)
+	lc.add_child(disc)
+	var head := UiKit.display("THE PICK IS IN", 96, UiKit.GOLD if mine else Color.WHITE, true)
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(head)
+	var sub := UiKit.label("With pick %d in the %d PSL Draft, the %s select…" % [pick, season.year, t.name], 24, UiKit.MUTED)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(sub)
+	Fx.stamp(head, 0.05, 2.2)
+	_glow(head, 0.4, 0.8)
+	Fx.stamp(disc, 0.2, 0.4)
+	_type_on(sub, 0.45, 1.2 if mine else 0.7)
+	_shine(head, SLIDE_SECS + 0.1, Color(1, 0.9, 0.6, 0.22) if mine else Color(1, 1, 1, 0.16))
+	if mine:
+		Fx.wobble(disc, 0.05, 0.9)
+		_screen_flash(Color(1, 0.85, 0.45, 0.18), 0.15, 0.8)
+	return _centered(v)
+
+
+func _ff_to() -> int:
+	var mine := int(res["pick"])
+	return (mine - LEAD_IN - 1) if mine > 0 else (_picks().size() - LEAD_IN)
+
+
+## The roll through the middle picks: a steady count, each pick's team and name shown as it goes by.
+func _ff_card(to: int, secs: float) -> Control:
 	var v := VBoxContainer.new()
 	v.name = "FastForward"
 	v.add_theme_constant_override("separation", 10)
 	var t := UiKit.display("▸▸  THE DRAFT ROLLS ON", 44, UiKit.MUTED, true)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t)
-	var mine := int(res["pick"])
-	var to := (mine - LEAD_IN - 1) if mine > 0 else (_picks().size() - LEAD_IN)
-	var n := UiKit.display("PICK 4", 64, Color.WHITE, true)
+	var n := UiKit.display("PICK 4", 72, Color.WHITE, true)
 	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(n)
-	var tw := n.create_tween()
-	tw.tween_method(func(x: float):
-		var p := roundi(x)
+	var who := UiKit.label(" ", 24, UiKit.TEXT)
+	who.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	who.custom_minimum_size.x = 820
+	v.add_child(who)
+	UiKit.fade_in(t, 0.1, 0.4)
+	var last := [0]
+	var step := func(x: float) -> void:
+		var p := clampi(floori(x), 4, to)
+		if p == last[0]:
+			return
+		last[0] = p
+		var r := _row(p)
 		n.text = "PICK %d" % p
-		_ticker_to(p), 4.0, float(to), FF_SECS * 0.85)
+		who.text = "%s  ·  %s" % [(r["team"] as Team).name.to_upper(), (r["prospect"] as Prospect).soldier.full_name()]
+		_ticker_to(p)
+		Fx.pop(n, 1.1, 0.2)
+	var tw := n.create_tween()
+	tw.tween_interval(0.3)
+	tw.tween_method(step, 4.0, float(to) + 0.999, secs)
 	return _centered(v)
 
 
@@ -254,7 +431,8 @@ func _pick_card(row: Dictionary, mine: bool) -> Control:
 	h.add_theme_constant_override("separation", 34)
 	var pcc := CenterContainer.new()
 	h.add_child(pcc)
-	pcc.add_child(Portrait.new(s, 300, border, t))
+	var portrait := Portrait.new(s, 300, border, t)
+	pcc.add_child(portrait)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 10)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -263,16 +441,22 @@ func _pick_card(row: Dictionary, mine: bool) -> Control:
 	var tr := HBoxContainer.new()
 	tr.add_theme_constant_override("separation", 12)
 	v.add_child(tr)
-	tr.add_child(UiKit.team_logo(t, 48))
-	tr.add_child(UiKit.display("%s  ·  %s" % [_round_text(pick), t.abbrev], 24, UiKit.accent_of(t), true))
-	v.add_child(UiKit.display(s.first_name.to_upper(), 34, UiKit.MUTED, true))
-	v.add_child(UiKit.display(s.last_name.to_upper(), 64, Color.WHITE, true))
+	var logo := UiKit.team_logo(t, 48)
+	tr.add_child(logo)
+	var rt := UiKit.display("%s  ·  %s" % [_round_text(pick), t.abbrev], 24, UiKit.accent_of(t), true)
+	tr.add_child(rt)
+	var first := UiKit.display(s.first_name.to_upper(), 34, UiKit.MUTED, true)
+	v.add_child(first)
+	var last := UiKit.display(s.last_name.to_upper(), 64, Color.WHITE, true)
+	v.add_child(last)
+	var extras: Array = []
 	if s.callsign != "":
-		v.add_child(UiKit.label("\"%s\"" % s.callsign, 22, UiKit.GOLD))
+		extras.append(UiKit.label("\"%s\"" % s.callsign, 22, UiKit.GOLD))
 	var role := q.listed_role
-	v.add_child(UiKit.label("%s  ·  Age %d  ·  OVR %d" % [String(Scheme.ROLE_NAMES[role]), s.age, s.ovr_at_role(role)], 18, UiKit.TEXT))
+	extras.append(UiKit.label("%s  ·  Age %d  ·  OVR %d" % [String(Scheme.ROLE_NAMES[role]), s.age, s.ovr_at_role(role)], 18, UiKit.TEXT))
 	if s.home_state != "":
-		v.add_child(UiKit.label("From %s" % s.home_state, 16, UiKit.MUTED))
+		extras.append(UiKit.label("From %s" % s.home_state, 16, UiKit.MUTED))
+	var badge: Label = null
 	if mine:
 		var proj := int(res["projected"])
 		var diff := proj - pick
@@ -281,8 +465,26 @@ func _pick_card(row: Dictionary, mine: bool) -> Control:
 			how = "%d spots earlier than projected" % diff
 		elif diff <= -3:
 			how = "%d spots later than projected" % -diff
-		v.add_child(UiKit.label("%s  ·  Projected %s, went %s, %s" % [Backstory.story_name(season.player.backstory), UiKit.ordinal(proj), UiKit.ordinal(pick), how], 16, UiKit.GOOD))
-		v.add_child(UiKit.display("★  YOUR PICK  ★", 26, UiKit.GOLD, true))
+		extras.append(UiKit.label("%s  ·  Projected %s, went %s, %s" % [Backstory.story_name(season.player.backstory), UiKit.ordinal(proj), UiKit.ordinal(pick), how], 16, UiKit.GOOD))
+		badge = UiKit.display("★  YOUR PICK  ★", 26, UiKit.GOLD, true)
+		extras.append(badge)
+	for e in extras:
+		v.add_child(e)
+	# The reveal: portrait and crest first, then the name types on and flares, then the details.
+	var k := 1.6 if mine else 1.0
+	Fx.reveal(portrait, 0.2 * k, 0.45)
+	Fx.stamp(logo, 0.3 * k, 2.2)
+	UiKit.fade_in(rt, 0.35 * k, 0.3)
+	UiKit.fade_in(first, 0.5 * k, 0.35)
+	_type_on(last, 0.65 * k, 0.5 * k)
+	_glow(last, 0.65 * k + 0.5 * k, 0.8, 1.2)
+	for i in extras.size():
+		if extras[i] == badge:
+			Fx.stamp(badge, 1.6 * k, 2.4)
+		else:
+			UiKit.fade_in(extras[i], (1.1 + 0.14 * i) * k, 0.35)
+	_shine(card, SLIDE_SECS + 0.9 * k, Color(1, 0.88, 0.5, 0.18) if mine else Color(1, 1, 1, 0.12))
+	_glow(card, SLIDE_SECS * 0.6, 0.9, 0.5)
 	return _centered(card)
 
 
@@ -290,30 +492,42 @@ func _celebrate(holder: Control, t: Team) -> void:
 	if Fx.is_reduced():
 		return
 	var card: Control = holder.get_child(0)
-	var tw := card.create_tween().set_loops(4)
-	tw.tween_property(card, "modulate", Color(1.25, 1.18, 0.9), 0.35)
-	tw.tween_property(card, "modulate", Color.WHITE, 0.35)
+	Fx.pop(card, 1.18, 0.6)
+	_screen_flash(Color(1, 0.95, 0.75, 0.5), 0.05, 1.1)
+	var tw := card.create_tween()
+	tw.tween_interval(0.9)
+	for i in 5:
+		tw.tween_property(card, "modulate", Color(1.25, 1.18, 0.9), 0.35)
+		tw.tween_property(card, "modulate", Color.WHITE, 0.35)
 	var size_now := get_viewport_rect().size
-	for side in [0.2, 0.8]:
-		var p := CPUParticles2D.new()
-		p.one_shot = true
-		p.amount = 90
-		p.lifetime = 2.4
-		p.explosiveness = 0.9
-		p.position = Vector2(size_now.x * side, size_now.y * 0.35)
-		p.direction = Vector2(0, -1)
-		p.spread = 70.0
-		p.initial_velocity_min = 320.0
-		p.initial_velocity_max = 620.0
-		p.gravity = Vector2(0, 520)
-		p.scale_amount_min = 5.0
-		p.scale_amount_max = 9.0
-		var g := Gradient.new()
-		g.set_color(0, t.color.lightened(0.2))
-		g.set_color(1, UiKit.GOLD)
-		p.color_initial_ramp = g
-		add_child(p)
-		p.emitting = true
+	var bursts := [[0.2, 0.25], [0.8, 0.25], [0.5, 1.2], [0.15, 2.1], [0.85, 2.1]]
+	for b in bursts:
+		var one := create_tween()
+		one.tween_interval(b[1])
+		one.tween_callback(_burst.bind(Vector2(size_now.x * b[0], size_now.y * 0.35), t))
+
+
+func _burst(at: Vector2, t: Team) -> void:
+	var p := CPUParticles2D.new()
+	p.one_shot = true
+	p.amount = 90
+	p.lifetime = 2.4
+	p.explosiveness = 0.9
+	p.position = at
+	p.direction = Vector2(0, -1)
+	p.spread = 70.0
+	p.initial_velocity_min = 320.0
+	p.initial_velocity_max = 620.0
+	p.gravity = Vector2(0, 520)
+	p.scale_amount_min = 5.0
+	p.scale_amount_max = 9.0
+	var g := Gradient.new()
+	g.set_color(0, t.color.lightened(0.2))
+	g.set_color(1, UiKit.GOLD)
+	p.color_initial_ramp = g
+	add_child(p)
+	p.emitting = true
+	p.finished.connect(p.queue_free)
 
 
 func _congrats(t: Team, pick: int) -> Control:
@@ -337,7 +551,8 @@ func _congrats(t: Team, pick: int) -> Control:
 	v.add_child(t1)
 	var lc := CenterContainer.new()
 	v.add_child(lc)
-	lc.add_child(UiKit.logo_disc(t, 130))
+	var disc := UiKit.logo_disc(t, 130)
+	lc.add_child(disc)
 	var s := season.player
 	var t2 := UiKit.label("%s \"%s\" %s, the %s have selected you in %s." % [s.first_name, s.callsign, s.last_name, t.name, _round_text(pick).to_lower().replace("  ·  ", ", ")], 20, UiKit.TEXT)
 	t2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -351,13 +566,17 @@ func _congrats(t: Team, pick: int) -> Control:
 	go.call_deferred("grab_focus")
 	if not Fx.is_reduced():
 		dim.modulate.a = 0.0
-		dim.create_tween().tween_property(dim, "modulate:a", 1.0, 0.3).set_delay(1.1)
+		dim.create_tween().tween_property(dim, "modulate:a", 1.0, 0.35).set_delay(CONGRATS_DELAY)
+		Fx.stamp(p, CONGRATS_DELAY, 1.25)
+		Fx.stamp(disc, CONGRATS_DELAY + 0.3, 0.4)
+		_glow(t1, CONGRATS_DELAY + 0.4, 0.9)
 	return dim
 
 
 func _over_card() -> Control:
 	var t := UiKit.display("THE DRAFT IS OVER", 72, UiKit.MUTED, true)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_type_on(t, 0.3, 0.7)
 	return _centered(t)
 
 
@@ -367,7 +586,8 @@ func _undrafted_card() -> Control:
 	v.add_theme_constant_override("separation", 16)
 	var pc := CenterContainer.new()
 	v.add_child(pc)
-	pc.add_child(Portrait.new(season.player, 240, UiKit.BAD))
+	var portrait := Portrait.new(season.player, 240, UiKit.BAD)
+	pc.add_child(portrait)
 	var t := UiKit.display("UNDRAFTED", 110, UiKit.BAD, true)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t)
@@ -382,4 +602,8 @@ func _undrafted_card() -> Control:
 	go.custom_minimum_size = Vector2(320, 52)
 	gc.add_child(go)
 	go.call_deferred("grab_focus")
+	Fx.reveal(portrait, 0.2, 0.5)
+	Fx.stamp(t, 0.6, 2.4)
+	UiKit.fade_in(s, 1.2, 0.5)
+	UiKit.fade_in(go, 1.6, 0.4)
 	return _centered(v)

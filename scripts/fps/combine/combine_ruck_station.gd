@@ -125,12 +125,6 @@ func in_lanes() -> bool:
 	return Rect2(-5, -77, 10, 57).grow(0.2).has_point(s.pos2())
 
 
-## He walked through the open entry without the approach card's E (counts the same as E).
-func walked_in() -> bool:
-	var e := s.anchor2("entry_gate", ID)
-	return s.pos2().distance_to(e) < 2.5 and (s.pos2() - e).dot(CombineStations.inward(e)) < -0.4
-
-
 # --- Entry / exit ----------------------------------------------------------------------------------------------------
 
 ## Into the ruck lanes past the entry (`step_in`); the doors seal behind him after a beat and the coach briefs him.
@@ -147,8 +141,13 @@ func enter(practice: bool, step_in := true) -> void:
 		var into := -CombineStations.inward(e)
 		s.teleport(e + into * 2.2, atan2(-into.x, -into.y))
 	s.facility.set_door(ID, true, not s.manual)
-	s.body.lock_movement = true
 	s.body.velocity = Vector3.ZERO
+	if s.objectives.completed(ID):
+		s.teleport(toe2(), 0.0)   # another go: straight to the toe line, ready for E
+		s.body.lock_movement = false
+		mode = Mode.ROAM
+		return
+	s.body.lock_movement = true
 	_beat_t = 0.0
 	mode = Mode.BEAT
 
@@ -360,12 +359,10 @@ func leave_track() -> void:
 
 # --- Per frame -----------------------------------------------------------------------------------------------------
 
-## The slice's tick while it has no station running: walking in through the open entry enters the ruck.
+## The slice's tick while it has no station running (the pacers keep lapping).
 func idle_tick(delta: float) -> void:
 	_t += delta
 	_place_pacers(delta)
-	if s.objectives.active == &"" and walked_in():
-		enter(s.day.tries_left(ID) <= 0, false)
 
 
 ## The slice's tick while the ruck is active (after the body stepped).
