@@ -68,6 +68,7 @@ static func ensure_actions() -> void:
 	_add_button(&"pad_shoulder", JOY_BUTTON_RIGHT_SHOULDER)
 	_add_button(&"pad_prev", JOY_BUTTON_LEFT_SHOULDER)
 	_add_button(&"pad_menu", JOY_BUTTON_START)
+	_add_button(&"pad_take_over", JOY_BUTTON_Y)
 
 
 static func _action(a: StringName) -> void:

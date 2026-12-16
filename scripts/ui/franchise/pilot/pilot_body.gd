@@ -68,6 +68,9 @@ var controls_enabled := true
 var lock_movement := false
 var reload_enabled := true
 var capture_mouse := true
+## Mouse motion is read in _input. False when he lives inside a SubViewport that gets no mouse events (the match viewer's
+## world); the owner forwards them to look() instead (PilotMode._input).
+var look_events := true
 var is_downed := false
 var kneeling := false
 ## Kept on a knee whatever the controls say (a drill that kneels him behind a barricade); he still aims and shoots.
@@ -329,7 +332,7 @@ func crosshair_point() -> Vector3:
 # ---------------------------------------------------------------- input
 
 func _input(event: InputEvent) -> void:
-	if event is InputEventMouseMotion and controls_enabled and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if event is InputEventMouseMotion and look_events and controls_enabled and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		look((event as InputEventMouseMotion).relative)
 
 

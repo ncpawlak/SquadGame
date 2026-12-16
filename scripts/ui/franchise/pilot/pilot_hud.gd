@@ -22,6 +22,7 @@ var mode: PilotMode
 var marker := FpsHitMarker.new()
 var _banner: Label
 var _sub: Label
+var _take: Label   # franchise PLAY while spectating: "E / Y  TAKE OVER <tag>"
 var _incoming: Array = []   # {from: Vector2 (sim x,z), t: seconds left, life, hit}
 
 
@@ -30,6 +31,8 @@ func _ready() -> void:
 	UiKit.install_fonts()
 	_banner = _centred(UiKit.label("", 54, Color(1.0, 0.3, 0.25)), -230)
 	_sub = _centred(UiKit.label("", 24, Color.WHITE), -165)
+	_take = _centred(UiKit.label("", 30, UiKit.GOLD), -235)
+	_take.name = "TakeOver"
 
 
 func _centred(l: Label, top: float) -> Label:
@@ -72,6 +75,10 @@ func _down_text() -> void:
 	var s := mode.spectate
 	_banner.visible = s.dead and not s.spectating()
 	_sub.visible = s.dead
+	var take := mode.take_over_target()
+	_take.visible = take != null
+	if take != null:
+		_take.text = "E  /  Y    TAKE OVER  %s" % take.soldier.tag()
 	if not s.dead:
 		return
 	if not s.spectating():

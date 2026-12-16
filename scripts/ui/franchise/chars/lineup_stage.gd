@@ -11,6 +11,8 @@ const V := [[-1.4, 0.35], [1.4, 0.35], [0.0, 1.2], [-2.8, -0.5], [2.8, -0.5]]
 const LIGHT := Color(1.0, 0.95, 0.84)
 
 var team: Team
+## The five shown, slot id -> Soldier (the team's lineup unless make() was given another, e.g. a match's floor after subs).
+var lineup: Dictionary = {}
 var models: Array[GltfSoldierModel] = []
 var _men: Array = []   # [{pos: Vector3, cap: Control}] back-to-front
 var _beams: _Beams
@@ -24,10 +26,12 @@ static func available() -> bool:
 	return ResourceLoader.exists(GltfSoldierModel.BASE_SCENE_PATH)
 
 
-## `kit`: {main, trim, base} (TeamKit). `on_pick(so)` runs when a man's pill is clicked.
-static func make(t: Team, kit: Dictionary, on_pick: Callable, use_3d := true) -> LineupStage:
+## `kit`: {main, trim, base} (TeamKit). `on_pick(so)` runs when a man's pill is clicked. `floor`: slot id -> Soldier to show
+## instead of the team's lineup.
+static func make(t: Team, kit: Dictionary, on_pick: Callable, use_3d := true, floor := {}) -> LineupStage:
 	var st := LineupStage.new()
 	st.team = t
+	st.lineup = floor if not floor.is_empty() else t.lineup
 	st.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	st.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	if use_3d and available():
@@ -96,7 +100,7 @@ func _build_3d(kit: Dictionary, on_pick: Callable) -> void:
 	GltfSoldierModel.base_body = true
 	var ids := team.scheme.slot_ids()
 	for k in mini(ids.size(), V.size()):
-		var so: Soldier = team.lineup[ids[k]]
+		var so: Soldier = lineup.get(ids[k])
 		if so == null:
 			continue
 		var mdl := GltfSoldierModel.new()
@@ -180,7 +184,7 @@ func _build_flat(on_pick: Callable) -> void:
 	add_child(h)
 	var ids := team.scheme.slot_ids()
 	for sid in ids:
-		var so: Soldier = team.lineup[sid]
+		var so: Soldier = lineup.get(sid)
 		if so == null:
 			continue
 		var col := VBoxContainer.new()

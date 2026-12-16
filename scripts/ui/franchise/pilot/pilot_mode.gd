@@ -55,7 +55,6 @@ static func attach(v: MatchViewer3D, soldier_id: int) -> PilotMode:
 	p.name = "PilotMode"
 	p.viewer = v
 	p.pilot = MatchPilot.attach(v.engine, soldier_id)
-	v.intro_enabled = false
 	v.replay_enabled = false
 	v.set_speed(1.0)
 	v._bar.visible = false   # speed / camera / Sim to End are watch controls
@@ -73,6 +72,12 @@ static func seat(v: MatchViewer3D, start := false) -> void:
 	for squad in v.engine.squads:
 		for c: MatchEngine.Combatant in squad:
 			on = on or c.soldier.id == v.pilot_id
+	if v.gm_play:   # franchise PLAY: the GM picks his man at the breaks (PilotPicker), no coach cards, no "Sim to my return"
+		if on and v._pilot == null:
+			v._pilot = attach(v, v.pilot_id)
+		elif not on and v._pilot != null:
+			(v._pilot as PilotMode).release(false)
+		return
 	if on and v._pilot == null:
 		v._pilot = attach(v, v.pilot_id)
 		if not start:
@@ -84,6 +89,64 @@ static func seat(v: MatchViewer3D, start := false) -> void:
 		coach_card(v, FpsCoachCard.BENCH_START)
 	if v._return_btn != null:
 		v._return_btn.visible = not on   # pad A presses it (MatchViewer3D._unhandled_input)
+
+
+## Franchise PLAY at a break, after the GM's lineup is locked in (the viewer's _close_subs): the PilotPicker over the five now
+## on the floor. KEEP OR SWITCH, or PICK WHO TO PLAY NEXT when the GM subbed his man out. The match stays held until he picks
+## (or chooses to watch).
+static func open_break_picker(v: MatchViewer3D) -> void:
+	if v.picker != null:
+		return
+	v._hold = true
+	var ti := v._user_index()
+	var fl := {}
+	for row: Dictionary in v.engine.sub_info(ti)["floor"]:
+		fl[row["slot"]] = row["soldier"]
+	var now: Soldier = null
+	for so: Soldier in v.teams[ti].roster:
+		if so.id == v.pilot_id:
+			now = so
+	var kind := PilotPicker.BREAK if fl.values().has(now) else PilotPicker.SUBBED_OUT
+	var p := PilotPicker.make(v.teams[ti], v.match_ref, kind, fl, now, v.engine)
+	p.use_3d = v.use_3d_picker
+	p.picks = TeamKit.choice
+	v.picker = p
+	v.add_child(p)
+	p.picked.connect(func(so: Soldier) -> void:
+		_close_picker(v)
+		if v._pilot != null and (v._pilot as PilotMode).pilot.soldier_id != so.id:
+			(v._pilot as PilotMode).release(false)   # a switch hands the old man back to the AI
+		v.pilot_id = so.id
+		seat(v))
+	p.backed.connect(func() -> void:   # WATCH INSTEAD: the rest is watched (all five the AI's; the GM still subs)
+		_close_picker(v)
+		if v._pilot != null:
+			(v._pilot as PilotMode).release(true)
+		v.pilot_id = -1)
+	v._hud_show(false)
+
+
+static func _close_picker(v: MatchViewer3D) -> void:
+	if v.picker != null:
+		v.picker.queue_free()
+		v.picker = null
+	v._hud_show(true)
+	v._hold = v.intro != null
+
+
+## Franchise PLAY mid-game: while he is down, the GM takes over living teammate `id` (the one he was is the AI's again).
+static func take_over(v: MatchViewer3D, id: int) -> void:
+	if not v.gm_play or v.engine.finished:
+		return
+	var c: MatchEngine.Combatant = v._by_id.get(id)
+	if c == null or not c.alive or v.teams[c.team] != v.user_team or not v.engine.squads[c.team].has(c):
+		return
+	if v._pilot != null:
+		if (v._pilot as PilotMode).pilot.soldier_id == id:
+			return
+		(v._pilot as PilotMode).release(false)
+	v.pilot_id = id
+	seat(v)
 
 
 ## The coach's line at a pull, a bench start or a return (FpsCoachCard), over the match for a few seconds.
@@ -126,6 +189,7 @@ func _ready() -> void:
 	body.name = "PilotBody"
 	body.self_driven = false
 	body.capture_mouse = false
+	body.look_events = false   # the viewer's SubViewport gets no mouse events; _input forwards them
 	body.track_fatigue = false
 	body.collision_layer = 0   # the AI's shots are the sim's; his own rifle must not hit him
 	body.remove_from_group(&"damageable")
@@ -163,18 +227,36 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	pilot.detach()
-	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	# Not when another pilot already took over (take_over / a switch at a break): the mouse is his.
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and (viewer._pilot == null or viewer._pilot == self):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+## Franchise PLAY, while he is down and the camera follows a living teammate: that teammate (E / pad Y takes him over).
+func take_over_target() -> MatchEngine.Combatant:
+	if not viewer.gm_play or spectate == null or not spectate.spectating() or viewer._hold:
+		return null
+	var t: MatchEngine.Combatant = viewer._by_id.get(spectate.subject)
+	return t if t != null and t.alive and viewer.engine.squads[t.team].has(t) else null
+
+
+## Mouse look: the body sits in the viewer's SubViewport, which mouse events never reach.
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and menu == null and body.controls_enabled and not spectate.dead \
+			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		body.look((event as InputEventMouseMotion).relative)
 
 
 ## Every key is his while he plays (the watch keys - speed, views, pause - do not apply); Esc (pad Start) opens the menu
 ## (PilotMenu), Q swaps the shoulder. While he is down, left / right click (pad RB / LB) switch the teammate followed.
 func _unhandled_input(event: InputEvent) -> void:
-	if menu != null:
+	if menu != null or viewer.intro != null:   # the intro has the keys (skip) until it ends
 		return
 	if event is InputEventJoypadButton:
 		if PilotInput.pressed(event, &"pad_menu"):
 			open_menu()
+		elif take_over_target() != null and PilotInput.pressed(event, &"pad_take_over"):
+			take_over(viewer, take_over_target().soldier.id)
 		elif spectate.spectating() and PilotInput.pressed(event, &"pad_shoulder"):
 			spectate.cycle(1)
 		elif spectate.spectating() and PilotInput.pressed(event, &"pad_prev"):
@@ -199,6 +281,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				open_menu()
 			KEY_Q:
 				body.shoulder = -body.shoulder
+			KEY_E:
+				if take_over_target() != null:
+					take_over(viewer, take_over_target().soldier.id)
 		get_viewport().set_input_as_handled()
 
 
@@ -263,6 +348,11 @@ func _pace(sprinting: bool) -> float:
 func frame(delta: float) -> void:
 	_clock += delta
 	_card_mouse()
+	if viewer.intro != null:   # the broadcast intro has the camera and the screen; he takes over at its end
+		hud.visible = false
+		if body.actor != null and body.actor.model != null:
+			body.actor.model.visible = true
+		return
 	var c := pilot.combatant()
 	_sync_proxies()
 	var alive := c != null and c.alive

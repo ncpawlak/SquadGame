@@ -50,6 +50,7 @@ var _scroll: ScrollContainer
 var _root: VBoxContainer
 ## Live match viewer overlay while watching the user's match (hub root hidden meanwhile).
 var viewer: Control = null  # MatchViewer (2D map) or MatchViewer3D (also career PLAY, piloted)
+var pilot_picker: PilotPicker = null   # franchise PLAY's CHOOSE YOUR SOLDIER, while it is up
 ## True while a loading screen is up (week sims, Sim To, new season); hub input is ignored.
 var simming := false
 var _hdr: HubHeader
@@ -520,8 +521,9 @@ func watch_match(m: ScheduledMatch) -> void:
 
 
 ## The 3D broadcast of `m` with the franchise's viewer settings (the only match viewer players see; the 2D map, MatchViewer,
-## is kept in the code but not offered). `pilot_id` >= 0: career PLAY, that soldier is the person's (PilotMode).
-func _open_match_viewer(m: ScheduledMatch, pilot_id: int) -> void:
+## is kept in the code but not offered). `pilot_id` >= 0: PLAY, that soldier is the person's (PilotMode); `gm`: franchise PLAY
+## (the GM subs and re-picks at the breaks, MatchViewer3D.gm_play).
+func _open_match_viewer(m: ScheduledMatch, pilot_id: int, gm := false) -> void:
 	var v3 := MatchViewer3D.new()
 	v3.auto_quality = season.settings.viewer_auto_quality
 	v3.low_quality = false if v3.auto_quality else season.settings.viewer_low_quality   # Auto always starts on High
@@ -535,6 +537,7 @@ func _open_match_viewer(m: ScheduledMatch, pilot_id: int) -> void:
 		season.settings.viewer_auto_quality = false)   # picking by hand turns Auto off
 	v3.uniform_changed.connect(func(on: bool): season.settings.viewer_camo = on)
 	v3.pilot_id = pilot_id
+	v3.gm_play = gm
 	viewer = v3
 	TeamKit.choice = outfit_picks.duplicate()
 	viewer.setup(m)
@@ -577,24 +580,29 @@ func _on_scrimmage_finished(r: MatchResult, m: ScheduledMatch) -> void:
 		open("Scrimmage Result", pages.scrimmage_result)
 
 
-## Why the user can't play `m` in 3D ("" when he can): career mode only, and his own soldier must start for his club in it.
+## Why the user can't play `m` in 3D ("" when he can). Career: his own soldier must be on his club's roster and fit (a bench
+## start is fine). Franchise (GM): his club is in the fixture; he picks which of his five to play (PilotPicker).
 func play_block_reason(m: ScheduledMatch) -> String:
-	if not season.player_mode or season.player == null:
-		return "Playing a match in 3D is only available in player mode."
 	var ut := season.user_team()
+	var career := season.player_mode
+	if career and season.player == null:
+		return "Playing a match in 3D is only available in player mode."
 	if ut == null or not m.involves(ut):
 		return "Your club is not in this fixture."
-	if not (season.player in ut.roster) or season.player.is_injured():
+	if career and (not (season.player in ut.roster) or season.player.is_injured()):
 		return "You are not available for this match."  # a bench start is fine: the coach decides when you go on
 	if m.is_played():
 		return "This match has already been played."
 	return ""
 
 
-## Play the user's match: the 3D broadcast with the person driving his career soldier over the shoulder (PilotMode). The coach
-## makes the subs; benched he watches until he is back on. The result is the real result and the rest of the week is simmed.
+## Play the user's match: the 3D broadcast with the person driving a soldier over the shoulder (PilotMode). Career: his own
+## soldier (the coach subs; benched he watches). Franchise: PilotPicker.open_pre first. The result is the real result.
 func play_match(m: ScheduledMatch) -> void:
-	if viewer or m.is_played() or _roster_blocked() or play_block_reason(m) != "":
+	if viewer or pilot_picker or m.is_played() or _roster_blocked() or play_block_reason(m) != "":
+		return
+	if not season.player_mode:
+		pilot_picker = PilotPicker.open_pre(self, m)
 		return
 	PilotInput.apply(season.settings)
 	_open_match_viewer(m, season.player.id)

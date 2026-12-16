@@ -142,6 +142,13 @@ var _sun_mask := 0xFFFFF
 var pilot_id := -1
 var _pilot: Node = null   # PilotMode, loaded only when piloting (a static reference would make the two scripts cyclic)
 const PILOT_MODE := "res://scripts/ui/franchise/pilot/pilot_mode.gd"
+## Franchise PLAY (set before setup, with pilot_id): the GM pilots one of his five and still makes the subs himself. At every
+## game break the sub screen comes first, then (once the lineup is confirmed) the PilotPicker over the new floor: keep him,
+## switch, or watch instead. While he is down he can take over the teammate the camera follows (take_over).
+var gm_play := false
+var picker: PilotPicker = null
+## Off in headless tests (the picker's LineupStage then shows portraits).
+var use_3d_picker := true
 
 var _svc: SubViewportContainer
 var _vp: SubViewport
@@ -181,7 +188,7 @@ func setup_engine(m: ScheduledMatch, eng: MatchEngine) -> void:
 	engine = eng
 	engine.record = true
 	teams = [m.home, m.away]
-	if MatchEngine.stamina_v2 and user_team != null and teams.has(user_team) and pilot_id < 0:   # PLAY: the coach subs
+	if MatchEngine.stamina_v2 and user_team != null and teams.has(user_team) and (pilot_id < 0 or gm_play):   # the coach / GM subs
 		var modes: Array[int] = [MatchEngine.SUBS_AUTO, MatchEngine.SUBS_AUTO]
 		modes[teams.find(user_team)] = MatchEngine.SUBS_MANUAL
 		engine.team_sub_mode = modes
@@ -422,6 +429,10 @@ func sim_to_end() -> void:
 		subs.queue_free()   # an open sub screen: the rule decides the rest
 		subs = null
 		_hud_show(true)
+	if picker != null:
+		picker.queue_free()
+		picker = null
+		_hud_show(true)
 	while engine.step():
 		for i in 2:
 			if engine.awaiting_team(i):
@@ -509,6 +520,7 @@ func _start_intro() -> void:
 	for col in _roster_cols:
 		col.visible = false
 	_bar.visible = false
+	cam.camera.current = true   # piloted (PLAY): the shoulder camera takes back over at _end_intro
 	_line_up()
 	cam.snap()
 	cam.update(0.016, _cam_soldiers())
@@ -556,10 +568,13 @@ func _end_intro() -> void:
 	hud.visible = true
 	for col in _roster_cols:
 		col.visible = true
-	_bar.visible = true
+	_bar.visible = _pilot == null
 	_hud_in = 0.0
 	_push_all(true)
 	_hold = false
+	if _pilot != null:
+		(_pilot as PilotMode).camera.current = true
+		(_pilot as PilotMode).hud.visible = true
 
 
 func _slide_hud_in(delta: float) -> void:
@@ -712,6 +727,9 @@ func _close_subs() -> void:
 		return
 	subs.queue_free()
 	subs = null
+	if gm_play and pilot_id >= 0 and not engine.finished:
+		load(PILOT_MODE).open_break_picker(self)   # subs first, then who he plays next game
+		return
 	_hud_show(true)
 	_hold = intro != null
 
@@ -720,7 +738,9 @@ func _hud_show(on: bool) -> void:
 	hud.visible = on
 	for col in _roster_cols:
 		col.visible = on
-	_bar.visible = on
+	_bar.visible = on and _pilot == null
+	if _pilot != null and (_pilot as PilotMode).hud != null:
+		(_pilot as PilotMode).hud.visible = on
 	if not on:
 		_paused_label.visible = false
 
@@ -1422,7 +1442,7 @@ func _build_controls() -> void:
 		h.add_child(b)
 	_sim_btn = _btn("Sim to End >>", sim_to_end, 128)
 	h.add_child(_sim_btn)
-	if stop_for != null or pilot_id >= 0:
+	if stop_for != null or (pilot_id >= 0 and not gm_play):
 		_return_btn = _btn("Sim to my return >>", sim_to_return, 168)
 		h.add_child(_return_btn)
 	h.add_child(VSeparator.new())
