@@ -111,14 +111,14 @@ func _match_options(m: ScheduledMatch) -> Control:
 	var lbl := UiKit.display("MATCH OPTIONS", 18, UiKit.MUTED)
 	lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	h.add_child(lbl)
-	if s.player_mode:
-		var why: String = pages.hub.play_block_reason(m)
-		var play := UiKit.primary_button("PLAY", func(): pages.hub.play_match(m), 28)
-		play.name = "PlayButton"
-		play.custom_minimum_size = Vector2(280, 60)
-		play.disabled = why != ""
-		play.tooltip_text = why if why != "" else "Play your soldier first person in the 3D match. The result counts; Esc to pause or sim the rest."
-		h.add_child(play)
+	var why: String = pages.hub.play_block_reason(m)
+	var play := UiKit.primary_button("PLAY", func(): pages.hub.play_match(m), 28)
+	play.name = "PlayButton"
+	play.custom_minimum_size = Vector2(280, 60)
+	play.disabled = why != ""
+	play.tooltip_text = why if why != "" else ("Play your soldier first person in the 3D match. The result counts; Esc to pause or sim the rest."
+		if s.player_mode else "Pick one of your five and play him first person in the 3D match. You still make the subs at the breaks, then pick again. The result counts.")
+	h.add_child(play)
 	var watch := UiKit.primary_button("WATCH", func(): pages.hub.watch_match(m), 28)
 	watch.name = "WatchButton"
 	watch.custom_minimum_size = Vector2(280, 60)

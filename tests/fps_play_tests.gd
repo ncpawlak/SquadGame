@@ -9,6 +9,7 @@ var _passes := 0
 var _current := ""
 var _app: Node = null
 var _hub: Node = null
+var _gm_pick_id := -1   # the soldier _gm_play picked
 
 
 ## Stand-in with the FpsMatchGame API the runner codes against.
@@ -119,11 +120,32 @@ func _play_button(m: ScheduledMatch) -> Button:
 	return found
 
 
-func test_no_play_button_in_franchise_mode() -> void:
+func test_play_button_in_franchise_mode_opens_the_picker() -> void:
 	var m := _fixture()
 	check(not _hub.season.player_mode, "fixture hub starts in franchise mode")
-	check(_play_button(m) == null, "franchise mode matchup has no PLAY button")
-	check(_hub.play_block_reason(m) != "", "franchise mode reports a block reason")
+	var b := _play_button(m)
+	check(b != null and not b.disabled and _hub.play_block_reason(m) == "", "franchise mode: PLAY enabled for the GM's match")
+	_hub.play_match(m)
+	await process_frame
+	var p: PilotPicker = _hub.pilot_picker
+	check(p != null and p.kind == PilotPicker.PRE and _hub.viewer == null, "franchise PLAY opens CHOOSE YOUR SOLDIER first")
+	if p == null:
+		return
+	var ut: Team = _hub.season.user_team()
+	check(p.cards.size() == ut.lineup.size(), "a card for each of the five (bench not offered)")
+	check(p.go_button.disabled, "nothing picked yet: no PLAY AS")
+	p.back()
+	await process_frame
+	check(_hub.pilot_picker == null and _hub.viewer == null, "BACK returns to the matchup")
+	var v := await _gm_play(m, 1)
+	check(v != null and v.gm_play, "PLAY AS opens the viewer in franchise PLAY")
+	if v != null:
+		check(v.pilot_id == _gm_pick_id, "the picked soldier is piloted")
+		check(v._pilot != null and (v._pilot as PilotMode).pilot.soldier_id == v.pilot_id, "piloted from the first frame")
+		check(v.engine.team_sub_mode[v._user_index()] == MatchEngine.SUBS_MANUAL, "the GM still makes the subs")
+		check(v._return_btn == null, "no Sim-to-my-return in franchise PLAY")
+		check(v.find_child("CoachCard", true, false) == null, "no coach cards in franchise PLAY")
+	await _close_viewer()
 
 
 func test_play_button_rules_in_career_mode() -> void:
@@ -453,6 +475,140 @@ func _play_to_first_break(me: Soldier, bring_on: bool) -> MatchViewer3D:
 			break
 	check(swapped and v._user_on_floor() == bring_on, "the swap at the first break took (guard %d)" % guard)
 	return v
+
+
+## Franchise PLAY through the hub: PLAY, pick card `card` of the five (stage order), into the viewer.
+func _gm_play(m: ScheduledMatch, card: int) -> MatchViewer3D:
+	_hub.play_match(m)
+	await process_frame
+	var p: PilotPicker = _hub.pilot_picker
+	if p == null:
+		return null
+	p.select(card)
+	_gm_pick_id = p.selected_soldier().id
+	p.confirm()
+	await process_frame
+	return _hub.viewer as MatchViewer3D
+
+
+## Franchise PLAY to the first break: checks the sub screen comes BEFORE any picker, subs `sub_out_pilot` (the piloted man,
+## else another starter) for the first bench man, confirms, and returns the viewer with the picker up.
+func _gm_to_break(sub_out_pilot: bool) -> MatchViewer3D:
+	var v := await _gm_play(_fixture(), 2)
+	if v == null:
+		return null
+	v.use_3d_picker = false
+	v.set_speed(5.0)
+	var guard := 0
+	while guard < 200000 and not v.engine.finished:
+		guard += 1
+		if guard % 50 == 0:
+			await process_frame
+		v.advance(1.0 / 30.0)
+		if v.subs != null:
+			check(v.picker == null, "the sub screen comes first: no picker under it")
+			var slot: StringName = &""
+			for row: Dictionary in v.subs.info["floor"]:
+				if (row["soldier"].id == v.pilot_id) == sub_out_pilot:
+					slot = row["slot"]
+			v.subs.pick_starter(slot)
+			v.subs.pick_bench(v.subs.info["bench"][0]["soldier"])
+			v.subs.confirm()
+			await process_frame
+			break
+		elif v._hold and v.hud.card.visible:
+			v.continue_from_card()
+	check(v.subs == null and v.picker != null, "after the subs are confirmed: the picker (guard %d)" % guard)
+	check(v._hold, "the match stays held while he picks")
+	return v
+
+
+## Plays on from a break to the next game's start (the lineup synced).
+func _gm_on_to_next_game(v: MatchViewer3D) -> void:
+	var guard := 0
+	while guard < 20000 and not v.engine.finished and (v._hold or v._needs_sync()):
+		guard += 1
+		if guard % 50 == 0:
+			await process_frame
+		v.advance(1.0 / 30.0)
+
+
+func test_franchise_break_keep_or_switch() -> void:
+	var v := await _gm_to_break(false)
+	if v == null or v.picker == null:
+		await _close_viewer()
+		return
+	var me := v.pilot_id
+	var before: Node = v._pilot
+	check(v.picker.kind == PilotPicker.BREAK, "he is still on: KEEP OR SWITCH")
+	check(v.picker.selected_soldier() != null and v.picker.selected_soldier().id == me, "his man is preselected")
+	check(not (v._pilot as PilotMode).hud.visible and not v._bar.visible, "the pilot HUD steps aside, no watch bar")
+	v.picker.confirm()
+	await process_frame
+	check(v.picker == null and v.pilot_id == me and v._pilot == before, "KEEP: the same pilot carries on")
+	await _gm_on_to_next_game(v)
+	check(v._pilot != null and (v._pilot as PilotMode).pilot.soldier_id == me, "next game: still piloting him")
+	await _close_viewer()
+
+
+func test_franchise_subbed_out_pick_next() -> void:
+	var v := await _gm_to_break(true)
+	if v == null or v.picker == null:
+		await _close_viewer()
+		return
+	var old := v.pilot_id
+	check(v.picker.kind == PilotPicker.SUBBED_OUT, "subbed out: PICK WHO TO PLAY NEXT")
+	var men: Array = v.picker.order()
+	check(men.size() == 5 and men.all(func(so: Soldier) -> bool: return so.id != old), "the five on the new floor, not him")
+	check(v.picker.selected_soldier() == null, "nobody preselected")
+	var incoming: Soldier = v.engine.sub_info(v._user_index())["floor"][0]["soldier"]
+	for so: Soldier in men:
+		if v.engine.result().subs.any(func(s: Dictionary) -> bool: return s["in_id"] == so.id):
+			incoming = so   # the man he just brought on (no actor until the next game starts)
+	v.picker.select_soldier(incoming)
+	v.picker.confirm()
+	await process_frame
+	check(v.pilot_id == incoming.id, "the pick is the new pilot")
+	await _gm_on_to_next_game(v)
+	check(v._pilot != null and (v._pilot as PilotMode).pilot.soldier_id == incoming.id, "next game: piloting the sub")
+	check(v.engine.get("pilot") != null and v.engine.pilot.soldier_id == incoming.id, "the engine skips the AI for him")
+	await _close_viewer()
+
+
+func test_franchise_watch_instead_at_a_break() -> void:
+	var v := await _gm_to_break(false)
+	if v == null or v.picker == null:
+		await _close_viewer()
+		return
+	v.picker.back()
+	await process_frame
+	check(v.picker == null and v._pilot == null and v.pilot_id < 0, "WATCH INSTEAD: nobody piloted")
+	check(v._bar.visible and not v._hold, "the watch bar is back and play goes on")
+	await _close_viewer()
+
+
+func test_franchise_take_over_a_teammate() -> void:
+	var v := await _gm_play(_fixture(), 0)
+	if v == null:
+		await _close_viewer()
+		return
+	var ui := v._user_index()
+	var mate: MatchEngine.Combatant = null
+	var enemy: MatchEngine.Combatant = v.engine.squads[1 - ui][0]
+	for c: MatchEngine.Combatant in v.engine.squads[ui]:
+		if c.soldier.id != v.pilot_id:
+			mate = c
+	var me := v.pilot_id
+	PilotMode.take_over(v, enemy.soldier.id)
+	check(v.pilot_id == me, "an enemy can't be taken over")
+	var p := v._pilot as PilotMode
+	check(p.take_over_target() == null, "alive: no TAKE OVER prompt")
+	PilotMode.take_over(v, mate.soldier.id)
+	await process_frame
+	check(v.pilot_id == mate.soldier.id and v._pilot != null and v._pilot != p, "take_over: a new pilot on the teammate")
+	check(v.engine.pilot.soldier_id == mate.soldier.id, "the engine hands the AI's old man back and skips the new one")
+	check(not is_instance_valid(p) or p.is_queued_for_deletion(), "the old pilot is released")
+	await _close_viewer()
 
 ## Last (it sims the week): the piloted match's result is the fixture's result.
 func test_play_result_reaches_the_fixture() -> void:
