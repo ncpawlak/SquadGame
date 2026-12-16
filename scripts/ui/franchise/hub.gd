@@ -35,7 +35,7 @@ var player_ui: PlayerPages
 var post_game_ui: PostGamePage
 var stats_pages: StatsPages
 var fantasy: FantasyDraftPages
-
+var cscrim := CareerScrimmagePages.new(self)   # career mode's camp scrimmage
 var tab_index := 0
 ## Each entry: {"title": String, "build": Callable -> Control}. Empty = showing tab tiles.
 var page_stack: Array = []
@@ -546,10 +546,11 @@ func _open_match_viewer(m: ScheduledMatch, pilot_id: int) -> void:
 
 ## Watches the offseason scrimmage `m` in the 3D viewer (plain SCRIMMAGE title, no broadcast intro or replays); when it ends the
 ## XP and any breakout are awarded and the result page opens.
-func watch_scrimmage(m: ScheduledMatch) -> void:
+func watch_scrimmage(m: ScheduledMatch, pilot_id := -1) -> void:
 	if viewer:
 		return
 	var v3 := MatchViewer3D.new()
+	v3.pilot_id = pilot_id   # career mode: >= 0 when he plays it himself (PilotMode)
 	v3.auto_quality = season.settings.viewer_auto_quality
 	v3.low_quality = false if v3.auto_quality else season.settings.viewer_low_quality
 	v3.camo = season.settings.viewer_camo
@@ -823,9 +824,14 @@ func _advance_offseason_player() -> void:
 	var ls := _begin_loading("%d Season" % (season.year + 1))
 	await ls.step("The offseason: re-signing, free agency, the draft and training camp", 0.0, 0.8)
 	var guard := 0
-	while season.offseason_stage != Season.OFF_DONE and guard < 30:
+	while season.offseason_stage != Season.OFF_DONE and guard < 30 and not (season.offseason_stage == Season.OFF_CAMP and cscrim.due()):
 		season.advance_offseason()
 		guard += 1
+	if season.offseason_stage == Season.OFF_CAMP:   # stopped for the camp scrimmage; advancing again sims it
+		_end_loading(ls)
+		refresh()
+		cscrim.stop_after_due()
+		return
 	season.start_next_season()
 	await ls.step("Saving", 0.85, 1.0)
 	_autosave()
@@ -979,6 +985,8 @@ func _close_preseason_camp() -> void:
 			_camp_skip_warned = true
 			player_ui.open_plan(true)
 			app.toast("You have not set a camp plan: its 8 points are wasted. Set one, or advance again to skip.")
+			return
+		if cscrim.stop():
 			return
 	elif not _camp_pending().is_empty() and not _camp_skip_warned:
 		_camp_skip_warned = true

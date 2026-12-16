@@ -418,6 +418,8 @@ func _todos() -> Array:
 			out.append(_todo("Set your camp plan", "", UiKit.GOLD, func(): open_plan(true), true))
 		else:
 			out.append(_todo("Camp plan", _plan_summary(p.camp_plan, true), UiKit.TRIM, func(): open_plan(true)))
+		if hub.cscrim.status() != "":
+			out.append(_todo("Camp scrimmage", hub.cscrim.status(), UiKit.GOLD, func(): hub.cscrim.open(), CareerScrimmage.pending(s)))
 	elif not p.plan_confirmed:
 		out.append(_todo("Set your weekly plan", "", UiKit.GOLD, func(): open_plan(false), true))
 	else:
@@ -439,12 +441,10 @@ func _todos() -> Array:
 	out.append(_todo("Money", "%s  ·  %d thing%s you pay for or own" % [Sponsors.money_text(p.cash), _asset_count(p), "" if _asset_count(p) == 1 else "s"], UiKit.TRIM, func(): open_assets()))
 	out.append(_todo("Loadout", "Base %d, gear %+d, effective %d" % [p.base_ovr(), p.best_ovr() - p.base_ovr(), p.best_ovr()], UiKit.TRIM, func(): open_loadout()))
 	var notes := s.player_notes
-	if not notes.is_empty():
-		out.append(_todo("Coach", String(notes[-1]["text"]), UiKit.GOLD, func(): open_game_log()))
+	if not notes.is_empty(): out.append(_todo("Coach", String(notes[-1]["text"]), UiKit.GOLD, func(): open_game_log()))
 	out.append(_todo("Game Log", "", UiKit.TRIM, func(): open_game_log()))
 	out.append(_todo("Milestones", "%d reached" % s.player_milestones.size(), UiKit.TRIM, func(): open_milestones()))
-	if s.phase == Season.PHASE_OFFSEASON:
-		out.append(_todo("Retire?", "", UiKit.GOLD, func(): open_retire()))
+	if s.phase == Season.PHASE_OFFSEASON: out.append(_todo("Retire?", "", UiKit.GOLD, func(): open_retire()))
 	return out
 
 

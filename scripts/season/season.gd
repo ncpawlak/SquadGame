@@ -1310,7 +1310,7 @@ func _run_camps() -> void:
 			confirm_camp()
 		else:
 			camp.ai_run(t, _rng)
-			Scrimmage.ai_equivalent(self, t, _rng)
+			CareerScrimmage.ai_camp(self, t, _rng)   # his club (career mode) plays the real scrimmage instead
 	_camp_star_news()
 
 
