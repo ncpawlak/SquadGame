@@ -1064,6 +1064,8 @@ func _shot_fx(e: Dictionary) -> void:
 	var to: Vector2 = e["to"]
 	var from: Vector2 = e["from"]
 	_fx.casing(from, to - from, _rng)   # every shot throws a brass casing
+	if _pilot != null and _pilot.pilot.is_live():
+		return   # PLAY's live fire: PilotFire draws each real round where it lands
 	if e["hits"] > 0:
 		_burst(Vector3(to.x, 1.45, to.y), Color(1.0, 0.75, 0.3), 3, 2.0)
 	else:  # the round lands near the target: dust, and a scuff left on the floor

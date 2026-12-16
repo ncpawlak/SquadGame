@@ -40,7 +40,8 @@ var hud: PilotHud
 var menu: PilotMenu
 var spectate: PilotSpectate
 var _root: Node3D
-var _proxies := {}   # soldier id -> Proxy
+var hitboxes: PilotHitboxes
+var fire: PilotFire
 var _prev_hp := 100.0
 var _clock := 0.0
 ## The enemy in his crosshair at his last shot, and how far (FpsWeapon asks spread_mult_hook before every shot).
@@ -191,7 +192,7 @@ func _ready() -> void:
 	body.capture_mouse = false
 	body.look_events = false   # the viewer's SubViewport gets no mouse events; _input forwards them
 	body.track_fatigue = false
-	body.collision_layer = 0   # the AI's shots are the sim's; his own rifle must not hit him
+	body.collision_layer = 0   # the AI's rounds hit his actor's bone hitboxes (PilotHitboxes.LAYER_SELF), never his rifle
 	body.remove_from_group(&"damageable")
 	var c := pilot.combatant()
 	body.setup(c.soldier if c != null else null)
@@ -211,6 +212,10 @@ func _ready() -> void:
 	weapon.move_cut = FpsAbilityFx.move_cut(tiers)
 	weapon.fatigue_cut = FpsAbilityFx.fatigue_cut(tiers)
 	camera = body.camera
+	hitboxes = PilotHitboxes.new(self, _root)
+	fire = PilotFire.new(self, hitboxes)
+	pilot.resolver = fire
+	pilot.difficulty = PilotInput.difficulty
 	if c != null:
 		body.spawn(Vector3(c.pos.x, 0.0, c.pos.y), atan2(-c.facing.x, -c.facing.y))
 		_prev_hp = c.hp
@@ -317,6 +322,8 @@ func release(for_good := true) -> void:
 		if viewer._return_btn != null:
 			viewer._return_btn.visible = false
 	pilot.detach()
+	for id: int in viewer.actors:
+		(viewer.actors[id] as SoldierActor).external_fire = false
 	var a: SoldierActor = viewer.actors.get(pilot.soldier_id)
 	if a != null:
 		a.drive_speed = -1.0
@@ -354,7 +361,10 @@ func frame(delta: float) -> void:
 			body.actor.model.visible = true
 		return
 	var c := pilot.combatant()
-	_sync_proxies()
+	hitboxes.sync()
+	for id: int in viewer.actors:
+		(viewer.actors[id] as SoldierActor).external_fire = id != pilot.soldier_id
+	fire.update(delta, _fighting())
 	var alive := c != null and c.alive
 	if c != null and Vector2(body.position.x, body.position.z).distance_to(c.pos) > TELEPORT_M:
 		body.spawn(Vector3(c.pos.x, 0.0, c.pos.y), body.yaw)
@@ -404,11 +414,11 @@ func on_target() -> bool:
 		return false
 	var eye := camera.global_position
 	var fwd := -camera.global_transform.basis.z
-	for id: int in _proxies:
+	for id: int in hitboxes.ids():
 		var o: MatchEngine.Combatant = viewer._by_id.get(id)
 		if o == null or not o.alive or o.team == c.team:
 			continue
-		var to: Vector3 = (_proxies[id] as Proxy).global_position + Vector3(0.0, HEIGHT * 0.6, 0.0) - eye
+		var to: Vector3 = hitboxes.aim_point(id) - eye
 		var d := to.length()
 		if d > 0.5 and d < AIM_ASSIST_M and fwd.angle_to(to) < atan2(AIM_ASSIST_HALF_W, d):
 			return true
@@ -445,7 +455,7 @@ func on_kill(e: Dictionary) -> void:
 
 ## A shot event from the engine: a burst at him shows where it came from.
 func on_shot(e: Dictionary) -> void:
-	if int(e.get("target", -1)) == pilot.soldier_id and hud != null:
+	if not pilot.is_live() and int(e.get("target", -1)) == pilot.soldier_id and hud != null:
 		hud.incoming(e["from"], int(e.get("hits", 0)) > 0)
 
 
@@ -454,32 +464,10 @@ func clear_view(pivot: Vector3, want: Vector3) -> Vector3:
 	return body.clear_view(pivot, want)
 
 
-## A hitbox on every other soldier's actor (where he is drawn, which is where the person aims).
-func _sync_proxies() -> void:
-	for id in _proxies.keys():
-		if not viewer.actors.has(id):
-			_proxies[id].queue_free()
-			_proxies.erase(id)
-	for id in viewer.actors:
-		if id == pilot.soldier_id:
-			continue
-		if not _proxies.has(id):
-			var made := Proxy.new()
-			made.mode = self
-			made.soldier_id = id
-			_root.add_child(made)
-			_proxies[id] = made
-		var px: Proxy = _proxies[id]
-		var c: MatchEngine.Combatant = viewer._by_id.get(id)
-		var on: bool = c != null and c.alive and viewer.engine.squads[c.team].has(c)
-		px.collision_layer = LAYER_SOLDIERS if on else 0
-		px.position = (viewer.actors[id] as SoldierActor).position
-
-
 ## FpsWeapon's spread_mult_hook before each of his shots: remembers who is in his crosshair, and the engine's dice for
 ## that shot become his cone (1 / MatchPilot.hit_mult).
 func _shot_spread(dist: float, target: Node) -> float:
-	_probe = viewer._by_id.get((target as Proxy).soldier_id) if target is Proxy else null
+	_probe = viewer._by_id.get((target as PilotHitboxes.Hitbox).soldier_id) if target is PilotHitboxes.Hitbox else null
 	_probe_dist = dist
 	return FpsAbilityFx.spread_mult(pilot.hit_mult(_probe, dist, weapon.is_fresh(), weapon.follow_up))
 
@@ -500,38 +488,3 @@ func _hit(id: int, amount: float, head: bool) -> void:
 	viewer._consume_events()
 	a.push_snapshot({"id": id, "team": c.team, "pos": c.pos, "prev_pos": c.pos, "hp": 0.0, "alive": false})
 
-
-## Stands in for a soldier's body for his rifle (FpsWeapon hits group "damageable").
-class Proxy extends StaticBody3D:
-	var mode: PilotMode
-	var soldier_id := -1
-
-	func _init() -> void:
-		collision_mask = 0
-		add_to_group(&"damageable")
-		var cs := CollisionShape3D.new()
-		var cap := CapsuleShape3D.new()
-		cap.radius = PilotMode.RADIUS
-		cap.height = PilotMode.HEIGHT
-		cs.shape = cap
-		cs.position.y = PilotMode.HEIGHT * 0.5
-		add_child(cs)
-
-	func take_damage(amount: float, info: Dictionary = {}) -> float:
-		mode._hit(soldier_id, amount, bool(info.get("headshot", false)))
-		return amount
-
-	func is_headshot(world_pos: Vector3) -> bool:
-		return world_pos.y - global_position.y >= PilotMode.HEAD_Y
-
-	## His ratings and how fast he moves, for FpsWeapon's graze (a fast mover at a run takes a little less).
-	func rating_stats() -> Dictionary:
-		var c: MatchEngine.Combatant = mode.viewer._by_id.get(soldier_id)
-		return c.soldier.effective_stats() if c != null else {}
-
-	func move_fraction_now() -> float:
-		var c: MatchEngine.Combatant = mode.viewer._by_id.get(soldier_id)
-		if c == null:
-			return 0.0
-		var top := mode.viewer.engine._step_rate(c) * c.sprint
-		return clampf(c.pos.distance_to(c.prev_pos) / maxf(top, 0.01), 0.0, 1.0)

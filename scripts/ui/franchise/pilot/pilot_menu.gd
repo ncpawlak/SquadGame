@@ -2,7 +2,7 @@ class_name PilotMenu
 extends Control
 ## Player mode's Esc / Start menu: pauses the match and frees the mouse. Resume (or Esc / Start / B again) goes back in; Hand
 ## over to AI lets the match AI play him and goes back to watching; Sim to End does that and finishes the match at once. Lists
-## his controls, keyboard and gamepad.
+## his controls, keyboard and gamepad. DIFFICULTY cycles Recruit / Regular / Veteran (the enemies' reaction and aim at him).
 
 const CONTROLS := [
 	["WASD", "L stick", "Move"], ["Mouse", "R stick", "Look"], ["Shift", "L3", "Sprint  ·  hold breath while aiming"],
@@ -12,6 +12,7 @@ const CONTROLS := [
 
 var mode: PilotMode
 var _resume: Button
+var _diff: Button
 
 
 func _ready() -> void:
@@ -44,6 +45,9 @@ func _ready() -> void:
 	col.add_child(_resume)
 	col.add_child(UiKit.button("HAND OVER TO AI  ·  watch the rest", _hand_over, 16))
 	col.add_child(UiKit.button("SIM TO END", _sim_to_end, 16))
+	_diff = UiKit.button(_diff_text(), _cycle_difficulty, 16)
+	_diff.name = "Difficulty"
+	col.add_child(_diff)
 	col.add_child(_gap(10))
 	col.add_child(UiKit.display("CONTROLS", 15, UiKit.MUTED))
 	var grid := GridContainer.new()
@@ -103,3 +107,13 @@ func _sim_to_end() -> void:
 	close()
 	mode.release()
 	v.sim_to_end()
+
+
+func _diff_text() -> String:
+	return "DIFFICULTY  ·  %s" % PilotInput.DIFFICULTIES[PilotInput.difficulty]
+
+
+func _cycle_difficulty() -> void:
+	PilotInput.difficulty = (PilotInput.difficulty + 1) % PilotInput.DIFFICULTIES.size()
+	mode.pilot.difficulty = PilotInput.difficulty
+	_diff.text = _diff_text()

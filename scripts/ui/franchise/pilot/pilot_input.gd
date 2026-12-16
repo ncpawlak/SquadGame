@@ -24,6 +24,9 @@ static var pad_sens := 1.0
 ## Pushing up looks down (mouse and stick).
 static var invert_y := false
 static var aim_assist := true
+## PLAY difficulty (MatchPilot.difficulty: how fast and how well the enemies shoot at him). Cycled in the Esc menu; this run only.
+static var difficulty := 1
+const DIFFICULTIES := ["RECRUIT", "REGULAR", "VETERAN"]
 
 var _sprint_latch := false
 var _kneel_latch := false

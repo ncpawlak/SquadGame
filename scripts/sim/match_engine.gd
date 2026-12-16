@@ -2700,7 +2700,7 @@ func _act(c: Combatant, allies: Array, enemies: Array) -> void:
 	var band := _band(dist)
 
 	c.soldier.add_usage(Stats.AWARENESS, 0.1)
-	if _rng.randf() > shot_chance(c, target, dist):
+	if not (pilot.may_fire(c, target, dist) if pilot != null and pilot.is_live() else _rng.randf() <= shot_chance(c, target, dist)):
 		return
 
 	_fire(c, allies, enemies, target, band, dist)
@@ -2850,7 +2850,9 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 	var any_headshot := false
 	var killed := false
 	var target_pos := target.pos
-	for i in shots:
+	# PLAY's live fire: the rounds fly in the 3D match (MatchPilot.queue_volley) instead of these dice.
+	var live := pilot != null and pilot.queue_volley(c, target, shots, p, p_follow, covered)
+	for i in (0 if live else shots):
 		if not target.alive:
 			break
 		var hit_p := p if i == 0 else p_follow

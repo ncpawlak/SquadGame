@@ -236,3 +236,94 @@ func test_hits_land_once_and_only_on_enemies() -> void:
 	check(lost > 0.0 and lost <= 20.0, "his Strength soaks it, once (%.1f of 20)" % lost)
 	check(e._result.box[me.soldier.id]["hits"] == hits + 1, "box hits")
 	p.detach()
+
+## Stands in for PilotFire: the bursts the engine hands over.
+class FakeFire extends RefCounted:
+	var calls: Array = []
+
+	func volley(c: MatchEngine.Combatant, target: MatchEngine.Combatant, shots: int, aim: float, follow: float, k: float) -> void:
+		calls.append({"c": c, "target": target, "shots": shots, "aim": aim, "follow": follow, "k": k})
+
+
+func test_live_fire_reacts_then_holds_the_trigger() -> void:
+	var m := _match()
+	var e: MatchEngine = m[0]
+	var p: MatchPilot = m[1]
+	var pair := _face_off(e)
+	var me: MatchEngine.Combatant = pair[0]
+	var foe: MatchEngine.Combatant = pair[1]
+	check(not p.is_live(), "no resolver: the engine's dice")
+	p.resolver = FakeFire.new()
+	foe.suppressed_until = -1
+	var rt := p.react_ticks(foe, me)
+	check(rt >= 1, "a reaction of at least a tick (%d)" % rt)
+	var fired := []
+	for i in rt + 4:
+		e._tick += 1
+		fired.append(p.may_fire(foe, me, 20.0))
+	check(not fired.slice(0, rt).has(true), "nothing before he reacts (%s)" % [fired])
+	check(not fired.slice(rt).has(false), "then every tick: full auto (%s)" % [fired])
+	e._tick += MatchPilot.LOSE_TICKS + 1
+	check(not p.may_fire(foe, me, 20.0), "lost him for a while: reacts again")
+	foe._stats[Stats.AWARENESS] = 20.0
+	var slow := p.react_ticks(foe, me)
+	foe._stats[Stats.AWARENESS] = 95.0
+	check(p.react_ticks(foe, me) < slow, "Awareness reacts faster")
+	p.difficulty = 0
+	var recruit := p.react_ticks(foe, me)
+	p.difficulty = 2
+	check(recruit > p.react_ticks(foe, me), "Recruit slower than Veteran at him")
+	p.detach()
+
+
+func test_live_fire_hands_bursts_over_without_cover_dice() -> void:
+	var m := _match()
+	var e: MatchEngine = m[0]
+	var p: MatchPilot = m[1]
+	var pair := _face_off(e)
+	var me: MatchEngine.Combatant = pair[0]
+	var foe: MatchEngine.Combatant = pair[1]
+	var ff := FakeFire.new()
+	check(not p.queue_volley(foe, me, 5, 0.5, 0.4, false), "no resolver: dice")
+	p.resolver = ff
+	p.difficulty = 1
+	check(p.queue_volley(foe, me, 5, 0.5, 0.4, true), "a resolver takes the burst")
+	var v: Dictionary = ff.calls[0]
+	check(v["shots"] == 5 and is_equal_approx(v["aim"], 0.5 / MatchEngine.COVER_HIT_MULT), "cover's dice divided out (the crate stops rounds)")
+	check(v["k"] == 1.0, "Regular: no aim change")
+	p.difficulty = 2
+	p.queue_volley(foe, me, 5, 0.5, 0.4, false)
+	check(ff.calls[1]["k"] < 1.0, "Veteran aims tighter at him")
+	p.queue_volley(me, foe, 5, 0.5, 0.4, false)
+	check(ff.calls[2]["k"] == 1.0, "difficulty is only fire at him")
+	var hp := me.hp
+	var hits: int = e._result.box[foe.soldier.id]["hits"]
+	var mid := Vector2.ZERO
+	for s: Vector2 in e.arena.cover_spots:
+		mid += s
+	me.pos = mid / e.arena.cover_spots.size()
+	foe.pos = me.pos + Vector2(20.0, 0.0)
+	check(p.land_from(foe, me, 20.0, false) == 0 and me.hp < hp, "an AI round lands on him")
+	check(e._result.box[foe.soldier.id]["hits"] == hits + 1, "on the shooter's box")
+	check(p.land_from(foe, e.squads[1][1], 20.0, false) == -1, "no friendly fire")
+	me.hp = 1.0
+	check(p.land_from(foe, me, 20.0, false) == 1 and not me.alive, "a kill")
+	p.detach()
+
+
+func test_live_fire_engine_rolls_no_dice() -> void:
+	var m := _match()
+	var e: MatchEngine = m[0]
+	var p: MatchPilot = m[1]
+	var ff := FakeFire.new()
+	p.resolver = ff
+	var hits := 0
+	for i in 120:
+		e.step()
+	for squad in e.squads:
+		for c: MatchEngine.Combatant in squad:
+			if c.soldier.id != p.soldier_id:
+				hits += int(e._result.box[c.soldier.id]["hits"])
+	check(ff.calls.size() > 0, "the AI fired live bursts (%d)" % ff.calls.size())
+	check(hits == 0, "no dice hits while the resolver holds the rounds (%d)" % hits)
+	p.detach()

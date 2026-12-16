@@ -72,6 +72,9 @@ var drive_speed := -1.0
 var drive_move := Vector3.ZERO
 ## Set by a controller playing a one-off clip on his model (PilotBody.play_override): the state machine leaves it alone.
 var held_clip := &""
+## Set true by a controller that draws his rounds itself (PLAY's live fire, PilotFire: a tracer per real round): the
+## cosmetic tracers of `firing` stop; the firing pose stays.
+var external_fire := false
 var _driven_from := Vector3.ZERO
 ## Set true by the viewer for a goal / round / match win; overrides everything but death and hit.
 var celebrating := false
@@ -293,6 +296,12 @@ func notify_headshot() -> void:
 		return
 	_hit_left = HIT_TIME
 	_hit_head = true
+
+
+## A body hit landed now (PLAY's live fire, between engine ticks): the flinch plays at once.
+func notify_hit() -> void:
+	if _alive:
+		_hit_left = HIT_TIME
 
 
 ## Teleport (spawn, round reset) without interpolating.
@@ -626,7 +635,7 @@ func _face(delta: float, moved: Vector3, sight: Variant) -> void:
 	rotation.y = _yaw
 
 func _do_fire(delta: float, firing: bool) -> void:
-	if not firing:
+	if not firing or external_fire:
 		_fire_left = 0.0
 		return
 	_fire_left -= delta
