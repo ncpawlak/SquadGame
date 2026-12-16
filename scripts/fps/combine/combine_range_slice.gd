@@ -85,6 +85,7 @@ var soldier: Soldier
 var facility: CombineFacility
 var body: PilotBody
 var day: CombineDay
+var router: Callable   # the career Combine Center: router.call(id, practice) runs a station this scene doesn't
 ## The station he is in (or last was in): its objectives row id.
 var station := &"range"
 var rep: CombineRangeRep
@@ -130,7 +131,8 @@ func _ready() -> void:
 	CombineFacility.add_environment(self)
 	facility = CombineFacility.create(false, false, spawn_npcs)
 	add_child(facility)
-	day = CombineDay.make(Combine.make(&"marksman", soldier.age), seed_value, _player_name(), 12)
+	if day == null:
+		day = CombineDay.make(Combine.make(&"marksman", soldier.age), seed_value, _player_name(), 12)
 	objectives = CombineObjectives.new(day)
 	_hide_lane_props()
 	_build_targets()
@@ -491,6 +493,8 @@ func approach_enter(practice: bool) -> bool:
 		ruck.enter(practice)
 		return true
 	if id not in BUILT:
+		if router.is_valid():
+			return router.call(id, practice)
 		toast("%s opens in a later build." % CombineObjectives.row_def(id)["name"])
 		return false
 	station = id

@@ -54,6 +54,7 @@ var soldier: Soldier
 var facility: CombineFacility
 var body: PilotBody
 var day: CombineDay
+var router: Callable   # the career Combine Center: router.call(id, practice) runs a station this scene doesn't
 var rep: CombineHillRep
 var card: ScoutCard
 var mode := Mode.ROAM
@@ -89,7 +90,8 @@ func _ready() -> void:
 	CombineFacility.add_environment(self)
 	facility = CombineFacility.create(false, false, spawn_npcs)
 	add_child(facility)
-	day = CombineDay.make(Combine.make(&"marksman", soldier.age), seed_value, _player_name(), 12)
+	if day == null:
+		day = CombineDay.make(Combine.make(&"marksman", soldier.age), seed_value, _player_name(), 12)
 	objectives = CombineObjectives.new(day)
 	objectives.track(STATION)
 	_build_mark()
@@ -386,6 +388,8 @@ func approach_enter(practice: bool) -> bool:
 	if id == &"":
 		return false
 	if id != STATION:
+		if router.is_valid():
+			return router.call(id, practice)
 		toast("%s isn't in this build - the Hill is (6)." % CombineObjectives.row_def(id)["name"])
 		return false
 	enter_station(practice or day.tries_left(STATION) <= 0)

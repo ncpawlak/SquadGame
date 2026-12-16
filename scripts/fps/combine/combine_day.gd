@@ -376,3 +376,40 @@ func percentile(progress := 1.0, station: StringName = &"") -> float:
 		if r["is_player"]:
 			return float(r["percentile"])
 	return 0.0
+
+
+# ---- leaving early (career) -----------------------------------------------------------------------------------------
+
+## A drill he leaves without a scored rep is simmed to an average-to-below-average mark: a rating this share of the
+## way from Archetypes.FLOOR up to his ceiling for it (before the start cap).
+const SIM_SHARE := Vector2(0.3, 0.5)
+
+
+## Every task with no scored rep yet: [{station, stat, label}] in station order.
+func untried_tasks() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for st in CombineScoring.STATION_ORDER:
+		for t in CombineScoring.station_tasks(st):
+			if not _scored(t["stat"]):
+				out.append({"station": st, "stat": t["stat"], "label": t["label"]})
+	return out
+
+
+func _scored(stat: StringName) -> bool:
+	for r in reps:
+		if r["stat"] == stat and not r["practice"]:
+			return true
+	return false
+
+
+## Leaves the Combine: sims every untried task (SIM_SHARE) into the career Combine's best. Returns what it simmed.
+func sim_untried(rng: RandomNumberGenerator) -> Array[Dictionary]:
+	var out := untried_tasks()
+	for t in out:
+		combine.best[t["stat"]] = sim_score(rng)
+	return out
+
+
+## A 0..1 score whose rating lands SIM_SHARE of the way up (Combine.center's curve inverted).
+static func sim_score(rng: RandomNumberGenerator) -> float:
+	return pow(rng.randf_range(SIM_SHARE.x, SIM_SHARE.y), 1.0 / Combine.CURVE)

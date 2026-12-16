@@ -227,9 +227,9 @@ func _on_player_created(choice: Dictionary) -> void:
 	show_combine()
 
 
-## Player mode step 2: the combine drills. Locking in rolls the hidden talent and writes the ratings.
+## Player mode step 3: the Combine in the 3D Combine Center; checking out (untried drills simmed) locks it in.
 func show_combine() -> void:
-	_set_screen(CombineScreen.make(season, _lock_combine, show_title))
+	_set_screen(CareerCombineScreen.make(season, _lock_combine))
 
 
 func _lock_combine() -> void:
