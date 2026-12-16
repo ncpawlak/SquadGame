@@ -173,6 +173,7 @@ func _card(sid: StringName, so: Soldier, idx: int) -> PanelContainer:
 	p.name = "Card_" + so.tag()
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p.mouse_filter = Control.MOUSE_FILTER_STOP
+	p.mouse_entered.connect(func() -> void: select(idx))   # hover picks him; the old card leaves an afterimage
 	p.gui_input.connect(func(e: InputEvent) -> void:
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 			if e.double_click:
@@ -243,10 +244,35 @@ func _bar(label: String, f: float, val: String, col: Color) -> Control:
 
 
 func select(i: int) -> void:
-	if i < 0 or i >= cards.size():
+	if i < 0 or i >= cards.size() or _done:
 		return
+	var old := selected
 	selected = i
 	_refresh()
+	if old >= 0 and old != i:
+		_afterimage(cards[old])
+
+
+## The old card's gold plate fades and shrinks away as the selection moves on (UiKit._hook_unselect's afterimage).
+func _afterimage(card: Control) -> void:
+	if Fx.is_reduced() or not card.is_inside_tree() or card.size.x < 2.0:
+		return
+	var g := Panel.new()
+	g.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	g.add_theme_stylebox_override("panel", _plate(true))
+	g.set_anchors_preset(Control.PRESET_FULL_RECT)
+	g.z_index = 1
+	card.add_child(g)
+	g.pivot_offset = card.size / 2.0
+	var tw := g.create_tween().set_parallel()
+	tw.tween_property(g, "modulate:a", 0.0, 0.25).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(g, "scale", Vector2(0.94, 0.94), 0.25).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.chain().tween_callback(g.queue_free)
+
+
+func _plate(on: bool) -> StyleBox:
+	return UiKit.flat(Color(0.08, 0.1, 0.16, 0.96) if on else Color(0.04, 0.05, 0.08, 0.92), 8, 3 if on else 1,
+		UiKit.GOLD if on else Color(1, 1, 1, 0.12))
 
 
 func select_soldier(so: Soldier) -> void:
@@ -297,10 +323,7 @@ func _input(event: InputEvent) -> void:
 
 func _refresh() -> void:
 	for i in cards.size():
-		var on := i == selected
-		(cards[i] as PanelContainer).add_theme_stylebox_override("panel",
-			UiKit.flat(Color(0.08, 0.1, 0.16, 0.96) if on else Color(0.04, 0.05, 0.08, 0.92), 8, 3 if on else 1,
-				UiKit.GOLD if on else Color(1, 1, 1, 0.12)))
+		(cards[i] as PanelContainer).add_theme_stylebox_override("panel", _plate(i == selected))
 	if go_button == null:
 		return
 	var so := selected_soldier()

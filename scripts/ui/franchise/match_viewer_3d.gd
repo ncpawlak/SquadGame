@@ -520,6 +520,7 @@ func _start_intro() -> void:
 	for col in _roster_cols:
 		col.visible = false
 	_bar.visible = false
+	cam.camera.current = true   # piloted (PLAY): the shoulder camera takes back over at _end_intro
 	_line_up()
 	cam.snap()
 	cam.update(0.016, _cam_soldiers())
@@ -567,10 +568,13 @@ func _end_intro() -> void:
 	hud.visible = true
 	for col in _roster_cols:
 		col.visible = true
-	_bar.visible = true
+	_bar.visible = _pilot == null
 	_hud_in = 0.0
 	_push_all(true)
 	_hold = false
+	if _pilot != null:
+		(_pilot as PilotMode).camera.current = true
+		(_pilot as PilotMode).hud.visible = true
 
 
 func _slide_hud_in(delta: float) -> void:

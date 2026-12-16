@@ -55,7 +55,6 @@ static func attach(v: MatchViewer3D, soldier_id: int) -> PilotMode:
 	p.name = "PilotMode"
 	p.viewer = v
 	p.pilot = MatchPilot.attach(v.engine, soldier_id)
-	v.intro_enabled = false
 	v.replay_enabled = false
 	v.set_speed(1.0)
 	v._bar.visible = false   # speed / camera / Sim to End are watch controls
@@ -190,6 +189,7 @@ func _ready() -> void:
 	body.name = "PilotBody"
 	body.self_driven = false
 	body.capture_mouse = false
+	body.look_events = false   # the viewer's SubViewport gets no mouse events; _input forwards them
 	body.track_fatigue = false
 	body.collision_layer = 0   # the AI's shots are the sim's; his own rifle must not hit him
 	body.remove_from_group(&"damageable")
@@ -240,10 +240,17 @@ func take_over_target() -> MatchEngine.Combatant:
 	return t if t != null and t.alive and viewer.engine.squads[t.team].has(t) else null
 
 
+## Mouse look: the body sits in the viewer's SubViewport, which mouse events never reach.
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and menu == null and body.controls_enabled and not spectate.dead \
+			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		body.look((event as InputEventMouseMotion).relative)
+
+
 ## Every key is his while he plays (the watch keys - speed, views, pause - do not apply); Esc (pad Start) opens the menu
 ## (PilotMenu), Q swaps the shoulder. While he is down, left / right click (pad RB / LB) switch the teammate followed.
 func _unhandled_input(event: InputEvent) -> void:
-	if menu != null:
+	if menu != null or viewer.intro != null:   # the intro has the keys (skip) until it ends
 		return
 	if event is InputEventJoypadButton:
 		if PilotInput.pressed(event, &"pad_menu"):
@@ -341,6 +348,11 @@ func _pace(sprinting: bool) -> float:
 func frame(delta: float) -> void:
 	_clock += delta
 	_card_mouse()
+	if viewer.intro != null:   # the broadcast intro has the camera and the screen; he takes over at its end
+		hud.visible = false
+		if body.actor != null and body.actor.model != null:
+			body.actor.model.visible = true
+		return
 	var c := pilot.combatant()
 	_sync_proxies()
 	var alive := c != null and c.alive

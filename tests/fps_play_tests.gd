@@ -488,7 +488,21 @@ func _gm_play(m: ScheduledMatch, card: int) -> MatchViewer3D:
 	_gm_pick_id = p.selected_soldier().id
 	p.confirm()
 	await process_frame
-	return _hub.viewer as MatchViewer3D
+	var v := _hub.viewer as MatchViewer3D
+	if v != null and _hub.season.settings.viewer_intro:
+		check(v.intro != null and not (v._pilot as PilotMode).hud.visible, "PLAY keeps the broadcast intro, pilot HUD hidden")
+		v._end_intro()
+		check((v._pilot as PilotMode).camera.current and (v._pilot as PilotMode).hud.visible and not v._bar.visible,
+			"after the intro: his shoulder camera and HUD, no watch bar")
+		var mode := v._pilot as PilotMode
+		var yaw := mode.body.yaw
+		var mm := InputEventMouseMotion.new()
+		mm.relative = Vector2(40, 0)
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:   # headless may not capture
+			mode._input(mm)
+			check(not is_equal_approx(mode.body.yaw, yaw), "mouse motion turns him (the SubViewport never gets it)")
+	return v
 
 
 ## Franchise PLAY to the first break: checks the sub screen comes BEFORE any picker, subs `sub_out_pilot` (the piloted man,
