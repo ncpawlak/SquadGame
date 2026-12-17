@@ -38,6 +38,10 @@ stretched to the rect's depth and the kind's height, so only the proportions of 
 First delivery, `barrier_jersey_a` (concrete, convex): 2,000 tris, came in at 1.90 x 0.80 x 0.43 m and is stretched to
 1.15 m tall and 1 to 1.5 m deep on the fields. It reads well; a chunkier, wider-base barrier would stretch less.
 
+`pillar_concrete_a` came in slender (0.52 x 1.90 x 0.39 m). The pillar kind keeps a model's proportions (UNIFORM), which
+would have made it 5 to 7 m tall, so its PACK entry sets `"fit": PropSpec.Fit.STRETCH`: it fills the 2 x 2 m rect at
+3.55 m, matching the cover the sim and bullets use.
+
 ## Meshy prompts
 
 Each section below has a **base prompt**. Paste it into Meshy Text to 3D and replace `{custom}` with that row's
