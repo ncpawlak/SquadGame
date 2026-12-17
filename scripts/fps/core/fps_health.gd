@@ -12,11 +12,21 @@ var health: float = 100.0
 var dead: bool = false
 ## Multiplied into incoming damage (armour, toughness...).
 var damage_scale: float = 1.0
+## Where he has been hit (take_region_damage); cleared by reset().
+var wounds := FpsWounds.new()
 
 
 func _init(p_max: float = 100.0) -> void:
 	max_health = p_max
 	health = p_max
+
+
+## A hit on a body region (a HitboxRig bone box, already scaled by the region): the damage, plus the wound it leaves.
+func take_region_damage(amount: float, region: StringName, hit: Dictionary = {}) -> float:
+	var applied := take_damage(amount, hit)
+	if applied > 0.0 and not dead:
+		wounds.hit(region, applied, max_health)
+	return applied
 
 
 func take_damage(amount: float, hit: Dictionary = {}) -> float:
@@ -44,6 +54,7 @@ func heal(amount: float) -> void:
 func reset() -> void:
 	health = max_health
 	dead = false
+	wounds.reset()
 	changed.emit(health, max_health)
 
 
