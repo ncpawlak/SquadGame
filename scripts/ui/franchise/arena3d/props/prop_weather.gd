@@ -27,6 +27,9 @@ static func convert(src: Material, ctx: Dictionary) -> Material:
 			m.set_shader_parameter("use_tex", true)
 		m.set_shader_parameter("base_rough", b.roughness)
 		m.set_shader_parameter("metal", b.metallic)
+		if b.roughness_texture != null:
+			m.set_shader_parameter("mr_tex", b.roughness_texture)
+			m.set_shader_parameter("use_mr", true)
 	return m
 
 

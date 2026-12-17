@@ -19,3 +19,6 @@ Fallback: a kind with no model, a decal kind, or a model whose `accept` refuses 
 Tint: vertex alpha is a mask (1 = recoloured by the field's per-prop colour or the container/car palette).
 Textured packs just register; their material albedo/texture/roughness are kept.
 Test: `godot --headless --path . --script res://tests/prop_framework_tests.gd`; screenshots and perf: `tools/shot_props.gd`.
+Models wanted (sizes, materials and proposed collision for live fire): `MESH_REQUESTS.md`.
+Textured Meshy models: `props_meshy.gd` (`PropsMeshy.over(ProceduralProps.library())`, used by the game), imported with
+`tools/import_meshy_prop.gd`; test `tests/props_meshy_tests.gd`, close-ups `tools/shot_props_meshy.gd`.

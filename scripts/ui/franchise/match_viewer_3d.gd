@@ -293,7 +293,7 @@ func _build_world() -> void:
 	var colors: Array = [_kits[0]["main"], _kits[1]["main"]]
 	# The game's hand-built prop set (no third-party assets); a null library would draw the old box props.
 	if Arena3D.prop_library == null:
-		Arena3D.prop_library = ProceduralProps.library()
+		Arena3D.prop_library = PropsMeshy.over(ProceduralProps.library())
 	arena3d = Arena3D.build(engine.arena, engine.weather, {
 		"home": teams[0].abbrev, "away": teams[1].abbrev, "team_colors": colors,
 		"quality": Arena3D.Quality.LOW if low_quality else Arena3D.Quality.HIGH, "far_side": true})

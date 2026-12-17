@@ -10,6 +10,8 @@ uniform sampler2D noise_tex : repeat_enable, filter_linear_mipmap;
 uniform sampler2D albedo_tex : source_color, repeat_enable, filter_linear_mipmap;
 uniform vec4 albedo_color : source_color = vec4(1.0);
 uniform bool use_tex = false;
+uniform sampler2D mr_tex : repeat_enable, filter_linear_mipmap;   // glTF packed: g = roughness, b = metal
+uniform bool use_mr = false;
 uniform float tint_amount = 0.0;   // 1 = vertex alpha masks which parts take the instance tint
 uniform float base_rough = 0.88;
 uniform float metal = 0.0;
@@ -43,7 +45,8 @@ void fragment() {
 	float cover = snow * top * smoothstep(0.15, 0.45, g + 0.25);
 	col = mix(col, vec3(0.80, 0.84, 0.90) * (0.92 + 0.08 * g), clamp(cover, 0.0, 1.0));
 	ALBEDO = col;
-	ROUGHNESS = mix(base_rough, 0.32, wet * (1.0 - cover));
-	METALLIC = metal * (1.0 - cover);
+	vec3 mr = use_mr ? texture(mr_tex, UV).rgb : vec3(1.0);
+	ROUGHNESS = mix(base_rough * mr.g, 0.32, wet * (1.0 - cover));
+	METALLIC = metal * mr.b * (1.0 - cover);
 	SPECULAR = 0.25 + 0.2 * wet;
 }

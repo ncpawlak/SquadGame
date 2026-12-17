@@ -23,6 +23,11 @@ func has_kind(kind: StringName) -> bool:
 	return _models.has(kind)
 
 
+## Drops every variant of `kind` (a textured pack replacing the procedural ones).
+func clear(kind: StringName) -> void:
+	_models.erase(kind)
+
+
 func kinds() -> Array:
 	return _models.keys()
 
