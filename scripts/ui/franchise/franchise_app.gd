@@ -696,6 +696,23 @@ func open_debug() -> void:
 		screen.visible = false
 
 
+## Settings > Developer > Live-Fire Lab: watch or play a live-fire match on the props test field (LiveFireLab).
+func open_live_fire_lab() -> void:
+	if debug_layer:
+		return
+	var lab := LiveFireLab.new()
+	lab.app = self
+	debug_layer = lab
+	add_child(lab)
+	lab.closed.connect(func() -> void:
+		debug_layer = null
+		if screen:
+			screen.visible = true
+			focus_first.call_deferred(screen))
+	if screen:
+		screen.visible = false
+
+
 func close_debug() -> void:
 	if not debug_layer:
 		return

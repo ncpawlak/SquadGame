@@ -57,6 +57,7 @@ static func attach(v: MatchViewer3D, soldier_id: int) -> PilotMode:
 	var p := PilotMode.new()
 	p.name = "PilotMode"
 	p.viewer = v
+	v.stop_live()   # the watch's live fire hands over to his (the queued rounds back in the magazines)
 	p.pilot = MatchPilot.attach(v.engine, soldier_id)
 	v.replay_enabled = false
 	v.set_speed(1.0)
@@ -223,6 +224,8 @@ func _ready() -> void:
 	camera = body.camera
 	hitboxes = PilotHitboxes.new(self, _root)
 	fire = PilotFire.new(self, hitboxes)
+	fire.log = viewer.live_log   # the match's round log (WatchLive) goes on through his spell
+	fire.log_rounds = true
 	pilot.resolver = fire
 	weapon.landed.connect(fire.on_pilot_round)   # his near misses rattle the AI as theirs rattle him
 	pilot.difficulty = PilotInput.difficulty

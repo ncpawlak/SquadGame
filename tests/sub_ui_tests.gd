@@ -9,6 +9,7 @@ var _season: Season
 
 
 func _init() -> void:
+	MatchViewer3D.live_fire_default = false   # dice (comparable with MatchEngine.simulate); live fire: phase4_watch_tests
 	Season.fixture_teams = 5
 	Season.backfill_careers = false
 	Season.seed_records = false

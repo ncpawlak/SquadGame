@@ -97,7 +97,7 @@ var victory: BroadcastVictory
 ## The league season for the pre-match intro's facts (the hub sets it); null = no season context (fewer cards).
 var season: Season
 ## Play the broadcast intro before the first tick (the hub turns it on from the franchise setting).
-var intro_enabled := false
+var intro_enabled := false; var bare := false   # bare: no title or cards at all (the Live-Fire Lab drops straight in)
 var intro: BroadcastIntro
 var istage: IntroStage
 var _hud_in := -1.0
@@ -142,6 +142,10 @@ var _sun_mask := 0xFFFFF
 var pilot_id := -1
 var _pilot: Node = null   # PilotMode, loaded only when piloting (a static reference would make the two scripts cyclic)
 const PILOT_MODE := "res://scripts/ui/franchise/pilot/pilot_mode.gd"
+## Live fire in the watch (WatchLive, see there); off: the dice, comparable with MatchEngine.simulate. live_log: every round.
+static var live_fire_default := true
+var live_fire := live_fire_default
+var _live: Node = null; var live_log: Array[Dictionary] = []   # WatchLive while nobody is piloted (loaded by path)
 ## Franchise PLAY (set before setup, with pilot_id): the GM pilots one of his five and still makes the subs himself. At every
 ## game break the sub screen comes first, then (once the lineup is confirmed) the PilotPicker over the new floor: keep him,
 ## switch, or watch instead. While he is down he can take over the teammate the camera follows (take_over).
@@ -204,6 +208,7 @@ func setup_engine(m: ScheduledMatch, eng: MatchEngine) -> void:
 
 func _exit_tree() -> void:
 	UiKit.team_accent = {}
+	stop_live()
 
 
 func _ready() -> void:
@@ -236,12 +241,13 @@ func _ready() -> void:
 	set_speed(speed)
 	if pilot_id >= 0:
 		load(PILOT_MODE).seat(self, true)
+	_live_tick(0.0)
 	_push_all(true)
 	cam.snap()
 	cam.update(0.016, _cam_soldiers())
 	if intro_enabled:
 		_start_intro()
-	elif match_ref.is_scrimmage():
+	elif match_ref.is_scrimmage() and not bare:
 		_start_scrimmage_title()
 
 
@@ -294,6 +300,7 @@ func _build_world() -> void:
 	# The game's hand-built prop set (no third-party assets); a null library would draw the old box props.
 	if Arena3D.prop_library == null:
 		Arena3D.prop_library = PropsMeshy.over(ProceduralProps.library())
+
 	arena3d = Arena3D.build(engine.arena, engine.weather, {
 		"home": teams[0].abbrev, "away": teams[1].abbrev, "team_colors": colors,
 		"quality": Arena3D.Quality.LOW if low_quality else Arena3D.Quality.HIGH, "far_side": true})
@@ -433,6 +440,7 @@ func sim_to_end() -> void:
 		picker.queue_free()
 		picker = null
 		_hud_show(true)
+	stop_live()   # the rest is the dice's
 	while engine.step():
 		for i in 2:
 			if engine.awaiting_team(i):
@@ -464,6 +472,7 @@ func sim_to_return() -> void:
 	hud.set_paused(false)
 	engine.record = false
 	engine.visual_events.clear()
+	stop_live()   # the skipped stretch is the dice's; live fire picks up again where it stops
 	var back := false
 	var n := engine.result().games.size()
 	while engine.step():
@@ -827,6 +836,21 @@ func advance(delta: float) -> void:
 		_acc = minf(_acc, 1.0)
 
 
+func _live_tick(delta: float) -> void:   # live fire on while live_fire, nobody piloted and the match on
+	var want := live_fire and _pilot == null and not engine.finished and not _done and _world != null
+	if want and _live == null:
+		_live = load("res://scripts/ui/franchise/pilot/watch_live.gd").attach(self)
+	elif not want:
+		stop_live()
+	if _live != null:
+		_live.frame(delta)
+
+
+func stop_live() -> void:   # to the dice (Sim to End) or to PilotMode
+	if is_instance_valid(_live): _live.handoff()
+	_live = null
+
+
 # --- clutch moment ---------------------------------------------------------------------------------------
 
 ## Pure trigger rule (see tests): the kill ends a round (team wipe), is a 1vN win, or ends the match.
@@ -898,6 +922,7 @@ func _clutch_tick(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	advance(delta)
+	_live_tick(delta)
 	if _pilot != null:
 		_pilot.frame(delta)
 	for i in 2:
@@ -1064,8 +1089,8 @@ func _shot_fx(e: Dictionary) -> void:
 	var to: Vector2 = e["to"]
 	var from: Vector2 = e["from"]
 	_fx.casing(from, to - from, _rng)   # every shot throws a brass casing
-	if _pilot != null and _pilot.pilot.is_live():
-		return   # PLAY's live fire: PilotFire draws each real round where it lands
+	if _live != null or (_pilot != null and _pilot.pilot.is_live()):
+		return   # live fire: PilotFire draws each real round where it lands
 	if e["hits"] > 0:
 		_burst(Vector3(to.x, 1.45, to.y), Color(1.0, 0.75, 0.3), 3, 2.0)
 	else:  # the round lands near the target: dust, and a scuff left on the floor

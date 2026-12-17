@@ -9,6 +9,7 @@ var _current := ""
 
 
 func _init() -> void:
+	MatchViewer3D.live_fire_default = false   # dice (comparable with MatchEngine.simulate); live fire: phase4_watch_tests
 	_run()
 
 

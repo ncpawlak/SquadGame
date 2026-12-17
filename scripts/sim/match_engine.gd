@@ -1016,6 +1016,8 @@ func fatigue_state() -> Dictionary:
 
 ## Fatigue for soldiers at the start (set before start()/start_from(); stamina v2 only).
 var initial_fatigue: Dictionary = {}
+## One game, then the match is over (the Live-Fire Lab: set _game_number for the mode first). No break, no sub screen.
+var single_game := false
 
 
 ## The next game's mode (what the sub screen is for), or &"" when the match is over.
@@ -1269,7 +1271,7 @@ func _finish_game(winner: int) -> void:
 	_result.events.append("=== Game %d -> %s %s  (games %d-%d) ===" % [_game_number, _result.teams[winner].abbrev,
 		MatchResult.game_score_text(_game), _result.score[0], _result.score[1]])
 	_emit({"t": "game_end", "game": _game})
-	if _result.score[0] >= GAMES_TO_WIN or _result.score[1] >= GAMES_TO_WIN:
+	if single_game or _result.score[0] >= GAMES_TO_WIN or _result.score[1] >= GAMES_TO_WIN:
 		_finish_match()
 	else:
 		_need_game = true

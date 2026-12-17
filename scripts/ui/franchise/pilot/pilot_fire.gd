@@ -33,7 +33,14 @@ const PICK_S := 0.15
 const BLOOD := Color(0.55, 0.04, 0.03)
 const DUST := Color(0.72, 0.69, 0.62)
 
-var mode: PilotMode
+## The host: PilotMode (franchise PLAY) or WatchLive (the franchise watch, nobody piloted). Both give viewer, pilot (a
+## MatchPilot), bullets, weapon / body / hud / spectate (null when watching; only touched for the piloted soldier).
+var mode
+## The rifle every AI round is (the person's in PLAY, the stock rifle when watching).
+var def: Dictionary
+## Event log (the watch): every round as it ends, in order (see _on_round). Off in PLAY.
+var log_rounds := false
+var log: Array[Dictionary] = []
 var hitboxes: PilotHitboxes
 var rng := RandomNumberGenerator.new()
 var _q: Array[Dictionary] = []   # per shooter: {from, to, times (clock s of his rounds still to go), aim, follow, k}
@@ -49,9 +56,10 @@ var tally := {&"rounds": 0, &"at_pilot": 0, &"body": 0, &"pilot_hit": 0, &"world
 	Shooter.AUTO: 0, Shooter.BURST: 0, Shooter.TAP: 0}
 
 
-func _init(p_mode: PilotMode, p_hitboxes: PilotHitboxes) -> void:
+func _init(p_mode: Node, p_hitboxes: PilotHitboxes) -> void:
 	mode = p_mode
 	hitboxes = p_hitboxes
+	def = mode.weapon.def if mode.weapon != null else FpsWeaponDefs.get_def(&"rifle")
 	rng.randomize()
 
 
@@ -179,7 +187,7 @@ static func sigma(p: float) -> float:
 func round_from(v: Dictionary, t := -1.0) -> bool:
 	if t < 0.0:
 		t = _clock
-	var vw := mode.viewer
+	var vw: MatchViewer3D = mode.viewer
 	var sc: MatchEngine.Combatant = vw._by_id.get(int(v["from"]))
 	var tc: MatchEngine.Combatant = vw._by_id.get(int(v["to"]))
 	var sa: SoldierActor = vw.actors.get(int(v["from"]))
@@ -222,7 +230,7 @@ func round_from(v: Dictionary, t := -1.0) -> bool:
 	tally[&"rounds"] += 1
 	if tc.soldier.id == mode.pilot.soldier_id:
 		tally[&"at_pilot"] += 1
-	mode.bullets.spawn(from, dir, BulletPool.speed_of(mode.weapon.def), dist + RANGE_PAD, ROUND_MASK,
+	mode.bullets.spawn(from, dir, BulletPool.speed_of(def), dist + RANGE_PAD, ROUND_MASK,
 		hitboxes.rids(sid), sc.team, _on_round, sid)
 	return true
 
@@ -259,7 +267,7 @@ func _cad_of(id: int) -> Dictionary:
 ## A round of an AI soldier ended where it really went: into a body (damage by region at the range it flew), a teammate
 ## (stopped, no damage), the world, or the air.
 func _on_round(r: Dictionary) -> void:
-	var vw := mode.viewer
+	var vw: MatchViewer3D = mode.viewer
 	if vw == null or not is_instance_valid(vw):
 		return
 	var sc: MatchEngine.Combatant = vw._by_id.get(int(r["data"]))
@@ -272,6 +280,8 @@ func _on_round(r: Dictionary) -> void:
 		tally[&"through_soft"] = int(tally.get(&"through_soft", 0)) + 1
 	if r["hit"] and body == null and float(r["distance"]) < 2.0:
 		tally[&"world_near"] = int(tally.get(&"world_near", 0)) + 1
+	if body == null or r["friendly"]:
+		_log(r, sc, body, {})
 	if body != null and r["friendly"]:
 		tally[&"friendly"] = int(tally.get(&"friendly", 0)) + 1
 		vw._burst(end, DUST, 1, 0.6)
@@ -281,8 +291,10 @@ func _on_round(r: Dictionary) -> void:
 	if body != null and body.soldier_id == mode.pilot.soldier_id:
 		tally[&"pilot_hit"] += 1
 	if body != null:
+		var got := {}
 		if sc != null:
-			_land(sc, body, float(r["distance"]), from, float(r["share"]))
+			got = _land(sc, body, float(r["distance"]), from, float(r["share"]))
+		_log(r, sc, body, got)
 		vw._burst(end, BLOOD, 3, 1.4)
 	else:
 		if r["hit"]:
@@ -291,12 +303,31 @@ func _on_round(r: Dictionary) -> void:
 			_near_miss(sc.team, from, end, sc.soldier.id)
 
 
+## One event-log entry (log_rounds): the match clock (engine seconds, MatchEngine.TICK_SECONDS a tick), who fired, where
+## from and where it ended, what it hit (hit_id, region; -1 the world or the air), the damage it did and the result
+## (-1 no effect, 0 wound, 1 kill), the share of its punch left (soft cover it went through) and whether it was stopped by
+## a teammate. Replay is this log played back, not a re-sim.
+func _log(r: Dictionary, sc: MatchEngine.Combatant, body: PilotHitboxes.Hitbox, got: Dictionary) -> void:
+	if not log_rounds:
+		return
+	var eng: MatchEngine = mode.viewer.engine
+	log.append({"tick": eng._tick, "clock": snappedf(float(eng._tick) * MatchEngine.TICK_SECONDS + _clock_frac(), 0.001),
+		"from_id": sc.soldier.id if sc != null else int(r["data"]),
+		"from": r["origin"], "end": r["position"], "hit": bool(r["hit"]),
+		"hit_id": body.soldier_id if body != null else -1, "region": body.region if body != null else &"",
+		"dmg": float(got.get("dmg", 0.0)), "result": int(got.get("result", -1)), "share": float(r["share"]),
+		"penetrated": int(r["penetrated"]), "friendly": body != null and bool(r["friendly"])})
+
+
+func _clock_frac() -> float:
+	return fmod(_clock, MatchEngine.TICK_SECONDS)
+
 ## A round of the person's (FpsWeapon.landed, PilotMode): one that missed the AI it passed rattles them as theirs rattle
 ## him (a hit presses through PilotMode._hit).
 func on_pilot_round(result: Dictionary) -> void:
 	if not result.has("origin") or not result.has("position"):
 		return
-	var me := mode.pilot.combatant()
+	var me: MatchEngine.Combatant = mode.pilot.combatant()
 	if me == null:
 		return
 	var hit_id := -1
@@ -308,16 +339,18 @@ func on_pilot_round(result: Dictionary) -> void:
 
 ## The round of AI soldier `sc` hit `box`: damage by region into the engine, pressure on the one hit; the flinch, or the
 ## fall where he stands.
-func _land(sc: MatchEngine.Combatant, box: PilotHitboxes.Hitbox, dist: float, from: Vector3, share := 1.0) -> void:
-	var vw := mode.viewer
+## Returns {dmg, result (-1 nothing: he was already down or out, 0 wounded, 1 killed)} for the event log.
+func _land(sc: MatchEngine.Combatant, box: PilotHitboxes.Hitbox, dist: float, from: Vector3, share := 1.0) -> Dictionary:
+	var vw: MatchViewer3D = mode.viewer
 	var tc: MatchEngine.Combatant = vw._by_id.get(box.soldier_id)
 	if tc == null:
-		return
+		return {}
 	var head := box.is_head()
-	var dmg := FpsWeapon.damage_at(mode.weapon.def, dist) * box.mult() * share * MatchEngine.BULLET_DAMAGE_SCALE
-	var r := mode.pilot.land_from(sc, tc, dmg, head)
+	var dmg := FpsWeapon.damage_at(def, dist) * box.mult() * share * MatchEngine.BULLET_DAMAGE_SCALE
+	var r: int = mode.pilot.land_from(sc, tc, dmg, head)
+	var out := {"dmg": dmg, "result": r}
 	if r < 0:
-		return
+		return out
 	var dir := box.global_position - from
 	if r == 0:
 		CombatReactions.wound(tc, box.region)
@@ -327,39 +360,40 @@ func _land(sc: MatchEngine.Combatant, box: PilotHitboxes.Hitbox, dist: float, fr
 		mode.hud.flash(minf(1.0, dmg / 30.0))
 		if head and mode.body.actor != null:
 			mode.body.actor.notify_headshot(dir)
-		return
+		return out
 	if r == 0:
 		press(box.soldier_id, Shooter.hit_amount(dmg))
 	var a: SoldierActor = vw.actors.get(box.soldier_id)
 	if a == null:
-		return
+		return out
 	if r == 0:
 		if head:
 			a.notify_headshot(dir)
 		else:
 			a.notify_hit(box.region, dir, CombatReactions.big_hit(box.region, dmg), box.bone())
-		return
+		return out
 	tc.pos = Vector2(a.position.x, a.position.z)
 	tc.prev_pos = tc.pos
 	vw._consume_events()
 	a.notify_kill(Vector2(from.x, from.z), head, box.region)
 	a.push_snapshot({"id": tc.soldier.id, "team": tc.team, "pos": tc.pos, "prev_pos": tc.pos, "hp": 0.0, "alive": false})
+	return out
 
 
 ## A round of a team-`team` rifle from `from` that ended at `end` without hurting anyone (`skip`: whoever it did hit):
 ## everyone of the other team it passed close to the head is rattled; him, it also shows where it came from.
 func _near_miss(team: int, from: Vector3, end: Vector3, skip := -1) -> void:
-	var vw := mode.viewer
+	var vw: MatchViewer3D = mode.viewer
 	for id: int in vw.actors:
 		if id == skip:
 			continue
 		var c: MatchEngine.Combatant = vw._by_id.get(id)
 		if c == null or not c.alive or c.team == team or not vw.engine.squads[c.team].has(c):
 			continue
-		var me := id == mode.pilot.soldier_id
+		var me: bool = id == mode.pilot.soldier_id
 		if me and mode.spectate.dead:
 			continue
-		var head := mode.body.global_position + Vector3(0.0, PilotMode.EYE, 0.0) if me \
+		var head: Vector3 = mode.body.global_position + Vector3(0.0, PilotMode.EYE, 0.0) if me \
 			else hitboxes.aim_point(id, HitRegions.HEAD)
 		var d := Geometry3D.get_closest_point_to_segment(head, from, end).distance_to(head)
 		if d >= NEAR_MISS_M:

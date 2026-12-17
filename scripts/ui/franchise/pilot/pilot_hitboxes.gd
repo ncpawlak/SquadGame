@@ -17,19 +17,19 @@ const MULT := HitRegions.MULT
 const POINT_RANK := {HitRegions.CHEST: 0, HitRegions.HEAD: 1, HitRegions.BELLY: 2, HitRegions.NECK: 3,
 	HitRegions.ARM: 4, HitRegions.LEG: 5}
 
-var mode: PilotMode
+var mode   # PilotMode or WatchLive (see PilotFire.mode)
 var root: Node3D
 var _sets := {}   # soldier id -> Array[Hitbox]
 
 
-func _init(p_mode: PilotMode, p_root: Node3D) -> void:
+func _init(p_mode: Node, p_root: Node3D) -> void:
 	mode = p_mode
 	root = p_root
 
 
 ## Every frame, after the actors have posed: boxes onto the bones, on for the living on the floor.
 func sync() -> void:
-	var v := mode.viewer
+	var v: MatchViewer3D = mode.viewer
 	for id: int in _sets.keys():
 		if not v.actors.has(id):
 			for h: Hitbox in _sets[id]:
@@ -127,7 +127,7 @@ func _add(id: int, region: StringName, r: float, sk: Skeleton3D, b0: int, b1: in
 
 ## One box: a CombatHitbox whose damage goes to PLAY (his rifle's rounds into PilotMode._hit).
 class Hitbox extends CombatHitbox:
-	var mode: PilotMode
+	var mode
 	var soldier_id := -1:
 		set(v):
 			soldier_id = v
@@ -155,5 +155,5 @@ class Hitbox extends CombatHitbox:
 		var c: MatchEngine.Combatant = mode.viewer._by_id.get(soldier_id)
 		if c == null:
 			return 0.0
-		var top := mode.viewer.engine._step_rate(c) * c.sprint
+		var top: float = mode.viewer.engine._step_rate(c) * c.sprint
 		return clampf(c.pos.distance_to(c.prev_pos) / maxf(top, 0.01), 0.0, 1.0)

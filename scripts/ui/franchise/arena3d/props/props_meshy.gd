@@ -45,3 +45,11 @@ static func info(id: String) -> Dictionary:
 		if e["id"] == id:
 			return e
 	return {}
+
+
+## Only the Meshy pack's look for the kinds it has: the procedural set with its walls taken out, so every wall is a drum
+## wall (ArenaMap.meshy_lab, the live-fire test field).
+static func lab_library() -> PropLibrary:
+	var lib := ProceduralProps.library()
+	lib.clear(&"wall")
+	return over(lib)

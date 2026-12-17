@@ -97,6 +97,8 @@ func build() -> void:
 	field.ensure_built()
 	if not uses_arena3d():
 		_build_light()
+	elif Arena3D.prop_library == null:   # the props are collided as Arena3D will draw them
+		Arena3D.prop_library = PropsMeshy.over(ProceduralProps.library())
 	nav_region = NavigationRegion3D.new()
 	nav_region.name = "Nav"
 	add_child(nav_region)
@@ -229,6 +231,12 @@ func _build_prop(p: Dictionary) -> void:
 		_box(self, Vector3(r.size.x, DECAL_H, r.size.y), Vector3(c.x, 0.02 + DECAL_H * 0.5, c.y), col, false)
 		return
 	var h := WALL_H if def["tall"] else (COVER_H if def["cover"] else FENCE_H)
+	# Under Arena3D a textured Meshy model is collided as drawn (PropColliders), else the rect box.
+	var mc := PropColliders.build(kind, r, field.surface, Arena3D.prop_library) if uses_arena3d() else null
+	if mc != null:
+		mc.name = String(kind)
+		nav_region.add_child(mc)
+		return
 	var n := _box(nav_region, Vector3(r.size.x, h, r.size.y), Vector3(c.x, h * 0.5, c.y), col, true)
 	n.name = String(kind)
 	if SOFT_KINDS.has(kind):

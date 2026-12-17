@@ -62,6 +62,10 @@ func _ready() -> void:
 	dbg.pressed.connect(app.open_debug)
 	left.add_child(dbg)
 	rows[dbg] = ["DEBUG SIM TOOLS", "Single matches, batch sims and raw ratings sandbox."]
+	var lab := MenuText.new("Live-Fire Lab", 36, FrontEnd.FRANCHISE, "", 760)
+	lab.pressed.connect(app.open_live_fire_lab)
+	left.add_child(lab)
+	rows[lab] = ["LIVE-FIRE LAB", "A small test field of only the new props where every round is real. Watch a match or play one."]
 
 	var grow := Control.new()
 	grow.size_flags_vertical = Control.SIZE_EXPAND_FILL
