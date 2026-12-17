@@ -219,6 +219,67 @@ func test_armed_body_locked_to_view() -> void:
 	b.queue_free()
 
 
+## Armed sprint: any way he moves, his body turns to the travel (backward fully round) while the camera stays; his
+## model plays the sprint clip with his head on the view.
+func test_armed_sprint_faces_travel() -> void:
+	var b := _body()
+	b.script_input = {"move": Vector2(1, 0), "sprint": true}
+	await create_timer(0.6).timeout
+	check(b.sprinting and absf(b.yaw) < 0.01, "sideways sprint, the camera stays put (yaw %.2f)" % b.yaw)
+	check(absf(angle_difference(b.rotation.y, -PI * 0.5)) < 0.15, "his body faces the travel (+X): %.2f" % b.rotation.y)
+	var g := b.actor.model as GltfSoldierModel
+	check(String(g.current_clip()).begins_with("sprint_"), "the sprint clip (%s)" % g.current_clip())
+	check(absf(g.head_look - PI * 0.5) < 0.2, "his head looks back at the view (%.2f)" % g.head_look)
+	b.script_input = {"move": Vector2(0, 1), "sprint": true}
+	await create_timer(1.2).timeout
+	check(b.sprinting and absf(angle_difference(b.rotation.y, PI)) < 0.15, "backward sprint turns him fully round (%.2f)" % b.rotation.y)
+	check(g.current_clip() == &"sprint_forward", "running the way he faces (%s)" % g.current_clip())
+	b.script_input = {"move": Vector2(1, 0), "sprint": true, "ads": true}
+	await create_timer(0.3).timeout
+	check(not b.sprinting and is_equal_approx(b.rotation.y, b.yaw), "aiming: no sprint, the body back on the view")
+	b.queue_free()
+
+
+## No sprint while reloading or kneeling; kneeling he crouch-walks (capped pace), and the crouched reload plays.
+func test_reload_and_crouch_block_the_sprint() -> void:
+	var b := _body()
+	b.weapon.ammo = 3
+	b.script_input = {"reload": true}
+	for i in 10:
+		await _frames(1)
+		if b.weapon.reloading:
+			break
+	b.script_input = {"move": Vector2(0, -1), "sprint": true}
+	await create_timer(0.3).timeout
+	check(b.weapon.reloading and not b.sprinting and b.speed > 0.5, "moving while reloading, no sprint (%.2f m/s)" % b.speed)
+	var g := b.actor.model as GltfSoldierModel
+	check(g.current_clip() == &"reload", "standing reload on the move (%s)" % g.current_clip())
+	b.script_input = {"move": Vector2(0, -1), "sprint": true, "kneel": true}
+	await create_timer(0.5).timeout
+	check(not b.sprinting and b.speed > 0.3 and b.speed <= PilotBody.CROUCH_PACE_MAX + 0.01, "kneeling he moves, capped (%.2f)" % b.speed)
+	check(g.current_clip() == &"reload_crouched" and String(g.leg_layer()[1]).begins_with("crouch_walk_"),
+		"crouched reload over crouch-walk legs (%s, %s)" % [g.current_clip(), g.leg_layer()[1]])
+	b.weapon.finish_reload_early()
+	await create_timer(0.3).timeout
+	check(String(g.current_clip()).begins_with("crouch_walk_"), "crouch walk after the reload (%s)" % g.current_clip())
+	b.queue_free()
+
+
+## Firing out of a sprint waits SPRINT_TO_FIRE.
+func test_sprint_to_fire_delay() -> void:
+	var b := _body()
+	b.script_input = {"move": Vector2(0, -1), "sprint": true}
+	await _frames(30)
+	check(b.sprinting, "sprinting")
+	var ammo := b.weapon.ammo
+	b.script_input = {"move": Vector2(0, -1), "fire": true}
+	await _frames(3)
+	check(b.weapon.ammo == ammo, "no shot straight out of the sprint")
+	await create_timer(0.4).timeout
+	check(b.weapon.ammo < ammo, "fires after the delay")
+	b.queue_free()
+
+
 func test_clip_override() -> void:
 	var b := _body()
 	b.script_input = {"move": Vector2(0, -1)}

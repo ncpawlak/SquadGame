@@ -29,6 +29,52 @@ func _step(m: GltfSoldierModel, secs: float) -> void:
 		await process_frame
 
 
+func _drawn(sk: Skeleton3D, b: String) -> Vector3:
+	return sk.global_transform * CombatHitbox.drawn(sk, sk.find_bone("mixamorig_" + b))
+
+
+## Standing still while his aim turns: the feet hold and the spine twists (the drawn arms, and so the hitboxes, go with
+## the chest); past TURN_AT the feet step round, one at a time without sliding; never more twist than TWIST_MAX.
+func _turn_in_place(m: GltfSoldierModel, sk: Skeleton3D) -> void:
+	var ts := m._turn_mod
+	m.rotation.y = 0.0
+	m.set_hint({"move": Vector2.ZERO, "engaged": true})
+	m.set_state(SoldierModel.AIM, false, 0.0, 0.0)
+	_drawn(sk, "Hips")
+	await _step(m, 0.5)
+	var flat := func(v: Vector3) -> Vector2: return Vector2(v.x, v.z)
+	var arm0: Vector2 = flat.call(_drawn(sk, "RightArm") - _drawn(sk, "LeftArm"))
+	var foot0 := _drawn(sk, "LeftFoot")
+	m.rotation.y = deg_to_rad(40.0)
+	await _step(m, 0.2)
+	var arm1: Vector2 = flat.call(_drawn(sk, "RightArm") - _drawn(sk, "LeftArm"))
+	_check(absf(rad_to_deg(ts.offset) + 40.0) < 1.0 and not ts.stepping(), "aiming 40° round, his feet hold (twist %.1f°)" % rad_to_deg(ts.offset))
+	_check(_drawn(sk, "LeftFoot").distance_to(foot0) < 0.03, "the planted foot does not slide (%.3f m)" % _drawn(sk, "LeftFoot").distance_to(foot0))
+	_check(absf(rad_to_deg(absf(arm0.angle_to(arm1))) - 40.0) < 8.0,
+		"the drawn shoulders turn with the aim (%.1f°)" % rad_to_deg(arm0.angle_to(arm1)))
+	m.rotation.y = deg_to_rad(70.0)
+	await _step(m, 0.02)
+	_check(ts.stepping() and ts._left_first, "past TURN_AT the feet step round, left foot first")
+	var right0 := _drawn(sk, "RightFoot")
+	await _step(m, 0.1)
+	_check(_drawn(sk, "RightFoot").distance_to(right0) < 0.03, "the trailing foot waits its turn (%.3f m)" % _drawn(sk, "RightFoot").distance_to(right0))
+	await _step(m, 0.5)
+	_check(not ts.stepping() and absf(ts.offset) < 0.02, "the step ends square to the aim (%.1f°)" % rad_to_deg(ts.offset))
+	m.rotation.y = deg_to_rad(70.0 - 150.0)
+	await _step(m, 0.02)
+	_check(absf(ts.offset) <= GltfTurnStep.TWIST_MAX + 0.001, "a snap turn never twists past TWIST_MAX (%.1f°)" % rad_to_deg(ts.offset))
+	await _step(m, 0.6)
+	_check(absf(ts.offset) < 0.02, "and the feet come round")
+	m.set_hint({"move": Vector2(0, -1)})
+	m.set_state(SoldierModel.WALK, false, 2.2, 0.0)
+	m.rotation.y = 0.0
+	await _step(m, 0.5)
+	_check(absf(ts.offset) < 0.05, "walking, the feet follow the body (%.1f°)" % rad_to_deg(ts.offset))
+	_check(is_equal_approx(GltfHeadLook.shown(0.5), 0.5) and is_equal_approx(GltfHeadLook.shown(PI * 0.5), GltfHeadLook.LIMIT)
+		and GltfHeadLook.shown(PI) == 0.0 and GltfHeadLook.shown(-deg_to_rad(130.0)) < 0.0, "the head look clamps and fades")
+	m.rotation.y = 0.0
+
+
 ## The Combine Center clips (tools/combine_clips.json) and the combat clips (tools/combat_clips.json), added with
 ## --add-clips: every entry and alias is in the scene, empty-handed unless "armed", loops or plays once as listed, loops and stripped one-shots stay in place, slices are cut to length and
 ## the 8-way jog set moves the way it is named.
@@ -258,6 +304,7 @@ func _run() -> void:
 	m.set_state(SoldierModel.RELOAD, false, 0.0, 0.0)
 	await _step(m, 0.3)
 	_check(m.leg_layer()[0] == 0.0, "a standing reload keeps the clip's own legs")
+	await _turn_in_place(m, mskel)
 	m.set_hint({"move": Vector2.ZERO, "engaged": true})
 	m.set_state(SoldierModel.AIM, true, 0.0, 0.0)
 

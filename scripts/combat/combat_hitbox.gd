@@ -45,15 +45,15 @@ func follow() -> bool:
 	if skel == null or not is_instance_valid(skel) or b0 < 0:
 		return false
 	var sx := skel.global_transform
-	var p := sx * skel.get_bone_global_pose(b0).origin
+	var p := sx * drawn(skel, b0)
 	var q := p + Vector3.UP * radius * 2.0
 	if b1 >= 0:
-		q = sx * skel.get_bone_global_pose(b1).origin
+		q = sx * drawn(skel, b1)
 	elif is_head():
 		if _neck == -2:
 			_neck = skel.find_bone("mixamorig_Neck")
 		if _neck >= 0:
-			q = p + (p - sx * skel.get_bone_global_pose(_neck).origin).normalized() * radius * 1.4
+			q = p + (p - sx * drawn(skel, _neck)).normalized() * radius * 1.4
 	var axis := q - p
 	var l := axis.length()
 	if _len < 0.0:
@@ -66,6 +66,21 @@ func follow() -> bool:
 	var x := y.cross(Vector3.FORWARD if absf(y.dot(Vector3.FORWARD)) < 0.9 else Vector3.RIGHT).normalized()
 	global_transform = Transform3D(Basis(x, y, x.cross(y)), (p + q) * 0.5)
 	return true
+
+
+## Where bone `b` of `sk` is drawn (skeleton space). Skeleton3D puts the animated pose back once its modifiers have run
+## (GltfTurnStep's twist, aim pitch, the hands' IK), so the drawn bone origins are kept on skeleton_updated, while live.
+static func drawn(sk: Skeleton3D, b: int) -> Vector3:
+	if not sk.has_meta(&"drawn"):
+		sk.set_meta(&"drawn", PackedVector3Array())
+		sk.skeleton_updated.connect(func() -> void:
+			var d := PackedVector3Array()
+			d.resize(sk.get_bone_count())
+			for i in d.size():
+				d[i] = sk.get_bone_global_pose(i).origin
+			sk.set_meta(&"drawn", d))
+	var kept: PackedVector3Array = sk.get_meta(&"drawn")
+	return kept[b] if b < kept.size() else sk.get_bone_global_pose(b).origin
 
 
 ## No skeleton: an upright body capsule (`r` wide, `h` tall) centred at `centre`, or the head sphere there.

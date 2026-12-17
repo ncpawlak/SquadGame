@@ -537,6 +537,8 @@ func _resolve_state() -> StringName:
 		return SoldierModel.CROUCH
 	if posture == &"peeking":
 		return SoldierModel.PEEK
+	if bool(_snap.get("sprinting", false)) and _speed > RUN_SPEED_MIN:
+		return SoldierModel.SPRINT   # the player's sprint: the sprint clip whatever his pace
 	if _speed > RUN_SPEED_MIN:
 		var g := _gait(posture)
 		return SoldierModel.RUN if (g == SoldierModel.SPRINT and _aiming) else g   # no sprinting with the rifle up
@@ -591,6 +593,9 @@ func _hint(sight: Variant) -> Dictionary:
 	h["engaged"] = _aiming
 	h["head_hit"] = _hit_head and _hit_left > 0.0
 	h["limp"] = _alive and bool(_snap.get("limp", false))
+	h["crouched"] = _snap.get("posture", &"") == &"ducked"
+	h["sprint"] = state == SoldierModel.SPRINT and bool(_snap.get("sprinting", false))
+	h["look"] = _look(sight)
 	if sight != null and _aiming:
 		var chest := Vector3((sight as Vector3).x, CHEST, (sight as Vector3).z) - (position + Vector3(0, CHEST * 0.9, 0))
 		h["aim"] = b.inverse() * chest
@@ -598,6 +603,21 @@ func _hint(sight: Variant) -> Dictionary:
 	var ap: Variant = _snap.get("aim_point", Vector3.INF)
 	h["aim_point"] = ap if ap is Vector3 and _alive and _aiming else Vector3.INF
 	return h
+
+
+## Where his head turns, relative to his body (radians, + to his left): the player's view (look_yaw) while his body runs
+## another way, or a soldier running from the sight he is not aiming at looking back at it. The model clamps it.
+func _look(sight: Variant) -> float:
+	if not _alive:
+		return 0.0
+	var lv: Variant = _snap.get("look_yaw", null)
+	if lv is float:
+		return angle_difference(_yaw, lv)
+	if sight != null and not _aiming:
+		var to := (sight as Vector3) - position
+		if Vector2(to.x, to.z).length() > 0.5:
+			return angle_difference(_yaw, atan2(-to.x, -to.z))
+	return 0.0
 
 
 ## What he is looking at: the engaged aim point, or (ducked / peeking) the last known threat.
@@ -617,7 +637,7 @@ func _sight() -> Variant:
 ## with no shot to take (then he turns and runs); the moment he fires again he turns back and shoots.
 func _update_aiming(sight: Variant) -> void:
 	_aiming = false
-	if sight == null:
+	if sight == null or bool(_snap.get("sprinting", false)):
 		_fleeing = false
 		return
 	var posture: StringName = _snap.get("posture", &"advancing")
@@ -649,6 +669,8 @@ func _face(delta: float, moved: Vector3, sight: Variant) -> void:
 		# Direction of this tick's whole move, not the per-frame step: a frame step is tiny at high fps or low
 		# speed and fell under the 0.05 m turn threshold below, leaving the soldier stuck facing his old heading.
 		dir = _to - _from if _to.distance_to(_from) > 0.05 else moved
+		if drive_speed >= 0.0 and drive_move.length() > 0.05:
+			dir = drive_move   # player mode: the controller's velocity
 	elif sight != null:
 		dir = (sight as Vector3) - position
 	dir.y = 0.0

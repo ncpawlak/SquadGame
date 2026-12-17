@@ -24,8 +24,9 @@ func _process_modification_with_delta(delta: float) -> void:
 	if absf(pitch) < 0.002 or _spine.is_empty():
 		return
 	var sk := get_skeleton()
-	# The rig faces +Z in skeleton space, so his right is -X; turning about it by +pitch lifts his chest.
-	var turn := Basis(Vector3.LEFT, pitch / _spine.size())
+	# The rig faces +Z in skeleton space, so his right is -X (turned with his chest by TurnStep's twist); turning about it
+	# by +pitch lifts his chest.
+	var turn := Basis(Basis(Vector3.UP, -model._turn_mod.offset) * Vector3.LEFT, pitch / _spine.size())
 	for b in _spine:
 		var g := sk.get_bone_global_pose(b)
 		sk.set_bone_global_pose(b, Transform3D(turn * g.basis, g.origin))

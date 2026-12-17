@@ -56,6 +56,7 @@ const ACTOR_SCALE := 1.25
 ## Locomotion playback-rate limits: outside them the stride looks wrong, so the feet slide a little instead.
 const RATE_MIN := 0.3
 const RATE_MAX := 1.6
+const SPRINT_RATE_MIN := 0.6   # the forced sprint's slowest playback (slow motion reads worse than a little slide)
 ## The gait clips, slowest first. Mixamo authored them fast (world 2.6 / 6.4 / 9.6 m/s after ACTOR_SCALE) and the
 ## sim moves soldiers about 1.8-3 m/s, so the gait is picked by ground speed, not by the actor's WALK / RUN / SPRINT:
 ## the clip whose natural speed is nearest plays at about 1x and the planted foot keeps pace with the ground.
@@ -113,7 +114,7 @@ const PALM_DROP := 0.025
 ## (right, up, forward) axes, in metres.
 const POCKET := Vector3(-0.05, -0.02, 0.09)
 ## Clips that carry the rifle in the right hand only, the arms left to the clip (the rest hold it with both), and those that shoulder it.
-const ONE_HAND_CLIPS := [&"reload", &"victory", &"rack_pickup"]
+const ONE_HAND_CLIPS := [&"reload", &"reload_crouched", &"victory", &"rack_pickup"]
 const AIM_CLIPS := [&"idle_aiming", &"crouch_aiming"]
 ## Clips with empty hands (the rifle is not drawn while they play in tools/outfit_lab.gd).
 const UNARMED_CLIPS := [&"breathing_idle", &"standby_dwarf", &"standby_neck_stretch", &"standby_shoulder_rub",
@@ -142,7 +143,7 @@ const UNARMED_RATE_MAX := 2.6
 ## Standing upper-body clips that can play while he moves (reload on the move, peeking out, a stumble, celebrating):
 ## their legs stand still, so while he is moving LegLayer poses the hips and legs from the gait clip for his speed and
 ## direction (LEG_BONES), stride-matched like locomotion, fading in and out at LEG_RATE per second.
-const LEG_LAYER_CLIPS := [&"reload", &"idle_aiming", &"idle", &"victory", &"hit_standing", &"hit_headshot"]
+const LEG_LAYER_CLIPS := [&"reload", &"reload_crouched", &"idle_aiming", &"idle", &"victory", &"hit_standing", &"hit_headshot"]
 const LEG_BONES := ["Hips", "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase", "RightUpLeg", "RightLeg", "RightFoot",
 		"RightToeBase"]
 const LEG_MIN_SPEED := 0.3
@@ -225,6 +226,11 @@ var _legs_mod := GltfLegLayer.new()
 var _plant_mod := GltfFootPlant.new()
 var _pitch_mod := GltfAimPitch.new()
 var _flinch_mod := GltfFlinch.new()
+var _turn_mod := GltfTurnStep.new()
+var _head_mod := GltfHeadLook.new()
+var _crouched := false   # hint "crouched": a reload is reload_crouched, its legs crouch_walk
+var _sprint := false     # hint "sprint": the sprint gait whatever the pace
+var head_look := 0.0     # hint "look": where his head turns from his facing (radians, + left), GltfHeadLook
 ## Radians his rifle points up (+) or down (-) (hint "pitch", player mode); GltfAimPitch bends the spine to it.
 var aim_pitch := 0.0
 ## The world point his rifle is turned onto (hint "aim_point", player mode: the crosshair's); Vector3.INF = none. The
@@ -353,21 +359,11 @@ func _ready() -> void:
 		_solved_base = base_body
 		_anim.play(_clip)
 		_anim.seek(0.0, true)
-	_legs_mod.name = "LegLayer"
-	_legs_mod.setup(self)
-	_skel.add_child(_legs_mod)
-	_plant_mod.name = "FootPlant"
-	_plant_mod.setup(self)
-	_skel.add_child(_plant_mod)
-	_pitch_mod.name = "AimPitch"
-	_pitch_mod.setup(self)
-	_skel.add_child(_pitch_mod)
-	_flinch_mod.name = "Flinch"
-	_flinch_mod.setup(self)
-	_skel.add_child(_flinch_mod)
-	_rig_mod.name = "RifleRig"
-	_rig_mod.setup(self)
-	_skel.add_child(_rig_mod)
+	for m: Array in [[_legs_mod, "LegLayer"], [_plant_mod, "FootPlant"], [_turn_mod, "TurnStep"], [_pitch_mod, "AimPitch"],
+			[_head_mod, "HeadLook"], [_flinch_mod, "Flinch"], [_rig_mod, "RifleRig"]]:
+		m[0].name = m[1]
+		m[0].setup(self)
+		_skel.add_child(m[0])
 
 
 ## Roughness 0.8, not metallic (G = roughness, B = metallic), for a body that comes with an albedo only.
@@ -550,6 +546,9 @@ func set_hint(hint: Dictionary) -> void:
 	_engaged = hint.get("engaged", false)
 	_head_hit = hint.get("head_hit", false)
 	_limp = hint.get("limp", false)
+	_crouched = hint.get("crouched", false)
+	_sprint = hint.get("sprint", false)
+	head_look = hint.get("look", 0.0)
 	aim_pitch = hint.get("pitch", 0.0)
 	aim_point = hint.get("aim_point", Vector3.INF)
 
@@ -668,7 +667,7 @@ func _update_legs(clip: StringName) -> void:
 	var on := clip in LEG_LAYER_CLIPS and _speed > LEG_MIN_SPEED and _move.length() > 0.1
 	if on:
 		_pick_gait()
-		var legs := &"limp_walk" if _limp and _anim.has_animation(&"limp_walk") else StringName("%s_%s" % [_gait, _dir])
+		var legs := &"limp_walk" if _limp and _anim.has_animation(&"limp_walk") else StringName("%s_%s" % ["crouch_walk" if _crouched else _gait, _dir])
 		if not _legs_on and _legs_w <= 0.0 and _is_gait(_clip) and _anim.current_animation_length > 0.0:
 			_legs_phase = fposmod(_anim.current_animation_position / _anim.current_animation_length, 1.0)
 		_legs_clip = legs
@@ -681,7 +680,7 @@ func _pick_gait() -> void:
 	if _since_gait < GAIT_HOLD:
 		return
 	var d := nearest_dir(_move, _dir)
-	var g := gait_for(_speed, _gait_speeds(), _gait)
+	var g := "sprint" if _sprint else gait_for(_speed, _gait_speeds(), _gait)
 	if d != _dir or g != _gait:
 		_since_gait = 0.0
 	_dir = d
@@ -704,7 +703,7 @@ func _choose() -> StringName:
 		AIM, PEEK:
 			return &"idle_aiming"
 		RELOAD:
-			return &"reload"
+			return &"reload_crouched" if _crouched and _anim.has_animation(&"reload_crouched") else &"reload"
 		CELEBRATE:
 			return &"victory"
 		HIT:
@@ -794,10 +793,12 @@ func _rate(clip: StringName) -> float:
 	var a := _anim.get_animation(clip)
 	if _is_gait(clip):
 		var natural := _natural(clip)
-		return clampf(_speed / natural, RATE_MIN, RATE_MAX) if natural > 0.0 and _speed > 0.05 else 1.0
+		var lo := SPRINT_RATE_MIN if _sprint and String(clip).begins_with("sprint_") else RATE_MIN
+		return clampf(_speed / natural, lo, RATE_MAX) if natural > 0.0 and _speed > 0.05 else 1.0
 	if String(clip).begins_with("hit_"):
 		return maxf(1.0, a.length / HIT_SHOWN)
-	return float(get_meta(&"reload_rate", 1.0)) if clip == &"reload" else 1.0   # the Weapons Lab's mag-seat sync
+	var rr := float(get_meta(&"reload_rate", 1.0))   # the Weapons Lab's mag-seat sync; a crouched reload takes as long
+	return rr * a.length / _anim.get_animation(&"reload").length if String(clip).begins_with("reload") else 1.0
 
 
 func get_muzzle() -> Node3D:
@@ -974,7 +975,7 @@ func advance(delta: float) -> void:
 	if _state == DEATH:
 		_rig.rotation.y = lerp_angle(_rig.rotation.y, PI + _death_turn, 1.0 - exp(-DEATH_TURN_RATE * delta))
 	else:
-		_rig.rotation.y = PI
+		_rig.rotation.y = PI + _turn_mod.tick(delta)   # the feet's own yaw while he turns on the spot
 	_since_gait += delta
 	_legs_w = move_toward(_legs_w, 1.0 if _legs_on else 0.0, delta * LEG_RATE)
 	if _legs_clip != &"" and (_legs_on or _legs_w > 0.0):
