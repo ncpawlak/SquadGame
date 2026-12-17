@@ -145,8 +145,9 @@ var _cover_h := -1.0
 var _lean_default := 1.0
 var _kill_from := Vector2.INF
 var _kill_head := false
+var _kill_region := &""
 var _just_died := false
-var _death := {}        # how his current death began ({dir, head}), so a restored scene lays him down the same way
+var _death := {}        # how his current death began ({dir, head, region}), so a restored scene lays him down the same way
 var _settle := false    # the next frame jumps straight to the current pose (restore_snapshot)
 var _aim_at: Variant = null       # engaged: where the rifle points, whatever the legs do
 var _aiming := false              # facing the aim point this frame (false: facing travel)
@@ -282,26 +283,44 @@ func update_lod(cam_pos: Vector3, force := -1) -> void:
 			model.set_base_detail(_lod)
 
 
-## The killing shot: where the shooter stood and whether it was a headshot. Call before the snapshot that has alive = false;
-## the fall (away from the shooter: backward from the front, forward from behind, sideways from the flank) follows it.
-func notify_kill(killer_pos: Vector2, headshot := false) -> void:
+## The killing shot: where the shooter stood, whether it was a headshot and (when known) the HitRegions region it hit.
+## Call before the snapshot that has alive = false; the fall (away from the shooter: backward from the front, forward
+## from behind, sideways from the flank; by region and posture, CombatReactions.death_clip) follows it. A region, once
+## given, holds until the death begins (a later call without one, e.g. the sim's kill event, keeps it).
+func notify_kill(killer_pos: Vector2, headshot := false, region := &"") -> void:
 	_kill_from = killer_pos
-	_kill_head = headshot
+	_kill_head = headshot or region == HitRegions.HEAD
+	if region != &"":
+		_kill_region = region
 
 
 ## A non-lethal headshot (the sim's "shot" event with result HEADSHOT): flinch now, and models with a head-hit
-## reaction play it (the "head_hit" hint) for the rest of this HIT.
-func notify_headshot() -> void:
+## reaction play it (the "head_hit" hint) for the rest of this HIT; the head snaps along `dir` (the round's travel,
+## world; ZERO: from the front) over it, crouched too.
+func notify_headshot(dir := Vector3.ZERO) -> void:
 	if not _alive:
 		return
 	_hit_left = HIT_TIME
 	_hit_head = true
+	_flinch(HitRegions.HEAD, dir, "", true)
 
 
-## A body hit landed now (PLAY's live fire, between engine ticks): the flinch plays at once.
-func notify_hit() -> void:
-	if _alive:
+## A hit landed now (PLAY's live fire, between engine ticks): the bone it hit (`bone`, else the region's) kicks along
+## `dir` (the round's travel, world; ZERO: from the front), and a `big` one plays the hit clip too.
+func notify_hit(region := &"", dir := Vector3.ZERO, big := true, bone := "") -> void:
+	if not _alive:
+		return
+	if big:
 		_hit_left = HIT_TIME
+	if region != &"":
+		_flinch(region, dir, bone, big)
+
+
+func _flinch(region: StringName, dir: Vector3, bone: String, big: bool) -> void:
+	if model == null:
+		return
+	var d := dir if dir.length_squared() > 1e-6 else global_basis.z   # he faces -Z: a round from the front travels +Z
+	model.flinch(CombatReactions.flinch_bone(region, bone), d, CombatReactions.KICK_BIG if big else CombatReactions.KICK_SMALL)
 
 
 ## Teleport (spawn, round reset) without interpolating.
@@ -318,7 +337,7 @@ func set_driven(on: bool) -> void:
 		model.set_driven(on)
 
 
-## How his current death began ({dir: Vector2 bullet travel in his frame, head: bool}); empty while alive.
+## How his current death began ({dir: Vector2 bullet travel in his frame, head: bool, region: StringName}); empty while alive.
 func death_info() -> Dictionary:
 	return _death.duplicate()
 
@@ -342,11 +361,13 @@ func restore_snapshot(s: Dictionary, death := {}) -> void:
 	_hp_trail = _hp
 	_kill_from = Vector2.INF
 	_kill_head = false
+	_kill_region = &""
 	_death = {}
 	_settle = true
 	if not _alive and model:
-		_death = {"dir": death.get("dir", Vector2(0, 1)), "head": bool(death.get("head", false))}
-		model.begin_death(_death["dir"], _death["head"], false)
+		_death = {"dir": death.get("dir", Vector2(0, 1)), "head": bool(death.get("head", false)),
+			"region": StringName(death.get("region", &""))}
+		model.begin_death(_death["dir"], _death["head"], false, _death["region"])
 
 
 func push_snapshot(s: Dictionary) -> void:
@@ -432,10 +453,11 @@ func _process(delta: float) -> void:
 		blend = 0.0
 	if _just_died:
 		_just_died = false
-		_death = {"dir": _death_direction(), "head": _kill_head}
-		model.begin_death(_death["dir"], _kill_head, ragdoll_fx)
+		_death = {"dir": _death_direction(), "head": _kill_head, "region": _kill_region}
+		model.begin_death(_death["dir"], _kill_head, ragdoll_fx, _kill_region)
 		_kill_from = Vector2.INF
 		_kill_head = false
+		_kill_region = &""
 	model.set_hint(_hint(sight))
 	var g := model as GltfSoldierModel
 	if held_clip != &"" and _alive:
@@ -568,6 +590,7 @@ func _hint(sight: Variant) -> Dictionary:
 		h["move"] = Vector2(l.x, l.z)
 	h["engaged"] = _aiming
 	h["head_hit"] = _hit_head and _hit_left > 0.0
+	h["limp"] = _alive and bool(_snap.get("limp", false))
 	if sight != null and _aiming:
 		var chest := Vector3((sight as Vector3).x, CHEST, (sight as Vector3).z) - (position + Vector3(0, CHEST * 0.9, 0))
 		h["aim"] = b.inverse() * chest

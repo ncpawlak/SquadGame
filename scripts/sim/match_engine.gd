@@ -529,6 +529,8 @@ class Combatant:
 	var cq_break_hp := 30.0
 	var cq_target := 3.0
 	var sprint := 1.3
+	## His pace while wounded in the leg (CombatReactions.wound; 1 = unhurt), until he respawns.
+	var limp := 1.0
 	var focus := 0.5
 	var mood_iq := 0.5
 	var retreat_hp := 30.0
@@ -1313,6 +1315,7 @@ func _pick_flank_side(c: Combatant) -> void:
 func _reset_life(c: Combatant) -> void:
 	c.hp = 100.0
 	c.alive = true
+	c.limp = 1.0
 	c.mag = mag_size()
 	c.fresh = true
 	c.reload_ticks = 0
@@ -2048,7 +2051,7 @@ func _move(c: Combatant, allies: Array, enemies: Array) -> void:
 		return
 	var rate := (0.45 + c.stat(Stats.SPEED) / 100.0 * 0.9) * (1.0 - c.fatigue * 0.3)
 	# Rain and snow patches slow whoever is standing in one.
-	rate *= weather.slow_at(c.pos)
+	rate *= weather.slow_at(c.pos) * c.limp
 	if _f_sprint and _tick - c.pinned_tick > 6 and (not stamina_v2 or c.fatigue < ST_SPRINT_CAP) and _enemies_clear(c):
 		rate *= c.sprint
 		c.sprinting = true
@@ -2157,7 +2160,7 @@ func _direct_step(c: Combatant, dir: Vector2, stride: float) -> bool:
 
 
 func _step_rate(c: Combatant) -> float:
-	return (0.45 + c.stat(Stats.SPEED) / 100.0 * 0.9) * (1.0 - c.fatigue * 0.3) * weather.slow_at(c.pos)
+	return (0.45 + c.stat(Stats.SPEED) / 100.0 * 0.9) * (1.0 - c.fatigue * 0.3) * weather.slow_at(c.pos) * c.limp
 
 
 ## Side step while fighting: alternating short sidesteps across the line to the threat, kept near where he stood.

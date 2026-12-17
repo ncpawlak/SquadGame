@@ -97,9 +97,12 @@ func _run() -> void:
 	var top := _bone(skel, "mixamorig_HeadTop_End").y
 	_check(top > 1.65 and top < 1.95, "stands about 1.8 m tall in idle (head top %.2f)" % top)
 	_check(_bone(skel, "mixamorig_LeftToeBase").y < 0.15, "feet on the ground in idle")
-	# where each death clip's head ends up (the rig faces +Z, his left is +X): death_clip relies on these
+	# where each death clip's head ends up (the rig faces +Z, his left is +X): CombatReactions.death_clip relies on these
+	CombatReactions.add_mirrors(anim)
 	var falls := {&"death_front_headshot": Vector3(0, 0, -1), &"death_back": Vector3(0, 0, 1),
-		&"death_back_headshot": Vector3(0, 0, 1), &"death_crouch_headshot": Vector3(0, 0, 1), &"death_right": Vector3(1, 0, 0)}
+		&"death_back_headshot": Vector3(0, 0, 1), &"death_crouch_headshot": Vector3(0, 0, 1), &"death_right": Vector3(1, 0, 0),
+		&"death_fall_back": Vector3(0, 0, -1), &"death_crouch_back": Vector3(0, 0, -1), &"death_running": Vector3(0, 0, 1),
+		&"death_front": Vector3(0, 0, 1), CombatReactions.DEATH_LEFT: Vector3(-1, 0, 0)}
 	for c in falls:
 		anim.play(c)
 		anim.seek(0.0, true)
@@ -117,21 +120,42 @@ func _run() -> void:
 	var edge := Vector2(0.906, -0.423)    # 25 degrees off right, just past the 22.5 degree boundary
 	_check(GltfSoldierModel.nearest_dir(edge, "right") == "right" and GltfSoldierModel.nearest_dir(edge, "forward_right") == "forward_right",
 		"hysteresis keeps the current direction near a boundary")
-	_check(GltfSoldierModel.hit_clip(SoldierModel.CROUCH) == &"hit_crouched" and GltfSoldierModel.hit_clip(SoldierModel.SPRINT) == &"hit_sprinting" \
-		and GltfSoldierModel.hit_clip(SoldierModel.RUN) == &"hit_walking" and GltfSoldierModel.hit_clip(SoldierModel.AIM) == &"hit_standing", "hit variant by state")
-	_check(GltfSoldierModel.hit_clip(SoldierModel.RUN, true) == &"hit_headshot" and GltfSoldierModel.hit_clip(SoldierModel.AIM, true) == &"hit_headshot" \
-		and GltfSoldierModel.hit_clip(SoldierModel.CROUCH, true) == &"hit_crouched", "a head hit snaps back, except crouched")
-	# every death falls away from the shooter (see death_clip for which way each clip really falls)
-	_check(GltfSoldierModel.death_clip(Vector2(0, 1), false, false) == &"death_front_headshot", "shot from the front falls backward")
-	_check(GltfSoldierModel.death_clip(Vector2(0, 1), false, true) == &"death_front_headshot", "crouched shot from the front falls backward")
-	_check(GltfSoldierModel.death_clip(Vector2(0, -1), false, false) == &"death_back", "shot from behind")
-	_check(GltfSoldierModel.death_clip(Vector2(-1, 0), false, false) == &"death_right", "shot from the right")
-	_check(GltfSoldierModel.death_clip(Vector2(1, 0), false, false) == &"death_front_headshot"
-			and GltfSoldierModel.death_turn(Vector2(1, 0)) > 1.5, "shot from the left: turns to face it, falls backward")
-	_check(GltfSoldierModel.death_turn(Vector2(0, 1)) == 0.0 and GltfSoldierModel.death_turn(Vector2(-1, 0)) == 0.0, "no turn otherwise")
-	_check(GltfSoldierModel.death_clip(Vector2(0, -1), true, false) == &"death_back_headshot", "headshot from behind")
-	_check(GltfSoldierModel.death_clip(Vector2(0, -1), true, true) == &"death_crouch_headshot", "crouched headshot from behind")
-	_check(GltfSoldierModel.death_clip(Vector2(0.3, 0.8), false, false) == GltfSoldierModel.death_clip(Vector2(0.3, 0.8), false, false), "death choice is deterministic")
+	var CR := CombatReactions
+	_check(CR.hit_clip(SoldierModel.CROUCH) == &"hit_crouched" and CR.hit_clip(SoldierModel.SPRINT) == &"hit_sprinting" \
+		and CR.hit_clip(SoldierModel.RUN) == &"hit_walking" and CR.hit_clip(SoldierModel.AIM) == &"hit_standing", "hit variant by state")
+	_check(CR.hit_clip(SoldierModel.RUN, true) == &"hit_headshot" and CR.hit_clip(SoldierModel.AIM, true) == &"hit_headshot" \
+		and CR.hit_clip(SoldierModel.CROUCH, true) == &"hit_crouched", "a head hit snaps back, except crouched (the flinch snaps it)")
+	# every death falls away from the shooter (see CombatReactions for which way each clip really falls)
+	var front := Vector2(0, 1)
+	var back := Vector2(0, -1)
+	_check(CR.death_clip(front, false, false) == &"death_fall_back", "standing body shot from the front falls backward")
+	_check(CR.death_clip(front, true, false) == &"death_front_headshot", "standing headshot from the front")
+	_check(CR.death_clip(front, false, false, false, HitRegions.HEAD) == &"death_front_headshot", "the head region is a headshot")
+	_check(CR.death_clip(front, false, true) == &"death_crouch_back", "crouched body shot from the front falls backward")
+	_check(CR.death_clip(front, true, true) == &"death_crouch_headshot", "crouched headshot from the front")
+	_check(CR.death_clip(back, false, false) == &"death_back", "shot from behind")
+	_check(CR.death_clip(back, false, false, false, HitRegions.LEG) == &"death_front", "legs shot from behind")
+	_check(CR.death_clip(back, false, false, true) == &"death_running", "shot from behind on the run")
+	_check(CR.death_clip(back, true, false) == &"death_back_headshot", "standing headshot from behind")
+	_check(CR.death_clip(back, true, true) == &"death_crouch_headshot" and CR.death_clip(back, false, true) == &"death_crouch_headshot",
+		"crouched from behind: the nearest forward fall")
+	_check(CR.wants_ragdoll(back, true, true) and not CR.wants_ragdoll(front, true, true) and not CR.wants_ragdoll(back, true, false),
+		"only a crouched headshot from behind ragdolls")
+	_check(CR.death_clip(Vector2(-1, 0), false, false) == &"death_right", "shot from the right")
+	_check(CR.death_clip(Vector2(1, 0), false, false, false, &"", true) == CR.DEATH_LEFT and CR.death_turn(Vector2(1, 0), true) == 0.0,
+		"shot from the left: the mirrored fall, no turn")
+	_check(CR.death_clip(Vector2(1, 0), false, false) == &"death_front_headshot" and CR.death_turn(Vector2(1, 0)) > 1.5,
+		"shot from the left, no mirror: turns to face it, falls backward")
+	_check(CR.death_turn(front) == 0.0 and CR.death_turn(Vector2(-1, 0)) == 0.0, "no turn otherwise")
+	_check(CR.big_hit(HitRegions.CHEST, 5.0) and not CR.big_hit(HitRegions.ARM, 10.0) and CR.big_hit(HitRegions.LEG, 30.0),
+		"torso hits always play the hit clip, limbs only big ones")
+	_check(CR.flinch_bone(HitRegions.HEAD) == "Head" and CR.flinch_bone(HitRegions.ARM, "mixamorig_LeftForeArm") == "LeftForeArm",
+		"the flinch lands on the hit bone, else the region's")
+	var wounded := MatchEngine.Combatant.new()
+	CR.wound(wounded, HitRegions.CHEST)
+	var unhurt := wounded.limp
+	CR.wound(wounded, HitRegions.LEG)
+	_check(unhurt == 1.0 and wounded.limp == CR.LIMP_RATE, "a leg wound slows him (limp %.2f)" % wounded.limp)
 
 	# --- the model
 	var m := GltfSoldierModel.new()
@@ -271,8 +295,8 @@ func _run() -> void:
 	m.begin_death(Vector2(1, 0), false)
 	m.set_state(SoldierModel.DEATH, false, 0.0, 0.1)
 	await _step(m, 0.5)
-	_check(m.current_clip() == &"death_front_headshot" and absf(angle_difference(m._rig.rotation.y, PI + PI / 2)) < 0.1,
-			"shot from his left: turns toward it as he falls (yaw %.2f)" % m._rig.rotation.y)
+	_check(m.current_clip() == CombatReactions.DEATH_LEFT and absf(angle_difference(m._rig.rotation.y, PI)) < 0.1,
+			"shot from his left: the mirrored death_right, no turn (%s, yaw %.2f)" % [m.current_clip(), m._rig.rotation.y])
 	m.begin_death(Vector2(0, -1), false)
 	m.set_state(SoldierModel.DEATH, false, 0.0, 0.1)
 	_check(m.current_clip() == &"death_back", "death plays the chosen clip")
@@ -284,6 +308,36 @@ func _run() -> void:
 	await _step(m, 0.3)
 	_check(_bone(mskel, "mixamorig_Head").y > 1.4, "respawn stands him back up")
 	_check(is_equal_approx(m._rig.rotation.y, PI), "respawn faces him forward again")
+	# headshots crouched and standing each have their own death
+	m.set_state(SoldierModel.CROUCH, false, 0.0, 0.0)
+	await _step(m, 0.1)
+	m.begin_death(Vector2(0, 1), true)
+	m.set_state(SoldierModel.DEATH, false, 0.0, 0.1)
+	_check(m.current_clip() == &"death_crouch_headshot", "crouched headshot: death_crouch_headshot (%s)" % m.current_clip())
+	m.set_state(SoldierModel.AIM, true, 0.0, 0.0)
+	await _step(m, 0.1)
+	m.begin_death(Vector2(0, 1), false, false, HitRegions.HEAD)
+	m.set_state(SoldierModel.DEATH, false, 0.0, 0.1)
+	_check(m.current_clip() == &"death_front_headshot", "standing headshot: death_front_headshot (%s)" % m.current_clip())
+	m.set_state(SoldierModel.IDLE, false, 0.0, 0.0)
+	await _step(m, 0.2)
+	# a hit bone flinches over the clip, then springs back
+	var fb := mskel.find_bone("mixamorig_Head")
+	m.flinch("Head", m.global_basis.z, CombatReactions.KICK_BIG)
+	await _step(m, 0.08)
+	var bent: float = m._flinch_mod.angle(fb)
+	await _step(m, 1.0)
+	_check(bent > 0.1 and m._flinch_mod.angle(fb) < 0.02, "a head hit snaps the head (%.2f rad) and it springs back (%.3f)" % [bent, m._flinch_mod.angle(fb)])
+	# a leg wound: limp_walk legs under the rifle upper body
+	m.set_hint({"move": Vector2(0, -1), "limp": true})
+	m.set_state(SoldierModel.RUN, false, 1.2, 0.1)
+	await _step(m, 0.5)
+	var lw := m.leg_layer()
+	_check(m.current_clip() == &"idle" and lw[1] == &"limp_walk" and float(lw[0]) > 0.5,
+		"limping: limp_walk legs (%s, %.2f) under %s" % [lw[1], lw[0], m.current_clip()])
+	m.set_hint({})
+	m.set_state(SoldierModel.IDLE, false, 0.0, 0.0)
+	await _step(m, 0.2)
 
 	# driven (the replay): the clips only move on the caller's clock, at the player's speed scale
 	m.set_driven(true)
@@ -310,6 +364,47 @@ func _run() -> void:
 	m.set_driven(false)
 	ap.speed_scale = 1.0
 	m.queue_free()
+
+	# --- ragdoll (High): a crouched headshot from behind falls in physics onto the ground, keeps his size, freezes, and
+	# goes away when he lives again
+	var rmover := Node3D.new()
+	rmover.scale = Vector3.ONE * GltfSoldierModel.ACTOR_SCALE
+	root.add_child(rmover)
+	var rd := GltfSoldierModel.new()
+	rmover.add_child(rd)
+	await process_frame
+	var rskel: Skeleton3D = rd.find_children("*", "Skeleton3D", true, false)[0]
+	rd.set_state(SoldierModel.CROUCH, false, 0.0, 0.0)
+	await _step(rd, 0.3)
+	var span0 := _bone(rskel, "mixamorig_Head").distance_to(_bone(rskel, "mixamorig_Hips"))
+	var head0 := _bone(rskel, "mixamorig_Head")
+	rd.begin_death(Vector2(0, -1), true, true)
+	rd.set_state(SoldierModel.DEATH, false, 0.0, 0.1)
+	var rag := rskel.get_node_or_null("Ragdoll") as GltfRagdoll
+	_check(rag != null and rd.current_clip() == &"death_crouch_headshot", "a crouched headshot from behind ragdolls (High) over death_crouch_headshot")
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 2600:
+		rd.advance(1.0 / 60.0)
+		await physics_frame
+	var head1 := _bone(rskel, "mixamorig_Head")
+	var span1 := head1.distance_to(_bone(rskel, "mixamorig_Hips"))
+	_check(head1.y > -0.1 and head1.y < head0.y - 0.3, "the ragdoll falls onto the ground (head y %.2f -> %.2f)" % [head0.y, head1.y])
+	_check(head1.z < head0.z - 0.1, "and forward, along the round (head z %.2f -> %.2f)" % [head0.z, head1.z])
+	_check(absf(span1 - span0) < span0 * 0.35, "and keeps his size (head to hips %.2f -> %.2f m)" % [span0, span1])
+	_check(rag != null and is_instance_valid(rag) and rag.is_frozen(), "then freezes where he lies")
+	rd.set_state(SoldierModel.IDLE, false, 0.0, 0.0)
+	await _step(rd, 0.2)
+	_check(rskel.get_node_or_null("Ragdoll") == null and _bone(rskel, "mixamorig_Head").y > 1.0, "respawn drops the ragdoll and stands him up")
+	rmover.queue_free()
+	var lowm := GltfSoldierModel.new()
+	root.add_child(lowm)
+	await process_frame
+	lowm.set_state(SoldierModel.CROUCH, false, 0.0, 0.0)
+	lowm.begin_death(Vector2(0, -1), true, false)
+	lowm.set_state(SoldierModel.DEATH, false, 0.0, 0.1)
+	_check(lowm.find_children("Ragdoll", "", true, false).is_empty() and lowm.current_clip() == &"death_crouch_headshot",
+		"Low: no ragdoll, death_crouch_headshot")
+	lowm.queue_free()
 
 	# --- foot plant: walking at sim speed, a planted toe holds its spot on the ground
 	var mover := Node3D.new()
