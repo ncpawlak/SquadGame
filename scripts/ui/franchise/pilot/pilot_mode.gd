@@ -224,6 +224,7 @@ func _ready() -> void:
 	hitboxes = PilotHitboxes.new(self, _root)
 	fire = PilotFire.new(self, hitboxes)
 	pilot.resolver = fire
+	weapon.landed.connect(fire.on_pilot_round)   # his near misses rattle the AI as theirs rattle him
 	pilot.difficulty = PilotInput.difficulty
 	if c != null:
 		body.spawn(Vector3(c.pos.x, 0.0, c.pos.y), atan2(-c.facing.x, -c.facing.y))
@@ -506,6 +507,8 @@ func _hit(id: int, amount: float, head: bool) -> void:
 	var a: SoldierActor = viewer.actors.get(id)
 	if not pilot.land(c, amount * MatchEngine.BULLET_DAMAGE_SCALE, head):
 		return
+	if c.alive:
+		fire.press(id, Shooter.hit_amount(amount * MatchEngine.BULLET_DAMAGE_SCALE))
 	hud.hit_marker(head, not c.alive)
 	if c.alive or a == null:
 		return

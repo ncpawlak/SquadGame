@@ -13,6 +13,9 @@ const LAYER_SELF := CombatLayers.SELF
 const HEAD := BodyRegions.HEAD
 const SEGS := BodyRegions.SEGS
 const MULT := BodyRegions.MULT
+## The order an AI rifle tries the regions in (points()).
+const POINT_RANK := {BodyRegions.CHEST: 0, BodyRegions.HEAD: 1, BodyRegions.BELLY: 2, BodyRegions.NECK: 3,
+	BodyRegions.ARM: 4, BodyRegions.LEG: 5}
 
 var mode: PilotMode
 var root: Node3D
@@ -54,13 +57,14 @@ func ids() -> Array:
 	return _sets.keys()
 
 
-## Where to aim at soldier `id`: the middle of his chest as drawn.
-func aim_point(id: int) -> Vector3:
+## Where to aim at soldier `id`: the middle of his chest as drawn (or of `region`, e.g. his head).
+func aim_point(id: int, region := BodyRegions.CHEST) -> Vector3:
 	for h: Hitbox in _sets.get(id, []):
-		if h.region == BodyRegions.CHEST:
+		if h.region == region:
 			return h.global_position
 	var a: SoldierActor = mode.viewer.actors.get(id)
-	return a.position + Vector3(0.0, SoldierActor.CHEST, 0.0) if a != null else Vector3.ZERO
+	var up := PilotMode.HEAD_Y if region == HEAD else SoldierActor.CHEST
+	return a.position + Vector3(0.0, up, 0.0) if a != null else Vector3.ZERO
 
 
 ## His own boxes (a shooter's rounds skip them).
@@ -69,6 +73,26 @@ func rids(id: int) -> Array[RID]:
 	for h: Hitbox in _sets.get(id, []):
 		out.append(h.get_rid())
 	return out
+
+
+## Where an AI rifle may aim at soldier `id`, most wanted first: the chest, the head, the belly, the neck, then the arms
+## and the legs (what pokes out past cover). Shooter.pick_point takes the first it can see.
+func points(id: int) -> Array:
+	var ranked: Array = []
+	for h: Hitbox in _sets.get(id, []):
+		if h.collision_layer == 0:
+			continue
+		var rank: int = POINT_RANK.get(h.region, 9)
+		var seg: int = 0 if h.b0 < 0 else h.b0
+		ranked.append([rank, seg, h.global_position])
+	ranked.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
+	var out: Array = []
+	for r: Array in ranked:
+		out.append(r[2])
+	if out.is_empty():
+		out.append(aim_point(id))
+	return out
+
 
 func _build(id: int, a: SoldierActor) -> Array:
 	var out: Array = []

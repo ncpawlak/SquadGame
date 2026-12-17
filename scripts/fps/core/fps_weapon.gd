@@ -323,10 +323,11 @@ func damage_mult(target: Node) -> float:
 	return m
 
 
-## Being shot at: builds suppression and knocks the aim, both scaled by composure (low composure shakes more).
+## Being shot at: builds suppression (the composure pressure meter every shooter shares, Shooter.add_pressure: Composure
+## and Toughness resist it) and knocks the aim, scaled by composure (low composure shakes more).
 func suppress(amount: float) -> void:
 	var f := FpsRatings.flinch_scale(stats)
-	suppression = clampf(suppression + amount, 0.0, 1.5)
+	suppression = Shooter.add_pressure(suppression, amount, stats)
 	var kick := amount * 1.6 * f
 	flinch += Vector2(_rng.randf_range(0.2, 1.0) * kick, _rng.randf_range(-1.0, 1.0) * kick)
 	flinch = Vector2(clampf(flinch.x, -6.0, 6.0), clampf(flinch.y, -6.0, 6.0))
@@ -384,7 +385,7 @@ func tick(delta: float) -> void:
 	_cooldown = maxf(0.0, _cooldown - delta)
 	# bloom and recoil recover
 	bloom = maxf(0.0, bloom - float(def.get("bloom_recover", 4.0)) * FpsRatings.recover_mult(stats) * delta)
-	suppression = maxf(0.0, suppression - 0.8 * delta)
+	suppression = Shooter.decay(suppression, delta, stats)
 	# While you are being shot at the crosshair keeps wandering; a calm soldier (high composure) wanders far less.
 	var shake_amp := suppression * 0.9 * FpsRatings.flinch_scale(stats)
 	shake_offset = Vector2(sin(_time * 19.0) + 0.6 * sin(_time * 31.0 + 1.0), cos(_time * 23.0) + 0.6 * cos(_time * 37.0 + 2.0)) * shake_amp
@@ -545,6 +546,7 @@ func _resolve(result: Dictionary, collider, pos: Vector3, normal: Vector3, dist:
 func _on_round(r: Dictionary) -> void:
 	var result := _empty_result()
 	result["fired"] = true
+	result["origin"] = r["origin"]
 	result["position"] = r["position"]
 	result["normal"] = r["normal"]
 	result["distance"] = r["distance"]

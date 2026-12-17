@@ -197,6 +197,8 @@ func test_weapon_projectile_mode_lands_late() -> void:
 	check(target.hits == 0, "no damage at trigger time")
 	_fly(pool, 1.0 / 30.0, 10)
 	check(landed.size() == 1 and landed[0]["hit"] and landed[0]["target"] == target, "the round lands on him")
+	check(landed.size() == 1 and landed[0].get("origin", Vector3.INF) == Vector3(0, 1.5, 0),
+		"it says where it came from (near misses rattle whoever it passed)")
 	check(target.hits == 1 and target.taken > 0.0, "and the damage is dealt then (%.1f)" % target.taken)
 
 
@@ -213,3 +215,85 @@ func test_visual_is_eight_triangles() -> void:
 	check(pool.visual.multimesh.visible_instance_count == 1, "one live round drawn")
 	pool.clear()
 	check(pool.visual.multimesh.visible_instance_count == 0, "clear() drops them all")
+
+
+func _rated(comp: float, grouping: float, sway := 50.0, tough := 50.0) -> Dictionary:
+	return {Stats.COMPOSURE: comp, Stats.GROUPING: grouping, Stats.SWAY: sway, Stats.TOUGHNESS: tough}
+
+
+func test_fire_policy_from_ratings_and_range() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var avg := _rated(50.0, 50.0)
+	check(Shooter.policy(avg, 8.0, 0.0, rng)["mode"] == Shooter.AUTO, "close: full auto")
+	var mid := Shooter.policy(avg, 22.0, 0.0, rng)
+	check(mid["mode"] == Shooter.BURST and int(mid["rounds"]) >= 3 and int(mid["rounds"]) <= 5 and float(mid["rest"]) > 0.0,
+		"mid range: a 3-5 round burst, then a pause (%s)" % [mid])
+	check(Shooter.policy(avg, 50.0, 0.0, rng)["mode"] == Shooter.TAP, "long range: taps")
+	check(Shooter.policy(_rated(95.0, 95.0), 22.0, 0.0, rng)["mode"] == Shooter.TAP, "calm and tight grouping: taps at mid range")
+	check(Shooter.policy(_rated(10.0, 50.0), 22.0, 0.0, rng)["mode"] == Shooter.AUTO, "low composure sprays")
+	check(Shooter.policy(avg, 50.0, Shooter.PANIC, rng)["mode"] == Shooter.AUTO, "panicked: sprays even at range")
+	var sloppy := Shooter.policy(_rated(50.0, 5.0, 5.0), 22.0, 0.0, rng)
+	var tight := Shooter.policy(_rated(50.0, 70.0, 95.0), 22.0, 0.0, rng)
+	check(int(sloppy["rounds"]) < int(tight["rounds"]), "better control holds longer bursts (%d < %d)" % [sloppy["rounds"], tight["rounds"]])
+
+
+func test_composure_pressure_builds_resists_and_ebbs() -> void:
+	var cool := _rated(95.0, 50.0, 50.0, 95.0)
+	var shaky := _rated(5.0, 50.0, 50.0, 5.0)
+	check(Shooter.near_amount(0.2) > Shooter.near_amount(1.2) and Shooter.near_amount(1.2) > 0.0
+		and Shooter.near_amount(Shooter.NEAR_MISS_M) == 0.0, "a near miss rattles, closer more, none past 1.5 m")
+	check(Shooter.add_pressure(0.0, 0.5, shaky) > Shooter.add_pressure(0.0, 0.5, cool), "Composure and Toughness resist it")
+	check(Shooter.add_pressure(1.4, 1.0, shaky) == Shooter.MAX_PRESSURE, "capped")
+	check(Shooter.decay(0.5, 0.25, cool) < Shooter.decay(0.5, 0.25, shaky) and Shooter.decay(0.1, 5.0, shaky) == 0.0,
+		"it ebbs, faster for a calm man")
+	check(Shooter.cone_mult(1.0, shaky) > Shooter.cone_mult(0.0, shaky), "pressure widens the cone")
+	check(Shooter.duck_chance(0.0, shaky) == 0.0 and Shooter.duck_chance(1.5, shaky) > Shooter.duck_chance(1.5, cool),
+		"calm, nobody ducks; rattled, the shaky man ducks more")
+	var w := FpsWeapon.new()
+	w.apply_stats(shaky)
+	w.suppress(0.5)
+	var w2 := FpsWeapon.new()
+	w2.apply_stats(cool)
+	w2.suppress(0.5)
+	check(w.suppression > w2.suppression, "his rifle's meter is the same pressure (%.2f > %.2f)" % [w.suppression, w2.suppression])
+	w.free()
+	w2.free()
+
+
+func test_recoil_walk_climbs_by_sway() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	var bad := Vector2.ZERO
+	var good := Vector2.ZERO
+	for _i in 5:
+		bad = Shooter.recoil_step(bad, _rated(50.0, 50.0, 5.0), rng)
+		good = Shooter.recoil_step(good, _rated(50.0, 50.0, 95.0), rng)
+	check(bad.y > 0.0 and good.y > 0.0, "every round climbs")
+	check(bad.y > good.y, "poor Sway walks further up (%.4f > %.4f)" % [bad.y, good.y])
+	var dir := Shooter.walk_dir(Vector3.FORWARD, Vector2(0.0, 0.02))
+	check(dir.y > 0.0 and is_equal_approx(dir.length(), 1.0), "the walk turns the round up")
+
+
+func test_aim_point_is_what_he_can_see() -> void:
+	_wall(Vector3(2, 2, 0.4), Vector3(0, 1, -20))
+	var torso := _box(Vector3(0, 1, -21), 0.2, 1.0)
+	var elbow := _box(Vector3(1.12, 1.2, -21), 0.06, 0.3, 1, BodyRegions.ARM)
+	_box(Vector3(3, 1, -10), 0.25, 1.8, 0)   # a teammate between him and the next man
+	var foe := _box(Vector3(3, 1, -21), 0.25, 1.8)
+	await physics_frame
+	var space := root.get_world_3d().direct_space_state
+	var mask := CombatLayers.ROUND_MASK
+	var from := Vector3(0.6, 1.1, 0)
+	var me_tgt := func(c: Object) -> bool: return c == torso or c == elbow
+	var no_ally := func(c: Object) -> bool: return c is CombatHitbox and (c as CombatHitbox).team == 0
+	var got := Shooter.pick_point(space, from, [torso.global_position, elbow.global_position], mask, [] as Array[RID],
+		me_tgt, no_ally)
+	check(got["clear"] and int(got["index"]) == 1, "the chest is behind the wall: he shoots the elbow (%s)" % [got])
+	var blocked := Shooter.pick_point(space, Vector3(3, 1, 0), [foe.global_position], mask, [] as Array[RID],
+		func(c: Object) -> bool: return c == foe, no_ally)
+	check(blocked["ally"] and not blocked["clear"], "a teammate in the line: hold fire")
+	var hidden := Shooter.pick_point(space, Vector3(0, 1, 0), [torso.global_position], mask, [] as Array[RID],
+		func(c: Object) -> bool: return c == torso, no_ally)
+	check(not hidden["clear"] and not hidden["ally"] and hidden["point"] == torso.global_position,
+		"nothing in sight: the chest anyway (the wall takes it)")

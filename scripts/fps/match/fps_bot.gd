@@ -57,7 +57,13 @@ var _offset := Vector3.ZERO
 var _last_visible := 0
 
 ## Role mode (the world offers arena_map()): FpsRoleBrain drives goals, cover bounding and peek/duck like the 2D sim.
+## BURST: the older bot's string; with the fight behaviours on, his fire discipline (Shooter.policy) sets it.
 const BURST := 3
+## How long (s) he keeps the body part he picked to shoot at before looking again (Shooter.pick_point).
+const PICK_S := 0.15
+## His discipline on the pause after a string: full auto's is this share of the sim's; a rattled duck adds DUCK_S.
+const AUTO_REST := 0.4
+const DUCK_S := 0.4
 var brain: FpsRoleBrain = null
 var crouched := false
 var mode_override: StringName = &""
@@ -69,7 +75,13 @@ var _repath_t := 0.0
 var _stuck_t := 0.0
 var _last_pos2 := Vector2.INF
 var _burst_n := 0
+var _burst_len := BURST
+var _fire_mode: StringName = &""
 var _settle_t := 0.0
+var _pick_t := 0.0
+var _pick_target: Node3D = null
+var _pick_i := 0
+var _pick_ally := false
 var _col: CollisionShape3D
 var _mesh: MeshInstance3D
 
@@ -176,6 +188,9 @@ func respawn(at: Vector3) -> void:
 	_goal2 = Vector2.INF
 	_wp = Vector2.INF
 	_burst_n = 0
+	_burst_len = BURST
+	_fire_mode = &""
+	_pick_target = null
 	_settle_t = 0.0
 	_set_crouch(false)
 
@@ -202,7 +217,7 @@ func take_damage(amount: float, hit: Dictionary = {}) -> void:
 	if FpsHill.on_hill(global_position):
 		amount *= FpsRatings.anchor_damage_mult(st)
 	if weapon != null and weapon.has_method("suppress"):
-		weapon.suppress(minf(1.0, amount / 25.0))
+		weapon.suppress(Shooter.hit_amount(amount))
 	health -= amount
 	_since_damaged = 0.0
 	damaged.emit(amount, src)
@@ -378,9 +393,7 @@ func _aim_and_shoot(delta: float) -> void:
 	_head.rotation.x = lerp_angle(_head.rotation.x, pitch, minf(1.0, 12.0 * delta))
 	if target == null or _target_seen_t < tun["reaction_s"]:
 		return
-	# Composure: aim error is worse for a couple of seconds after being hit.
-	var err_mult: float = tun["fire_error_mult"] if _since_damaged < 2.0 else 1.0
-	var err := deg_to_rad(BASE_AIM_ERROR_DEG * err_mult)
+	var err := deg_to_rad(BASE_AIM_ERROR_DEG * _err_mult())
 	var saved := _head.rotation
 	_head.rotation += Vector3(rng.randf_range(-err, err), 0, 0)
 	var res: Dictionary = weapon.try_fire()
@@ -683,9 +696,10 @@ func _role_move(delta: float) -> void:
 func _role_aim(delta: float) -> void:
 	var look_at_pos: Vector3
 	var has_target := target != null and is_instance_valid(target)
+	var disciplined := has_target and brain.fight_any()
 	if has_target:
 		_target_seen_t += delta
-		look_at_pos = target.global_position + Vector3(0, _aim_height(target), 0)
+		look_at_pos = _aim_point(delta) if disciplined else target.global_position + Vector3(0, _aim_height(target), 0)
 	elif Vector2(velocity.x, velocity.z).length() > 0.5:
 		look_at_pos = global_position + Vector3(velocity.x, 0, velocity.z) + Vector3(0, EYE_HEIGHT, 0)
 	else:
@@ -711,22 +725,77 @@ func _role_aim(delta: float) -> void:
 	if _settle_t > 0.0:
 		_settle_t -= delta
 		return
-	var err_mult: float = tun["fire_error_mult"] if _since_damaged < 2.0 else 1.0
-	var err := deg_to_rad(BASE_AIM_ERROR_DEG * err_mult)
+	if disciplined and _pick_ally:
+		return  # a teammate in the line and nothing else of him in sight: no round through a friend
+	var dist := global_position.distance_to(target.global_position)
+	if disciplined and _burst_n == 0:
+		var pol := Shooter.policy(_eff, dist, _pressure(), rng)
+		_burst_len = int(pol["rounds"])
+		_fire_mode = pol["mode"]
+	elif not disciplined:
+		_burst_len = BURST
+		_fire_mode = &""
+	var err := deg_to_rad(BASE_AIM_ERROR_DEG * _err_mult())
 	var saved := _head.rotation
 	_head.rotation += Vector3(rng.randf_range(-err, err), 0, 0)
 	var res: Dictionary = weapon.try_fire()
 	_head.rotation = saved
 	if res.get("fired", res.get("hit", false)):
 		_burst_n += 1
-		if _burst_n >= BURST:
+		if _burst_n >= _burst_len:
 			_burst_n = 0
 			# Fire rate by distance: the sim's shot chance (close = quick, far = slow, planted = faster) sets the pause.
 			var moving := Vector2(velocity.x, velocity.z).length() > 0.5
-			_settle_t = (0.45 + rng.randf() * 0.5) * brain.settle_scale(global_position.distance_to(target.global_position), moving, pos2)
+			_settle_t = (0.45 + rng.randf() * 0.5) * brain.settle_scale(dist, moving, pos2)
+			if disciplined:
+				# His discipline: full auto barely lets go of the trigger, a tap waits for the sights to settle; rattled,
+				# he may keep his head down a moment longer.
+				_settle_t *= AUTO_REST if _fire_mode == Shooter.AUTO else 1.0
+				var duck := Shooter.duck_chance(_pressure(), _eff)
+				if duck > 0.0 and rng.randf() < duck:
+					_settle_t += DUCK_S
 	if res.get("hit", false):
 		var c = res.get("collider")
 		if apply_damage_itself and c != null and c.is_in_group(&"damageable") and c.has_method("take_damage"):
 			res["source"] = self
 			c.take_damage(res.get("damage", 0.0), res)
 		shot_fired.emit(res)
+
+
+## His composure pressure (Shooter): his rifle's suppression, built by near misses and hits.
+func _pressure() -> float:
+	if weapon == null:
+		return 0.0
+	var s = weapon.get("suppression")
+	return float(s) if s != null else 0.0
+
+
+## Aim error under fire: the composure pressure takes it from 1x (calm) to his tuning's fire_error_mult (fully rattled).
+func _err_mult() -> float:
+	return lerpf(1.0, float(tun.get("fire_error_mult", 1.0)), clampf(_pressure(), 0.0, 1.0))
+
+
+## The part of his target he shoots at: the first of the chest, the head, the hips, the legs he can see (Shooter.pick_point,
+## kept PICK_S). A teammate in the line and nothing else in sight sets _pick_ally (hold fire).
+func _aim_point(delta: float) -> Vector3:
+	var h := _aim_height(target)
+	var base := target.global_position
+	var pts: Array = [base + Vector3(0, h, 0), base + Vector3(0, h + 0.3, 0), base + Vector3(0, h * 0.7, 0),
+		base + Vector3(0, h * 0.3, 0)]
+	_pick_t -= delta
+	if _pick_target != target or _pick_t <= 0.0:
+		_pick_t = PICK_S
+		_pick_target = target
+		var mask: int = weapon.get("collision_mask") if weapon != null and weapon.get("collision_mask") != null else 0xFFFFFFFF
+		var ally_group := StringName("fps_team_%d" % team_id)
+		var me := self
+		var tgt := target
+		var space := get_world_3d().direct_space_state if is_inside_tree() else null
+		var ex: Array[RID] = [get_rid()]
+		var got := Shooter.pick_point(space, _head.global_position, pts, mask, ex,
+			func(col: Object) -> bool: return col == tgt or (col is Node and (col as Node).is_ancestor_of(tgt)) \
+				or (col is Node and tgt.is_ancestor_of(col as Node)),
+			func(col: Object) -> bool: return col is Node and col != me and (col as Node).is_in_group(ally_group))
+		_pick_i = maxi(int(got["index"]), 0)
+		_pick_ally = bool(got["ally"])
+	return pts[mini(_pick_i, pts.size() - 1)]

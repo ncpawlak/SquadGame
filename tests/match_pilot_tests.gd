@@ -237,12 +237,60 @@ func test_hits_land_once_and_only_on_enemies() -> void:
 	check(e._result.box[me.soldier.id]["hits"] == hits + 1, "box hits")
 	p.detach()
 
-## Stands in for PilotFire: the bursts the engine hands over.
+## Stands in for PilotFire: the bursts the engine hands over (`fire`: how many it fires, -1 all; `duck`: ducks()).
 class FakeFire extends RefCounted:
 	var calls: Array = []
+	var fire := -1
+	var duck := false
 
-	func volley(c: MatchEngine.Combatant, target: MatchEngine.Combatant, shots: int, aim: float, follow: float, k: float) -> void:
+	func volley(c: MatchEngine.Combatant, target: MatchEngine.Combatant, shots: int, aim: float, follow: float, k: float) -> int:
 		calls.append({"c": c, "target": target, "shots": shots, "aim": aim, "follow": follow, "k": k})
+		return shots if fire < 0 else mini(fire, shots)
+
+	func ducks(_c: MatchEngine.Combatant) -> bool:
+		return duck
+
+
+## A resolver that answers nothing (void volley, no ducks()): every round counts as fired.
+class OldFire extends RefCounted:
+	var n := 0
+
+	func volley(_c: MatchEngine.Combatant, _t: MatchEngine.Combatant, _s: int, _a: float, _f: float, _k: float) -> void:
+		n += 1
+
+
+func test_live_fire_discipline_refunds_held_rounds() -> void:
+	var m := _match()
+	var e: MatchEngine = m[0]
+	var p: MatchPilot = m[1]
+	var pair := _face_off(e)
+	var me: MatchEngine.Combatant = pair[0]
+	var foe: MatchEngine.Combatant = pair[1]
+	var ff := FakeFire.new()
+	p.resolver = ff
+	ff.fire = 2
+	foe.mag = 15
+	var box: Dictionary = e._result.box[foe.soldier.id]
+	box["shots"] = 5
+	p.queue_volley(foe, me, 5, 0.5, 0.4, false)
+	check(foe.mag == 18 and int(box["shots"]) == 2, "a 2-round burst: 3 rounds back in the magazine (mag %d, shots %d)" % [foe.mag, box["shots"]])
+	foe.mag = MatchEngine.mag_size() - 1
+	p.queue_volley(foe, me, 5, 0.5, 0.4, false)
+	check(foe.mag == MatchEngine.mag_size(), "never more than a full magazine")
+	var old := OldFire.new()
+	p.resolver = old
+	foe.mag = 10
+	p.queue_volley(foe, me, 5, 0.5, 0.4, false)
+	check(old.n == 1 and foe.mag == 10, "a resolver that does not answer fires them all")
+	p.resolver = ff
+	ff.duck = true
+	for i in p.react_ticks(foe, me) + 2:
+		e._tick += 1
+		check(not p.may_fire(foe, me, 20.0), "rattled and ducking: no fire")
+	ff.duck = false
+	e._tick += 1
+	check(p.may_fire(foe, me, 20.0), "steady again: he fires")
+	p.detach()
 
 
 func test_live_fire_reacts_then_holds_the_trigger() -> void:

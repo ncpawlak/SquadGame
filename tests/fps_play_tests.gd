@@ -648,6 +648,8 @@ func test_franchise_play_rounds_fly_and_land() -> void:
 	check(int(t[&"rounds"]) > 0, "the AI fired (%d rounds)" % int(t[&"rounds"]))
 	check(most > 0 and mode.bullets.rays > 0, "rounds were in the air and swept (%d at once)" % most)
 	check(ended > 0 and ended <= int(t[&"rounds"]), "rounds landed after flying (%d of %d)" % [ended, int(t[&"rounds"])])
+	check(int(t[&"auto"]) + int(t[&"burst"]) + int(t[&"tap"]) > 0,
+		"each string was fired by a discipline (auto %d, burst %d, tap %d)" % [t[&"auto"], t[&"burst"], t[&"tap"]])
 	await _close_viewer()
 
 ## Last (it sims the week): the piloted match's result is the fixture's result.
