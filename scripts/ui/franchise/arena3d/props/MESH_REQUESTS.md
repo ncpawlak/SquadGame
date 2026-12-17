@@ -26,6 +26,18 @@ each, ready for Phase 2 (the prop and field collision rebuild for live fire, #19
 - Tintable parts (car and truck paint, container paint, the field's prop colour): paint them white or light grey and say
   which parts. Those parts are recoloured per field.
 
+## Delivering a Meshy model
+
+Send the Meshy download zip as it comes (FBX or GLB + its PNGs; any size, any orientation, 4K textures are fine).
+`tools/import_meshy_prop.gd` turns it into a contract GLB (metres, +Y up, long side on X, bottom-centre origin,
+textures cut to 1k, normal map left out), then it is listed in `props_meshy.gd` `PACK` with its bullet material and
+collision, and checked by `tests/props_meshy_tests.gd` and `tools/shot_props_meshy.gd` (close-ups, HIGH and LOW).
+A Meshy kind replaces that kind's procedural models in the game. The sim rect still decides the size: a tile is
+stretched to the rect's depth and the kind's height, so only the proportions of the model matter, not its exact size.
+
+First delivery, `barrier_jersey_a` (concrete, convex): 2,000 tris, came in at 1.90 x 0.80 x 0.43 m and is stretched to
+1.15 m tall and 1 to 1.5 m deep on the fields. It reads well; a chunkier, wider-base barrier would stretch less.
+
 ## Meshy prompts
 
 Each section below has a **base prompt**. Paste it into Meshy Text to 3D and replace `{custom}` with that row's

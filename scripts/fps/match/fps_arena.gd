@@ -233,7 +233,7 @@ func _build_prop(p: Dictionary) -> void:
 
 func _build_visuals() -> void:
 	if Arena3D.prop_library == null:
-		Arena3D.prop_library = ProceduralProps.library()
+		Arena3D.prop_library = PropsMeshy.over(ProceduralProps.library())
 	var o := {"home": _opts.get("home", field.id), "away": _opts.get("away", ""),
 		"quality": _opts.get("quality", Arena3D.default_quality)}
 	if _opts.has("team_colors"):
