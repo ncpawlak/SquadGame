@@ -1,16 +1,18 @@
 class_name PilotFire
 extends RefCounted
-## PLAY's live fire: the AI's rounds fly as real rays in the 3D match. The engine still decides who shoots at whom and when
-## (MatchPilot.may_fire: every tick at the person's pace, full auto), and hands each burst here (MatchPilot.queue_volley)
-## instead of rolling dice. Each round then leaves the shooter's muzzle at 600 rpm toward the target's chest, off by a
-## random cone set by the burst's hit chance (his ratings, the target's evasion, the range; the recoil walk from the
-## first round to the follow-ups), and hits whatever is really there: a crate, a wall, the floor, or a bone hitbox
-## (PilotHitboxes) of whoever is in the way. Damage is the rifle's at that range by body region, the same rifle the person
-## carries, so the AI kills as fast as he does. Every round draws its tracer and impact, a hit flinches the body and a
-## kill drops it where it stands. At him: the hit shakes his aim and flashes the screen, a near miss rattles him, and both
-## show where they came from.
+## PLAY's live fire: the AI's rounds fly as real projectiles (BulletPool) in the 3D match. The engine still decides who
+## shoots at whom and when (MatchPilot.may_fire: every tick at the person's pace, full auto), and hands each burst here
+## (MatchPilot.queue_volley) instead of rolling dice. Each round then leaves the shooter's muzzle at 600 rpm toward the
+## target's chest, off by a random cone set by the burst's hit chance (his ratings, the target's evasion, the range; the
+## recoil walk from the first round to the follow-ups), flies at the rifle's speed, and hits whatever is really there when
+## it gets there: a crate, a wall, the floor, or a bone hitbox (PilotHitboxes) of whoever is in the way. It goes through a
+## hedge losing some punch, and stops on a teammate without hurting him. Damage is the rifle's at the range it flew by body
+## region, the same rifle the person carries, so the AI kills as fast as he does. Every round is its own tracer and draws
+## its impact, a hit flinches the body and a kill drops it where it stands. At him: the hit shakes his aim and flashes the
+## screen, a near miss rattles him, and both show where they came from.
 
 const RPM_GAP := 0.1   # s between rounds (600 rpm)
+const ROUND_MASK := CombatLayers.WORLD_SOLID | CombatLayers.WORLD_SOFT | CombatLayers.HITBOX | CombatLayers.SELF
 ## Radius (m) of the body around the chest that counts as "a hit" for the burst's hit chance.
 const BODY_R := 0.45
 const RANGE_PAD := 40.0
@@ -26,7 +28,8 @@ var hitboxes: PilotHitboxes
 var rng := RandomNumberGenerator.new()
 var _q: Array[Dictionary] = []
 var _clock := 0.0
-## Rounds fired and where they went (tools, tests): rounds, at_pilot, body, pilot_hit, world, air.
+## Rounds fired and where they went (tools, tests): rounds, at_pilot, body, pilot_hit, world, air (+ friendly,
+## through_soft, world_near when they happen).
 var tally := {&"rounds": 0, &"at_pilot": 0, &"body": 0, &"pilot_hit": 0, &"world": 0, &"air": 0}
 
 
@@ -86,7 +89,8 @@ static func sigma(p: float) -> float:
 	return BODY_R / sqrt(-2.0 * log(1.0 - clampf(p, 0.02, 0.98)))
 
 
-## One round of volley `v`. False: the shooter or his target is gone (the rest of the burst is not fired).
+## One round of volley `v`, out of the shooter's muzzle into the bullet pool. False: the shooter or his target is gone
+## (the rest of the burst is not fired). Where it lands is decided when it gets there (_on_round).
 func round_from(v: Dictionary) -> bool:
 	var vw := mode.viewer
 	var sc: MatchEngine.Combatant = vw._by_id.get(int(v["from"]))
@@ -110,42 +114,59 @@ func round_from(v: Dictionary) -> bool:
 	var up := side.cross(dir).normalized()
 	var off := side * rng.randfn(0.0, s) + up * rng.randfn(0.0, s)
 	dir = (aim + off - from).normalized()
-	var to := from + dir * (dist + RANGE_PAD)
-	var q := PhysicsRayQueryParameters3D.create(from, to,
-		PilotMode.LAYER_WORLD | PilotMode.LAYER_SOLDIERS | PilotHitboxes.LAYER_SELF, hitboxes.rids(sc.soldier.id))
-	var hit := sa.get_world_3d().direct_space_state.intersect_ray(q)
-	var end: Vector3 = hit["position"] if not hit.is_empty() else to
 	if sa.fx != null and muzzle != null:
-		sa.fx.fire(muzzle, end)
+		sa.fx.fire(muzzle)   # the flash; the round itself is the tracer
 	if sa.model != null:
 		sa.model.kick()
-	var box: Object = hit.get("collider")
 	tally[&"rounds"] += 1
 	if tc.soldier.id == mode.pilot.soldier_id:
 		tally[&"at_pilot"] += 1
-	tally[&"body" if box is PilotHitboxes.Hitbox else (&"air" if hit.is_empty() else &"world")] += 1
-	if not hit.is_empty() and box is not PilotHitboxes.Hitbox and from.distance_to(end) < 2.0:
-		tally[&"world_near"] = int(tally.get(&"world_near", 0)) + 1
-	if box is PilotHitboxes.Hitbox and (box as PilotHitboxes.Hitbox).soldier_id == mode.pilot.soldier_id:
-		tally[&"pilot_hit"] += 1
-	if box is PilotHitboxes.Hitbox:
-		_land(sc, box as PilotHitboxes.Hitbox, from.distance_to(end), from)
-		vw._burst(end, BLOOD, 3, 1.4)
-	else:
-		if not hit.is_empty():
-			vw._burst(end, DUST, 2, 1.0)
-		_near_miss(sc, from, end)
+	mode.bullets.spawn(from, dir, BulletPool.speed_of(mode.weapon.def), dist + RANGE_PAD, ROUND_MASK,
+		hitboxes.rids(sc.soldier.id), sc.team, _on_round, sc.soldier.id)
 	return true
 
 
+## A round of an AI soldier ended where it really went: into a body (damage by region at the range it flew), a teammate
+## (stopped, no damage), the world, or the air.
+func _on_round(r: Dictionary) -> void:
+	var vw := mode.viewer
+	if vw == null or not is_instance_valid(vw):
+		return
+	var sc: MatchEngine.Combatant = vw._by_id.get(int(r["data"]))
+	var from: Vector3 = r["origin"]
+	var end: Vector3 = r["position"]
+	var box: Object = r["collider"] if r["hit"] and is_instance_valid(r["collider"]) else null
+	var body := box as PilotHitboxes.Hitbox
+	tally[&"body" if body != null else (&"world" if r["hit"] else &"air")] += 1
+	if int(r["penetrated"]) > 0:
+		tally[&"through_soft"] = int(tally.get(&"through_soft", 0)) + 1
+	if r["hit"] and body == null and float(r["distance"]) < 2.0:
+		tally[&"world_near"] = int(tally.get(&"world_near", 0)) + 1
+	if body != null and r["friendly"]:
+		tally[&"friendly"] = int(tally.get(&"friendly", 0)) + 1
+		vw._burst(end, DUST, 1, 0.6)
+		return
+	if body != null and body.soldier_id == mode.pilot.soldier_id:
+		tally[&"pilot_hit"] += 1
+	if body != null:
+		if sc != null:
+			_land(sc, body, float(r["distance"]), from, float(r["share"]))
+		vw._burst(end, BLOOD, 3, 1.4)
+	else:
+		if r["hit"]:
+			vw._burst(end, DUST, 2, 1.0)
+		if sc != null:
+			_near_miss(sc, from, end)
+
+
 ## The round hit `box`: damage by region into the engine; the flinch, or the fall where he stands.
-func _land(sc: MatchEngine.Combatant, box: PilotHitboxes.Hitbox, dist: float, from: Vector3) -> void:
+func _land(sc: MatchEngine.Combatant, box: PilotHitboxes.Hitbox, dist: float, from: Vector3, share := 1.0) -> void:
 	var vw := mode.viewer
 	var tc: MatchEngine.Combatant = vw._by_id.get(box.soldier_id)
 	if tc == null:
 		return
-	var head := box.region == PilotHitboxes.HEAD
-	var dmg := FpsWeapon.damage_at(mode.weapon.def, dist) * box.mult() * MatchEngine.BULLET_DAMAGE_SCALE
+	var head := box.is_head()
+	var dmg := FpsWeapon.damage_at(mode.weapon.def, dist) * box.mult() * share * MatchEngine.BULLET_DAMAGE_SCALE
 	var r := mode.pilot.land_from(sc, tc, dmg, head)
 	if r < 0:
 		return
@@ -169,7 +190,6 @@ func _land(sc: MatchEngine.Combatant, box: PilotHitboxes.Hitbox, dist: float, fr
 	tc.prev_pos = tc.pos
 	vw._consume_events()
 	a.push_snapshot({"id": tc.soldier.id, "team": tc.team, "pos": tc.pos, "prev_pos": tc.pos, "hp": 0.0, "alive": false})
-
 
 ## A round that missed everyone: past his head close enough, it rattles him and shows where it came from.
 func _near_miss(sc: MatchEngine.Combatant, from: Vector3, end: Vector3) -> void:

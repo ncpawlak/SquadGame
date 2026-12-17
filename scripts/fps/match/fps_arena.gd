@@ -26,6 +26,8 @@ const KIND_COLORS := {
 }
 const ZONE_COLORS := [Color(0.25, 0.5, 0.95, 0.35), Color(0.9, 0.3, 0.25, 0.35)]
 const HILL_COLOR := Color(1.0, 0.85, 0.2, 0.4)
+## Props a round goes through, losing some damage (CombatMaterial); they still block movement and sight.
+const SOFT_KINDS := {&"hedge": CombatMaterial.FOLIAGE, &"fence": CombatMaterial.MESH}
 
 var field: ArenaMap
 ## Set by make() with `arena3d: true`: the franchise's Arena3D draws the field (props, floor, floodlights, weather) while the
@@ -229,6 +231,8 @@ func _build_prop(p: Dictionary) -> void:
 	var h := WALL_H if def["tall"] else (COVER_H if def["cover"] else FENCE_H)
 	var n := _box(nav_region, Vector3(r.size.x, h, r.size.y), Vector3(c.x, h * 0.5, c.y), col, true)
 	n.name = String(kind)
+	if SOFT_KINDS.has(kind):
+		CombatMaterial.tag(n, SOFT_KINDS[kind])
 
 
 func _build_visuals() -> void:

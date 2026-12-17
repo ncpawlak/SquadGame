@@ -9,9 +9,16 @@ extends Node
 ## Headshot: collider meta "headshot"==true, or target/collider is_headshot(world_pos) -> true.
 ## Down (optional): is_down() -> bool, else an `alive` / `dead` bool property; it drives the kill hit marker.
 ##
+## Projectiles (optional): with `projectiles` set, each shot leaves as a real round in that BulletPool instead of a ray.
+## `fired` then reports only the shot (hit false, `pending` true), and the hit resolves when the round lands: the same
+## damage contract at the distance it flew, scaled by what soft things it went through, then `landed(result)`. A round of
+## `team` that hits a teammate's CombatHitbox stops there with no damage (friendly in the result).
+##
 ## Rules live in static functions (accuracy_factor, spread_for, ...) so tests need no scene.
 
 signal fired(result: Dictionary)
+## Projectile mode only: a round of this weapon ended. Same keys as `fired` (fired true), plus friendly, penetrated.
+signal landed(result: Dictionary)
 signal reload_started(duration: float)
 signal reloaded
 ## R pressed again while a reload is running; `progress` is how far along it is (0..1). Drills (active reload) listen.
@@ -29,6 +36,10 @@ var camera: Camera3D = null
 var aim_source: Callable = Callable()
 var exclude: Array[RID] = []
 var collision_mask: int = 0xFFFFFFFF
+## Projectile mode: rounds fly in this pool (null: hitscan, the default).
+var projectiles: BulletPool = null
+## The shooter's team for projectiles (-1: none, everyone can be hit).
+var team: int = -1
 
 var ammo: int = 0
 var reserve: int = 0
@@ -492,35 +503,60 @@ func _shoot() -> Dictionary:
 	_suppress_near(origin, dir, rng_len)
 	var result := _empty_result()
 	result["fired"] = true
-	if space:
+	if projectiles != null:
+		result["pending"] = true
+		result["position"] = origin + fwd * aim_dist
+		projectiles.spawn(origin, dir, BulletPool.speed_of(def), rng_len, collision_mask, exclude, team, _on_round)
+	elif space:
 		var h := _ray(space, origin, origin + dir * rng_len)
 		if not h.is_empty():
-			var pos: Vector3 = h["position"]
-			var collider = h["collider"]
-			var dist := origin.distance_to(pos)
-			var target := find_damageable(collider)
-			var head := is_headshot_hit(collider, target, pos)
-			if not head and headshot_bonus > 0.0 and target != null and _rng.randf() < headshot_bonus:
-				head = true  # Headhunter: a body hit that lands as a headshot
-			var dmg := final_damage(def, dist, head) * damage_mult(target)
-			result["hit"] = true
-			result["collider"] = collider
-			result["target"] = target
-			result["position"] = pos
-			result["normal"] = h["normal"]
-			result["distance"] = dist
-			result["headshot"] = head
-			result["damage"] = dmg
-			if target and target.has_method("take_damage"):
-				var info := result.duplicate()
-				info["source"] = shooter
-				var was_down := is_down(target)
-				target.take_damage(dmg, info)
-				result["killed"] = not was_down and is_down(target)
+			_resolve(result, h["collider"], h["position"], h["normal"], origin.distance_to(h["position"]), 1.0)
 	_apply_kick()
 	ammo_changed.emit(ammo, reserve)
 	fired.emit(result)
 	return result
+
+
+## Fills `result` for a hit on `collider` at `pos`, `dist` m from the muzzle, and deals the damage (times `share`: what
+## is left of the round after the soft things it went through).
+func _resolve(result: Dictionary, collider, pos: Vector3, normal: Vector3, dist: float, share: float) -> void:
+	var target := find_damageable(collider)
+	var head := is_headshot_hit(collider, target, pos)
+	if not head and headshot_bonus > 0.0 and target != null and _rng.randf() < headshot_bonus:
+		head = true  # Headhunter: a body hit that lands as a headshot
+	var dmg := final_damage(def, dist, head) * damage_mult(target) * share
+	result["hit"] = true
+	result["collider"] = collider
+	result["target"] = target
+	result["position"] = pos
+	result["normal"] = normal
+	result["distance"] = dist
+	result["headshot"] = head
+	result["damage"] = dmg
+	if target and target.has_method("take_damage"):
+		var info := result.duplicate()
+		info["source"] = shooter
+		var was_down := is_down(target)
+		target.take_damage(dmg, info)
+		result["killed"] = not was_down and is_down(target)
+
+
+## A round of ours (projectile mode) ended: the hit resolves where and when it landed.
+func _on_round(r: Dictionary) -> void:
+	var result := _empty_result()
+	result["fired"] = true
+	result["position"] = r["position"]
+	result["normal"] = r["normal"]
+	result["distance"] = r["distance"]
+	result["friendly"] = r["friendly"]
+	result["penetrated"] = r["penetrated"]
+	if r["hit"] and is_instance_valid(r["collider"]):
+		if r["friendly"]:
+			result["hit"] = true
+			result["collider"] = r["collider"]
+		else:
+			_resolve(result, r["collider"], r["position"], r["normal"], r["distance"], r["share"])
+	landed.emit(result)
 
 
 func _ray(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3) -> Dictionary:

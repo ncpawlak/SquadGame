@@ -42,6 +42,8 @@ var spectate: PilotSpectate
 var _root: Node3D
 var hitboxes: PilotHitboxes
 var fire: PilotFire
+## Every round in the air (his and the AI's), stepped each frame while play is on.
+var bullets: BulletPool
 var _prev_hp := 100.0
 var _clock := 0.0
 ## The enemy in his crosshair at his last shot, and how far (FpsWeapon asks spread_mult_hook before every shot).
@@ -186,6 +188,10 @@ func _ready() -> void:
 	viewer._world.add_child(_root)
 	colliders = FpsArena.make(viewer.engine.arena, {"colliders_only": true})
 	_root.add_child(colliders)
+	bullets = BulletPool.new()
+	bullets.name = "Bullets"
+	_root.add_child(bullets)
+	bullets.with_visual()
 	body = PilotBody.new()
 	body.name = "PilotBody"
 	body.self_driven = false
@@ -199,13 +205,16 @@ func _ready() -> void:
 	body.pace_hook = _pace
 	body.fire_gate = _fighting
 	body.aim_on_target = on_target
-	body.shot_fired.connect(func(_hit: Dictionary) -> void: pilot.fired(_probe, _probe_dist, weapon.follow_up))
+	body.shot_fired.connect(_on_shot_fired)
 	body.reload_started.connect(func(_d: float) -> void: pilot.reload_started())
 	weapon = body.weapon
 	weapon.mag_limit = MatchEngine.mag_size()
 	weapon.ammo = weapon.mag_size()
 	weapon.infinite_reserve = true
 	weapon.spread_mult_hook = _shot_spread
+	weapon.projectiles = bullets   # his rounds fly too: the hit (and its marker) lands when the round gets there
+	weapon.collision_mask |= CombatLayers.WORLD_SOFT
+	weapon.team = c.team if c != null else -1
 	var tiers := pilot.ability_tiers()   # his ability knobs on the rifle (the old FpsMatchGame._wire_unit)
 	weapon.reload_mult = FpsAbilityFx.reload_mult(tiers)
 	weapon.headshot_bonus = FpsAbilityFx.headshot_bonus(tiers)
@@ -363,8 +372,14 @@ func frame(delta: float) -> void:
 	var c := pilot.combatant()
 	hitboxes.sync()
 	for id: int in viewer.actors:
-		(viewer.actors[id] as SoldierActor).external_fire = id != pilot.soldier_id
+		(viewer.actors[id] as SoldierActor).external_fire = true   # every round is drawn by the bullet pool
 	fire.update(delta, _fighting())
+	if _fighting():
+		bullets.step(delta)
+	else:
+		bullets.clear()
+	if c != null:
+		weapon.team = c.team
 	var alive := c != null and c.alive
 	if c != null and Vector2(body.position.x, body.position.z).distance_to(c.pos) > TELEPORT_M:
 		body.spawn(Vector3(c.pos.x, 0.0, c.pos.y), body.yaw)
@@ -462,6 +477,17 @@ func on_shot(e: Dictionary) -> void:
 ## A camera spot `want` looking at `pivot`, pulled in front of any wall between them (PilotSpectate).
 func clear_view(pivot: Vector3, want: Vector3) -> Vector3:
 	return body.clear_view(pivot, want)
+
+
+## He pulled the trigger: the engine's bookkeeping for the shot now, his muzzle flash (the round is its own tracer).
+func _on_shot_fired(_hit: Dictionary) -> void:
+	pilot.fired(_probe, _probe_dist, weapon.follow_up)
+	var a := body.actor
+	if a != null and a.model != null:
+		var m: Node3D = a.model.get_muzzle() if a.model.has_method(&"get_muzzle") else null
+		if a.fx != null and m != null:
+			a.fx.fire(m)
+		a.model.kick()
 
 
 ## FpsWeapon's spread_mult_hook before each of his shots: remembers who is in his crosshair, and the engine's dice for

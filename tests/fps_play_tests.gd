@@ -624,6 +624,32 @@ func test_franchise_take_over_a_teammate() -> void:
 	check(not is_instance_valid(p) or p.is_queued_for_deletion(), "the old pilot is released")
 	await _close_viewer()
 
+
+## Live fire: the AI's rounds are real BulletPool rounds that fly, then land on a body, the world or nothing.
+func test_franchise_play_rounds_fly_and_land() -> void:
+	var v := await _gm_play(_fixture(), 2)
+	if v == null:
+		await _close_viewer()
+		return
+	var mode := v._pilot as PilotMode
+	check(mode.bullets != null and mode.bullets.visual != null and mode.weapon.projectiles == mode.bullets,
+		"one pooled, drawn BulletPool for his rounds and the AI's")
+	var most := 0
+	var guard := 0
+	while guard < 3600 and not v.engine.finished and int(mode.fire.tally[&"rounds"]) < 40:
+		guard += 1
+		v.advance(1.0 / 30.0)
+		mode.frame(1.0 / 30.0)
+		most = maxi(most, mode.bullets.live())
+		if guard % 30 == 0:
+			await physics_frame
+	var t: Dictionary = mode.fire.tally
+	var ended := int(t[&"body"]) + int(t[&"world"]) + int(t[&"air"])
+	check(int(t[&"rounds"]) > 0, "the AI fired (%d rounds)" % int(t[&"rounds"]))
+	check(most > 0 and mode.bullets.rays > 0, "rounds were in the air and swept (%d at once)" % most)
+	check(ended > 0 and ended <= int(t[&"rounds"]), "rounds landed after flying (%d of %d)" % [ended, int(t[&"rounds"])])
+	await _close_viewer()
+
 ## Last (it sims the week): the piloted match's result is the fixture's result.
 func test_play_result_reaches_the_fixture() -> void:
 	var m := _fixture()
