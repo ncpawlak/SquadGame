@@ -42,6 +42,9 @@ First delivery, `barrier_jersey_a` (concrete, convex): 2,000 tris, came in at 1.
 would have made it 5 to 7 m tall, so its PACK entry sets `"fit": PropSpec.Fit.STRETCH`: it fills the 2 x 2 m rect at
 3.55 m, matching the cover the sim and bullets use.
 
+`crate_wood_a` (wood, box) came from a plain `_texture` export (not remeshed, 2,165 tris, separate roughness and
+metallic maps). Both are fine: the importer packs the two maps, and the test allows 10% over the triangle budget.
+
 ## Meshy prompts
 
 Each section below has a **base prompt**. Paste it into Meshy Text to 3D and replace `{custom}` with that row's

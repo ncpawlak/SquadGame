@@ -65,7 +65,8 @@ func _run(src: String, kind: StringName, id: String, tex: int, with_normal: bool
 
 
 ## Albedo, normal and packed metal/rough (glTF: G = roughness, B = metal) from the loose PNGs beside the source
-## (Meshy names them <stem>.png, <stem>_normal.png, <stem>_metallic_roughness.png), else from the source's own.
+## (Meshy names them <stem>.png, <stem>_normal.png, <stem>_metallic_roughness.png, or separate _roughness.png and
+## _metallic.png), else from the source's own.
 func _material(src: String, st: GLTFState, tex: int, with_normal: bool) -> StandardMaterial3D:
 	var stem := src.get_basename()
 	var mat := StandardMaterial3D.new()
@@ -73,6 +74,8 @@ func _material(src: String, st: GLTFState, tex: int, with_normal: bool) -> Stand
 	var alb := _tex(stem + ".png", tex, embedded.albedo_texture if embedded else null)
 	var nrm := _tex(stem + "_normal.png", tex, embedded.normal_texture if embedded else null) if with_normal else null
 	var mr := _tex(stem + "_metallic_roughness.png", tex, null)
+	if mr == null:
+		mr = _pack_mr(stem + "_roughness.png", stem + "_metallic.png", tex)
 	mat.albedo_texture = alb
 	if nrm:
 		mat.normal_enabled = true
@@ -87,6 +90,30 @@ func _material(src: String, st: GLTFState, tex: int, with_normal: bool) -> Stand
 	else:
 		mat.roughness = 0.9
 	return mat
+
+
+## Some Meshy exports ship separate greyscale roughness and metallic maps; pack them as glTF does (G = rough, B = metal).
+## A missing metallic map means non-metal.
+func _pack_mr(rough_path: String, metal_path: String, size: int) -> Texture2D:
+	if not FileAccess.file_exists(rough_path):
+		return null
+	var r := _img(rough_path, size)
+	var m := _img(metal_path, size) if FileAccess.file_exists(metal_path) else null
+	var out := Image.create(r.get_width(), r.get_height(), false, Image.FORMAT_RGB8)
+	for y in r.get_height():
+		for x in r.get_width():
+			out.set_pixel(x, y, Color(0.0, r.get_pixel(x, y).r, m.get_pixel(x, y).r if m else 0.0))
+	return ImageTexture.create_from_image(out)
+
+
+func _img(path: String, size: int) -> Image:
+	var img := Image.load_from_file(path)
+	if img.is_compressed():
+		img.decompress()
+	img.convert(Image.FORMAT_RGB8)
+	if img.get_width() != size:
+		img.resize(size, size, Image.INTERPOLATE_LANCZOS)
+	return img
 
 
 func _tex(path: String, size: int, fallback: Texture2D) -> Texture2D:

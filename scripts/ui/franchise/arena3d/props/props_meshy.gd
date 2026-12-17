@@ -13,6 +13,7 @@ const PACK := [
 	{"kind": &"barrier", "id": "barrier_jersey_b", "material": "concrete", "collision": "convex"},
 	{"kind": &"pillar", "id": "pillar_concrete_a", "material": "concrete", "collision": "box",
 		"fit": PropSpec.Fit.STRETCH},
+	{"kind": &"crate", "id": "crate_wood_a", "material": "wood", "collision": "box"},
 ]
 
 
