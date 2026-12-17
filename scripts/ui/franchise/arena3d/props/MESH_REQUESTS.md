@@ -54,6 +54,9 @@ cube-shaped crate (as wide as it is deep), not a cluster.
 Stretching it to the 1.6 m square rect made oval drums, so its PACK entry uses `"fit": PropSpec.Fit.GRID`: the drums
 keep their true size (scaled only to the 1.0 m cap) and the row is laid out twice side by side (8 drums), the second
 row turned 180 degrees. Meshy tends to make "clusters" as rows; GRID fits any such row without stretching.
+GRID also stacks layers up to the kind's height, so the same GLB is reused as `wall_drums_a` (`"src"` points at the
+barrels GLB, `"add": true` mixes it in with the procedural walls instead of replacing them): drums 3 high (about
+3.1 m), up to 2 rows deep, along the wall. Phase 2: bullets can pass through the gaps between the drums.
 
 ## Meshy prompts
 

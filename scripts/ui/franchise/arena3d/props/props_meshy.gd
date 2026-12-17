@@ -5,7 +5,8 @@ extends RefCounted
 ## a kind listed here replaces its procedural variants; every other kind is untouched.
 ## `material` and `collision` are the Phase 2 bullet material and collision compound for that model. Optional `fit`
 ## (PropSpec.Fit) overrides the kind's fit, e.g. STRETCH for a slender pillar so it fills the sim rect at the kind's
-## height instead of scaling past the height cap.
+## height instead of scaling past the height cap. Optional `src` ("<kind>/<id>") reuses another entry's GLB, and
+## `"add": true` mixes the model in with the kind's procedural variants instead of replacing them (drum walls).
 
 const DIR := "res://assets/props/meshy"
 const PACK := [
@@ -16,17 +17,20 @@ const PACK := [
 	{"kind": &"crate", "id": "crate_wood_a", "material": "wood", "collision": "box"},
 	{"kind": &"barrels", "id": "barrels_drums_a", "material": "steel", "collision": "cylinders",
 		"fit": PropSpec.Fit.GRID},
+	{"kind": &"wall", "id": "wall_drums_a", "src": "barrels/barrels_drums_a", "add": true, "material": "steel",
+		"collision": "cylinders", "fit": PropSpec.Fit.GRID},
 ]
 
 
 static func over(lib: PropLibrary) -> PropLibrary:
 	var replaced := {}
 	for e: Dictionary in PACK:
-		var scene: PackedScene = load("%s/%s/%s.glb" % [DIR, e["kind"], e["id"]])
+		var src: String = e.get("src", "%s/%s" % [e["kind"], e["id"]])
+		var scene: PackedScene = load("%s/%s.glb" % [DIR, src])
 		if scene == null:
 			push_warning("PropsMeshy: missing %s" % e["id"])
 			continue
-		if not replaced.has(e["kind"]):
+		if not e.get("add", false) and not replaced.has(e["kind"]):
 			lib.clear(e["kind"])
 			replaced[e["kind"]] = true
 		var opts := {"keep_pivot": true}

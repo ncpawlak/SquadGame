@@ -12,9 +12,9 @@ enum Fit {
 	STRETCH,   ## scale X to L and Z to W; height = spec height (or the model's own height scaled by the XZ mean)
 	UNIFORM,   ## one scale so the model fits inside L x W (trees, single drums); height follows the scale
 	TILE_X,    ## repeat the model n times along X, each stretched to L/n (walls, fences, hedges, barriers)
-	GRID,      ## the model at its true size (scaled down only to the height cap), repeated in up to 2 rows along Z
-			   ## and as many columns as fit along X; alternate copies turned 180 degrees. For clusters Meshy makes
-			   ## as a single row (drums).
+	GRID,      ## the model at its true size, repeated in up to 2 rows along Z, as many columns as fit along X and
+			   ## as many layers as reach the height (one uniform scale, close to 1, so the top meets it); alternate
+			   ## copies turned 180 degrees. For clusters Meshy makes as a single row (drums; stacked into walls).
 }
 
 ## Height in metres of the prop's top for a given rect. -1 means "keep the model's own height".

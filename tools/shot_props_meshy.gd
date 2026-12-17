@@ -1,6 +1,7 @@
 ## Close-ups of every Meshy prop (PropsMeshy.PACK) through the real viewer, on the first field that has that kind:
-## textured pack vs the procedural one, HIGH and LOW quality.
-##   godot --path . --windowed --script res://tools/shot_props_meshy.gd -- <out dir>
+## textured pack vs the procedural one, HIGH and LOW quality. An `add` entry is shot on its own (the kind's
+## procedural variants removed) so the close-up shows it. Optional kinds (comma separated) limit the run.
+##   godot --path . --windowed --script res://tools/shot_props_meshy.gd -- <out dir> [kinds]
 ## Needs a real window (not --headless).
 extends SceneTree
 
@@ -31,9 +32,10 @@ func _main() -> void:
 	app.visible = false
 	var fields: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/fields.json"))
 	var done := {}
+	var only: PackedStringArray = args[1].split(",") if args.size() > 1 else PackedStringArray()
 	for e: Dictionary in PropsMeshy.PACK:
 		var kind := String(e["kind"])
-		if done.has(kind):
+		if done.has(kind) or (not only.is_empty() and kind not in only):
 			continue
 		done[kind] = true
 		var hit := _find(fields, kind)
@@ -44,9 +46,12 @@ func _main() -> void:
 			for low in [false, true]:
 				Arena3D.prop_library = ProceduralProps.library()
 				if variant == "meshy":
+					if e.get("add", false):
+						Arena3D.prop_library.clear(e["kind"])
 					PropsMeshy.over(Arena3D.prop_library)
 				await _open(hit["field"], low)
-				await _closeup(hit["pos"], "%s_%s_%s_%s" % [kind, hit["field"], variant, "low" if low else "high"])
+				await _closeup(hit["pos"], "%s_%s_%s_%s" % [kind, hit["field"], variant, "low" if low else "high"],
+					2.5 if kind == "wall" else 1.0)
 				await _close()
 				Arena3D.prop_library = null
 	quit(0)
@@ -93,11 +98,11 @@ func _close() -> void:
 	await process_frame
 
 
-func _closeup(p: Vector3, name: String) -> void:
+func _closeup(p: Vector3, name: String, dist := 1.0) -> void:
 	var cam := Camera3D.new()
 	viewer._world.add_child(cam)
 	cam.fov = 50.0
-	cam.look_at_from_position(p + Vector3(2.6, 1.7, 3.4), p + Vector3(0, 0.5, 0), Vector3.UP)
+	cam.look_at_from_position(p + Vector3(2.6, 1.7, 3.4) * dist, p + Vector3(0, 0.5 * dist, 0), Vector3.UP)
 	cam.current = true
 	for i in 6: await process_frame
 	await RenderingServer.frame_post_draw

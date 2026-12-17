@@ -48,10 +48,14 @@ func _run() -> void:
 		_check(m.tri_count <= budget, "%s %d tris <= %d" % [tag, m.tri_count, budget])
 		var hmax := PropSpec.height_of(kind)
 		for foot in [Vector2(2.0, 1.0), Vector2(15.5, 1.5), Vector2(6.4, 1.0)]:
+			var all := AABB()
+			var first := true
 			for local in PropFitter.fit(m.size, foot.x, foot.y, m.height, m.fit_mode):
 				var fitted := local * bb
-				_check(fitted.size.y <= hmax + 0.01, "%s fitted height %.2f <= %.2f" % [tag, fitted.size.y, hmax])
+				all = fitted if first else all.merge(fitted)
+				first = false
 				_check(fitted.size.z <= foot.y + 0.01, "%s fitted depth %.2f" % [tag, fitted.size.z])
+			_check(all.end.y <= hmax + 0.01, "%s fitted height %.2f <= %.2f" % [tag, all.end.y, hmax])
 		var src := m.mesh.surface_get_material(0) as BaseMaterial3D
 		_check(src != null and src.albedo_texture != null, "%s has an albedo texture" % tag)
 		_check(src != null and src.albedo_texture.get_width() <= 1024, "%s texture <= 1024" % tag)
@@ -68,11 +72,17 @@ func _run() -> void:
 	var both := PropsMeshy.over(base)
 	for k in before:
 		var mine := 0
+		var added := 0
 		for e: Dictionary in PropsMeshy.PACK:
 			if e["kind"] == k:
-				mine += 1
+				if e.get("add", false):
+					added += 1
+				else:
+					mine += 1
 		if mine > 0:
-			_check(both.variants(k).size() == mine, "%s replaced by its %d Meshy variant(s)" % [k, mine])
+			_check(both.variants(k).size() == mine + added, "%s replaced by its %d Meshy variant(s)" % [k, mine + added])
+		elif added > 0:
+			_check(both.variants(k).size() == before[k] + added, "%s keeps its variants plus %d Meshy" % [k, added])
 		else:
 			_check(both.variants(k).size() == before[k], "%s untouched" % k)
 	print("meshy props: %d passed, %d failed" % [_passes, _fails])
