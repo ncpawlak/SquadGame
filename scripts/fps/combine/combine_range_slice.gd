@@ -5,7 +5,7 @@ extends Node3D
 ## separate entry scene.
 ## Run: godot --path . res://scenes/fps/combine/combine_range_slice.tscn
 ##   You start in the concourse, unarmed. The COMBINE DAY checklist (left) and numbered markers show the stations; Tab
-##   tracks the next one. At the Range entry the approach card offers E Enter (a scored try) or Hold E Practice. The
+##   tracks the next one. At the Range entry the approach card offers E Enter (a scored try) or P Practice. The
 ##   doors seal behind you, the RO briefs you; E at the arms rack picks up a rifle. On booth 3's glowing mark press E:
 ##   the RO calls the range hot (the try is spent now) and the 10 m row pops, then 25 m, then 50 m (SHORT / MEDIUM /
 ##   LONG accuracy). The scout card follows: Again / Practice / Concourse. E at the exit rack returns the rifle and the
@@ -28,9 +28,8 @@ const RACK_REACH := 3.2
 const GATE_HALF := 2.5
 const GATE_HOLD := 0.5
 const MARK_REACH := 1.2
-## The approach card shows within this of a station entry; Hold E this long enters as practice.
+## The approach card shows within this of a station entry.
 const APPROACH_REACH := 3.0
-const HOLD_SECS := 0.6
 ## The short beat while the doors seal behind him.
 const BEAT_SECS := 0.8
 const BRIEFING := "Rifle from the rack, then booth 3 on the glowing mark and press E. Three strings, 10 m, 25 m, then 50 m: " + \
@@ -110,8 +109,6 @@ var paused := false
 ## The try shown in the steps widget ("Try 2 of 3").
 var visit_try := 0
 var _beat_t := 0.0
-var _e_down := false
-var _e_hold := 0.0
 var _hud_sig := ""
 var _rack_t := 0.0
 var _rack_arming := false
@@ -182,11 +179,6 @@ func tick(delta: float) -> void:
 		_update_hud(0.0)
 		return
 	_clock += delta
-	if _e_down:
-		_e_hold += delta
-		if _e_hold >= HOLD_SECS:
-			_e_down = false
-			approach_enter(true)
 	if body != null and not body.self_driven:
 		body.step(delta)
 		body.drive_actor()
@@ -324,7 +316,7 @@ func _roam() -> void:
 
 
 ## Between stations every open entry is a threshold, not a trigger: walking into one holds him on the concourse side,
-## that station's approach card up, until he chooses (E / Hold E). Nothing starts and no try is spent by walking in.
+## that station's approach card up, until he chooses (E / P). Nothing starts and no try is spent by walking in.
 ## `s` is any station scene (pos2, anchor2, teleport, facility). True when it held him.
 static func hold_at_gates(s: Node3D) -> bool:
 	var p: Vector2 = s.pos2()
@@ -414,14 +406,15 @@ func finish_rack() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if InputMap.has_action(&"combine_practice") and event.is_action_pressed(&"combine_practice") \
+			and not paused and approach_station() != &"":
+		hud.briefing.visible = false
+		approach_enter(true)   # P (pad Y): practice. E is always the scored try.
+		get_viewport().set_input_as_handled()
+		return
 	if not (event is InputEventKey) or event.echo:
 		return
 	var key := (event as InputEventKey).physical_keycode
-	if key == KEY_E and not event.pressed:
-		if _e_down:
-			_e_down = false
-			approach_enter(false)
-		return
 	if not event.pressed:
 		return
 	var used := false
@@ -438,18 +431,14 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-## E (PilotBody's interact_pressed): dismiss the briefing, enter at the approach card (hold for practice), or interact.
+## E (PilotBody's interact_pressed): dismiss the briefing, enter at the approach card (P for practice), or interact.
 func _on_interact() -> void:
 	if paused:
 		return
 	if hud.briefing.visible:
 		hud.briefing.visible = false
 	elif approach_station() != &"":
-		if objectives.approach(approach_station())["practice_only"]:
-			approach_enter(true)
-		else:
-			_e_down = true
-			_e_hold = 0.0
+		approach_enter(bool(objectives.approach(approach_station())["practice_only"]))
 	else:
 		interact()
 
@@ -489,7 +478,7 @@ func approach_station() -> StringName:
 	return &""
 
 
-## The approach card's E (scored, or practice with no tries left) / Hold E (practice). The Range and the Lab are built.
+## The approach card's E (scored, or practice with no tries left) / P (practice). The Range and the Lab are built.
 func approach_enter(practice: bool) -> bool:
 	var id := approach_station()
 	if id == &"":
@@ -951,7 +940,7 @@ func _update_hud(delta: float) -> void:
 	else:
 		hud.string_label.text = ""
 	var at := approach_station()
-	hud.show_approach(objectives.approach(at) if at != &"" else {}, _e_hold / HOLD_SECS if _e_down else 0.0)
+	hud.show_approach(objectives.approach(at) if at != &"" else {}, 0.0)
 	var markers := marker_list()
 	hud.markers.set_markers(markers)
 	var me := body.global_position if body.is_inside_tree() else body.position

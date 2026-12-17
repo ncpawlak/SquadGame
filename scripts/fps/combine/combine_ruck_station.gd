@@ -4,7 +4,7 @@ extends Node
 ## third-person over the shoulder like every Combine 2.0 station. CombineRangeSlice hands the ruck to this controller
 ## (its approach card, Esc pause / Abort rep, the steps widget, the prompt and markers) whenever the ruck is active.
 ##
-## Flow: approach card E (Hold E practice) -> through the entry, the doors seal, Coach Okafor briefs him -> walk the out
+## Flow: approach card E (P practice) -> through the entry, the doors seal, Coach Okafor briefs him -> walk the out
 ## lane to the toe line, E -> pinned on the line for the 3-2-1 -> GO spends the try (CombineDay ruck sub-station, its own
 ## 3 tries; the score feeds the Gauntlet's ENDURANCE) -> four corner splits -> the lap ends crossing the line from the
 ## east -> scout card (Ruck again / Practice / Back to concourse) -> the doors open and he walks the back lane out.

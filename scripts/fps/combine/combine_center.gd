@@ -89,7 +89,7 @@ func open(station: StringName, keep_spot := false) -> void:
 
 
 ## A station scene's router: the station at his approach card runs in another scene. Swapped on the next frame (not
-## inside the old scene's own call), then entered as he asked (E: a scored try, Hold E: practice).
+## inside the old scene's own call), then entered as he asked (E: a scored try, P: practice).
 func route(station: StringName, practice: bool) -> bool:
 	if station not in SCENE_STATIONS:
 		return false

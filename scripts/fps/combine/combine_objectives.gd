@@ -200,7 +200,7 @@ func approach(id: StringName) -> Dictionary:
 		"tasks": tasks.map(func(t: Dictionary) -> String: return t["label"]), "runs": rows_out,
 		"completed": completed(id), "tries_left": left, "practice_only": left <= 0,
 		"enter_text": "" if left <= 0 else "E  Enter  -  uses try %d of %d" % [used(id) + 1, Combine.TRIES],
-		"practice_text": ("E  Practice (unscored)" if left <= 0 else "Hold E  Practice (unscored)"),
+		"practice_text": ("E  Practice (unscored)" if left <= 0 else "P  Practice (unscored)"),
 	}
 
 

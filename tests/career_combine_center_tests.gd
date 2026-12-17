@@ -204,3 +204,28 @@ func test_back_in_the_gauntlet_or_ruck_after_a_scored_try_starts_at_the_line() -
 		check(not c.slice.body.lock_movement, "%s: free to start" % id)
 		check(c.day.tries_used(id) == 1, "%s: entering spends no try" % id)
 	c.queue_free()
+
+
+func test_e_is_always_a_scored_try_and_p_is_practice() -> void:
+	PilotInput.ensure_actions()
+	for id in [&"range", &"shoot_house"]:
+		for use_p in [false, true]:
+			var c := _center()
+			c.open(id, true)
+			_at_gate(c.slice, id, 0.3)
+			_tick(c, 0.2)
+			c.slice.hud.briefing.visible = false
+			check(c.slice.approach_station() == id, "%s: at the approach card" % id)
+			check(String(c.slice.objectives.approach(id)["practice_text"]).begins_with("P  "), "%s: the card says P for practice" % id)
+			if use_p:
+				var ev := InputEventAction.new()
+				ev.action = &"combine_practice"
+				ev.pressed = true
+				c.slice._input(ev)
+			else:
+				c.slice._on_interact()
+			_tick(c, 0.1)
+			var o: CombineObjectives = c.slice.objectives
+			check(o.active == id, "%s (%s): entered at once, no hold" % [id, "P" if use_p else "E"])
+			check(o.practice == use_p, "%s: %s" % [id, "P is practice" if use_p else "E is scored, however long it is held"])
+			c.queue_free()

@@ -149,7 +149,7 @@ func set_prompt(text: String) -> void:
 		return
 	var key := ""
 	var rest := text
-	for k in ["Hold E", "E", "Tab"]:
+	for k in ["Hold E", "E", "P", "Tab"]:
 		if text.begins_with(k + "  "):
 			key = k
 			rest = text.substr(k.length() + 2)

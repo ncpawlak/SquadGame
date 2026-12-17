@@ -5,7 +5,7 @@ extends Node3D
 ## 3-cone L then the slalom) and the sled push (STRENGTH), finishing through the exit gate. The worn dirt path on the
 ## turf traces the true route through every part.
 ## Run: godot --path . res://scenes/fps/combine/combine_gauntlet_slice.tscn
-##   You start in the concourse. At the Gauntlet entry the approach card offers E Enter (a scored try) or Hold E
+##   You start in the concourse. At the Gauntlet entry the approach card offers E Enter (a scored try) or P
 ##   Practice. The doors seal behind you and the coach briefs you. Prospects run the course until you step onto the
 ##   glowing start mark. E there drops you into a three-point stance; on the coach's random GO (jumping early is a free
 ##   false start) alternate A / D (LT / RT) to stride: cadence and rhythm drive his pace up to his SPEED cap, the same
@@ -25,7 +25,6 @@ const MARK_REACH := 1.0
 ## Grab the sled within this of its grips.
 const SLED_REACH := 1.6
 const APPROACH_REACH := 3.0
-const HOLD_SECS := 0.6
 const BEAT_SECS := 0.8
 const BRIEFING := "Stay on the dirt. Start mark, E for your stance, and wait for GO - then alternate A and D (or the " + \
 	"triggers) to drive your feet: 40 yards flat out, then round every cone " + \
@@ -88,8 +87,6 @@ var visit_try := 0
 ## The amber ring on the ground at the next spot to reach (the cones start, the next cone, the sled, the exit).
 var ring: MeshInstance3D
 var _beat_t := 0.0
-var _e_down := false
-var _e_hold := 0.0
 var _hud_sig := ""
 var _launch_t := -1.0
 ## The interactive dash's stride model (from GO to the 40 m laser).
@@ -162,11 +159,6 @@ func tick(delta: float) -> void:
 	if paused:
 		_update_hud(0.0)
 		return
-	if _e_down:
-		_e_hold += delta
-		if _e_hold >= HOLD_SECS:
-			_e_down = false
-			approach_enter(true)
 	if body != null and not body.self_driven:
 		body.step(delta)
 		body.drive_actor()
@@ -279,14 +271,15 @@ func _input(event: InputEvent) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		get_viewport().set_input_as_handled()
 		return
+	if InputMap.has_action(&"combine_practice") and event.is_action_pressed(&"combine_practice") \
+			and not paused and approach_station() != &"":
+		hud.briefing.visible = false
+		approach_enter(true)   # P (pad Y): practice. E is always the scored try.
+		get_viewport().set_input_as_handled()
+		return
 	if not (event is InputEventKey) or event.echo:
 		return
 	var key := (event as InputEventKey).physical_keycode
-	if key == KEY_E and not event.pressed:
-		if _e_down:
-			_e_down = false
-			approach_enter(false)
-		return
 	if not event.pressed:
 		return
 	var used := false
@@ -314,11 +307,7 @@ func _on_interact() -> void:
 	if hud.briefing.visible:
 		hud.briefing.visible = false
 	elif approach_station() != &"":
-		if objectives.approach(approach_station())["practice_only"]:
-			approach_enter(true)
-		else:
-			_e_down = true
-			_e_hold = 0.0
+		approach_enter(bool(objectives.approach(approach_station())["practice_only"]))
 	else:
 		interact()
 
@@ -972,7 +961,7 @@ func _update_hud(delta: float) -> void:
 		# Above the drill panel (and the dash's stride pads).
 		hud.prompt.position.y = hud.get_viewport().get_visible_rect().size.y - (460.0 if dashing else 300.0)
 	var at := approach_station()
-	hud.show_approach(objectives.approach(at) if at != &"" else {}, _e_hold / HOLD_SECS if _e_down else 0.0)
+	hud.show_approach(objectives.approach(at) if at != &"" else {}, 0.0)
 	hud.markers.set_markers(marker_list())
 	var me := body.global_position if body.is_inside_tree() else body.position
 	if body.camera != null and body.camera.is_inside_tree():
