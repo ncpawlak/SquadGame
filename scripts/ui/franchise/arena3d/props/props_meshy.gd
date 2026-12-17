@@ -14,6 +14,8 @@ const PACK := [
 	{"kind": &"pillar", "id": "pillar_concrete_a", "material": "concrete", "collision": "box",
 		"fit": PropSpec.Fit.STRETCH},
 	{"kind": &"crate", "id": "crate_wood_a", "material": "wood", "collision": "box"},
+	{"kind": &"barrels", "id": "barrels_drums_a", "material": "steel", "collision": "cylinders",
+		"fit": PropSpec.Fit.GRID},
 ]
 
 

@@ -45,6 +45,16 @@ would have made it 5 to 7 m tall, so its PACK entry sets `"fit": PropSpec.Fit.ST
 `crate_wood_a` (wood, box) came from a plain `_texture` export (not remeshed, 2,165 tris, separate roughness and
 metallic maps). Both are fine: the importer packs the two maps, and the test allows 10% over the triangle budget.
 
+**Known issue, `crate_wood_a`: bent.** Meshy built a row of three crates in a slight V (1.0 x 0.3 m from above), and
+the crate kind STRETCHes it about 7x in depth onto its 2.2 m square rect, so in game the front looks curved and the
+mesh bows away from its box collision. Still in the game until a replacement arrives. Replacement prompt: one large
+cube-shaped crate (as wide as it is deep), not a cluster.
+
+`barrels_drums_a` (steel, one cylinder per drum): Meshy made the cluster as one row of four drums (1.9 x 0.5 m).
+Stretching it to the 1.6 m square rect made oval drums, so its PACK entry uses `"fit": PropSpec.Fit.GRID`: the drums
+keep their true size (scaled only to the 1.0 m cap) and the row is laid out twice side by side (8 drums), the second
+row turned 180 degrees. Meshy tends to make "clusters" as rows; GRID fits any such row without stretching.
+
 ## Meshy prompts
 
 Each section below has a **base prompt**. Paste it into Meshy Text to 3D and replace `{custom}` with that row's
