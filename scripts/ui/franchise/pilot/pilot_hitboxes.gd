@@ -1,21 +1,21 @@
 class_name PilotHitboxes
 extends RefCounted
-## PLAY's hitboxes: a CombatHitbox on every bone segment of every soldier's animated Mixamo skeleton (BodyRegions.SEGS:
+## PLAY's hitboxes: a CombatHitbox on every bone segment of every soldier's animated Mixamo skeleton (HitRegions.SEGS:
 ## head, neck, chest, belly, upper and lower arms and legs), moved onto the bones each frame, so a round hits what the
 ## person sees: the arm over the crate, the head popping up to peek, the legs mid-stride. Both ways: his rifle hits the
 ## others' boxes (layer LAYER_SOLDIERS), the AI's rounds (PilotFire) hit everyone's, his own included (LAYER_SELF, which his
 ## rifle never sees). Each box knows its soldier's team, so a round stops on a teammate without hurting him.
 ## A soldier off the floor or dead has no boxes. A model without a skeleton gets a body capsule and a head sphere.
 ##
-## Damage by region: BodyRegions.MULT.
+## Damage by region: HitRegions.MULT.
 
 const LAYER_SELF := CombatLayers.SELF
-const HEAD := BodyRegions.HEAD
-const SEGS := BodyRegions.SEGS
-const MULT := BodyRegions.MULT
+const HEAD := HitRegions.HEAD
+const SEGS := HitRegions.SEGS
+const MULT := HitRegions.MULT
 ## The order an AI rifle tries the regions in (points()).
-const POINT_RANK := {BodyRegions.CHEST: 0, BodyRegions.HEAD: 1, BodyRegions.BELLY: 2, BodyRegions.NECK: 3,
-	BodyRegions.ARM: 4, BodyRegions.LEG: 5}
+const POINT_RANK := {HitRegions.CHEST: 0, HitRegions.HEAD: 1, HitRegions.BELLY: 2, HitRegions.NECK: 3,
+	HitRegions.ARM: 4, HitRegions.LEG: 5}
 
 var mode: PilotMode
 var root: Node3D
@@ -58,7 +58,7 @@ func ids() -> Array:
 
 
 ## Where to aim at soldier `id`: the middle of his chest as drawn (or of `region`, e.g. his head).
-func aim_point(id: int, region := BodyRegions.CHEST) -> Vector3:
+func aim_point(id: int, region := HitRegions.CHEST) -> Vector3:
 	for h: Hitbox in _sets.get(id, []):
 		if h.region == region:
 			return h.global_position
@@ -106,7 +106,7 @@ func _build(id: int, a: SoldierActor) -> Array:
 				continue
 			out.append(_add(id, s[0], float(s[3]) * SoldierActor.BODY_SCALE, sk, b0, b1))
 	if out.is_empty():   # no skeleton: a body and a head
-		out.append(_add(id, BodyRegions.CHEST, PilotMode.RADIUS, null, -1, -1))
+		out.append(_add(id, HitRegions.CHEST, PilotMode.RADIUS, null, -1, -1))
 		out.append(_add(id, HEAD, 0.14 * SoldierActor.BODY_SCALE, null, -2, -1))
 	return out
 

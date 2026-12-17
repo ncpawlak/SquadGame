@@ -356,7 +356,7 @@ func _near_miss(team: int, from: Vector3, end: Vector3, skip := -1) -> void:
 		if me and mode.spectate.dead:
 			continue
 		var head := mode.body.global_position + Vector3(0.0, PilotMode.EYE, 0.0) if me \
-			else hitboxes.aim_point(id, BodyRegions.HEAD)
+			else hitboxes.aim_point(id, HitRegions.HEAD)
 		var d := Geometry3D.get_closest_point_to_segment(head, from, end).distance_to(head)
 		if d >= NEAR_MISS_M:
 			continue
