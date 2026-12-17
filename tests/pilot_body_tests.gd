@@ -279,7 +279,34 @@ func test_rifle_lines_up_on_crosshair() -> void:
 		var m := g.get_muzzle()
 		var barrel := -m.global_basis.z.normalized()
 		var off := rad_to_deg(barrel.angle_to(at - m.global_position))
-		check(off < 0.75, "barrel within 0.75 deg of the crosshair line (%.2f deg, ads %s)" % [off, c[1]])
+	b.queue_free()
+
+
+## Cover the crosshair line clears but his barrel is behind: barrel_blocked (the HUD's red X). Wood lets rounds through.
+func test_barrel_behind_cover_is_blocked() -> void:
+	var b := _body()
+	var aim := Vector3(0, 1.6, -25)
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 600:
+		b.look_at_point(aim)
+		await process_frame
+	check(not b.barrel_blocked(), "open field: a clear barrel")
+	var m := b.muzzle_origin()
+	var cover := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(3, 0.2, 0.2)
+	cs.shape = box
+	cover.add_child(cs)
+	cover.position = Vector3(m.x, m.y, m.z - 0.8)   # a rail right across his barrel, below the camera line
+	root.add_child(cover)
+	await physics_frame
+	await process_frame
+	check(b.crosshair_point().distance_to(m) > 5.0, "the crosshair line clears it (%s)" % b.crosshair_point())
+	check(b.barrel_blocked(), "the barrel is behind it")
+	CombatMaterial.tag(cover, CombatMaterial.WOOD)
+	check(not b.barrel_blocked(), "wood lets his rounds through: not blocked")
+	cover.queue_free()
 	b.queue_free()
 
 

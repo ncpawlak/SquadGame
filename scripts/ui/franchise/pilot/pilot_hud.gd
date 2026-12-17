@@ -19,6 +19,8 @@ const HIT_S := 1.4
 const MISS_S := 0.8
 const TICK_R := 150.0
 const LOW_AMMO := 5
+## The crosshair becomes an X this colour while his barrel is behind hard cover.
+const BLOCKED_COLOR := Color(0.95, 0.2, 0.15, 0.95)
 
 var mode: PilotMode
 var marker := FpsHitMarker.new()
@@ -120,10 +122,15 @@ func _draw_crosshair(mid: Vector2) -> void:
 	var px := tan(deg_to_rad(w.current_spread(30.0))) / tan(deg_to_rad(mode.camera.fov * 0.5)) * size.y * 0.5
 	var gap := clampf(px, 4.0, 120.0)
 	var col := Color(1, 1, 1, 0.9)
-	for d: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
-		draw_line(mid + d * gap, mid + d * (gap + 10.0), Color(0, 0, 0, 0.6), 4.0)
-		draw_line(mid + d * gap, mid + d * (gap + 10.0), col, 2.0)
-	draw_circle(mid, 1.6, col)
+	if mode.body.barrel_blocked():   # his barrel is behind cover: his rounds would stop on it
+		for d: Vector2 in [Vector2(1, 1), Vector2(1, -1)]:
+			draw_line(mid - d * 9.0, mid + d * 9.0, Color(0, 0, 0, 0.6), 5.0)
+			draw_line(mid - d * 9.0, mid + d * 9.0, BLOCKED_COLOR, 3.0)
+	else:
+		for d: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+			draw_line(mid + d * gap, mid + d * (gap + 10.0), Color(0, 0, 0, 0.6), 4.0)
+			draw_line(mid + d * gap, mid + d * (gap + 10.0), col, 2.0)
+		draw_circle(mid, 1.6, col)
 	marker.draw(self, mid)
 	if w.reloading:
 		var p := mode.body.reload_progress()

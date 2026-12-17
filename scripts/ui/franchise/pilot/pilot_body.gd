@@ -52,6 +52,8 @@ const LAYER_WORLD := 1
 const LAYER_SOLDIERS := 2
 ## How far the crosshair's world point is looked for (metres); past it, the point on the camera line this far out.
 const AIM_REACH := 120.0
+## Cover this close in front of the crosshair point is the thing he is aiming at, not something in the way (metres).
+const BARREL_SLACK := 0.3
 
 var camera: Camera3D
 var weapon: FpsWeapon
@@ -139,6 +141,7 @@ func _init() -> void:
 	weapon.collision_mask = LAYER_WORLD | LAYER_SOLDIERS
 	weapon.equip(&"rifle")
 	weapon.aim_source = _aim_source
+	weapon.muzzle_source = muzzle_origin
 	weapon.fire_gate = _can_fire
 	weapon.fired.connect(_on_fired)
 	weapon.reload_started.connect(func(d: float) -> void: reload_started.emit(d))
@@ -329,6 +332,26 @@ func crosshair_point() -> Vector3:
 	var q := PhysicsRayQueryParameters3D.create(src.origin, end, LAYER_WORLD | LAYER_SOLDIERS, [get_rid()])
 	var h := get_world_3d().direct_space_state.intersect_ray(q)
 	return end if h.is_empty() else h["position"]
+
+
+## True when hard cover sits between his barrel and the crosshair point (his rounds would stop on it); soft cover lets
+## rounds through, so it does not count.
+func barrel_blocked() -> bool:
+	if not is_inside_tree():
+		return false
+	var from := muzzle_origin()
+	var at := crosshair_point()
+	var reach := from.distance_to(at) - BARREL_SLACK
+	var skip: Array[RID] = [get_rid()]
+	var space := get_world_3d().direct_space_state
+	for _i in 4:
+		var h := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, at, LAYER_WORLD, skip))
+		if h.is_empty() or from.distance_to(h["position"]) >= reach:
+			return false
+		if CombatMaterial.pass_share(h["collider"]) <= 0.0:
+			return true
+		skip.append(h["rid"])
+	return false
 
 
 # ---------------------------------------------------------------- input

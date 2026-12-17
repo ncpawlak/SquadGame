@@ -34,6 +34,9 @@ var shooter: Node = null
 var camera: Camera3D = null
 ## Optional Callable() -> Transform3D giving the aim origin/basis (bots use this; default is the camera).
 var aim_source: Callable = Callable()
+## Optional Callable() -> Vector3, the rifle's muzzle. With projectiles, each round leaves from here toward the point the
+## aim line (with spread) finds, so cover between the barrel and the target stops it even when the crosshair clears it.
+var muzzle_source: Callable = Callable()
 var exclude: Array[RID] = []
 var collision_mask: int = 0xFFFFFFFF
 ## Projectile mode: rounds fly in this pool (null: hitscan, the default).
@@ -511,6 +514,16 @@ func _shoot() -> Dictionary:
 	if projectiles != null:
 		result["pending"] = true
 		result["position"] = origin + fwd * aim_dist
+		if muzzle_source.is_valid():
+			var muzzle: Vector3 = muzzle_source.call()
+			var aim_pt := origin + dir * rng_len
+			if space:
+				var h := _ray(space, origin, aim_pt)
+				if not h.is_empty():
+					aim_pt = h["position"]
+			if aim_pt.distance_to(muzzle) > 0.05:
+				dir = (aim_pt - muzzle).normalized()
+				origin = muzzle
 		projectiles.spawn(origin, dir, BulletPool.speed_of(def), rng_len, collision_mask, exclude, team, _on_round)
 	elif space:
 		var h := _ray(space, origin, origin + dir * rng_len)

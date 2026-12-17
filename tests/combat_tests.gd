@@ -202,6 +202,38 @@ func test_weapon_projectile_mode_lands_late() -> void:
 	check(target.hits == 1 and target.taken > 0.0, "and the damage is dealt then (%.1f)" % target.taken)
 
 
+func test_round_leaves_the_barrel_not_the_crosshair() -> void:
+	var pool := _pool()
+	var wall := _wall(Vector3(4, 1.0, 0.4), Vector3(0, 0.5, -2))   # waist-high cover, top at 1.0 m, 2 m in front of him
+	var target := _box(Vector3(0, 1.5, -30), 0.4, 2.0, 1)
+	var shooter := _keep(Node3D.new()) as Node3D
+	var w := FpsWeapon.new()
+	shooter.add_child(w)
+	w.shooter = shooter
+	w.apply_stats({})
+	w.equip(&"rifle")
+	w.spread_mult_hook = func(_d: float, _t: Node) -> float: return 0.0
+	w.projectiles = pool
+	w.collision_mask = CombatLayers.ROUND_MASK
+	w.team = 0
+	var eye := Vector3(0, 1.5, 0)   # the crosshair line clears the cover
+	w.aim_source = func() -> Transform3D: return Transform3D(Basis.looking_at(Vector3(0, 1.5, -30) - eye), eye)
+	var landed: Array = []
+	w.landed.connect(func(r: Dictionary) -> void: landed.append(r))
+	await physics_frame
+	w.try_fire()
+	_fly(pool, 1.0 / 30.0, 10)
+	check(landed.size() == 1 and landed[0]["target"] == target, "no muzzle: the crosshair line reaches him")
+	w.muzzle_source = func() -> Vector3: return Vector3(0, 0.7, -0.5)   # but the barrel is below the cover's top
+	landed.clear()
+	w._cooldown = 0.0
+	w.try_fire()
+	_fly(pool, 1.0 / 30.0, 10)
+	check(landed.size() == 1 and landed[0]["collider"] == wall, "from the barrel the cover takes the round")
+	check(landed.size() == 1 and landed[0].get("origin", Vector3.INF) == Vector3(0, 0.7, -0.5), "it left the muzzle")
+	check(target.hits == 1, "he was only hit the first time")
+
+
 ## A rifle (team `team`) at origin `from` that fires one live round at `at` into `pool`; returns where it landed.
 func _rifle_at(pool: BulletPool, from: Vector3, at: Vector3, team: int) -> Array:
 	var shooter := _keep(Node3D.new()) as Node3D
