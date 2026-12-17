@@ -28,8 +28,10 @@ each, ready for Phase 2 (the prop and field collision rebuild for live fire, #19
 
 ## Meshy prompts
 
-Each section below has a **base prompt**. Paste it into Meshy Text to 3D and replace `{custom}` with that row's custom
-text (variant a, then variant b). The `{style}` slot is always the style line below.
+Each section below has a **base prompt**. Paste it into Meshy Text to 3D and replace `{custom}` with that row's
+**primary** text, a comma, then the **variant addition** (a, then b for the second model). The `{style}` slot is always
+the style line below. Example (pillar, variant b): `A thick square support column, about 2 m square and 3.5 m tall, red
+brick with a flat stone cap. {style}`
 
 - Settings: Text to 3D, art style **Realistic**, PBR textures on, target polycount 2,000 (trees 3,000, vehicles 5,000),
   then Remesh to that count and export **GLB**. Check the size in metres after export; Meshy ignores exact sizes, so the
@@ -67,14 +69,14 @@ text (variant a, then variant b). The `{style}` slot is always the style line be
 **Base prompt, tiles** (barrier, fence; walls use their own below): `A straight modular section of {custom}. Flat clean
 cut ends on the left and right so copies line up seamlessly side by side, both long faces finished. {style}`
 
-| Kind | Custom text, variant a | Variant b |
-|---|---|---|
-| barrier (tile) | `a concrete jersey traffic barrier, sloped trapezoid profile wider at the bottom, lifting slots near the base, chipped edges, about 2 m long, 1.15 m tall, 1 m deep at the base` | same, with `faded yellow and black hazard stripes painted along the top` |
-| pillar | `thick square concrete support column with chamfered corners, a chipped corner showing rusty rebar, water stains at the base, about 2 m square and 3.5 m tall` | `square red-brick pier with a flat stone cap, about 2 m square and 3.5 m tall` |
-| crate | `cluster of three wooden shipping crates of different sizes pushed tightly together, plank sides with diagonal cross braces, stencilled marks with no readable text, about 2.2 m square and 1.25 m tall` | `two plywood military supply crates with metal corner brackets and rope handles, olive drab, about 2.2 m square and 1.25 m tall` |
-| barrels | `cluster of four 55-gallon steel oil drums standing close together, two rust red and two blue-grey, dents and rust streaks, about 1.6 m square and 1 m tall` | `cluster of three olive green steel drums and one lying on its side, about 1.6 m square and 1 m tall` |
-| fence (tile) | `chain-link fence: a galvanised steel post at each end, a top rail, diamond chain-link mesh, about 2 m long and 1.25 m tall` | `wooden ranch fence: a square post at each end and three horizontal split-rail planks, about 2 m long and 1.25 m tall` |
-| table | `sturdy rectangular wooden work table, thick plank top, four square legs with cross braces, no benches, about 2.8 m long, 1.2 m wide and 0.86 m tall` | `steel folding table with a scuffed grey top and folding legs, about 2.8 m long, 1.2 m wide and 0.86 m tall` |
+| Kind | Primary custom | Variant a addition | Variant b addition |
+|---|---|---|---|
+| barrier (tile) | `concrete jersey traffic barrier, sloped trapezoid profile wider at the bottom, about 2 m long, 1.15 m tall, 1 m deep at the base` | `lifting slots near the base, chipped edges` | `faded yellow and black hazard stripes painted along the top` |
+| pillar | `thick square support column, about 2 m square and 3.5 m tall` | `poured concrete with chamfered corners, a chipped corner showing rusty rebar, water stains at the base` | `red brick with a flat stone cap` |
+| crate | `cluster of wooden crates pushed tightly together, about 2.2 m square and 1.25 m tall` | `three shipping crates of different sizes, plank sides with diagonal cross braces, stencilled marks with no readable text` | `two plywood military supply crates with metal corner brackets and rope handles, olive drab` |
+| barrels | `cluster of 55-gallon steel oil drums close together, about 1.6 m square and 1 m tall` | `four standing drums, two rust red and two blue-grey, dents and rust streaks` | `three olive green drums standing and one lying on its side` |
+| fence (tile) | `fence with a post at each end, about 2 m long and 1.25 m tall` | `chain-link: galvanised steel posts, a top rail, diamond chain-link mesh` | `wooden ranch fence: square posts and three horizontal split-rail planks` |
+| table | `sturdy rectangular table, no benches, about 2.8 m long, 1.2 m wide and 0.86 m tall` | `wooden work table, thick plank top, four square legs with cross braces` | `steel folding table, scuffed grey top, folding legs` |
 
 ### Wall sets (one TILE_X tile each, + one variant)
 
@@ -94,14 +96,18 @@ along X, the top cap along Z.
 thick, made of {custom}. Flat clean cut ends on the left and right so copies line up seamlessly side by side, both
 faces finished, flat top. {style}`
 
-| Set | Custom text, variant a | Variant b |
-|---|---|---|
-| `wall_brick` | `red brick in running bond with dark mortar, a concrete coping slab along the top, a few chipped bricks and soot stains at the base` | `brown industrial brick with a band of darker brick at mid height and faded painted patches` |
-| `wall_stone` | `rough grey fieldstone, irregular dry-stacked stones, flat capstones along the top, moss in the cracks near the base` | `squared tan sandstone blocks with mortar joints and weathered rounded edges` |
-| `wall_concrete` | `poured concrete panel with form-tie holes in a grid, a vertical seam in the middle, water stains running down` | `concrete block masonry (cinder blocks) painted grey, peeling paint at the base` |
-| `wall_stucco` | `smooth stucco render painted plain white, a raised band along the top, cracked plaster showing brick in one lower corner` (white band = tinted per field) | `rough adobe render in warm sand colour, rounded top edge` |
-| `wall_plank` | `vertical weathered wooden planks nailed to a square post at each end, small gaps between the boards` | `horizontal grey barn boards on posts, one board missing` |
-| `wall_facade` | `the front of a one-storey brick apartment building: one rectangular window opening cut fully through the wall in the middle, with a stone sill and a frame and no glass, a flat parapet along the top` | `the front of a one-storey rendered shop: a doorway opening cut fully through the wall with a frame and a step, a flat parapet along the top` |
+**Base prompt, facade** (`wall_facade` only): `The front wall of a one-storey building, a flat slab about 2 m long,
+3.25 m tall and 0.4 m thick, {custom}, a flat parapet along the top. Every opening is cut fully through the wall. Flat
+clean cut ends on the left and right so copies line up seamlessly side by side, both faces finished. {style}`
+
+| Set | Primary custom | Variant a addition | Variant b addition |
+|---|---|---|---|
+| `wall_brick` | `brick masonry with mortar joints` | `red brick in running bond with dark mortar, a concrete coping slab along the top, a few chipped bricks and soot stains at the base` | `brown industrial brick, a band of darker brick at mid height, faded painted patches` |
+| `wall_stone` | `natural stone` | `rough grey fieldstone, irregular dry-stacked, flat capstones along the top, moss in the cracks near the base` | `squared tan sandstone blocks with mortar joints and weathered rounded edges` |
+| `wall_concrete` | `concrete` | `poured panel with form-tie holes in a grid, a vertical seam in the middle, water stains running down` | `cinder block masonry painted grey, peeling paint at the base` |
+| `wall_stucco` | `render over masonry` | `smooth stucco painted plain white, a raised band along the top, cracked plaster showing brick in one lower corner` (white = tinted per field) | `rough adobe in warm sand colour, rounded top edge` |
+| `wall_plank` | `weathered wooden boards nailed to a square post at each end` | `vertical planks with small gaps between the boards` | `horizontal grey barn boards, one board missing` |
+| `wall_facade` | `one opening cut fully through the wall in the middle with a frame around it` | `brick apartment, the opening is a rectangular window with a stone sill and no glass` | `rendered shopfront, the opening is a doorway with a step` |
 
 Facade check: Meshy often fills holes in. If the window or door isn't open all the way through, it has to be cut in
 Blender (or I cut it) before import.
@@ -127,22 +133,22 @@ Blender (or I cut it) before import.
 of {custom}. Flat clean cut ends on the left and right so copies line up seamlessly side by side, both long faces
 finished. {style}`
 
-| Kind | Custom text, variant a | Variant b |
-|---|---|---|
-| tree | `broadleaf deciduous tree, thick trunk, rounded dense leafy canopy, about 4.3 m tall with the canopy 3 m wide` | `conifer pine tree, straight trunk, layered dark green branches, about 4.3 m tall and 3 m wide` (for Rocky Ridge Camp) |
-| car | `generic four-door sedan car with no logos or badges, body paint plain white, dark tinted windows, black tyres, about 4.6 m long, 2 m wide and 1.35 m tall` | `generic compact hatchback car with no logos, body paint plain white, about 4.6 m long, 2 m wide and 1.35 m tall` |
-| container | `20-foot steel shipping container, corrugated sides, double cargo doors on one end with locking bars, plain white paint, rust on the edges, no logos or text` | same, with `a dented side and a half-open door` (paint stays white) |
-| hedge (tile) | `a trimmed boxwood hedge, dense small leaves, square clipped shape, about 2 m long, 2.2 m tall and 1.2 m deep` | `a slightly overgrown privet hedge with a rounded top` |
-| planter | `large square concrete planter box with low shrubs and flowers, about 2.2 m square and 1.25 m tall` | `round concrete planter with a small palm-like shrub` |
-| hay | `large round hay bale lying on its side, tightly rolled straw, about 2.4 m across and 1.9 m tall` | `stack of rectangular straw hay bales tied with twine, about 2.4 m square and 1.9 m tall` |
-| truck | `box delivery truck with a cab and a tall cargo box, plain white cargo box and cab with no logos, about 7.5 m long, 2.6 m wide and 2.1 m tall` | `flatbed work truck with a few strapped crates on the bed, plain white cab` |
-| bus | `city transit bus, plain white body with no logos or text, dark windows, about 7.5 m long, 2.6 m wide and 2.1 m tall` | `short airport shuttle bus, plain white body with no logos` |
-| stall | `wooden market stall facing forward: a counter across the front, four corner posts, a striped canvas awning roof, crates of produce on the counter, about 3.2 m wide and 2.4 m tall` | `metal food stand with a sliding front shutter half open and a flat tin roof` |
-| bleachers | `aluminium outdoor bleachers, five rows of plank seats rising toward the back, steel frame, open underneath, about 13 m long, 3 m tall and 3.2 m deep` | a 3 m long section of the same (tiles along the stand) |
-| boat | `small fishing boat on a road trailer, white fibreglass hull, outboard motor, about 7.5 m long, 2.6 m wide and 2 m tall` | `old wooden rowing skiff resting on wooden chocks` |
-| sandbags (tile) | `a wall of stacked burlap sandbags in staggered rows, tan and khaki, about 2 m long, 1.1 m tall and 1.2 m deep` | same, `with a slightly slumped top row` |
-| dugout | `baseball-style dugout: a low concrete back wall, open front, a flat roof on steel posts, a long bench inside, about 7 m long and 1.6 m tall` | (one variant is enough: only one field) |
-| cabana | `beach cabana: four wooden posts, a thatched palm-leaf roof, open sides, about 3 m square and 3.3 m tall` | `beach cabana with a striped canvas roof` |
+| Kind | Primary custom | Variant a addition | Variant b addition |
+|---|---|---|---|
+| tree | `tree, about 4.3 m tall with the canopy 3 m wide` | `broadleaf deciduous, thick trunk, rounded dense leafy canopy` | `conifer pine, straight trunk, layered dark green branches` (for Rocky Ridge Camp) |
+| car | `generic car with no logos or badges, body paint plain white, dark tinted windows, black tyres, about 4.6 m long, 2 m wide and 1.35 m tall` | `four-door sedan` | `compact hatchback` |
+| container | `20-foot steel shipping container, corrugated sides, double cargo doors on one end with locking bars, plain white paint, no logos or text` | `rust on the edges` | `rust on the edges, a dented side, one door half open` |
+| hedge (tile) | `hedge, dense small leaves, about 2 m long, 2.2 m tall and 1.2 m deep` | `trimmed boxwood, square clipped shape` | `slightly overgrown privet, rounded top` |
+| planter | `large concrete planter, about 2.2 m square and 1.25 m tall` | `square box with low shrubs and flowers` | `round, with a small palm-like shrub` |
+| hay | `straw hay, tightly packed, about 2.4 m across and 1.9 m tall` | `one large round bale lying on its side` | `stack of rectangular bales tied with twine` |
+| truck | `work truck with a cab, plain white paint with no logos, about 7.5 m long, 2.6 m wide and 2.1 m tall` | `box delivery truck with a tall cargo box` | `flatbed with a few strapped crates on the bed` |
+| bus | `bus, plain white body with no logos or text, dark windows, about 7.5 m long, 2.6 m wide and 2.1 m tall` | `city transit bus` | `short airport shuttle bus` |
+| stall | `market stall facing forward, a counter across the front, about 3.2 m wide and 2.4 m tall` | `wooden, four corner posts, a striped canvas awning roof, crates of produce on the counter` | `metal food stand, a sliding front shutter half open, a flat tin roof` |
+| bleachers | `aluminium outdoor bleachers, five rows of plank seats rising toward the back, steel frame, open underneath, 3 m tall and 3.2 m deep` | `about 13 m long` | `a 3 m long section` (tiles along the stand) |
+| boat | `small boat, about 7.5 m long, 2.6 m wide and 2 m tall` | `fishing boat on a road trailer, white fibreglass hull, outboard motor` | `old wooden rowing skiff resting on wooden chocks` |
+| sandbags (tile) | `a wall of stacked burlap sandbags in staggered rows, tan and khaki, about 2 m long, 1.1 m tall and 1.2 m deep` | `neat level top row` | `slightly slumped top row` |
+| dugout | `baseball-style dugout: a low concrete back wall, open front, a flat roof on steel posts, about 7 m long and 1.6 m tall` | `a long bench inside` | (none: only one field) |
+| cabana | `beach cabana, four wooden posts, open sides, about 3 m square and 3.3 m tall` | `thatched palm-leaf roof` | `striped canvas roof` |
 
 ## Custom props
 
@@ -153,9 +159,11 @@ finished. {style}`
 - Fields with trees: palms on Pirates Cove (4) and Riverfront Sandbar (2); pines on Rocky Ridge Camp (11); broadleaf on
   Gateway Riverfront, Comet Gardens, Empire Block and Queen City Plaza. The library's `accept(rect, surface)` can keep
   palms to the sand fields.
-- Prompt: `A {custom}. {style}` with variant a `coconut palm tree, slightly curved ringed trunk, a crown of long
-  drooping green fronds, a few coconuts, about 4.3 m tall with the crown 3 m wide`; variant b `young palm tree, straight
-  thin trunk, a smaller crown of fronds`.
+- Prompt: `A {custom}. {style}`
+
+  | Kind | Primary custom | Variant a addition | Variant b addition |
+  |---|---|---|---|
+  | palm | `palm tree, a crown of long drooping green fronds, about 4.3 m tall with the crown 3 m wide` | `coconut palm, slightly curved ringed trunk, a few coconuts` | `young palm, straight thin trunk, a smaller crown` |
 
 ### Car (`car_sedan_a`, `car_hatch_b`, ...)
 - 4.6 x 1.34 x 2.0 m, the body paint white (tinted per field), glass separate (its own material).
