@@ -335,10 +335,11 @@ func test_crosshair_opens_after_firing() -> void:
 	s.body.script_input = {"fire": true}
 	s.tick(DT)
 	s.body.script_input = {}
-	check(shots[0] == 1 and w.bloom > 0.0, "he fired and the shot blooms the spread")
+	check(w.bloom > 0.0, "he fired and the shot blooms the spread")
 	var fired := ch.gap()
 	check(fired > rest, "the crosshair opens after a shot: %.2f -> %.2f" % [rest, fired])
 	_tick(s, 1.0)
+	check(shots[0] == 1, "his one round landed (%d)" % shots[0])
 	check(is_equal_approx(ch.gap(), rest), "and closes again as the bloom recovers: %.2f" % ch.gap())
 	s.free()
 
@@ -406,8 +407,17 @@ func _fire_at(s: CombineRangeSlice, at: Vector3) -> Dictionary:
 	s.body.script_input = {"ads": true, "fire": true}
 	s.tick(DT)
 	s.body.script_input = {}
+	_land(s, shots)
 	s.body.shot_fired.disconnect(f)
 	return shots[0] if not shots.is_empty() else {}
+
+
+## Ticks until his live round lands (shot_fired reports it there), at most a second.
+func _land(s: CombineRangeSlice, shots: Array) -> void:
+	var guard := 0
+	while shots.is_empty() and guard < 60:
+		guard += 1
+		s.tick(DT)
 
 
 func test_hit_marker_on_a_hit_not_a_miss() -> void:

@@ -101,6 +101,8 @@ var fire_gate := Callable()
 var pad := PilotInput.new()
 ## Optional Callable() -> bool: the crosshair is on an enemy (pad aim assist slows the look there).
 var aim_on_target := Callable()
+## His own rounds in flight (use_live_rounds; null: the weapon is hitscan or its owner flies them).
+var live_rounds: BulletPool
 var _shot_at := -1.0
 var _shot_end := Vector3.INF
 var _stamina_locked := false
@@ -443,6 +445,8 @@ func step(delta: float, can_move := true) -> void:
 		else:
 			weapon.reload()
 	weapon.tick(delta)
+	if live_rounds != null:
+		live_rounds.step(delta)
 	if armed:
 		rotation.y = yaw
 	elif _steering:
@@ -653,5 +657,28 @@ func _aim_source() -> Transform3D:
 func _on_fired(result: Dictionary) -> void:
 	_shot_at = _clock
 	var src := _aim_source()
-	_shot_end = result["position"] if result["hit"] else src.origin - src.basis.z * 80.0
-	shot_fired.emit(result)
+	_shot_end = result["position"] if result["hit"] or result.get("pending", false) else src.origin - src.basis.z * 80.0
+	if live_rounds == null:
+		shot_fired.emit(result)
+
+
+## The Combine's live fire: his rifle's rounds fly in a pool of his own (stepped in step()), and shot_fired reports each
+## when it lands, hit or miss, with the target and region it hit. PLAY gives the weapon its own pool instead.
+func use_live_rounds(team := 0) -> BulletPool:
+	if live_rounds == null:
+		live_rounds = BulletPool.new()
+		live_rounds.name = "Rounds"
+		live_rounds.top_level = true
+		add_child(live_rounds)
+		if DisplayServer.get_name() != "headless":
+			live_rounds.with_visual()
+		weapon.landed.connect(_on_round_landed)
+	weapon.projectiles = live_rounds
+	weapon.team = team
+	weapon.collision_mask |= CombatLayers.WORLD_SOFT
+	return live_rounds
+
+
+func _on_round_landed(result: Dictionary) -> void:
+	if live_rounds != null:
+		shot_fired.emit(result)

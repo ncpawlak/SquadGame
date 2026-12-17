@@ -62,6 +62,10 @@ var _look_pitch: float = 0.0
 var _stamina_delay: float = 0.0
 var _gravity: float = 9.8
 var _stats: Dictionary = {}
+## His bone hitboxes (the mannequin rig: he is first person, nothing to draw). The rounds hit those, not his capsule.
+var body: FpsSoldierBody
+## Where he has been hit: a leg slows him, an arm sways and kicks his rifle, a head hit shakes his aim (FpsWounds).
+var wounds := FpsWounds.new()
 
 
 func _init() -> void:
@@ -77,10 +81,18 @@ func _ready() -> void:
 	health = max_health
 	add_to_group(StringName("fps_team_%d" % team_id))
 	_build()
+	body = FpsSoldierBody.new(self, team_id)
 	weapon.setup(camera, _stats, self)
 	weapon.infinite_reserve = infinite_reserve
 	weapon.equip(weapon_id)
-	weapon.fired.connect(func(r: Dictionary) -> void: shot_fired.emit(r))
+	weapon.team = team_id
+	weapon.collision_mask = CombatLayers.ROUND_MASK
+	weapon.exclude = body.exclude()
+	# A hitscan shot reports as it fires; a live round (BulletPool) when it lands.
+	weapon.fired.connect(func(r: Dictionary) -> void:
+		if weapon.projectiles == null:
+			shot_fired.emit(r))
+	weapon.landed.connect(func(r: Dictionary) -> void: shot_fired.emit(r))
 	if capture_mouse:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -226,6 +238,8 @@ func look(relative: Vector2) -> void:
 
 func _physics_process(delta: float) -> void:
 	if dead:
+		if body != null:
+			body.sync(false, crouching, _capsule.height, Vector3.INF)
 		return
 	var input_dir := Vector2.ZERO
 	var want_sprint := false
@@ -273,7 +287,7 @@ func simulate(delta: float, input_dir: Vector2, want_sprint: bool, want_crouch: 
 	elif sprinting:
 		speed = move["sprint_speed"]
 	# Agility scales only the left/right part of the input, so a nimble soldier sidesteps faster.
-	speed *= pace_mult
+	speed *= pace_mult * wounds.speed_mult()
 	var local := Vector3(input_dir.x * float(move["strafe"]), 0.0, input_dir.y)
 	var wish := global_transform.basis * local * speed if moving else Vector3.ZERO
 	var accel: float = move["accel"] if is_on_floor() else move["air_accel"]
@@ -304,6 +318,10 @@ func simulate(delta: float, input_dir: Vector2, want_sprint: bool, want_crouch: 
 	head.rotation.x = _look_pitch
 	# The crosshair carries recoil climb, sway and flinch (FpsWeapon.aim_offset), so the camera itself stays put.
 	camera.rotation = Vector3.ZERO
+	wounds.tick(delta)
+	wounds.apply(weapon)
+	if body != null:
+		body.sync(not dead, crouching, _capsule.height, Vector3.INF)
 
 
 func _set_crouch(want: bool, delta: float) -> void:
@@ -346,6 +364,14 @@ func take_damage(amount: float, hit: Dictionary = {}) -> float:
 		dead = true
 		weapon.set_trigger(false)
 		died.emit(source)
+	return applied
+
+
+## A round on one of his bone hitboxes (HitboxRig): the damage, and the wound it leaves.
+func take_region_damage(amount: float, region: StringName, hit: Dictionary = {}) -> float:
+	var applied := take_damage(amount, hit)
+	if applied > 0.0 and not dead:
+		wounds.hit(region, applied, max_health)
 	return applied
 
 
@@ -396,3 +422,7 @@ func respawn(at: Vector3 = Vector3.INF) -> void:
 	if at != Vector3.INF:
 		global_position = at
 	weapon.refill()
+	wounds.reset()
+	wounds.apply(weapon)
+	if body != null:
+		body.sync(true, crouching, _capsule.height, Vector3.INF)

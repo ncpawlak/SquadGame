@@ -205,7 +205,7 @@ func test_box_template_matches_sim() -> void:
 	b.sort()
 	check(a == b, "box template has exactly the sim's keys: %s vs %s" % [a, b])
 	var s := _soldier(5, 50)
-	check(FpsMatchGame.box_template(s, 1, &"CTR").keys().size() == b.size(), "game box_template")
+	check(FpsMatchRules.box_template(s.id, 1, &"CTR").keys().size() == b.size(), "game box_template")
 
 
 func test_merge_box_and_mvp() -> void:

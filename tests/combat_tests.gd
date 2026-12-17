@@ -202,6 +202,80 @@ func test_weapon_projectile_mode_lands_late() -> void:
 	check(target.hits == 1 and target.taken > 0.0, "and the damage is dealt then (%.1f)" % target.taken)
 
 
+## A rifle (team `team`) at origin `from` that fires one live round at `at` into `pool`; returns where it landed.
+func _rifle_at(pool: BulletPool, from: Vector3, at: Vector3, team: int) -> Array:
+	var shooter := _keep(Node3D.new()) as Node3D
+	var w := FpsWeapon.new()
+	shooter.add_child(w)
+	w.shooter = shooter
+	w.apply_stats({})
+	w.equip(&"rifle")
+	w.spread_mult_hook = func(_d: float, _t: Node) -> float: return 0.0
+	w.projectiles = pool
+	w.collision_mask = CombatLayers.ROUND_MASK
+	w.team = team
+	w.aim_source = func() -> Transform3D: return Transform3D(Basis.looking_at(at - from), from)
+	var landed: Array = []
+	w.landed.connect(func(r: Dictionary) -> void: landed.append(r))
+	w.try_fire()
+	return landed
+
+
+func _career_player(at: Vector3) -> FpsPlayer:
+	var p := FpsPlayer.new()
+	p.capture_mouse = false
+	p.position = at
+	_keep(p)
+	return p
+
+
+func test_exposed_elbow_takes_an_arm_hit_and_a_wound() -> void:
+	var pool := _pool()
+	var p := _career_player(Vector3(0, 0, -20))
+	await physics_frame
+	await physics_frame
+	var arm := p.body.rig.aim_point(HitRegions.ARM)
+	check(arm.is_finite(), "his rig has an arm box")
+	var hp := p.health
+	var landed := _rifle_at(pool, arm + Vector3(0, 0, 1.5), arm, 1)
+	_fly(pool, 1.0 / 30.0, 10)
+	check(landed.size() == 1 and landed[0].get("region", &"") == HitRegions.ARM and landed[0]["target"] == p,
+		"the round lands on his arm and the result names him (%s)" % [landed])
+	var full := FpsWeapon.final_damage(FpsWeaponDefs.get_def(&"rifle"), 1.5, false)
+	check(p.health < hp and hp - p.health < full * 0.75, "an arm hit does limb damage (%.1f of %.1f)" % [hp - p.health, full])
+	check(p.wounds.arm > 0.0 and p.wounds.leg == 0.0, "and leaves an arm wound")
+	await physics_frame
+	check(p.weapon.wound_sway > 1.0 and p.weapon.wound_recoil > 1.0, "the wound sways and kicks his rifle")
+
+
+func test_teammate_stops_the_round_without_damage() -> void:
+	var pool := _pool()
+	var p := _career_player(Vector3(0, 0, -15))
+	await physics_frame
+	await physics_frame
+	var chest := p.body.rig.aim_point(HitRegions.CHEST)
+	var hp := p.health
+	var landed := _rifle_at(pool, chest + Vector3(0, 0, 1.5), chest, p.team_id)
+	_fly(pool, 1.0 / 30.0, 10)
+	check(landed.size() == 1 and landed[0]["hit"] and landed[0]["friendly"], "the round stops on the teammate")
+	check(is_equal_approx(p.health, hp) and not p.wounds.any(), "and he takes no damage")
+
+
+func test_wound_effects_by_region() -> void:
+	var w := FpsWounds.new()
+	w.hit(HitRegions.LEG, 50.0)
+	check(w.speed_mult() < 1.0 and w.arm == 0.0 and w.head == 0.0, "a leg wound slows him only")
+	w.hit(HitRegions.HEAD, 5.0)
+	check(w.head >= 0.4, "any head hit shakes his aim")
+	var e := FpsWounds.effects(0.0, 1.0, 1.0)
+	check(e["sway"] > 1.0 and e["recoil"] > 1.0 and e["shake"] > 0.0 and is_equal_approx(e["speed"], 1.0),
+		"an arm wound sways and kicks, a head wound shakes")
+	w.tick(10.0)
+	check(w.head == 0.0 and w.leg > 0.0, "the head shake clears; the leg wound stays until he respawns")
+	w.reset()
+	check(not w.any(), "a respawn heals him")
+
+
 func test_visual_is_eight_triangles() -> void:
 	var pool := _pool().with_visual()
 	var mesh := pool.visual.multimesh.mesh
