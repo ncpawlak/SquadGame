@@ -7,9 +7,12 @@ extends RefCounted
 ##   full auto close or panicked, bursts of 3-5 at mid range, taps at long range or when he is calm and groups well; the
 ##   rounds the tick had that his discipline holds back go back in his magazine (volley returns what it fires);
 ## - each round leaves his muzzle at 600 rpm toward the part of the target he can see (Shooter.pick_point over the bone
-##   hitboxes: the chest, else the head over the crate, the elbow past the wall), off by a random cone set by the burst's
-##   hit chance (his ratings, the target's evasion, the range; the first round to the follow-ups) widened by his composure
-##   pressure, plus the recoil walk of the string (Shooter.recoil_step);
+##   hitboxes: the chest, else the head over the crate, the elbow past the wall; a marksman (Grouping) goes for the head
+##   when he can see it), off by a random cone set by the burst's hit chance (his ratings, the target's evasion, the
+##   range; the first round to the follow-ups) widened by his composure pressure and shaped by his hands and the moment
+##   (skill_mult: Accuracy for the range, Grouping through the string, Sway on the move, Toughness when hurt, the
+##   target's Agility on the move, Teamwork with friends close, Anchor / Breach on the hill), plus the recoil walk of the
+##   string (Shooter.recoil_step, by his Sway);
 ## - he never fires through a teammate: with one in the line and nothing else of the target in sight he holds the round.
 ## Each round flies at the rifle's speed and hits whatever is really there when it gets there: a crate, a wall, the floor,
 ## or a bone hitbox (PilotHitboxes) of whoever is in the way. It goes through a hedge losing some punch, and stops on a
@@ -30,6 +33,9 @@ const NEAR_MISS_M := Shooter.NEAR_MISS_M
 const FOLLOW_ROUNDS := 4.0
 ## How long (s) a shooter keeps the body part he picked before looking again.
 const PICK_S := 0.15
+## Metres a tick that count as a full run (Speed 99 on open ground, so a faster man counts as more on the move) for
+## firing on the move and tracking a mover.
+const RUN_M := 1.35
 const BLOOD := Color(0.55, 0.04, 0.03)
 const DUST := Color(0.72, 0.69, 0.62)
 
@@ -139,7 +145,8 @@ func press(id: int, amount: float) -> void:
 func stats_of(id: int) -> Dictionary:
 	if not _stats.has(id):
 		var c: MatchEngine.Combatant = mode.viewer._by_id.get(id) if mode.viewer != null else null
-		_stats[id] = c.soldier.effective_stats() if c != null else {}
+		# His match ratings (the engine's: morale, chemistry, fatigue at kick-off), the same the hit chance uses.
+		_stats[id] = (c._stats if not c._stats.is_empty() else c.soldier.effective_stats()) if c != null else {}
 	return _stats[id]
 
 
@@ -182,6 +189,35 @@ static func sigma(p: float) -> float:
 	return BODY_R / sqrt(-2.0 * log(1.0 - clampf(p, 0.02, 0.98)))
 
 
+## What the hands and the moment do to `sc`'s cone at `tc` (Shooter's live cone, on top of the engine's hit chance; below
+## 1 tighter): his Accuracy for the range, his Grouping `run` (0..1) into a string, his Sway firing on the move, his
+## Toughness when hurt, the target's Agility on the move, his Teamwork with friends close, his Anchor on the hill or his
+## Breach onto a held one (KOTH).
+func skill_mult(sc: MatchEngine.Combatant, tc: MatchEngine.Combatant, st: Dictionary, run: float) -> float:
+	var m := Shooter.aim_mult(st, sc.pos.distance_to(tc.pos)) * Shooter.follow_mult(st, run)
+	m *= Shooter.move_fire_mult(st, moving(sc)) * Shooter.wound_mult(st, sc.hp / 100.0)
+	m *= Shooter.track_mult(stats_of(tc.soldier.id), moving(tc))
+	var eng: MatchEngine = mode.viewer.engine if mode.viewer != null else null
+	if eng == null:
+		return m
+	var near := []
+	for a: MatchEngine.Combatant in eng.squads[sc.team]:
+		if a != sc and a.alive:
+			near.append(a.pos.distance_to(sc.pos))
+	m *= Shooter.team_mult(st, near)
+	if eng.mode() == MatchEngine.MODE_KOTH:
+		if sc.on_point():
+			m *= FpsRatings.anchor_spread_mult(st)
+		elif tc.on_point():
+			m *= FpsRatings.breach_spread_mult(st)
+	return m
+
+
+## How much of a full run (RUN_M a tick) `c` moved in the last engine tick, 0..1.
+static func moving(c: MatchEngine.Combatant) -> float:
+	return clampf(c.pos.distance_to(c.prev_pos) / RUN_M, 0.0, 1.0)
+
+
 ## One round of volley `v` (due at clock `t`), out of the shooter's muzzle into the bullet pool. False: the shooter or his
 ## target is gone (the rest of his rounds are not fired). Where it lands is decided when it gets there (_on_round).
 func round_from(v: Dictionary, t := -1.0) -> bool:
@@ -216,7 +252,8 @@ func round_from(v: Dictionary, t := -1.0) -> bool:
 	cad["last"] = t
 	var st := stats_of(sid)
 	var p := lerpf(float(v["aim"]), float(v["follow"]), minf(float(cad["run"]) / FOLLOW_ROUNDS, 1.0))
-	var s := sigma(p) * float(v["k"]) * Shooter.cone_mult(pressure(sid), st)
+	var s := sigma(p) * float(v["k"]) * Shooter.cone_mult(pressure(sid), st) \
+		* skill_mult(sc, tc, st, float(cad["run"]) / FOLLOW_ROUNDS)
 	var side := dir.cross(Vector3.UP).normalized()
 	var up := side.cross(dir).normalized()
 	var off := side * rng.randfn(0.0, s) + up * rng.randfn(0.0, s)
@@ -247,11 +284,21 @@ func _aim_at(sc: MatchEngine.Combatant, tc: MatchEngine.Combatant, from: Vector3
 		var space: PhysicsDirectSpaceState3D = null
 		if mode.bullets != null and mode.bullets.is_inside_tree():
 			space = mode.bullets.get_world_3d().direct_space_state
-		var got := Shooter.pick_point(space, from, pts, ROUND_MASK, hitboxes.rids(sid),
-			func(col: Object) -> bool: return col is PilotHitboxes.Hitbox and (col as PilotHitboxes.Hitbox).soldier_id == tid,
-			func(col: Object) -> bool: return col is PilotHitboxes.Hitbox and (col as PilotHitboxes.Hitbox).team == team)
+		var is_target := func(col: Object) -> bool: return col is PilotHitboxes.Hitbox and (col as PilotHitboxes.Hitbox).soldier_id == tid
+		var is_ally := func(col: Object) -> bool: return col is PilotHitboxes.Hitbox and (col as PilotHitboxes.Hitbox).team == team
+		# A marksman (Grouping) goes for the head when he can see it.
+		if not pts.is_empty() and rng.randf() < Shooter.head_aim_chance(stats_of(sid), sc.pos.distance_to(tc.pos)):
+			var hd := Shooter.pick_point(space, from, [hitboxes.aim_point(tid, HitRegions.HEAD)], ROUND_MASK,
+				hitboxes.rids(sid), is_target, is_ally)
+			if bool(hd["clear"]):
+				pk = {"to": tid, "at": _clock, "index": 0, "ally": false, "head": true}
+				_pick[sid] = pk
+				return {"point": hitboxes.aim_point(tid, HitRegions.HEAD), "ally": false}
+		var got := Shooter.pick_point(space, from, pts, ROUND_MASK, hitboxes.rids(sid), is_target, is_ally)
 		pk = {"to": tid, "at": _clock, "index": maxi(int(got["index"]), 0), "ally": bool(got["ally"])}
 		_pick[sid] = pk
+	if pk.get("head", false):
+		return {"point": hitboxes.aim_point(tid, HitRegions.HEAD), "ally": false}
 	if pts.is_empty():
 		return {"point": hitboxes.aim_point(tid), "ally": bool(pk["ally"])}
 	return {"point": pts[int(pk["index"])], "ally": bool(pk["ally"])}

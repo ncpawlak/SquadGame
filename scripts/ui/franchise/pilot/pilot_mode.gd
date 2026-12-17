@@ -354,14 +354,14 @@ func release(for_good := true) -> void:
 	queue_free()   # _exit_tree detaches MatchPilot and frees the mouse
 
 
-## His pace is the sim's own (his Speed, fatigue and the weather, MatchEngine._step_rate) so he is no faster than the
-## soldiers he plays with; Endurance sets his sprint (Combatant.sprint).
+## His pace is the sim's own (MatchEngine._step_rate: one walk pace, fatigue and the weather) so he is no faster than
+## the soldiers he plays with; his Speed sets his sprint (MatchEngine._sprint_mult), his Agility his acceleration.
 func _pace(sprinting: bool) -> float:
 	var c := pilot.combatant()
 	if c == null:
 		return 0.0
 	var pace := viewer.engine._step_rate(c) / MatchEngine.TICK_SECONDS
-	return pace * c.sprint if sprinting else pace
+	return pace * viewer.engine._sprint_mult(c) if sprinting else pace
 
 
 ## Called by the viewer every frame, after the engine has stepped and before the actors animate.

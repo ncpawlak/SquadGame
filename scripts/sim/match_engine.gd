@@ -697,6 +697,7 @@ var _mode: StringName = MODE_TDM
 var _game_number := 0
 var _round_number := 0
 var _tick := 0
+var _live := LivePace.new()   # live fire's movement (Agility's recovery)
 var _everyone: Array = []
 ## Arena scoreboard for the current game: TDM points or KOTH hold seconds.
 var _arena_score: Array[float] = [0.0, 0.0]
@@ -2051,11 +2052,10 @@ func _move(c: Combatant, allies: Array, enemies: Array) -> void:
 	if c.pos.distance_squared_to(goal) < 0.04:
 		c.jam_ticks = 0
 		return
-	var rate := (0.45 + c.stat(Stats.SPEED) / 100.0 * 0.9) * (1.0 - c.fatigue * 0.3)
-	# Rain and snow patches slow whoever is standing in one.
-	rate *= weather.slow_at(c.pos) * c.limp
+	# Rain and snow patches slow whoever is standing in one (the dice sim's product order is kept exactly).
+	var rate := _step_rate(c) if LivePace.on(pilot) else (0.45 + c.stat(Stats.SPEED) / 100.0 * 0.9) * (1.0 - c.fatigue * 0.3) * (weather.slow_at(c.pos) * c.limp)
 	if _f_sprint and _tick - c.pinned_tick > 6 and (not stamina_v2 or c.fatigue < ST_SPRINT_CAP) and _enemies_clear(c):
-		rate *= c.sprint
+		rate *= _sprint_mult(c)
 		c.sprinting = true
 	elif _f_leap and c.posture == POSTURE_BOUND:
 		rate *= c.leap_dash
@@ -2078,9 +2078,11 @@ func _move(c: Combatant, allies: Array, enemies: Array) -> void:
 	if d < 0.001:
 		return
 	var dir := to / d
-	var stride := minf(rate, d)
 	if aware:
 		dir = _steer(c, allies, dir, d)
+	if LivePace.on(pilot):
+		rate *= _live.agile(c, dir, _tick)
+	var stride := minf(rate, d)
 	var np := c.pos + dir * stride
 	if arena.blocked(np):
 		# Slide along whatever is in the way, then re-plan next tick.
@@ -2162,7 +2164,12 @@ func _direct_step(c: Combatant, dir: Vector2, stride: float) -> bool:
 
 
 func _step_rate(c: Combatant) -> float:
-	return (0.45 + c.stat(Stats.SPEED) / 100.0 * 0.9) * (1.0 - c.fatigue * 0.3) * weather.slow_at(c.pos) * c.limp
+	var walk := LivePace.WALK_RATE if LivePace.on(pilot) else 0.45 + c.stat(Stats.SPEED) / 100.0 * 0.9
+	return walk * (1.0 - c.fatigue * 0.3) * weather.slow_at(c.pos) * c.limp
+
+
+func _sprint_mult(c: Combatant) -> float:   # sprint over walk: dice Endurance and Speed, live his Speed (LivePace)
+	return LivePace.sprint_mult(c) if LivePace.on(pilot) else c.sprint
 
 
 ## Side step while fighting: alternating short sidesteps across the line to the threat, kept near where he stood.

@@ -26,7 +26,7 @@ const MIRROR_LIB := &"combat"
 const DEATH_LEFT := &"combat/death_left"
 ## Clips mirrored left / right at runtime: [source, mirrored name].
 const MIRRORS := [[&"death_right", &"death_left"]]
-## A leg hit he survives slows him to this share of his pace for the rest of his life.
+## A leg hit he survives slows him to this share of his pace for the rest of his life (no ratings; else by Injury).
 const LIMP_RATE := 0.6
 ## A limb hit this big (engine hp) also plays the hit clip; any torso / head hit does.
 const BIG_HIT := 25.0
@@ -99,10 +99,13 @@ static func flinch_bone(region: StringName, bone := "") -> String:
 	return bone.trim_prefix("mixamorig_") if bone != "" else String(REGION_BONE.get(region, "Spine2"))
 
 
-## A hit he survives: a leg wound slows `c` (a MatchEngine.Combatant) for the rest of his life.
+## A hit he survives: a leg wound slows `c` (a MatchEngine.Combatant) for the rest of his life, by his Injury rating
+## (Shooter.limp_rate: a sound body keeps more of his pace; LIMP_RATE without match ratings).
 static func wound(c: Object, region: StringName) -> void:
 	if c != null and region == LEG:
-		c.set(&"limp", minf(float(c.get(&"limp")), LIMP_RATE))
+		var st: Variant = c.get(&"_stats")
+		var rate := Shooter.limp_rate(st) if st is Dictionary and not (st as Dictionary).is_empty() else LIMP_RATE
+		c.set(&"limp", minf(float(c.get(&"limp")), rate))
 
 
 ## Adds MIRROR_LIB (each MIRRORS clip mirrored left / right) to `anim`; the mirrors are built once and shared.

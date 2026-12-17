@@ -616,6 +616,17 @@ func _run() -> void:
 	await create_timer(0.6).timeout
 	await process_frame
 	_check(a.model.current_clip() != &"hit_headshot", "and recovers after the hit (%s)" % a.model.current_clip())
+	var rl: float = a.model.animation_player().get_animation(&"reload").length
+	a._sync_reload({"reload_ticks": 4, "reload_secs": 2.0})
+	_check(is_equal_approx(a.model._rate(&"reload"), rl / 2.0), "the reload clip lasts his reload (2 s: rate %.2f)" % a.model._rate(&"reload"))
+	a._sync_reload({})
+	a._sync_reload({"reload_ticks": 10})
+	_check(is_equal_approx(a.model._rate(&"reload"), rl / (10 * MatchEngine.TICK_SECONDS)), "without reload_secs: the engine's ticks")
+	a._sync_reload({})
+	var hit_rate: float = a.model._rate(&"hit_headshot")
+	a.set_action_ratings(Stats.make_uniform(99))
+	_check(a.model._rate(&"hit_headshot") > hit_rate and float(a.model.get_meta(&"quickness")) > 1.0,
+		"a tough man's hit clip is shorter, an agile man crouches quicker")
 	a.standby = GltfSoldierModel.Standby.ARMED
 	for i in 3:
 		await process_frame

@@ -40,7 +40,8 @@ static func tuning(soldier: Soldier, role: int = Scheme.Role.FLEX) -> Dictionary
 		"stack_dist": lerpf(14.0, 3.0, tw),
 		"trade_chance": tw,
 		"point_value": value,
-		"move_speed": 4.0 + spd * 3.0 + agi * 0.5,
+		"move_speed": 4.0 + spd * 3.0,   # Speed is his pace
+		"accel": lerpf(6.0, 26.0, agi),  # Agility: how soon he is back to pace after a turn (FpsRatings.accel)
 		"role": role,
 	}
 

@@ -49,7 +49,7 @@ func notify_hit() -> void:
 ## One physics frame: his model onto him (looking at `look` world point; `low` crouched, `height` tall now) and his
 ## hitboxes onto his bones, on only while he is up.
 func sync(alive: bool, low: bool, height: float, look: Vector3, firing := false, hp := 100.0, max_hp := 100.0,
-		reloading := false, killer := Vector3.INF, head_kill := false) -> void:
+		reloading := false, killer := Vector3.INF, head_kill := false, reload_secs := 0.0) -> void:
 	if actor != null and unit.is_inside_tree():
 		var gp := unit.global_position
 		var p := Vector2(gp.x, gp.z)
@@ -66,6 +66,7 @@ func sync(alive: bool, low: bool, height: float, look: Vector3, firing := false,
 			actor.notify_kill(Vector2(killer.x, killer.z), head_kill)
 		actor.push_snapshot({"pos": p, "prev_pos": p, "hp": hp, "max_hp": max_hp, "alive": alive,
 			"posture": &"ducked" if low else MatchEngine.POSTURE_ADVANCE, "reload_ticks": 1 if reloading else 0,
+			"reload_secs": reload_secs if reloading else 0.0,
 			"firing": firing and alive, "aim_pos": aim if alive else Vector2.INF, "aim_point": look if alive else Vector3.INF,
 			"target_pos": aim if firing else Vector2.INF, "target_point": look if firing else Vector3.INF,
 			"hit_recently": _hit and alive, "aim_pitch": pitch if alive else 0.0})

@@ -355,7 +355,8 @@ func _sync_body(delta: float) -> void:
 	var look := eye_pos() + (-_head.global_transform.basis.z * 20.0 if _head != null and _head.is_inside_tree() else Vector3.ZERO)
 	var reloading: bool = weapon is FpsWeapon and (weapon as FpsWeapon).reloading
 	var h := 1.0 if crouched else 1.8
-	body.sync(alive, crouched, h, look, _firing_t > 0.0, health, MAX_HEALTH, reloading)
+	body.sync(alive, crouched, h, look, _firing_t > 0.0, health, MAX_HEALTH, reloading, Vector3.INF, false,
+		(weapon as FpsWeapon).reload_total if reloading else 0.0)
 
 
 ## His pace now: fatigue (pace_mult) and a leg wound.
@@ -441,6 +442,13 @@ func _find_cover() -> Vector3:
 	return best
 
 
+## His velocity toward (vx, vz) at his Agility's acceleration: a turn or a start costs him pace until he is back to it.
+func _steer_to(vx: float, vz: float, delta: float) -> void:
+	var a: float = float(tun.get("accel", 16.0)) * delta
+	velocity.x = move_toward(velocity.x, vx, a)
+	velocity.z = move_toward(velocity.z, vz, a)
+
+
 func _move(delta: float) -> void:
 	var speed: float = tun["move_speed"] * _pace() * (1.15 if state == FpsBotBrain.COVER else 1.0)
 	_nav.target_position = _goal
@@ -453,8 +461,7 @@ func _move(delta: float) -> void:
 	if dir.length() > 0.1 and not arrived:
 		dir = dir.normalized()
 		var s := speed * (0.55 if target != null and state == FpsBotBrain.HOLD else 1.0)
-		velocity.x = dir.x * s
-		velocity.z = dir.z * s
+		_steer_to(dir.x * s, dir.z * s, delta)
 	else:
 		velocity.x = move_toward(velocity.x, 0, 20.0 * delta)
 		velocity.z = move_toward(velocity.z, 0, 20.0 * delta)
@@ -749,8 +756,7 @@ func _role_move(delta: float) -> void:
 		if side != Vector2.ZERO:
 			# Planted in the open and committed: side-steps across the line to the threat (the sim's strafe-and-fire).
 			var sp: float = tun["move_speed"] * _pace() * float(brain.fight.get("strafe_speed", 0.55))
-			velocity.x = side.x * sp
-			velocity.z = side.y * sp
+			_steer_to(side.x * sp, side.y * sp, delta)
 		else:
 			velocity.x = move_toward(velocity.x, 0, 25.0 * delta)
 			velocity.z = move_toward(velocity.z, 0, 25.0 * delta)
@@ -761,8 +767,7 @@ func _role_move(delta: float) -> void:
 			speed *= 1.15
 		elif target != null and brain.posture != FpsRoleBrain.POSTURE_POINT:
 			speed *= 0.75  # fighting while closing
-		velocity.x = dir.x * speed
-		velocity.z = dir.y * speed
+		_steer_to(dir.x * speed, dir.y * speed, delta)
 		if Vector2(velocity.x, velocity.z).length() > 0.5 and _last_pos2 != Vector2.INF and pos2.distance_to(_last_pos2) < speed * delta * 0.15:
 			_stuck_t += delta
 			if _stuck_t > 0.6:

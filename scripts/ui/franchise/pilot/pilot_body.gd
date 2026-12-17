@@ -49,7 +49,7 @@ const PITCH_MAX := deg_to_rad(60.0)
 ## How fast he turns to the camera's yaw once he moves while unarmed (1/s), and to his travel while sprinting armed.
 const UNARMED_TURN := 10.0
 const SPRINT_TURN := 12.0
-## Out of a sprint the rifle comes up this long before it can fire (seconds).
+## Out of a sprint the rifle comes up this long before it can fire (seconds), at Agility 50: 1.4x at 0, 0.6x at 99.
 const SPRINT_TO_FIRE := 0.25
 ## Kneeling he crouch-walks (there is no crouch run): his pace times CROUCH_MULT, never over CROUCH_PACE_MAX m/s (the
 ## crouch_walk clips' stride).
@@ -190,6 +190,8 @@ func setup_stats(p_stats: Dictionary, overrides := {}) -> void:
 	move = FpsPlayer.derive_movement(stats)
 	stamina = move["stamina_max"]
 	weapon.apply_stats(stats)
+	if actor != null:
+		actor.set_action_ratings(stats)
 
 
 ## Gives him his own base-body model wearing `loadout` in a `main` / `trim` kit (a drill; in the match the viewer's actor
@@ -217,6 +219,7 @@ func dress(loadout: SoldierLoadout, main: Color, trim: Color, base := Color(0, 0
 	if g != null and hair.a > 0.0:
 		g.set_hair(hair)
 	add_child(actor)
+	actor.set_action_ratings(stats)
 	actor.update_lod(Vector3.ZERO, 0)
 	actor.snap_to(Vector2(global_position.x, global_position.z))
 
@@ -472,7 +475,7 @@ func step(delta: float, can_move := true) -> void:
 	weapon.crouched = kneeling
 	weapon.airborne = false
 	weapon.fatigue = fatigue
-	weapon.set_trigger(hands and bool(input.get("fire", false)) and not sprinting and _clock - _sprint_end >= SPRINT_TO_FIRE)
+	weapon.set_trigger(hands and bool(input.get("fire", false)) and not sprinting and _clock - _sprint_end >= SPRINT_TO_FIRE * lerpf(1.4, 0.6, FpsRatings.norm(stats, Stats.AGILITY)))
 	if hands and reload_enabled and input.get("reload", false):
 		if weapon.reloading:
 			weapon.reload_tap()
@@ -491,7 +494,8 @@ func step(delta: float, can_move := true) -> void:
 	_hold_override()
 
 
-## Vector2(speed m/s, sprinting 0/1). Agility widens the strafe, Endurance the stamina (FpsPlayer.derive_movement).
+## Vector2(speed m/s, sprinting 0/1). Speed sets his sprint, Agility his acceleration, Endurance the stamina
+## (FpsPlayer.derive_movement).
 ## Armed he sprints any way he moves (his body turns to it in step()), never while aiming, firing, reloading or
 ## kneeling; unarmed only forward. Kneeling he crouch-walks at a capped pace.
 func _walk(delta: float, input: Dictionary) -> Vector2:
@@ -510,7 +514,7 @@ func _walk(delta: float, input: Dictionary) -> Vector2:
 		pace = minf(pace * CROUCH_MULT, CROUCH_PACE_MAX)
 	elif not sprint and ads > 0.5:
 		pace *= 0.6
-	var local := Vector3(dir.x * (float(move["strafe"]) if armed and not sprint else 1.0), 0.0, dir.y)
+	var local := Vector3(dir.x, 0.0, dir.y)
 	var wish := Basis(Vector3.UP, yaw) * local.limit_length(1.0) * pace if moving else Vector3.ZERO
 	var accel: float = move["accel"]
 	velocity.x = move_toward(velocity.x, wish.x, accel * delta)
@@ -643,6 +647,7 @@ func drive_actor(extra := {}) -> void:
 		else (p + fwd * 20.0 if heading else Vector2.INF)
 	var s := {"pos": p, "prev_pos": p, "hp": health, "max_hp": max_health, "alive": alive,
 		"posture": &"ducked" if kneeling else MatchEngine.POSTURE_ADVANCE, "reload_ticks": 1 if weapon.reloading else 0,
+		"reload_secs": weapon.reload_total if weapon.reloading else 0.0,
 		"ammo": weapon.ammo, "firing": firing, "aim_pos": aim_pos, "aim_point": at,
 		"target_pos": Vector2(_shot_end.x, _shot_end.z) if firing else Vector2.INF,
 		"target_point": _shot_end if firing else Vector3.INF, "hit_recently": _hit and alive,

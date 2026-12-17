@@ -796,7 +796,7 @@ func _rate(clip: StringName) -> float:
 		var lo := SPRINT_RATE_MIN if _sprint and String(clip).begins_with("sprint_") else RATE_MIN
 		return clampf(_speed / natural, lo, RATE_MAX) if natural > 0.0 and _speed > 0.05 else 1.0
 	if String(clip).begins_with("hit_"):
-		return maxf(1.0, a.length / HIT_SHOWN)
+		return maxf(1.0, a.length / (HIT_SHOWN * float(get_meta(&"hit_pace", 1.0))))   # his Toughness (SoldierActor)
 	var rr := float(get_meta(&"reload_rate", 1.0))   # the Weapons Lab's mag-seat sync; a crouched reload takes as long
 	return rr * a.length / _anim.get_animation(&"reload").length if String(clip).begins_with("reload") else 1.0
 

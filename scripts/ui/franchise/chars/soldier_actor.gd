@@ -10,6 +10,8 @@
 ##   posture: StringName   a MatchEngine.POSTURE_* value ("advancing", "bounding", "ducked", "peeking",
 ##                         "flanking", "falling back", "point")
 ##   reload_ticks: int     > 0 while reloading
+##   reload_secs: float    how long this reload takes (his Reload rating's); absent: reload_ticks engine ticks when it
+##                         starts. The reload clip is played over it.
 ##   firing: bool          fired this tick
 ##   target_pos: Vector2   what he shoots at; Vector2.INF or absent = none
 ##   hit_recently: bool    took damage recently (flinch on the rising edge)
@@ -112,6 +114,7 @@ var show_nameplate := true:
 			_plate.visible = v
 
 var model: SoldierModel
+var _reload_secs := 0.0   # the reload the model's clip is timed to (0: none)
 var _trim_color := Color.WHITE
 var _base_color := Color(0, 0, 0, 0)   # base layer; alpha 0 = none given (the model derives one from the main colour)
 var _skin := Color(0, 0, 0, 0)         # skin tone; alpha 0 = none given (the model keeps its own)
@@ -224,6 +227,7 @@ func set_model(m: SoldierModel) -> void:
 		model.set_skin(_skin)
 	model.set_base_detail(_lod)
 	_apply_look3d()
+	_apply_action_ratings()
 	if _plate:
 		_plate.position.y = model.head_height() * BODY_SCALE + 0.45
 
@@ -243,6 +247,27 @@ func set_skin(c: Color) -> void:
 func set_look_soldier(s: Soldier) -> void:
 	_look_soldier = s
 	_apply_look3d()
+	if s != null:
+		set_action_ratings(s.effective_stats())
+
+
+## His ratings in his body language: Toughness shortens his flinch when hit (`flinch`), Agility quickens his getting down
+## and up (meta quickness on his model). 50 is the clips as authored.
+func set_action_ratings(st: Dictionary) -> void:
+	flinch = lerpf(1.4, 0.6, FpsRatings.norm(st, Stats.TOUGHNESS))
+	_quickness = lerpf(0.75, 1.25, FpsRatings.norm(st, Stats.AGILITY))
+	_apply_action_ratings()
+
+
+func _apply_action_ratings() -> void:
+	if model != null:
+		model.set_meta(&"quickness", _quickness)
+		model.set_meta(&"hit_pace", flinch)
+
+
+## How long his flinch lasts over HIT_TIME (his Toughness; set_action_ratings).
+var flinch := 1.0
+var _quickness := 1.0
 
 
 var _look_soldier: Soldier
@@ -300,7 +325,7 @@ func notify_kill(killer_pos: Vector2, headshot := false, region := &"") -> void:
 func notify_headshot(dir := Vector3.ZERO) -> void:
 	if not _alive:
 		return
-	_hit_left = HIT_TIME
+	_hit_left = HIT_TIME * flinch
 	_hit_head = true
 	_flinch(HitRegions.HEAD, dir, "", true)
 
@@ -311,7 +336,7 @@ func notify_hit(region := &"", dir := Vector3.ZERO, big := true, bone := "") -> 
 	if not _alive:
 		return
 	if big:
-		_hit_left = HIT_TIME
+		_hit_left = HIT_TIME * flinch
 	if region != &"":
 		_flinch(region, dir, bone, big)
 
@@ -370,9 +395,25 @@ func restore_snapshot(s: Dictionary, death := {}) -> void:
 		model.begin_death(_death["dir"], _death["head"], false, _death["region"])
 
 
+## The reload clip runs as long as his reload does (snapshot reload_secs, else the engine ticks it starts with).
+func _sync_reload(s: Dictionary) -> void:
+	var ticks := int(s.get("reload_ticks", 0))
+	var secs := float(s.get("reload_secs", 0.0)) if ticks > 0 else 0.0
+	if ticks > 0 and secs <= 0.0:
+		secs = _reload_secs if _reload_secs > 0.0 else ticks * MatchEngine.TICK_SECONDS
+	if is_equal_approx(secs, _reload_secs):
+		return
+	_reload_secs = secs
+	var ap: AnimationPlayer = (model as GltfSoldierModel).animation_player() if model is GltfSoldierModel else null
+	var len := ap.get_animation(&"reload").length if ap != null and ap.has_animation(&"reload") else 0.0
+	if len > 0.0:   # the model plays the reload clip at meta reload_rate
+		model.set_meta(&"reload_rate", len / secs if secs > 0.0 else 1.0)
+
+
 func push_snapshot(s: Dictionary) -> void:
 	var was_alive := _alive
 	_snap = s
+	_sync_reload(s)
 	_alive = bool(s.get("alive", true))
 	var p: Vector2 = s.get("pos", Vector2.ZERO)
 	var pp: Vector2 = s.get("prev_pos", p)
@@ -408,11 +449,11 @@ func push_snapshot(s: Dictionary) -> void:
 	_ground_depth = float(s.get("ground_depth", 1.0))
 	var hit := bool(s.get("hit_recently", false))
 	if hit and not _was_hit and _alive:
-		_hit_left = HIT_TIME
+		_hit_left = HIT_TIME * flinch
 	_was_hit = hit
 	var sup := bool(s.get("suppressed", false))
 	if sup and not _was_suppressed and _alive and _hit_left <= 0.0:
-		_hit_left = HIT_TIME * 0.6
+		_hit_left = HIT_TIME * flinch * 0.6
 	_was_suppressed = sup
 	_mark_on = _alive and bool(s.get("called", false))
 	if _alive and not was_alive:

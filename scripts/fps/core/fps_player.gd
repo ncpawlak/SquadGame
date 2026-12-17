@@ -13,7 +13,7 @@ signal died(source)
 const STAND_HEIGHT := 1.8
 const CROUCH_HEIGHT := 1.1
 const EYE_OFFSET := 0.15  ## eyes this far below the top of the capsule
-const SPRINT_MULT := 1.6
+const WALK_SPEED := 4.4   ## everyone's walk (m/s); Speed sets only the sprint (FpsRatings.sprint_speed)
 const CROUCH_MULT := 0.55
 const JUMP_VELOCITY := 4.6
 
@@ -131,20 +131,17 @@ func _build() -> void:
 # ---------------------------------------------------------------- stat mapping
 
 ## Ratings -> feel. Pure function so tests (and the HUD) need no scene.
-## SPEED -> walk speed, AGILITY -> left/right (strafe) speed, ENDURANCE -> stamina size and recovery. The other ratings
-## live in FpsRatings.
+## SPEED -> sprint speed (the walk is everyone's), AGILITY -> acceleration (back to pace after a turn or a start),
+## ENDURANCE -> stamina size and recovery. The other ratings live in FpsRatings.
 static func derive_movement(stats: Dictionary) -> Dictionary:
-	var spd := clampf(float(stats.get(Stats.SPEED, 50)) / 99.0, 0.0, 1.0)
 	var agi := clampf(float(stats.get(Stats.AGILITY, 50)) / 99.0, 0.0, 1.0)
 	var end := clampf(float(stats.get(Stats.ENDURANCE, 50)) / 99.0, 0.0, 1.0)
-	var walk := lerpf(3.4, 5.4, spd)
 	return {
-		"walk_speed": walk,
-		"sprint_speed": walk * SPRINT_MULT,
-		"crouch_speed": walk * CROUCH_MULT,
-		"accel": lerpf(12.0, 18.0, agi),
+		"walk_speed": WALK_SPEED,
+		"sprint_speed": FpsRatings.sprint_speed(stats),
+		"crouch_speed": WALK_SPEED * CROUCH_MULT,
+		"accel": FpsRatings.accel(stats),
 		"air_accel": lerpf(2.0, 3.5, agi),
-		"strafe": FpsRatings.strafe_mult(stats),
 		"stamina_max": lerpf(60.0, 140.0, end),
 		"stamina_regen": lerpf(8.0, 24.0, end),
 		"stamina_drain": 18.0,
@@ -286,9 +283,9 @@ func simulate(delta: float, input_dir: Vector2, want_sprint: bool, want_crouch: 
 		speed = move["crouch_speed"]
 	elif sprinting:
 		speed = move["sprint_speed"]
-	# Agility scales only the left/right part of the input, so a nimble soldier sidesteps faster.
+	# Agility is the acceleration: how soon he is back to pace after a turn, a stop or a start.
 	speed *= pace_mult * wounds.speed_mult()
-	var local := Vector3(input_dir.x * float(move["strafe"]), 0.0, input_dir.y)
+	var local := Vector3(input_dir.x, 0.0, input_dir.y)
 	var wish := global_transform.basis * local * speed if moving else Vector3.ZERO
 	var accel: float = move["accel"] if is_on_floor() else move["air_accel"]
 	velocity.x = move_toward(velocity.x, wish.x, accel * delta * speed * 0.5 + accel * delta)

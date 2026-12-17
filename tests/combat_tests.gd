@@ -381,6 +381,77 @@ func test_recoil_walk_climbs_by_sway() -> void:
 	check(dir.y > 0.0 and is_equal_approx(dir.length(), 1.0), "the walk turns the round up")
 
 
+## Every rating the live AI cone reads tightens it monotonically (the engine's hit chance sets the rest).
+func test_live_cone_tightens_with_each_rating() -> void:
+	var lo := Stats.make_uniform(15)
+	var mid := Stats.make_uniform(60)
+	var hi := Stats.make_uniform(99)
+	var rows := [
+		["Accuracy (short)", func(s: Dictionary) -> float: return Shooter.aim_mult(s, 8.0)],
+		["Accuracy (medium)", func(s: Dictionary) -> float: return Shooter.aim_mult(s, 25.0)],
+		["Accuracy (long)", func(s: Dictionary) -> float: return Shooter.aim_mult(s, 60.0)],
+		["Grouping into a string", func(s: Dictionary) -> float: return Shooter.follow_mult(s, 1.0)],
+		["Sway on the move", func(s: Dictionary) -> float: return Shooter.move_fire_mult(s, 1.0)],
+		["Toughness when hurt", func(s: Dictionary) -> float: return Shooter.wound_mult(s, 0.3)],
+	]
+	for r: Array in rows:
+		var f: Callable = r[1]
+		check(f.call(lo) > f.call(mid) and f.call(mid) > f.call(hi), "%s: %.2f > %.2f > %.2f" % [r[0], f.call(lo),
+			f.call(mid), f.call(hi)])
+	check(Shooter.follow_mult(lo, 0.0) == 1.0 and Shooter.move_fire_mult(lo, 0.0) == 1.0 and Shooter.wound_mult(lo, 1.0) == 1.0,
+		"the first round, standing, unhurt: no change")
+	check(Shooter.track_mult(hi, 1.0) > Shooter.track_mult(lo, 1.0) and Shooter.track_mult(hi, 0.0) == 1.0,
+		"an agile mover is harder to track; a still one is not")
+	check(Shooter.head_aim_chance(hi, 20.0) > Shooter.head_aim_chance(mid, 20.0) and Shooter.head_aim_chance(lo, 20.0) == 0.0
+		and Shooter.head_aim_chance(hi, 60.0) < Shooter.head_aim_chance(hi, 20.0), "marksmen go for the head, less at long range")
+	check(Shooter.limp_rate(hi) > Shooter.limp_rate(lo), "a sound body (Injury) keeps more pace on a leg wound")
+	var packed := [4.0, 6.0]
+	check(Shooter.team_mult(hi, packed) < 1.0 and Shooter.team_mult(lo, packed) > 1.0 and Shooter.team_mult(hi, []) == 1.0,
+		"Teamwork tightens the cone with friends close (%.2f), loosens it for a loner type (%.2f); alone, nothing" % [
+		Shooter.team_mult(hi, packed), Shooter.team_mult(lo, packed)])
+	var mix := lo.duplicate()
+	mix[Stats.SHORT_ACC] = 99
+	check(absf(Shooter.aim_mult(mix, 14.9) - Shooter.aim_mult(mix, 15.1)) < 0.02
+		and Shooter.aim_mult(mix, 5.0) < Shooter.aim_mult(mix, 30.0), "the range bands blend at the edge (no step)")
+	var c := MatchEngine.Combatant.new()
+	c._stats = lo
+	CombatReactions.wound(c, HitRegions.LEG)
+	var c2 := MatchEngine.Combatant.new()
+	c2._stats = hi
+	CombatReactions.wound(c2, HitRegions.LEG)
+	check(c.limp < c2.limp and is_equal_approx(c.limp, Shooter.limp_rate(lo)), "the limp is his Injury's (%.2f < %.2f)" % [
+		c.limp, c2.limp])
+
+
+## Live fire's movement: Speed is his sprint, Agility how soon he is back to full pace after a start or a reversal.
+func test_live_pace_speed_sprints_agility_recovers() -> void:
+	var sprint := []
+	var regain := []
+	for r in [15, 50, 99]:
+		var c := MatchEngine.Combatant.new()
+		c._stats = Stats.make_uniform(r)
+		sprint.append(LivePace.sprint_mult(c))
+		var lp := LivePace.new()
+		var paces := []
+		for t in 4:
+			paces.append(lp.agile(c, Vector2.RIGHT, t))
+		paces.append(lp.agile(c, Vector2.LEFT, 4))   # a reversal
+		var total := 0.0
+		for t in range(5, 9):
+			total += lp.agile(c, Vector2.LEFT, t)
+		check(paces[0] < 0.5 and paces[3] > paces[0] and paces[4] < paces[3], "Agility %d: a start and a reversal cost pace (%s)" % [
+			r, paces])
+		regain.append(total)
+	check(sprint[0] < sprint[1] and sprint[1] < sprint[2], "a faster man sprints faster (%s)" % [sprint])
+	check(regain[0] < regain[1] and regain[1] < regain[2], "an agile man is back to pace sooner after a turn (%s)" % [regain])
+	var actor := SoldierActor.new()
+	actor.set_action_ratings(Stats.make_uniform(15))
+	var slow := [actor.flinch, actor._quickness]
+	actor.set_action_ratings(Stats.make_uniform(99))
+	check(actor.flinch < slow[0] and actor._quickness > slow[1], "Toughness shortens his flinch, Agility quickens his crouch")
+	actor.free()
+
+
 func test_aim_point_is_what_he_can_see() -> void:
 	_wall(Vector3(2, 2, 0.4), Vector3(0, 1, -20))
 	var torso := _box(Vector3(0, 1, -21), 0.2, 1.0)

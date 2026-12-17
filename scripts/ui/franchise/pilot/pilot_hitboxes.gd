@@ -155,5 +155,5 @@ class Hitbox extends CombatHitbox:
 		var c: MatchEngine.Combatant = mode.viewer._by_id.get(soldier_id)
 		if c == null:
 			return 0.0
-		var top: float = mode.viewer.engine._step_rate(c) * c.sprint
+		var top: float = mode.viewer.engine._step_rate(c) * mode.viewer.engine._sprint_mult(c)
 		return clampf(c.pos.distance_to(c.prev_pos) / maxf(top, 0.01), 0.0, 1.0)

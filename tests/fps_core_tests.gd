@@ -91,10 +91,11 @@ func test_endurance_gives_more_stamina() -> void:
 func test_speed_and_agility_mapping() -> void:
 	var slow := FpsPlayer.derive_movement({Stats.SPEED: 20, Stats.AGILITY: 20})
 	var fast := FpsPlayer.derive_movement({Stats.SPEED: 90, Stats.AGILITY: 90})
-	check(fast["walk_speed"] > slow["walk_speed"], "speed")
-	check(fast["sprint_speed"] > fast["walk_speed"], "sprint faster than walk")
+	check(is_equal_approx(fast["walk_speed"], slow["walk_speed"]), "everyone walks the same pace")
+	check(fast["sprint_speed"] > slow["sprint_speed"], "speed is sprint speed")
+	check(slow["sprint_speed"] > slow["walk_speed"], "sprint faster than walk")
 	check(fast["crouch_speed"] < fast["walk_speed"], "crouch slower than walk")
-	check(fast["accel"] > slow["accel"], "agility accel")
+	check(fast["accel"] > slow["accel"] * 2.0, "agility accel")
 
 
 func test_stamina_drains_sprinting_and_recovers() -> void:
@@ -283,7 +284,8 @@ func test_rating_map_is_monotonic_and_bounded() -> void:
 		hi[id] = 99
 	check(FpsRatings.expand_mult(hi) < FpsRatings.expand_mult(lo), "grouping: opens slower at 99")
 	check(FpsRatings.climb_mult(hi) < FpsRatings.climb_mult(lo), "sway: climbs less at 99")
-	check(FpsRatings.strafe_mult(hi) > FpsRatings.strafe_mult(lo), "agility: strafes faster")
+	check(FpsRatings.sprint_speed(hi) > FpsRatings.sprint_speed(lo), "speed: sprints faster")
+	check(FpsRatings.accel(hi) > FpsRatings.accel(lo), "agility: back to pace sooner")
 	check(is_equal_approx(FpsRatings.damage_taken_mult(hi), 0.75) and is_equal_approx(FpsRatings.damage_taken_mult(lo), 1.0), "strength: up to 25% less damage")
 	check(FpsRatings.fatigue_gain(hi) < FpsRatings.fatigue_gain(lo), "endurance: tires slower")
 	check(FpsRatings.fatigue_spread_mult(1.0) > FpsRatings.fatigue_spread_mult(0.0), "fatigue opens the crosshair")

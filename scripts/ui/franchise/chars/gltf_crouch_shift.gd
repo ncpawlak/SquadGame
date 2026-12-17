@@ -39,6 +39,6 @@ func pick(m: GltfSoldierModel, state: StringName) -> StringName:
 	return clip
 
 
-## The playback rate that shows the transition over SHOWN.
+## The playback rate that shows the transition over SHOWN (times his Agility's meta quickness, SoldierActor).
 func rate(m: GltfSoldierModel) -> float:
-	return m._anim.get_animation(clip).length / SHOWN[clip] if clip != &"" else 1.0
+	return m._anim.get_animation(clip).length / SHOWN[clip] * float(m.get_meta(&"quickness", 1.0)) if clip != &"" else 1.0

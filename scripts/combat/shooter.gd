@@ -13,6 +13,10 @@ extends RefCounted
 ## Composure pressure (add_pressure(), decay()): 0..MAX_PRESSURE. Rounds near his head (< NEAR_MISS_M) and hits build it,
 ## it ebbs over time; Composure and Toughness resist it. It widens his cone (cone_mult()), pushes him to spray (policy())
 ## or to duck (duck_chance()), and for the person shakes the crosshair and closes the screen edges (FpsWeapon, the HUDs).
+## The live AI cone (aim_mult() .. team_mult(); PilotFire.skill_mult): on top of the engine's hit chance, his Accuracy for
+## the range, his Grouping through a string (and a marksman's head aim), his Sway firing on the move, his Toughness hurt,
+## the target's Agility and Speed on the move and his Teamwork with friends close widen or tighten each round's cone, so
+## every rating shows up where the rounds land. His Injury sets the limp a leg wound leaves (limp_rate()).
 
 const AUTO := &"auto"
 const BURST := &"burst"
@@ -31,12 +35,17 @@ const BURST_REST := Vector2(0.25, 0.45)
 const TAP_REST := Vector2(0.35, 0.6)
 
 ## Recoil walk per round (radians at climb_mult 1): the climb, the sideways wander (sd), and the most it can add up to.
-## Small: the burst's follow-up hit chance already carries most of the recoil; this is the visible drift of a string.
-const CLIMB_RAD := 0.0015
-const WANDER_RAD := 0.001
-const WALK_MAX_RAD := 0.03
+## The burst's follow-up hit chance carries part of the recoil; this is the drift of a string that Sway controls (at Sway 15
+## a 5-round string has climbed about 0.6 m at 30 m, at Sway 99 about 0.1 m).
+const CLIMB_RAD := 0.003
+const WANDER_RAD := 0.002
+const WALK_MAX_RAD := 0.05
 ## A pause this long (s) between rounds lets the muzzle settle: the next round starts a new walk.
 const WALK_RESET_S := 0.2
+## aim_mult: the range bands blend over this many metres either side of each edge.
+const BAND_BLEND_M := 5.0
+## team_mult: how hard Teamwork's bonus moves the cone.
+const TEAM_GAIN := 4.0
 
 const MAX_PRESSURE := 1.5
 ## Pressure at which he panics and sprays whatever his ratings.
@@ -98,6 +107,59 @@ static func composure_now(stats: Dictionary, pressure: float) -> float:
 ## The chance he keeps his head down instead of firing this moment.
 static func duck_chance(pressure: float, stats: Dictionary) -> float:
 	return clampf((pressure - DUCK_FROM) * 0.6 * FpsRatings.flinch_scale(stats), 0.0, DUCK_MAX)
+
+
+# --- the live AI cone (PilotFire) ---------------------------------------------------------------
+# The engine's burst hit chance sets each round's cone (PilotFire.sigma). These multiply that cone (below 1: tighter) for
+# what the hands and the moment decide once the round is real. Neutral-ish at 60 so a squad of 60s fires as before.
+
+## Accuracy for the range (the engine's bands, blended BAND_BLEND_M either side of each edge): 1.35x at 0, 0.7x at 99.
+static func aim_mult(stats: Dictionary, dist: float) -> float:
+	var a := lerpf(_n(stats, Stats.SHORT_ACC), _n(stats, Stats.MEDIUM_ACC),
+		smoothstep(MatchEngine.SHORT_RANGE_MAX - BAND_BLEND_M, MatchEngine.SHORT_RANGE_MAX + BAND_BLEND_M, dist))
+	a = lerpf(a, _n(stats, Stats.LONG_ACC),
+		smoothstep(MatchEngine.MEDIUM_RANGE_MAX - BAND_BLEND_M, MatchEngine.MEDIUM_RANGE_MAX + BAND_BLEND_M, dist))
+	return lerpf(1.35, 0.7, a)
+
+
+## Grouping holds a string together: by the `run` (0 first round .. 1 FOLLOW_ROUNDS in) 1.4x at 0, 0.7x at 99.
+static func follow_mult(stats: Dictionary, run: float) -> float:
+	return lerpf(1.0, lerpf(1.4, 0.7, _n(stats, Stats.GROUPING)), clampf(run, 0.0, 1.0))
+
+
+## Firing on the move (`moving` 0..1 of a full run): Sway steadies it, +60% at 0, +5% at 99.
+static func move_fire_mult(stats: Dictionary, moving: float) -> float:
+	return 1.0 + clampf(moving, 0.0, 1.0) * lerpf(0.6, 0.05, _n(stats, Stats.SWAY))
+
+
+## Shooting hurt (`hp_frac` of his health left): Toughness plays through it, up to +120% at 0, +10% at 99.
+static func wound_mult(stats: Dictionary, hp_frac: float) -> float:
+	return 1.0 + (1.0 - clampf(hp_frac, 0.0, 1.0)) * lerpf(1.2, 0.1, _n(stats, Stats.TOUGHNESS))
+
+
+## A target on the move (`moving` 0..1 of the fastest run, so Speed counts too) is harder to track; Agility jinks: up to
+## +15% at Agility 0, +50% at 99.
+static func track_mult(target_stats: Dictionary, moving: float) -> float:
+	return 1.0 + clampf(moving, 0.0, 1.0) * lerpf(0.15, 0.5, _n(target_stats, Stats.AGILITY))
+
+
+## Friends close (FpsRatings.team_bonus over `near`, metres to living teammates): Teamwork tightens or loosens the cone
+## against a Teamwork-50 squad's, about 0.82x at 99 and 1.12x at 0 when packed; alone, 1.
+static func team_mult(stats: Dictionary, near: Array) -> float:
+	var mid := FpsRatings.team_bonus({Stats.TEAMWORK: 50}, near)
+	return 1.0 - TEAM_GAIN * (FpsRatings.team_bonus(stats, near) - mid)
+
+
+## The chance he goes for the head when he can see it: Grouping (a marksman's habit) from 30 up, at most 55%; halved
+## past LONG_M.
+static func head_aim_chance(stats: Dictionary, dist: float) -> float:
+	var c := clampf((_n(stats, Stats.GROUPING) - 0.3) / 0.7, 0.0, 1.0) * 0.55
+	return c * 0.5 if dist >= LONG_M else c
+
+
+## A wound to the leg he survives: the share of his pace he keeps. Injury (a sound body) 0.35 at 0, 0.85 at 99.
+static func limp_rate(stats: Dictionary) -> float:
+	return lerpf(0.35, 0.85, _n(stats, Stats.INJURY))
 
 
 # --- fire discipline ----------------------------------------------------------------------------
