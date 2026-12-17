@@ -228,14 +228,13 @@ var _pitch_mod := GltfAimPitch.new()
 var _flinch_mod := GltfFlinch.new()
 var _turn_mod := GltfTurnStep.new()
 var _head_mod := GltfHeadLook.new()
+var _shift := GltfCrouchShift.new()   # stand_to_crouch / crouch_to_stand on the spot
 var _crouched := false   # hint "crouched": a reload is reload_crouched, its legs crouch_walk
 var _sprint := false     # hint "sprint": the sprint gait whatever the pace
 var head_look := 0.0     # hint "look": where his head turns from his facing (radians, + left), GltfHeadLook
-## Radians his rifle points up (+) or down (-) (hint "pitch", player mode); GltfAimPitch bends the spine to it.
-var aim_pitch := 0.0
-## The world point his rifle is turned onto (hint "aim_point", player mode: the crosshair's); Vector3.INF = none. The
-## clip and the body's facing leave the barrel a few degrees off it; RifleRig swings the rifle about its butt to close
-## that, up to AIM_FIX_MAX.
+var aim_pitch := 0.0     # hint "pitch" (player mode): radians his rifle points up (+); GltfAimPitch bends the spine to it
+## The world point his rifle is turned onto (hint "aim_point", player mode: the crosshair's); Vector3.INF = none. The clip
+## and body leave the barrel a few degrees off it; RifleRig swings the rifle about its butt to close that, to AIM_FIX_MAX.
 var aim_point := Vector3.INF
 var _since_gait := 9.0
 var _standby := Standby.OFF
@@ -654,11 +653,12 @@ func set_state(state: StringName, firing: bool, speed: float, blend: float) -> v
 	if entering:
 		_prev_state = _state
 		_state = state
-	var clip := _choose()
+	var clip := _shift.pick(self, state)
+	clip = clip if clip != &"" else _choose()
 	var restart := entering and state in [HIT, RELOAD, DEATH]
 	_update_legs(clip)
 	_play(clip, blend, restart)
-	_anim.speed_scale = _rate(clip)
+	_anim.speed_scale = _shift.rate(self) if _shift.clip != &"" else _rate(clip)
 
 
 ## Picks the leg layer's gait clip while a standing upper-body clip plays on the move; it starts in step with the

@@ -33,6 +33,46 @@ func _drawn(sk: Skeleton3D, b: String) -> Vector3:
 	return sk.global_transform * CombatHitbox.drawn(sk, sk.find_bone("mixamorig_" + b))
 
 
+## set_state every frame as SoldierActor does; returns the clips in the order they played.
+func _hold(m: GltfSoldierModel, state: StringName, secs: float, speed := 0.0, firing := false) -> Array:
+	var seen := []
+	var was := m.is_driven()
+	m.set_driven(true)   # the clips on this clock, not the headless frames'
+	for i in int(secs * 60.0):
+		m.set_state(state, firing, speed, 0.2)
+		if seen.is_empty() or seen[-1] != m.current_clip():
+			seen.append(m.current_clip())
+		m.advance(1.0 / 60.0)
+		await process_frame
+	m.set_driven(was)
+	return seen
+
+
+## Going down and getting up on the spot play stand_to_crouch / crouch_to_stand (sped to SHOWN) then the pose; on the
+## move or firing he goes straight to the new pose; turning back half way starts the other from where he is.
+func _crouch_shift(m: GltfSoldierModel) -> void:
+	m.set_hint({"move": Vector2.ZERO})
+	await _hold(m, SoldierModel.AIM, 0.3)
+	var down := await _hold(m, SoldierModel.CROUCH, GltfCrouchShift.SHOWN[&"stand_to_crouch"] + 0.15)
+	_check(down == [&"stand_to_crouch", &"crouch"], "crouching on the spot: stand_to_crouch, then crouch (%s)" % [down])
+	var up := await _hold(m, SoldierModel.AIM, GltfCrouchShift.SHOWN[&"crouch_to_stand"] + 0.15)
+	_check(up == [&"crouch_to_stand", &"idle_aiming"], "standing up: crouch_to_stand, then idle_aiming (%s)" % [up])
+	await _hold(m, SoldierModel.CROUCH, 0.2)
+	var back := await _hold(m, SoldierModel.AIM, 1.0 / 30.0)
+	var a := m._anim
+	_check(back == [&"crouch_to_stand"] and a.current_animation_position > 0.3 * a.current_animation_length,
+		"standing back up half way down starts crouch_to_stand part way (%.2f of it)" % (a.current_animation_position / a.current_animation_length))
+	await _hold(m, SoldierModel.AIM, 0.6)
+	var fire := await _hold(m, SoldierModel.CROUCH, 0.1, 0.0, true)
+	_check(fire == [&"crouch_aiming"], "firing as he drops: straight to crouch_aiming (%s)" % [fire])
+	m.set_hint({"move": Vector2(0, -1)})
+	var walk := await _hold(m, SoldierModel.WALK, 0.1, 2.2)
+	walk = await _hold(m, SoldierModel.CROUCH, 0.1, 2.2)
+	_check(walk == [&"crouch_walk_forward"], "crouching on the move: straight to crouch_walk (%s)" % [walk])
+	m.set_hint({"move": Vector2.ZERO})
+	await _hold(m, SoldierModel.AIM, 0.6)
+
+
 ## Standing still while his aim turns: the feet hold and the spine twists (the drawn arms, and so the hitboxes, go with
 ## the chest); past TURN_AT the feet step round, one at a time without sliding; never more twist than TWIST_MAX.
 func _turn_in_place(m: GltfSoldierModel, sk: Skeleton3D) -> void:
@@ -228,8 +268,8 @@ func _run() -> void:
 	_check(GltfSoldierModel.gait_for(4.2, nat, "walk") == "walk" and GltfSoldierModel.gait_for(4.2, nat, "run") == "run", "gait switch has hysteresis")
 	_check(GltfSoldierModel.gait_for(3.0, nat, "sprint") == "walk", "gait drops straight to walk when slow")
 	m.set_hint({"move": Vector2.ZERO, "engaged": true})
-	m.set_state(SoldierModel.CROUCH, false, 0.0, 0.1)
-	_check(m.current_clip() == &"crouch_aiming", "engaged crouch aims")
+	var drop := await _hold(m, SoldierModel.CROUCH, 0.6)
+	_check(drop[-1] == &"crouch_aiming", "engaged crouch aims (%s)" % [drop])
 	m.set_state(SoldierModel.HIT, false, 0.0, 0.05)
 	_check(m.current_clip() == &"hit_crouched" and ap.speed_scale >= 1.0, "hit while crouched")
 	for st in [SoldierModel.IDLE, SoldierModel.AIM, SoldierModel.PEEK, SoldierModel.RELOAD, SoldierModel.CELEBRATE, SoldierModel.WALK]:
@@ -305,6 +345,7 @@ func _run() -> void:
 	await _step(m, 0.3)
 	_check(m.leg_layer()[0] == 0.0, "a standing reload keeps the clip's own legs")
 	await _turn_in_place(m, mskel)
+	await _crouch_shift(m)
 	m.set_hint({"move": Vector2.ZERO, "engaged": true})
 	m.set_state(SoldierModel.AIM, true, 0.0, 0.0)
 

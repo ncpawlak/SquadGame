@@ -19,7 +19,8 @@ const STEP_LIFT := 0.09
 ## How fast the feet come round under him once he moves (1/s).
 const FOLLOW_RATE := 12.0
 ## The clips (set_state's still poses) over which the feet keep their own yaw; anything else turns him whole.
-const STILL_CLIPS := [&"idle", &"idle_aiming", &"crouch", &"crouch_aiming", &"reload", &"reload_crouched"]
+const STILL_CLIPS := [&"idle", &"idle_aiming", &"crouch", &"crouch_aiming", &"reload", &"reload_crouched",
+	&"stand_to_crouch", &"crouch_to_stand"]
 const TURN_CLIPS := {"left": &"rifle_turn_left", "right": &"rifle_turn_right",
 	"crouch_left": &"crouch_turn_left", "crouch_right": &"crouch_turn_right"}
 
