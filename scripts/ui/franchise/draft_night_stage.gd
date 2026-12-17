@@ -2,7 +2,7 @@ class_name DraftNightStage
 extends Control
 ## Animated Draft Night for player mode. Presentation only: PlayerDraft.run has already decided every pick and this
 ## plays `res` back. Shows picks 1-3, rolls through the middle at a steady pace, the two picks before yours (the clock
-## runs longer as yours nears), then yours (THE PICK IS IN, gold card, confetti, a Congratulations popup). Undrafted:
+## runs longer as yours nears), then yours (THE PICK IS IN, gold card, confetti; the card then rises to the top as the contract box slides up). Undrafted:
 ## the last picks, "the draft is over", then the UNDRAFTED card. Every pick gets a beat: the team on the clock, THE
 ## PICK IS IN, then the card slides in and the name is revealed. A ticker lists every pick as it goes; Skip (or
 ## reduced motion) jumps straight to the end.
@@ -28,6 +28,7 @@ var on_done: Callable
 var _stage: Control
 var _ticker: HBoxContainer
 var _ticker_scroll: ScrollContainer
+var _bar: Control
 var _skip: Button
 var _shown := 0
 var _finished := false
@@ -99,6 +100,7 @@ func _build() -> void:
 	root.add_child(_stage)
 	var bar := UiKit.panel(Color(0.04, 0.06, 0.1, 0.9), 8)
 	root.add_child(bar)
+	_bar = bar
 	_ticker_scroll = ScrollContainer.new()
 	_ticker_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_ticker_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
@@ -183,7 +185,9 @@ func _finish() -> void:
 		var card := _pick_card(_row(mine), true)
 		_set_stage(card)
 		_celebrate(card, _row(mine)["team"])
-		add_child(_congrats(_row(mine)["team"], mine))
+		var box := _congrats(_row(mine)["team"], mine)
+		add_child(box)
+		_dock(card, box)
 	else:
 		_ticker_to(_picks().size())
 		_set_stage(_undrafted_card())
@@ -530,47 +534,78 @@ func _burst(at: Vector2, t: Team) -> void:
 	p.finished.connect(p.queue_free)
 
 
+## The contract box: a compact panel (crest beside the words and the button) that _dock slides up from the bottom.
 func _congrats(t: Team, pick: int) -> Control:
-	var dim := ColorRect.new()
-	dim.name = "Congrats"
-	dim.color = Color(0, 0, 0, 0.55)
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	var c := CenterContainer.new()
-	c.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.add_child(c)
 	var p := PanelContainer.new()
+	p.name = "Congrats"
 	p.add_theme_stylebox_override("panel", UiKit.flat(Color(0.08, 0.07, 0.04, 0.98), 16, 3, UiKit.GOLD))
-	p.custom_minimum_size = Vector2(760, 0)
-	c.add_child(p)
-	var m := FrontEnd.margin(VBoxContainer.new(), 30)
+	p.custom_minimum_size = Vector2(900, 0)
+	p.position.y = 100000.0   # off screen until _dock places it
+	var m := FrontEnd.margin(HBoxContainer.new(), 24)
 	p.add_child(m)
-	var v: VBoxContainer = m.get_child(0)
-	v.add_theme_constant_override("separation", 14)
-	var t1 := UiKit.display("CONGRATULATIONS!", 48, UiKit.GOLD, true)
-	t1.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var h: HBoxContainer = m.get_child(0)
+	h.add_theme_constant_override("separation", 26)
+	var disc := UiKit.logo_disc(t, 120)
+	disc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(disc)
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 10)
+	h.add_child(v)
+	var t1 := UiKit.display("CONGRATULATIONS!", 40, UiKit.GOLD, true)
 	v.add_child(t1)
-	var lc := CenterContainer.new()
-	v.add_child(lc)
-	var disc := UiKit.logo_disc(t, 130)
-	lc.add_child(disc)
 	var s := season.player
 	var t2 := UiKit.label("%s \"%s\" %s, the %s have selected you in %s." % [s.first_name, s.callsign, s.last_name, t.name, _round_text(pick).to_lower().replace("  ·  ", ", ")], 20, UiKit.TEXT)
 	t2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	t2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t2)
-	var bc := CenterContainer.new()
-	v.add_child(bc)
 	var go := UiKit.primary_button("Continue to your contract", on_done, 22)
 	go.custom_minimum_size = Vector2(360, 54)
-	bc.add_child(go)
+	go.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	v.add_child(go)
 	go.call_deferred("grab_focus")
-	if not Fx.is_reduced():
-		dim.modulate.a = 0.0
-		dim.create_tween().tween_property(dim, "modulate:a", 1.0, 0.35).set_delay(CONGRATS_DELAY)
-		Fx.stamp(p, CONGRATS_DELAY, 1.25)
-		Fx.stamp(disc, CONGRATS_DELAY + 0.3, 0.4)
-		_glow(t1, CONGRATS_DELAY + 0.4, 0.9)
-	return dim
+	return p
+
+
+## After the celebration, the pick card glides up to the top of the stage and the contract box rises from the bottom
+## to sit above the ticker, so both are on screen together. If the two would overlap, the card shrinks to fit.
+func _dock(card_holder: Control, box: Control) -> void:
+	var reduced := Fx.is_reduced()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not reduced:
+		await get_tree().create_timer(CONGRATS_DELAY).timeout
+	if not is_instance_valid(card_holder) or not is_instance_valid(box) or not is_inside_tree():
+		return
+	var card: Control = card_holder.get_child(0)
+	box.reset_size()
+	var gap := 18.0
+	var top := _stage.global_position.y
+	var floor_y := _bar.global_position.y - gap
+	var box_y := floor_y - box.size.y
+	var r := card.get_global_rect()
+	var room := box_y - gap - top
+	var k := clampf(room / maxf(r.size.y, 1.0), 0.5, 1.0)
+	var dy := top - r.position.y
+	var me := get_global_rect().position
+	var box_pos := Vector2((size.x - box.size.x) * 0.5, box_y - me.y)
+	card.pivot_offset = Vector2(card.size.x * 0.5, 0.0)
+	if reduced:
+		card_holder.position.y += dy
+		card.scale = Vector2(k, k)
+		box.position = box_pos
+		return
+	var up := card_holder.create_tween()
+	up.tween_property(card_holder, "position:y", card_holder.position.y + dy, 0.7).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	if k < 1.0:
+		card.create_tween().tween_property(card, "scale", Vector2(k, k), 0.7).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	box.position = Vector2(box_pos.x, size.y + 20.0)
+	box.modulate.a = 0.0
+	var rise := box.create_tween().set_parallel()
+	rise.tween_property(box, "position:y", box_pos.y, 0.75).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT).set_delay(0.25)
+	rise.tween_property(box, "modulate:a", 1.0, 0.35).set_delay(0.25)
+	var disc: Control = box.get_child(0).get_child(0).get_child(0)
+	Fx.stamp(disc, 0.9, 0.4)
+	_glow(box.get_child(0).get_child(0).get_child(1).get_child(0), 1.0, 0.9)
 
 
 func _over_card() -> Control:
