@@ -61,7 +61,7 @@ along X, the top cap along Z.
 | `wall_concrete` | Hartsfield Apron, Lower Wacker, Bridge Anchorage, Storm Harbor, Queen City Plaza | poured panels, tie holes, stains |
 | `wall_stucco` | Sunset Strip, Biggest Little Strip, Pirates Cove, Viper Bay, Comet Gardens | painted render, tintable band |
 | `wall_plank` | Outlaw Ranch, Riverfront Sandbar | vertical boards, posts at the tile ends (wood: shoot-through) |
-| `wall_facade` | city fields (only rects 2 m and longer) | one storey of an apartment or shopfront front: inset window with glass, door, sill, parapet. Windows are **inset, not holes**, unless we decide windows are shootable openings (open question) |
+| `wall_facade` | city fields (only rects 2 m and longer) | one storey of an apartment or shopfront front: window openings (real holes you can see and shoot through, optional glass), door opening, sill, parapet. Model the window and door openings at fixed spots so their collision can be cut to match |
 
 ## Tier 2: theme pieces (2 to 10 fields)
 
@@ -100,8 +100,12 @@ along X, the top cap along Z.
   - cabin: a convex hull from 0.9 m up to the roof, glass (passes); the roof and pillars thin steel
 - A soldier crouched behind the engine is covered; a head above the bonnet line or an elbow past the bumper can be hit.
 
-## Open questions
-1. Art style: stylised low-poly (the current `STYLE_GUIDE.md`: vertex colours, no textures, 700 triangles) or textured
-   models like the Meshy soldier? The budgets above assume textured.
-2. Windows on facades: inset glass (blocks sight, passes bullets) or real holes you can shoot and see through?
-3. Should the AI's cover logic move from the rects to these compounds in Phase 2?
+## Decisions
+1. Art style: **textured** models like the Meshy soldier (the budgets above). `STYLE_GUIDE.md`'s vertex-colour rules
+   are for the procedural props only.
+2. Facade windows and doors are **real openings** you can see and shoot through. That allows indoor maps later
+   (room to room, building to building), so the sim's sight and cover checks can't treat a facade wall as one solid
+   rect: Phase 2 has to give the wall compound its openings (boxes around the window holes) and line of sight must use it.
+
+## Open question
+- Should the AI's cover logic move from the rects to these compounds in Phase 2? (Facade openings need at least that.)
