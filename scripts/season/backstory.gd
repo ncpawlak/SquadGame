@@ -18,7 +18,7 @@ const HEAT_FADE := 0.25
 const DEFS := {
 	PHENOM: {"name": "Phenom", "stars": 3, "caps": -6, "cost": 1.0, "brand": 15.0, "heat": 14.0, "points": 0, "morale": 0.0,
 		"blurb": "A can't-miss name before you ever play a game. You grow fast and the sponsors call early, but your ceiling is lower, so you peak sooner and lower."},
-	BALANCED: {"name": "Balanced", "stars": 2, "caps": 0, "cost": 1.0, "brand": 0.0, "heat": 0.0, "points": 0, "morale": 0.0,
+	BALANCED: {"name": "Graduated Class", "stars": 2, "caps": 0, "cost": 1.0, "brand": 0.0, "heat": 0.0, "points": 0, "morale": 0.0,
 		"blurb": "An ordinary route in: solid prospect, normal ceilings, normal costs. The baseline everything else is measured against."},
 	LATE: {"name": "Late bloomer", "stars": 1, "caps": 5, "cost": 0.75, "brand": 0.0, "heat": 0.0, "points": 0, "morale": 0.0,
 		"blurb": "Slow out of the gate, with the highest ceilings and cheaper stars. A long road: you get there late, and only if you keep at it."},
@@ -27,12 +27,31 @@ const DEFS := {
 }
 
 
+## The start-pick and create screens' short scenario: where this start puts you and what the league expects of you.
+const SCENARIO := {
+	PHENOM: "Five-star recruit. Scouts have filmed you since you were fifteen and every front office already has a file. You'll go early, the cameras follow you, and anything short of a starring role is a bust.",
+	BALANCED: "Graduated with your academy class. Solid tape, honest coaches' reports, a name some scouts circle. Expect a mid-round call and a real fight for minutes.",
+	LATE: "You grew into your frame late. Raw today, but nobody knows how high the ceiling goes. Cheaper to develop; teams gamble on you in the later rounds.",
+	WALKON: "No academy, no agent, no film. You paid your own way into the combine. Nobody expects you to be drafted. Prove them wrong, or fight for a spot in free agency.",
+}
+## Where the scouts project each start to go on draft night (flavour only; the draft itself decides).
+const PROJECTION := {PHENOM: "Projected: Round 1", BALANCED: "Projected: Rounds 2-3", LATE: "Projected: Rounds 3-5", WALKON: "Projected: Undrafted"}
+
+
 static func find(id: StringName) -> Dictionary:
 	return DEFS.get(id, DEFS[DEFAULT])
 
 
 static func story_name(id: StringName) -> String:
 	return String(find(id)["name"])
+
+
+static func scenario(id: StringName) -> String:
+	return String(SCENARIO.get(id, SCENARIO[DEFAULT]))
+
+
+static func projection(id: StringName) -> String:
+	return String(PROJECTION.get(id, PROJECTION[DEFAULT]))
 
 
 ## The effect lines shown on the creation screen: Array of [text, tone] with tone +1 good, -1 bad, 0 neutral.

@@ -17,8 +17,9 @@ extends RefCounted
 ## untouched. Without begin_rep, record_rep spends the try itself.
 ##
 ## Sub-stations (SUB_STATIONS) have their own TRIES but score some of another station's tasks: the Ruck Track runs the
-## Gauntlet's ruck task (Endurance) and its lap counts toward the Gauntlet's score, yet a lap spends a ruck try, never a
-## Gauntlet one (and a Gauntlet rep never spends a ruck try).
+## Gauntlet's ruck task (Endurance, a Physicality stat), yet a lap spends a ruck try, never a Gauntlet one (and a Gauntlet
+## rep never spends a ruck try). On the board the ruck is its own station (BOARD_ORDER): the Gauntlet's score is its
+## dash, cones and sled only.
 ##
 ## Leaderboard rows (`leaderboard(progress, station)`):
 ##   {name, is_player, overall (0..100), percentile (0..100), per_station (station -> 0..100, run stations only),
@@ -29,6 +30,8 @@ extends RefCounted
 ## Facility station -> {station (the scoring station its tasks belong to), tasks}: its own try budget (Combine.tries
 ## under the sub-station's id).
 const SUB_STATIONS := {&"ruck": {"station": &"gauntlet", "tasks": [&"ruck"]}}
+## Leaderboard / jumbotron stations in walking order (the facility's six, the ruck after the Gauntlet).
+const BOARD_ORDER: Array[StringName] = [&"range", &"weapons_lab", &"gauntlet", &"ruck", &"shoot_house", &"hill"]
 
 var combine: Combine
 var field: CombineField
@@ -281,12 +284,21 @@ static func scout_line(stat: StringName, score: float, before: Vector2i, after: 
 
 # ---- leaderboard ----------------------------------------------------------------------------------------------------
 
-## 0..100 mean of a station's tasks' best reps, or -1 before its first rep.
-## A station scores once it has a scored try of its own or of one of its sub-stations (a ruck lap posts a Gauntlet score).
+## The tasks a board station scores: a sub-station's own, or a station's minus those its sub-stations run.
+static func board_tasks(station: StringName) -> Array:
+	var tasks := station_tasks(station)
+	for sub in SUB_STATIONS:
+		if SUB_STATIONS[sub]["station"] == station:
+			var taken: Array = SUB_STATIONS[sub]["tasks"]
+			tasks = tasks.filter(func(t: Dictionary) -> bool: return not t["task"] in taken)
+	return tasks
+
+
+## 0..100 mean of a board station's tasks' best reps (board_tasks), or -1 before its own first scored try.
 func station_score(station: StringName) -> float:
 	if try_key(station) == &"" or not _has_score(station):
 		return -1.0
-	var tasks := station_tasks(station)
+	var tasks := board_tasks(station)
 	var total := 0.0
 	for t in tasks:
 		total += float(combine.best.get(t["stat"], 0.0))
@@ -294,12 +306,8 @@ func station_score(station: StringName) -> float:
 
 
 func _has_score(station: StringName) -> bool:
-	if combine.has_run(try_key(station)) and tries_used(station) > _unscored_tries(station):
-		return true
-	for sub in SUB_STATIONS:
-		if SUB_STATIONS[sub]["station"] == station and _has_score(sub):
-			return true
-	return false
+	return combine.has_run(try_key(station)) and tries_used(station) > _unscored_tries(station)
+
 
 
 ## Spent tries at `station` that never scored (forfeited, or live and not yet recorded).
@@ -312,7 +320,7 @@ func _unscored_tries(station: StringName) -> int:
 
 func player_row() -> Dictionary:
 	var per := {}
-	for s in CombineScoring.STATION_ORDER:
+	for s in BOARD_ORDER:
 		var v := station_score(s)
 		if v >= 0.0:
 			per[s] = v
@@ -376,3 +384,40 @@ func percentile(progress := 1.0, station: StringName = &"") -> float:
 		if r["is_player"]:
 			return float(r["percentile"])
 	return 0.0
+
+
+# ---- leaving early (career) -----------------------------------------------------------------------------------------
+
+## A drill he leaves without a scored rep is simmed to an average-to-below-average mark: a rating this share of the
+## way from Archetypes.FLOOR up to his ceiling for it (before the start cap).
+const SIM_SHARE := Vector2(0.3, 0.5)
+
+
+## Every task with no scored rep yet: [{station, stat, label}] in station order.
+func untried_tasks() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for st in CombineScoring.STATION_ORDER:
+		for t in CombineScoring.station_tasks(st):
+			if not _scored(t["stat"]):
+				out.append({"station": st, "stat": t["stat"], "label": t["label"]})
+	return out
+
+
+func _scored(stat: StringName) -> bool:
+	for r in reps:
+		if r["stat"] == stat and not r["practice"]:
+			return true
+	return false
+
+
+## Leaves the Combine: sims every untried task (SIM_SHARE) into the career Combine's best. Returns what it simmed.
+func sim_untried(rng: RandomNumberGenerator) -> Array[Dictionary]:
+	var out := untried_tasks()
+	for t in out:
+		combine.best[t["stat"]] = sim_score(rng)
+	return out
+
+
+## A 0..1 score whose rating lands SIM_SHARE of the way up (Combine.center's curve inverted).
+static func sim_score(rng: RandomNumberGenerator) -> float:
+	return pow(rng.randf_range(SIM_SHARE.x, SIM_SHARE.y), 1.0 / Combine.CURVE)

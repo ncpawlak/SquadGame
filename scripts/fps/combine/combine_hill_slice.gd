@@ -6,7 +6,7 @@ extends Node3D
 ##   HOLD A (ANCHOR)     a fresh team counter-attacks up 3 lanes. Hold until the clock ends; downed ends it early.
 ##   RETAKE B (OBJ_IQ)   "B is falling, flank left!": pick a route (open lane, trench, long flank), retake B in time.
 ## Run: godot --path . res://scenes/fps/combine/combine_hill_slice.tscn
-##   You start in the concourse, unarmed. The approach card at the Hill entry (6) offers E Enter (a scored try) or Hold E
+##   You start in the concourse, unarmed. The approach card at the Hill entry (6) offers E Enter (a scored try) or P
 ##   Practice. The lanes seal behind you; E at the arms rack picks up a rifle. On the glowing mark at the foot of the hill
 ##   press E: the try is spent and the assault is on. OPFOR fire sim rounds (PilotBody.apply_damage); at 0 HP you are
 ##   downed for 3 s, then up for the next phase. The scout card follows: Again / Practice / Concourse. Walk the return
@@ -31,7 +31,6 @@ const STEPS: Array = [
 const RACK_REACH := 3.2
 const MARK_REACH := 1.2
 const APPROACH_REACH := 3.0
-const HOLD_SECS := 0.6
 const BEAT_SECS := 0.8
 const BRIEFING := "Rifle from the rack, then the glowing mark at the foot of the hill and press E. Five OPFOR hold the " + \
 	"top: clear them and take ring A, hold it against the counter-attack, then listen for my call. Rack the rifle at " + \
@@ -54,6 +53,7 @@ var soldier: Soldier
 var facility: CombineFacility
 var body: PilotBody
 var day: CombineDay
+var router: Callable   # the career Combine Center: router.call(id, practice) runs a station this scene doesn't
 var rep: CombineHillRep
 var card: ScoutCard
 var mode := Mode.ROAM
@@ -71,8 +71,6 @@ var rack_rifles: Array = [[], []]
 ## The last down's panel ({title, lines}); empty while up.
 var downed_info := {}
 var _beat_t := 0.0
-var _e_down := false
-var _e_hold := 0.0
 var _hud_sig := ""
 var _rack_t := 0.0
 var _rack_arming := false
@@ -89,7 +87,8 @@ func _ready() -> void:
 	CombineFacility.add_environment(self)
 	facility = CombineFacility.create(false, false, spawn_npcs)
 	add_child(facility)
-	day = CombineDay.make(Combine.make(&"marksman", soldier.age), seed_value, _player_name(), 12)
+	if day == null:
+		day = CombineDay.make(Combine.make(&"marksman", soldier.age), seed_value, _player_name(), 12)
 	objectives = CombineObjectives.new(day)
 	objectives.track(STATION)
 	_build_mark()
@@ -122,11 +121,6 @@ func tick(delta: float) -> void:
 	if paused:
 		_update_hud(0.0)
 		return
-	if _e_down:
-		_e_hold += delta
-		if _e_hold >= HOLD_SECS:
-			_e_down = false
-			approach_enter(true)
 	if body != null and not body.self_driven:
 		body.step(delta)
 		body.drive_actor()
@@ -233,16 +227,11 @@ func at_mark() -> bool:
 
 
 func _roam() -> void:
-	if objectives.active == &"" and walked_in():
-		enter_station(day.tries_left(STATION) <= 0, false)
-	elif body.armed and in_concourse():
+	if objectives.active == &"":
+		CombineRangeSlice.hold_at_gates(self)
+	if body.armed and in_concourse():
 		body.set_armed(false)
 		toast("Rifle checked back in - hill rifles stay on the hill.")
-
-
-func walked_in() -> bool:
-	var e := anchor2("entry_gate")
-	return pos2().distance_to(e) < 2.5 and (pos2() - e).dot(CombineStations.inward(e)) < -0.4
 
 
 # --- Racks (as the Range) ----------------------------------------------------------------------------------
@@ -312,14 +301,15 @@ func finish_rack() -> void:
 # --- Input -------------------------------------------------------------------------------------------------
 
 func _input(event: InputEvent) -> void:
+	if InputMap.has_action(&"combine_practice") and event.is_action_pressed(&"combine_practice") \
+			and not paused and approach_station() != &"":
+		hud.briefing.visible = false
+		approach_enter(true)   # P (pad Y): practice. E is always the scored try.
+		get_viewport().set_input_as_handled()
+		return
 	if not (event is InputEventKey) or event.echo:
 		return
 	var key := (event as InputEventKey).physical_keycode
-	if key == KEY_E and not event.pressed:
-		if _e_down:
-			_e_down = false
-			approach_enter(false)
-		return
 	if not event.pressed:
 		return
 	var used := false
@@ -342,11 +332,7 @@ func _on_interact() -> void:
 	if hud.briefing.visible and not fighting():
 		hud.briefing.visible = false
 	elif approach_station() != &"":
-		if objectives.approach(approach_station())["practice_only"]:
-			approach_enter(true)
-		else:
-			_e_down = true
-			_e_hold = 0.0
+		approach_enter(bool(objectives.approach(approach_station())["practice_only"]))
 	else:
 		interact()
 
@@ -380,12 +366,14 @@ func approach_station() -> StringName:
 	return &""
 
 
-## The approach card's E (scored, or practice with no tries left) / Hold E (practice). Only the Hill is built here.
+## The approach card's E (scored, or practice with no tries left) / P (practice). Only the Hill is built here.
 func approach_enter(practice: bool) -> bool:
 	var id := approach_station()
 	if id == &"":
 		return false
 	if id != STATION:
+		if router.is_valid():
+			return router.call(id, practice)
 		toast("%s isn't in this build - the Hill is (6)." % CombineObjectives.row_def(id)["name"])
 		return false
 	enter_station(practice or day.tries_left(STATION) <= 0)
@@ -402,10 +390,29 @@ func enter_station(practice: bool, step_in := true) -> void:
 		var into := -CombineStations.inward(e)
 		teleport(e + into * 2.2, atan2(-into.x, -into.y))
 	facility.set_door(STATION, true, not manual)
-	body.lock_movement = true
 	body.velocity = Vector3.ZERO
+	if objectives.completed(STATION):
+		redo_at_mark()
+		return
+	body.lock_movement = true
 	_beat_t = 0.0
 	mode = Mode.BEAT
+
+
+## Back in for another go after a scored try: rifle in hand on the start mark facing ring A, ready for E (not back to
+## the rack).
+func redo_at_mark() -> void:
+	_rack_arming = true
+	_rack_swapped = false
+	var rack := anchor2("arms_rack")
+	_rack_to = Vector3(rack.x, 0, rack.y)
+	_swap_rack_rifle()
+	objectives.tick(&"rifle")
+	var m := anchor2("start_mark")
+	var a := CombineHillRep.ring_a() - m
+	teleport(m, atan2(-a.x, -a.y))
+	body.lock_movement = false
+	mode = Mode.ROAM
 
 
 func finish_station() -> void:
@@ -858,7 +865,7 @@ func _update_hud(delta: float) -> void:
 	hud.string_label.text = lines[2]
 	hill_hud.set_state(hill_state())
 	var at := approach_station()
-	hud.show_approach(objectives.approach(at) if at != &"" else {}, _e_hold / HOLD_SECS if _e_down else 0.0)
+	hud.show_approach(objectives.approach(at) if at != &"" else {}, 0.0)
 	hud.markers.set_markers(marker_list())
 	var me := _feet()
 	if body.camera != null and body.camera.is_inside_tree():

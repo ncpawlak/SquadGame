@@ -38,6 +38,7 @@ func _init() -> void:
 	await _frames(3)
 	await _hub(app.screen)
 	await _player_mode(app)
+	await _free_agency(app)
 	print("nav audit: %d screens, %d nav buttons checked, %d violations" % [screens, seen, bad.size()])
 	for b in bad:
 		print("  VIOLATION  ", b)
@@ -68,6 +69,9 @@ func _front_end(app) -> void:
 	app.show_team_select()
 	await _frames()
 	_audit("team select", app)
+	app.show_career_start()
+	await _frames()
+	_audit("career start", app)
 	app.show_player_create()
 	await _frames()
 	_audit("player create", app)
@@ -165,11 +169,8 @@ func _player_mode(app) -> void:
 	app.show_draft_night()
 	await _frames()
 	_audit("career draft night", app)
-	if season.player_draft_state == PlayerDraft.STATE_OFFERS:
-		app._after_draft_night()
-		await _frames()
-		_audit("career undrafted offers", app)
-		PlayerDraft.sign_undrafted(season, PlayerDraft.undrafted_offers(season)[0])
+	if PlayerFreeAgency.is_free_agent(season):
+		PlayerFreeAgency.sign_best(season)
 	app.show_player_landing()
 	await _frames()
 	_audit("career landing", app)
@@ -209,6 +210,49 @@ func _player_mode(app) -> void:
 
 
 ## Walks the live tree under `scope` and checks every visible navigation button on this screen.
+## Undrafted: the free agency hub, an offer, and the Career Over screen.
+func _free_agency(app) -> void:
+	var season := Season.new_franchise(8082)
+	var heads: Array = FaceSpec.db()["heads"].keys()
+	heads.sort()
+	season.player_mode = true
+	season.player_archetype = &"sniper"
+	season.player = PlayerCareer.create_soldier(season.league.next_soldier_id, "Ada", "Stone", "Zzyzx", heads[2], 3, &"sniper", 19)
+	season.league.next_soldier_id += 1
+	season.player_combine = Combine.make(&"sniper", 19)
+	for g in Combine.DRILL_ORDER:
+		var sc := {}
+		for t in Combine.drill_tasks(g):
+			sc[t["stat"]] = 0.0
+		season.player_combine.record_try(g, sc)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9
+	season.player_combine.finalize(season.player, rng)
+	season.player_combine_done = true
+	PlayerDraft.begin(season)
+	PlayerDraft.run(season)
+	if not PlayerFreeAgency.is_free_agent(season):
+		push_error("nav_audit: a floor combine should go undrafted")
+		return
+	app.season = season
+	app.show_free_agency()
+	await _frames()
+	_audit("career free agency", app)
+	season.player_fa["interest"][season.league.teams[3].abbrev] = PlayerFreeAgency.OFFER_AT
+	PlayerFreeAgency._make_offers(season)
+	app.show_free_agency()
+	await _frames()
+	var o: Dictionary = season.player_fa["offers"][0]
+	app.screen.add_child(FreeAgentPages.offer(season, o, func(): pass, func(): pass))
+	await _frames()
+	_audit("career free agency offer", app)
+	season.player_fa["offers"] = []
+	PlayerFreeAgency._career_over(season)
+	app.show_free_agency()
+	await _frames()
+	_audit("career over", app)
+
+
 func _audit(name: String, scope: Node) -> void:
 	screens += 1
 	var stack: Array = [scope]

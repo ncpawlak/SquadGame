@@ -4,7 +4,7 @@ extends Node3D
 ## the shoulder (PilotBody). Built on the Range slice's flow (approach card, sealed doors, the coach's briefing, arms
 ## rack, x/3 checklist, scout card, Esc pause / Abort rep, jumbotron).
 ## Run: godot --path . res://scenes/fps/combine/combine_shoot_house_slice.tscn
-##   At the Shoot House entry the approach card offers E Enter (a scored try) or Hold E Practice. The doors seal, the
+##   At the Shoot House entry the approach card offers E Enter (a scored try) or P Practice. The doors seal, the
 ##   coach briefs you; E at the arms rack picks up a rifle. On the glowing mark press E: the try is spent and room 1
 ##   goes live. Five plywood rooms in a ring around the scout catwalk, each door opening as its room clears:
 ##     R1-R2 AWARENESS   pop-ups in corners, behind furniture and one behind you: time, accuracy, time-to-spot.
@@ -23,7 +23,6 @@ const STATION := &"shoot_house"
 const RACK_REACH := 3.2
 const MARK_REACH := 1.2
 const APPROACH_REACH := 3.0
-const HOLD_SECS := 0.6
 const BEAT_SECS := 0.8
 const RACK_CLIP := CombineRangeSlice.RACK_CLIP
 const RACK_CLIP_LEN := CombineRangeSlice.RACK_CLIP_LEN
@@ -74,6 +73,7 @@ var soldier: Soldier
 var facility: CombineFacility
 var body: PilotBody
 var day: CombineDay
+var router: Callable   # the career Combine Center: router.call(id, practice) runs a station this scene doesn't
 var rep: CombineShootHouseRep
 var card: ScoutCard
 var props: CombineShootHouseProps
@@ -90,8 +90,6 @@ var rounds_taken := 0
 ## R4 pressure, 0..1 (see PRESSURE_RAMP).
 var pressure := 0.0
 var _beat_t := 0.0
-var _e_down := false
-var _e_hold := 0.0
 var _hud_sig := ""
 var _rack_t := 0.0
 var _rack_arming := false
@@ -114,7 +112,8 @@ func _ready() -> void:
 	CombineFacility.add_environment(self)
 	facility = CombineFacility.create(false, false, spawn_npcs)
 	add_child(facility)
-	day = CombineDay.make(Combine.make(&"marksman", soldier.age), seed_value, _player_name(), 12)
+	if day == null:
+		day = CombineDay.make(Combine.make(&"marksman", soldier.age), seed_value, _player_name(), 12)
 	objectives = CombineObjectives.new(day)
 	objectives.track(STATION)
 	props = CombineShootHouseProps.new()
@@ -152,11 +151,6 @@ func tick(delta: float) -> void:
 	if paused:
 		_update_hud(0.0)
 		return
-	if _e_down:
-		_e_hold += delta
-		if _e_hold >= HOLD_SECS:
-			_e_down = false
-			approach_enter(true)
 	if body != null and not body.self_driven:
 		body.step(delta)
 		body.drive_actor()
@@ -261,16 +255,11 @@ func current_room() -> int:
 
 
 func _roam() -> void:
-	if objectives.active == &"" and walked_in():
-		enter_station(day.tries_left(STATION) <= 0, false)
-	elif body.armed and in_concourse():
+	if objectives.active == &"":
+		CombineRangeSlice.hold_at_gates(self)
+	if body.armed and in_concourse():
 		body.set_armed(false)
 		toast("Rifle checked back in - shoot house rifles stay in the house.")
-
-
-func walked_in() -> bool:
-	var e := anchor2("entry_gate")
-	return pos2().distance_to(e) < 2.5 and (pos2() - e).dot(CombineStations.inward(e)) < -0.4
 
 
 # --- Racks (they run along z against the side walls) ------------------------------------------------------
@@ -345,14 +334,15 @@ func finish_rack() -> void:
 # --- Input -------------------------------------------------------------------------------------------------
 
 func _input(event: InputEvent) -> void:
+	if InputMap.has_action(&"combine_practice") and event.is_action_pressed(&"combine_practice") \
+			and not paused and approach_station() != &"":
+		hud.briefing.visible = false
+		approach_enter(true)   # P (pad Y): practice. E is always the scored try.
+		get_viewport().set_input_as_handled()
+		return
 	if not (event is InputEventKey) or event.echo:
 		return
 	var key := (event as InputEventKey).physical_keycode
-	if key == KEY_E and not event.pressed:
-		if _e_down:
-			_e_down = false
-			approach_enter(false)
-		return
 	if not event.pressed:
 		return
 	var used := false
@@ -375,11 +365,7 @@ func _on_interact() -> void:
 	if hud.briefing.visible:
 		hud.briefing.visible = false
 	elif approach_station() != &"":
-		if objectives.approach(approach_station())["practice_only"]:
-			approach_enter(true)
-		else:
-			_e_down = true
-			_e_hold = 0.0
+		approach_enter(bool(objectives.approach(approach_station())["practice_only"]))
 	else:
 		interact()
 
@@ -418,6 +404,8 @@ func approach_enter(practice: bool) -> bool:
 	if id == &"":
 		return false
 	if id != STATION:
+		if router.is_valid():
+			return router.call(id, practice)
 		toast("%s opens in a later build." % CombineObjectives.row_def(id)["name"])
 		return false
 	enter_station(practice or day.tries_left(STATION) <= 0)
@@ -436,10 +424,26 @@ func enter_station(practice: bool, step_in := true) -> void:
 		teleport(e + into * 2.2, atan2(-into.x, -into.y))
 	props.reset()
 	facility.set_door(STATION, true, not manual)
-	body.lock_movement = true
 	body.velocity = Vector3.ZERO
+	if objectives.completed(STATION):
+		redo_at_mark()
+		return
+	body.lock_movement = true
 	_beat_t = 0.0
 	mode = Mode.BEAT
+
+
+## Back in for another go after a scored try: rifle in hand on the room 1 mark, ready for E (not back to the rack).
+func redo_at_mark() -> void:
+	_rack_arming = true
+	_rack_swapped = false
+	var rack := anchor2("arms_rack")
+	_rack_to = Vector3(rack.x, 0, rack.y)
+	_swap_rack_rifle()
+	objectives.tick(&"rifle")
+	teleport(anchor2("start_mark"), PI)
+	body.lock_movement = false
+	mode = Mode.ROAM
 
 
 func finish_station() -> void:
@@ -842,7 +846,7 @@ func _update_hud(delta: float) -> void:
 		house_hud.show_radio("")
 		house_hud.update_chevrons(null, [])
 	var at := approach_station()
-	hud.show_approach(objectives.approach(at) if at != &"" else {}, _e_hold / HOLD_SECS if _e_down else 0.0)
+	hud.show_approach(objectives.approach(at) if at != &"" else {}, 0.0)
 	hud.markers.set_markers(marker_list())
 	var me := body.global_position if body.is_inside_tree() else body.position
 	if body.camera != null and body.camera.is_inside_tree():

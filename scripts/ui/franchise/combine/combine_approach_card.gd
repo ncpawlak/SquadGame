@@ -2,8 +2,8 @@ class_name CombineApproachCard
 extends PanelContainer
 ## Combine 2.0 approach card (mockup 6b): shown near a station's entry. The station's number and name, a COMPLETED
 ## badge once a scored try is spent, its tasks, a table of the tries so far (one score per task, the best starred) and
-## the way in: "E Enter - uses try n of 3" and "Hold E Practice (unscored)"; with no tries left only practice.
-##   card.show_card(objectives.approach(&"range")); card.hold = 0.4   # 0..1 hold-E progress
+## the way in: "E Enter - uses try n of 3" and "P Practice (unscored)"; with no tries left only practice.
+##   card.show_card(objectives.approach(&"range")); card.hold = 0.4   # 0..1 progress bar (unused: P is practice)
 
 const WIDTH := 460.0
 
@@ -64,7 +64,7 @@ func show_card(d: Dictionary) -> void:
 	var foot := HBoxContainer.new()
 	foot.add_theme_constant_override("separation", 18)
 	var practice_only: bool = d.get("practice_only", false)
-	practice_prompt = CombineHudKit.prompt("E" if practice_only else "Hold E", "Practice (unscored)",
+	practice_prompt = CombineHudKit.prompt("E" if practice_only else "P", "Practice (unscored)",
 		Color(0.85, 0.88, 0.92), 14)
 	foot.add_child(practice_prompt)
 	var gap := Control.new()

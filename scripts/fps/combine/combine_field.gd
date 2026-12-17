@@ -50,7 +50,7 @@ func _make_npc(p: Prospect, rng: RandomNumberGenerator) -> Dictionary:
 	var a: Dictionary = archs[rng.randi_range(0, archs.size() - 1)] if not archs.is_empty() else {}
 	var arch := StringName(a.get("id", ""))
 	var ceils := Archetypes.ceilings(arch, clampi(p.soldier.age, Archetypes.AGE_MIN, Archetypes.AGE_MAX))
-	var order: Array = CombineScoring.STATION_ORDER.duplicate()
+	var order: Array = CombineDay.BOARD_ORDER.duplicate()
 	for i in range(order.size() - 1, 0, -1):
 		var j := rng.randi_range(0, i)
 		var t: Variant = order[i]
@@ -64,13 +64,14 @@ func _make_npc(p: Prospect, rng: RandomNumberGenerator) -> Dictionary:
 	}
 
 
-## station -> 0..100: per task the best of 1-3 noisy reps around the score the rating implies, averaged per station.
+## Board station (CombineDay.BOARD_ORDER) -> 0..100: per task the best of 1-3 noisy reps around the score the rating
+## implies, averaged per station.
 static func npc_station_scores(ratings: Dictionary, ceilings: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
 	var out := {}
-	for station in CombineScoring.STATION_ORDER:
+	for station in CombineDay.BOARD_ORDER:
 		var tries := rng.randi_range(1, Combine.TRIES)
 		var total := 0.0
-		var tasks := CombineScoring.station_tasks(station)
+		var tasks := CombineDay.board_tasks(station)
 		for t in tasks:
 			var stat: StringName = t["stat"]
 			var s := score_for_rating(int(ratings.get(stat, Archetypes.FLOOR)), int(ceilings.get(stat, Archetypes.BASE_CEILING)))
@@ -104,7 +105,7 @@ func round_for_value(value: float) -> int:
 
 ## How many stations an NPC has finished by `progress` (0 = doors open, 1 = end of day).
 static func stations_done(npc: Dictionary, progress: float) -> int:
-	return clampi(floori(clampf(progress, 0.0, 1.0) * float(CombineScoring.STATION_ORDER.size()) + float(npc["offset"])), 0, CombineScoring.STATION_ORDER.size())
+	return clampi(floori(clampf(progress, 0.0, 1.0) * float(CombineDay.BOARD_ORDER.size()) + float(npc["offset"])), 0, CombineDay.BOARD_ORDER.size())
 
 
 ## station -> score for the stations an NPC has posted by `progress`.

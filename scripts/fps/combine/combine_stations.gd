@@ -14,7 +14,8 @@ extends RefCounted
 ##   id, number, title, group, rifle, floor (Color), area (Rect2 in x/z), entry, exit (Vector2),
 ##   loop (Array of Vector2), tasks (anchor names the loop visits in order), anchors ({name: Vector2/Vector3}),
 ##   walls, boxes, marks, labels, rings, mounds, npc (NPC anchors), shot ({eye, look} screenshot camera),
-##   extra_gaps (openings in the perimeter besides the gates).
+##   extra_gaps (openings in the perimeter besides the gates), paths (worn dirt strips, no collision:
+##   {points, width, smooth, alpha}).
 
 const CONCOURSE_HALF := 20.0
 const GATE_WIDTH := 3.0
@@ -436,7 +437,8 @@ static func _gauntlet() -> Dictionary:
 		{"points": weave, "width": 1.3, "smooth": true},
 		{"points": [Vector2(82, -22), Vector2(77, -14), Vector2(69, -12)], "width": 1.2, "alpha": 0.7, "smooth": true},
 		{"points": [Vector2(68.5, -12), Vector2(45.5, -12)], "width": 1.6},
-		{"points": [Vector2(46, -12), Vector2(40, -8.5), Vector2(34, -6), Vector2(20, -6)], "width": 1.2, "alpha": 0.7, "smooth": true},
+		# The walk out: full-strength and wide from the sled finish to the exit door so it reads at a glance.
+		{"points": [Vector2(46, -12), Vector2(40, -8.5), Vector2(34, -6), Vector2(20, -6)], "width": 2.0, "smooth": true},
 	]
 	var npc: Array = [
 		_npc(Vector2(72, -59), ROLE_STANDING_SCOUT, Vector2(72, dash_z), {"station": "gauntlet", "activity": "stopwatch"}),
@@ -599,6 +601,12 @@ static func _hill() -> Dictionary:
 		npc.append(_npc(Vector2(x, dead.y + 6.0), ROLE_OPFOR_OUT, Vector2(x, dead.y),
 			{"station": "hill", "dead_zone": dead, "walk_m": 6.0}))
 	var marks: Array = [_mark(dead, Vector2(12, 8), Color(0.3, 0.3, 0.32))]
+	# The worn dirt walk out from B: west along the south fence, round the end of the lane wall and up the return
+	# lane past the return rack to the exit door.
+	var paths: Array = [
+		{"points": [b, Vector2(64, 66.5), Vector2(52, 68), Vector2(30, 68.5), Vector2(24, 65), Vector2(24, 22),
+			Vector2(22.6, 16.5), Vector2(20, 15)], "width": 2.0, "smooth": true},
+	]
 	return {
 		"id": &"hill", "number": 6, "title": "HILL", "group": &"objective", "rifle": true,
 		"floor": C_TURF, "area": area, "entry": anchors["entry_gate"], "exit": anchors["exit_gate"],
@@ -606,7 +614,7 @@ static func _hill() -> Dictionary:
 			Vector2(20, 15)],
 		"tasks": ["attack_lane", "hill_ring_a", "hill_ring_b", "return_lane"],
 		"anchors": anchors, "walls": walls, "boxes": boxes, "marks": marks, "labels": [], "npc": npc,
-		"rings": rings, "mounds": [HILL_BERM],
+		"rings": rings, "mounds": [HILL_BERM], "paths": paths,
 		"shot": {"eye": Vector3(96, 26, 84), "look": Vector3(52, 0, 34)},
 	}
 

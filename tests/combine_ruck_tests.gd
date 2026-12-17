@@ -135,13 +135,26 @@ func test_ruck_has_its_own_tries() -> void:
 	check(reps.size() == 1 and reps[0]["stat"] == Stats.ENDURANCE, "one ENDURANCE rep")
 	check(day.tries_left(&"ruck") == Combine.TRIES - 1, "a ruck try used")
 	check(day.tries_left(&"gauntlet") == Combine.TRIES, "a ruck lap doesn't use up a Gauntlet try")
-	check(day.station_score(&"gauntlet") >= 0.0, "the ruck's score feeds the Gauntlet")
+	check(day.station_score(&"ruck") >= 0.0, "the lap posts a Ruck score")
+	check(day.station_score(&"gauntlet") == -1.0, "a lap posts no Gauntlet score")
 	day.begin_rep(&"gauntlet")
 	day.forfeit_rep(&"gauntlet")
 	check(day.tries_left(&"ruck") == Combine.TRIES - 1, "a Gauntlet try doesn't use up a ruck try")
 	check(day.tries_left(&"gauntlet") == Combine.TRIES - 1, "the Gauntlet's own try is spent")
 	day.record_rep(&"ruck", {&"ruck": {"dist": 676.0, "secs": 110.0, "lap": 676.0}}, true)
 	check(day.tries_left(&"ruck") == Combine.TRIES - 1, "practice uses no try")
+
+
+func test_ruck_is_its_own_board_station() -> void:
+	var day := _day()
+	day.record_rep(&"ruck", {&"ruck": {"dist": 676.0, "secs": 110.0, "lap": 676.0}})
+	day.record_rep(&"gauntlet", {&"dash": {"secs": 5.5}})
+	var expect := CombineScoring.to_100(float(day.combine.best[Stats.SPEED]) / 3.0)
+	check(is_equal_approx(day.station_score(&"gauntlet"), expect),
+		"the Gauntlet is its dash, cones and sled only: %s vs %s" % [day.station_score(&"gauntlet"), expect])
+	var per: Dictionary = day.player_row()["per_station"]
+	check(per.has(&"ruck") and per.has(&"gauntlet") and per.size() == 2, "ruck and Gauntlet are separate columns: %s" % [per])
+	check(CombineBoard.columns_for([day.player_row()]).has(&"ruck"), "the board shows a RUCK column")
 
 
 func test_outer_wall() -> void:
