@@ -8,7 +8,7 @@ extends StaticBody3D
 
 var owner_id := -1
 var team := -1
-var region: StringName = BodyRegions.CHEST
+var region: StringName = HitRegions.CHEST
 var radius := 0.15
 var skel: Skeleton3D
 var b0 := -1
@@ -28,11 +28,11 @@ func _init() -> void:
 
 
 func mult() -> float:
-	return BodyRegions.mult(region)
+	return HitRegions.mult(region)
 
 
 func is_head() -> bool:
-	return region == BodyRegions.HEAD
+	return region == HitRegions.HEAD
 
 
 ## A round of `shooter_team` would hit a teammate here.

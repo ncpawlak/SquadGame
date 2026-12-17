@@ -1,4 +1,4 @@
-class_name BodyRegions
+class_name HitRegions
 extends RefCounted
 ## Where a round lands on a body and what that is worth. One table for every live-fire surface.
 ## A head hit is the rifle's headshot (FpsWeapon already doubles it); the rest scale the rifle's body damage.

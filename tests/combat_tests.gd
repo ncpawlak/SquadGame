@@ -77,7 +77,7 @@ func _wall(size: Vector3, pos: Vector3, kind: StringName = &"") -> StaticBody3D:
 	return _keep(b) as StaticBody3D
 
 
-func _box(centre: Vector3, r: float, h: float, team := 1, region: StringName = BodyRegions.CHEST) -> Dummy:
+func _box(centre: Vector3, r: float, h: float, team := 1, region: StringName = HitRegions.CHEST) -> Dummy:
 	var d := Dummy.new()
 	d.team = team
 	d.region = region
@@ -113,7 +113,7 @@ func test_round_takes_time_to_land() -> void:
 
 func test_no_tunnelling_through_a_thin_limb() -> void:
 	var pool := _pool()
-	var d := _box(Vector3(0, 1, -40), 0.045, 0.3, 1, BodyRegions.ARM)
+	var d := _box(Vector3(0, 1, -40), 0.045, 0.3, 1, HitRegions.ARM)
 	await physics_frame
 	var out := _shot(pool, Vector3(0, 1, 0), Vector3(0, 1, -40))
 	pool.step(0.5)   # a whole 150 m in one step: the sweep still sees a 9 cm forearm
@@ -126,14 +126,14 @@ func test_elbow_past_the_wall_gets_shot() -> void:
 	var pool := _pool()
 	_wall(Vector3(2, 2, 0.4), Vector3(0, 1, -20))          # wall spanning x -1..1
 	var torso := _box(Vector3(0, 1, -21), 0.2, 1.0)         # hidden behind it
-	var elbow := _box(Vector3(1.12, 1.2, -21), 0.06, 0.3, 1, BodyRegions.ARM)   # sticking out past the edge
+	var elbow := _box(Vector3(1.12, 1.2, -21), 0.06, 0.3, 1, HitRegions.ARM)   # sticking out past the edge
 	await physics_frame
 	var at_torso := _shot(pool, Vector3(0, 1, 0), Vector3(0, 1, -21))
 	var at_elbow := _shot(pool, Vector3(1.12, 1.2, 0), Vector3(1.12, 1.2, -21))
 	_fly(pool, 1.0 / 30.0, 10)
 	check(at_torso.size() == 1 and at_torso[0]["collider"] != torso, "the wall stops the round at the torso")
 	check(at_elbow.size() == 1 and at_elbow[0]["collider"] == elbow, "the exposed elbow is hit")
-	check(is_equal_approx(elbow.mult(), BodyRegions.mult(BodyRegions.ARM)), "an arm hit carries the limb multiplier")
+	check(is_equal_approx(elbow.mult(), HitRegions.mult(HitRegions.ARM)), "an arm hit carries the limb multiplier")
 
 
 func test_hedge_lets_a_round_through_a_wall_does_not() -> void:
@@ -278,7 +278,7 @@ func test_recoil_walk_climbs_by_sway() -> void:
 func test_aim_point_is_what_he_can_see() -> void:
 	_wall(Vector3(2, 2, 0.4), Vector3(0, 1, -20))
 	var torso := _box(Vector3(0, 1, -21), 0.2, 1.0)
-	var elbow := _box(Vector3(1.12, 1.2, -21), 0.06, 0.3, 1, BodyRegions.ARM)
+	var elbow := _box(Vector3(1.12, 1.2, -21), 0.06, 0.3, 1, HitRegions.ARM)
 	_box(Vector3(3, 1, -10), 0.25, 1.8, 0)   # a teammate between him and the next man
 	var foe := _box(Vector3(3, 1, -21), 0.25, 1.8)
 	await physics_frame
