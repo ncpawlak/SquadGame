@@ -29,20 +29,21 @@ func _step(m: GltfSoldierModel, secs: float) -> void:
 		await process_frame
 
 
-## The Combine Center clips (tools/combine_clips.json, added with --add-clips): every entry and alias is in the scene,
-## empty-handed, loops or plays once as listed, loops and stripped one-shots stay in place, slices are cut to length and
+## The Combine Center clips (tools/combine_clips.json) and the combat clips (tools/combat_clips.json), added with
+## --add-clips: every entry and alias is in the scene, empty-handed unless "armed", loops or plays once as listed, loops and stripped one-shots stay in place, slices are cut to length and
 ## the 8-way jog set moves the way it is named.
 func _combine_clips(anim: AnimationPlayer, skel: Skeleton3D) -> void:
 	var hips := NodePath("%s:mixamorig_Hips" % anim.get_node(anim.root_node).get_path_to(skel))
 	var entries: Array = JSON.parse_string(FileAccess.get_file_as_string("res://tools/combine_clips.json"))
+	entries.append_array(JSON.parse_string(FileAccess.get_file_as_string("res://tools/combat_clips.json")))
 	for e: Dictionary in entries:
 		for n in [e.name] + e.get("alias", []):
 			var a := anim.get_animation(n)
 			if a == null:
-				_check(false, "combine clip %s" % n)
+				_check(false, "clip %s" % n)
 				continue
-			_check(a.get_meta("unarmed", false) and (a.loop_mode != Animation.LOOP_NONE) == e.loop,
-					"combine clip %s: empty hands, %s" % [n, "loops" if e.loop else "once"])
+			_check(a.get_meta("unarmed", false) == not e.get("armed", false) and (a.loop_mode != Animation.LOOP_NONE) == e.loop,
+					"clip %s: %s, %s" % [n, "armed" if e.get("armed", false) else "empty hands", "loops" if e.loop else "once"])
 			var t := a.find_track(hips, Animation.TYPE_POSITION_3D)
 			if (e.loop or e.get("strip", false)) and t >= 0:
 				var d: Vector3 = a.position_track_interpolate(t, a.length) - a.position_track_interpolate(t, 0.0)
@@ -70,7 +71,7 @@ func _run() -> void:
 	_check(tris >= 36000, "full-resolution mesh kept (%d tris)" % tris)
 	_check(RenderingServer.mesh_get_surface(mi.mesh.get_rid(), 0).get("lods", []).size() == 0, "no generated LODs")
 	var anim: AnimationPlayer = rig.find_children("*", "AnimationPlayer", true, false)[0]
-	_check(anim.get_animation_list().size() == 136, "136 clips (got %d)" % anim.get_animation_list().size())
+	_check(anim.get_animation_list().size() == 146, "146 clips (got %d)" % anim.get_animation_list().size())
 	_combine_clips(anim, skel)
 	var wu := anim.get_animation(GltfSoldierModel.WALK_UNARMED)
 	_check(wu != null and wu.loop_mode != Animation.LOOP_NONE and float(wu.get_meta("speed", 0.0)) > 0.5,
