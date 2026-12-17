@@ -8,6 +8,7 @@ extends RefCounted
 const DIR := "res://assets/props/meshy"
 const PACK := [
 	{"kind": &"barrier", "id": "barrier_jersey_a", "material": "concrete", "collision": "convex"},
+	{"kind": &"barrier", "id": "barrier_jersey_b", "material": "concrete", "collision": "convex"},
 ]
 
 
