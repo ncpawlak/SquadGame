@@ -229,7 +229,7 @@ func kick() -> void:
 
 
 ## See SoldierModel.begin_death. Starts the authored fall (and, on the High tier, the ragdoll after the stagger).
-func begin_death(shot_local: Vector2, headshot: bool, ragdoll := false) -> void:
+func begin_death(shot_local: Vector2, headshot: bool, ragdoll := false, _region := &"") -> void:
 	_dying = true
 	_dt = 0.0
 	_d_dir = shot_local.normalized() if shot_local.length() > 0.01 else Vector2(0, 1)

@@ -133,11 +133,18 @@ class Hitbox extends CombatHitbox:
 			soldier_id = v
 			owner_id = v
 
-	## His rifle's round (FpsWeapon already doubled a headshot): the region's share of it.
+	## His rifle's round (FpsWeapon already doubled a headshot): the region's share of it, and the bone it hit kicks
+	## away from the rifle (`info.source`).
 	func take_damage(amount: float, info: Dictionary = {}) -> float:
 		var head := is_head() or bool(info.get("headshot", false))
-		mode._hit(soldier_id, amount * (1.0 if head else mult()), head)
+		var src: Variant = info.get("source")
+		var from: Vector3 = (src as Node3D).global_position if src is Node3D and is_instance_valid(src) else Vector3.INF
+		mode._hit(soldier_id, amount * (1.0 if head else mult()), head, region, from, bone())
 		return amount
+
+	## The Mixamo bone the box hangs from ("" without a skeleton).
+	func bone() -> String:
+		return skel.get_bone_name(b0) if skel != null and is_instance_valid(skel) and b0 >= 0 else ""
 
 	## His ratings and how fast he moves, for FpsWeapon's graze (a fast mover at a run takes a little less).
 	func rating_stats() -> Dictionary:

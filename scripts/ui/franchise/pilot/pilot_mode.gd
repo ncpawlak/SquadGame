@@ -449,7 +449,8 @@ func _drive_actor(c: MatchEngine.Combatant) -> void:
 	var hit := c.hp < _prev_hp - 0.01
 	_prev_hp = c.hp
 	var extra := {"id": c.soldier.id, "team": c.team, "hp": c.hp, "max_hp": 100.0, "alive": c.alive,
-		"hit_recently": hit and c.alive, "ground": viewer._ground_kind(c), "ground_depth": viewer.engine.weather.depth_at(c.pos)}
+		"hit_recently": hit and c.alive, "ground": viewer._ground_kind(c), "ground_depth": viewer.engine.weather.depth_at(c.pos),
+		"limp": c.limp < 1.0}
 	if not c.alive:
 		extra["pos"] = c.pos
 		extra["prev_pos"] = c.pos
@@ -499,21 +500,34 @@ func _shot_spread(dist: float, target: Node) -> float:
 	return FpsAbilityFx.spread_mult(pilot.hit_mult(_probe, dist, weapon.is_fresh(), weapon.follow_up))
 
 
-## A bullet of his hit soldier `id`. Lands in the engine now; a kill is shown at once, where the person saw him fall.
-func _hit(id: int, amount: float, head: bool) -> void:
+## A bullet of his (from `from`) hit soldier `id`'s `region` (on `bone`). Lands in the engine now (a leg wound slows him);
+## the hit bone flinches, a big hit plays the hit clip, and a kill is shown at once, where the person saw him fall.
+func _hit(id: int, amount: float, head: bool, region := &"", from := Vector3.INF, bone := "") -> void:
 	var c: MatchEngine.Combatant = viewer._by_id.get(id)
 	if c == null or not c.alive:
 		return
 	var a: SoldierActor = viewer.actors.get(id)
-	if not pilot.land(c, amount * MatchEngine.BULLET_DAMAGE_SCALE, head):
+	var dmg := amount * MatchEngine.BULLET_DAMAGE_SCALE
+	if not pilot.land(c, dmg, head):
 		return
+	var dir := Vector3.ZERO
+	if a != null and from != Vector3.INF:
+		dir = a.position + Vector3(0, 1.2, 0) - from
 	if c.alive:
-		fire.press(id, Shooter.hit_amount(amount * MatchEngine.BULLET_DAMAGE_SCALE))
+		fire.press(id, Shooter.hit_amount(dmg))
+		CombatReactions.wound(c, region)
+		if a != null:
+			if head:
+				a.notify_headshot(dir)
+			else:
+				a.notify_hit(region, dir, CombatReactions.big_hit(region, dmg), bone)
 	hud.hit_marker(head, not c.alive)
 	if c.alive or a == null:
 		return
 	c.pos = Vector2(a.position.x, a.position.z)
 	c.prev_pos = c.pos
 	viewer._consume_events()
+	if from != Vector3.INF:
+		a.notify_kill(Vector2(from.x, from.z), head, region)
 	a.push_snapshot({"id": id, "team": c.team, "pos": c.pos, "prev_pos": c.pos, "hp": 0.0, "alive": false})
 

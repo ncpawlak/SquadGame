@@ -318,12 +318,15 @@ func _land(sc: MatchEngine.Combatant, box: PilotHitboxes.Hitbox, dist: float, fr
 	var r := mode.pilot.land_from(sc, tc, dmg, head)
 	if r < 0:
 		return
+	var dir := box.global_position - from
+	if r == 0:
+		CombatReactions.wound(tc, box.region)
 	if box.soldier_id == mode.pilot.soldier_id:
 		press(box.soldier_id, Shooter.hit_amount(dmg))
 		mode.hud.incoming(Vector2(from.x, from.z), true)
 		mode.hud.flash(minf(1.0, dmg / 30.0))
 		if head and mode.body.actor != null:
-			mode.body.actor.notify_headshot()
+			mode.body.actor.notify_headshot(dir)
 		return
 	if r == 0:
 		press(box.soldier_id, Shooter.hit_amount(dmg))
@@ -332,13 +335,14 @@ func _land(sc: MatchEngine.Combatant, box: PilotHitboxes.Hitbox, dist: float, fr
 		return
 	if r == 0:
 		if head:
-			a.notify_headshot()
+			a.notify_headshot(dir)
 		else:
-			a.notify_hit()
+			a.notify_hit(box.region, dir, CombatReactions.big_hit(box.region, dmg), box.bone())
 		return
 	tc.pos = Vector2(a.position.x, a.position.z)
 	tc.prev_pos = tc.pos
 	vw._consume_events()
+	a.notify_kill(Vector2(from.x, from.z), head, box.region)
 	a.push_snapshot({"id": tc.soldier.id, "team": tc.team, "pos": tc.pos, "prev_pos": tc.pos, "hp": 0.0, "alive": false})
 
 
