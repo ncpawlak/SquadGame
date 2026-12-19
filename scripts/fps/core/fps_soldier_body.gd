@@ -35,7 +35,7 @@ func _init(p_unit: CharacterBody3D, team: int, with_actor := false, kit := {}, s
 	unit = p_unit
 	hidden = p_hidden
 	unit.collision_layer = CombatLayers.BODY
-	unit.collision_mask = CombatLayers.WORLD_SOLID | CombatLayers.BODY
+	unit.collision_mask = CombatLayers.WORLD_SOLID | CombatLayers.BODY | CombatLayers.MOVE_BLOCK
 	if with_actor and use_actor:
 		_make_actor(team, kit, soldier)
 	rig = HitboxRig.new(unit, unit.get_instance_id(), team)

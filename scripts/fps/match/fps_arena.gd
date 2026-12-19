@@ -231,11 +231,17 @@ func _build_prop(p: Dictionary) -> void:
 		_box(self, Vector3(r.size.x, DECAL_H, r.size.y), Vector3(c.x, 0.02 + DECAL_H * 0.5, c.y), col, false)
 		return
 	var h := WALL_H if def["tall"] else (COVER_H if def["cover"] else FENCE_H)
-	# Under Arena3D a textured Meshy model is collided as drawn (PropColliders), else the rect box.
+	# Under Arena3D a prop is collided as drawn (PropColliders: Meshy or ProceduralColliders), else the rect box. A
+	# procedural compound is for rounds only: capsules and bots' sight keep its rect on MOVE_BLOCK (no new walk gaps).
 	var mc := PropColliders.build(kind, r, field.surface, Arena3D.prop_library) if uses_arena3d() else null
 	if mc != null:
 		mc.name = String(kind)
 		nav_region.add_child(mc)
+		if not mc.has_meta(&"procedural_id"):
+			return
+		var mb := _box(nav_region, Vector3(r.size.x, h, r.size.y), Vector3(c.x, h * 0.5, c.y), col, true)
+		mb.name = String(kind) + "_move"
+		mb.collision_layer = CombatLayers.MOVE_BLOCK
 		return
 	var n := _box(nav_region, Vector3(r.size.x, h, r.size.y), Vector3(c.x, h * 0.5, c.y), col, true)
 	n.name = String(kind)

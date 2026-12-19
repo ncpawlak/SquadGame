@@ -14,6 +14,7 @@ var tint := false              ## vertex alpha is a tint mask recoloured by fiel
 var surfaces: Array[String] = []   ## empty = every surface
 var accept := Callable()       ## optional (rect: Rect2, surface: String) -> bool; false = use the procedural prop
 var tri_count := 0
+var norm_xf := Transform3D()   ## how the source mesh was normalised (ProceduralColliders specs are in source coordinates)
 
 
 ## opts: mesh_low, fit (PropSpec.Fit), height, tint, surfaces, accept, pre (Basis applied first, e.g. a -90 degree
@@ -33,6 +34,7 @@ static func from_mesh(p_kind: StringName, p_id: String, src: Mesh, opts := {}) -
 		norm = {"xf": Transform3D(), "size": src.get_aabb().size}
 	else:
 		norm = PropFitter.normalise(src.get_aabb(), opts.get("pre", Basis()), opts.get("auto_long", true))
+	m.norm_xf = norm["xf"]
 	m.mesh = bake(src, norm["xf"])
 	m.size = m.mesh.get_aabb().size
 	var low: Mesh = opts.get("mesh_low", null)

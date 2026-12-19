@@ -8,7 +8,8 @@ extends RefCounted
 ##   convex     the model's convex hull (jersey barrier)
 ##   cylinders  one upright cylinder per drum along the model's long side (drums, drum walls)
 ## The body is tagged with the pack's CombatMaterial (wood lets rounds through, concrete and steel stop them).
-## A prop drawn procedurally (no Meshy model picked) gets null: the caller keeps the rect box.
+## A prop drawn procedurally (no Meshy model picked) gets its ProceduralColliders compound (meta procedural_id), or null
+## without a spec: the caller keeps the rect box.
 
 static var _hulls := {}   # model id -> PackedVector3Array (convex hull points, model space)
 
@@ -22,9 +23,9 @@ static func build(kind: StringName, r: Rect2, surface: String, lib: PropLibrary)
 	if model == null:
 		return null
 	var e := PropsMeshy.info(model.id)
-	if e.is_empty():
-		return null
 	var h := PropFitter.height_for(kind, model.height, pl["L"], pl["rnd"])
+	if e.is_empty():
+		return ProceduralColliders.build(model, pl, h)
 	var body := StaticBody3D.new()
 	body.transform = pl["base"]
 	body.collision_layer = CombatLayers.WORLD_SOLID

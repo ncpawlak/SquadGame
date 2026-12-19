@@ -10,6 +10,8 @@ extends RefCounted
 ##   RAGDOLL      the dead's physical bodies; no round sees them
 ##   BODY         a career / combine soldier's movement capsule: walls and the other capsules stop it, no round sees it
 ##                (his bone hitboxes take the rounds)
+##   MOVE_BLOCK   the sim rect box of a procedural prop whose fitted compound (ProceduralColliders) is what rounds see:
+##                capsules and bots' sight keep the rect, so a gap under a table opens no walk route
 
 const WORLD_SOLID := 1
 const HITBOX := 2
@@ -17,6 +19,7 @@ const SELF := 4
 const WORLD_SOFT := 8
 const RAGDOLL := 16
 const BODY := 32
+const MOVE_BLOCK := 64
 
 ## What a round normally sees: everything solid, soft, and everyone's hitboxes (the shooter's own are excluded by RID).
 const ROUND_MASK := WORLD_SOLID | WORLD_SOFT | HITBOX | SELF
