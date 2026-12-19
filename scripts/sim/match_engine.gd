@@ -408,6 +408,29 @@ static var CQ_BREAK_HP_LOW := 12.0
 static var CQ_BREAK_HP_HIGH := 55.0
 static var CQ_BREAK_TICKS := 4
 static var CQ_BREAK_SPEED_MULT := 0.9
+## 16 Dice calibration (Phase 9: tools/calibrate_dice.gd, tests/dice_calibration_tests.gd). Only the dice read these: a burst
+## rolled here rather than flown in the 3D match (live fire never reads them, and legacy_combat keeps the old dice), fitted so a
+## simulated game plays out like the same game watched fully physical (tempo, hit rate by range, headshot share, hits to kill).
+## DICE_ENGAGE_MULT scales the shot chance; DICE_BAND_HIT the hit roll by range band; DICE_HEAD_MULT the headshot chance and
+## DICE_HEAD_DMG what a headshot does (live: the head region's x2); DICE_DAMAGE_MULT every round's damage. DICE_MODE_* trim the hit
+## roll and shot chance per mode. The DICE_TILT_* dicts (rating -> coefficient) re-weigh a rating's dice effect to its live size, as a
+## factor 1 + coef * (rating - 60) / 100 (neutral at 60): _FIRE the shooter's shot chance, _HIT his hit roll, _DODGE the target's
+## (positive: a higher rating is harder to hit), _HEAD the shooter's headshot chance.
+## Fitted against tests/baselines/live_calibration.json (identity: 1.0 multipliers, empty tilts, DICE_HEAD_DMG 2.2): the old dice
+## hit far too often up close (short band ~30% vs live ~13%), took too few heads (7.5% vs 13-15%) and killed in ~40% fewer rounds;
+## and it overstated grouping, composure, speed, agility, reload and endurance while understating awareness and teamwork.
+static var DICE_ENGAGE_MULT := 1.5
+static var DICE_BAND_HIT := {&"short": 0.46, &"medium": 0.74, &"long": 1.12}
+static var DICE_MODE_HIT := {&"tdm": 1.0, &"koth": 0.755, &"sudden_death": 0.975}
+static var DICE_MODE_ENGAGE := {&"tdm": 0.8, &"koth": 1.0, &"sudden_death": 0.9}
+static var DICE_HEAD_MULT := 1.95
+static var DICE_HEAD_DMG := 2.0
+static var DICE_DAMAGE_MULT := 0.76
+static var DICE_TILT_FIRE := {}
+static var DICE_TILT_HIT := {&"grouping": -0.38, &"short_acc": 0.2, &"long_acc": -0.07, &"sway": -0.06, &"reload": -0.22,
+	&"strength": -0.1, &"endurance": -0.2, &"awareness": 0.25, &"composure": -0.42, &"teamwork": 0.3}
+static var DICE_TILT_DODGE := {&"speed": -0.45, &"agility": -0.2, &"toughness": 0.15}
+static var DICE_TILT_HEAD := {&"grouping": -0.46}
 
 const RANGE_BASE_HIT := {&"short": 0.30, &"medium": 0.20, &"long": 0.11}
 const RANGE_STAT := {&"short": &"short_acc", &"medium": &"medium_acc", &"long": &"long_acc"}
@@ -2712,7 +2735,7 @@ func _act(c: Combatant, allies: Array, enemies: Array) -> void:
 	var band := _band(dist)
 
 	c.soldier.add_usage(Stats.AWARENESS, 0.1)
-	if not (pilot.may_fire(c, target, dist) if pilot != null and pilot.is_live() else _rng.randf() <= shot_chance(c, target, dist)):
+	if not (pilot.may_fire(c, target, dist) if pilot != null and pilot.is_live() else _rng.randf() <= dice_shot_chance(c, target, dist)):
 		return
 
 	_fire(c, allies, enemies, target, band, dist)
@@ -2720,9 +2743,9 @@ func _act(c: Combatant, allies: Array, enemies: Array) -> void:
 		_start_reload(c)
 
 
-## The chance per tick that a soldier standing as he is now gets a burst off at `target` `dist` metres away.
-## Getting a shot off: shooter awareness vs target agility (harder to pin down). Public: the tests read it.
-func shot_chance(c: Combatant, target: Combatant, dist: float) -> float:
+## The chance per tick (unclamped) that a soldier standing as he is now gets a burst off at `target` `dist` metres away.
+## Getting a shot off: shooter awareness vs target agility (harder to pin down).
+func _engage(c: Combatant, target: Combatant, dist: float) -> float:
 	var band := _band(dist)
 	var engage := BASE_ENGAGE * (1.0 + c.behaviour("engage_mod")) \
 		* (1.0 + (c.stat(Stats.AWARENESS) - 60.0) * 0.006 - (target.stat(Stats.AGILITY) - 60.0) * 0.004)
@@ -2743,6 +2766,19 @@ func shot_chance(c: Combatant, target: Combatant, dist: float) -> float:
 		engage *= SUPPRESS_FIRE_MULT
 	if _f_react and (_tick < c.react_until or _tick < c.surprise_until):
 		engage *= REACT_FIRE_MULT
+	return engage
+
+
+## The fire-rate model shared with the career's FpsFight (parity-tested); the dice roll uses dice_shot_chance.
+func shot_chance(c: Combatant, target: Combatant, dist: float) -> float:
+	return clampf(_engage(c, target, dist), 0.01, 0.90)
+
+
+## shot_chance with the Phase 9 dice calibration (DICE_ENGAGE_MULT etc.) applied: what the dice sim actually rolls.
+func dice_shot_chance(c: Combatant, target: Combatant, dist: float) -> float:
+	var engage := _engage(c, target, dist)
+	if not legacy_combat:
+		engage *= DICE_ENGAGE_MULT * DICE_MODE_ENGAGE[_mode] * _dice_tilt(DICE_TILT_FIRE, c)
 	return clampf(engage, 0.01, 0.90)
 
 
@@ -2864,19 +2900,24 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 	var target_pos := target.pos
 	# PLAY's live fire: the rounds fly in the 3D match (MatchPilot.queue_volley) instead of these dice.
 	var live := pilot != null and pilot.queue_volley(c, target, shots, p, p_follow, covered)
+	var d_hit: float = 1.0 if legacy_combat else DICE_BAND_HIT[band] * DICE_MODE_HIT[_mode] \
+			* _dice_tilt(DICE_TILT_HIT, c) / _dice_tilt(DICE_TILT_DODGE, target)
+	var d_dmg := 1.0 if legacy_combat else DICE_DAMAGE_MULT
+	var d_head := 1.0 if legacy_combat else DICE_HEAD_MULT * _dice_tilt(DICE_TILT_HEAD, c)
+	var head_dmg := 2.2 if legacy_combat else DICE_HEAD_DMG
 	for i in (0 if live else shots):
 		if not target.alive:
 			break
-		var hit_p := p if i == 0 else p_follow
+		var hit_p := (p if i == 0 else p_follow) * d_hit
 		if _rng.randf() > hit_p:
 			target.soldier.add_usage(Stats.AGILITY, 0.15)
 			continue
 		hits += 1
 		box["hits"] += 1
-		var dmg := _rng.randf_range(22.0, 30.0) * bullet_scale
-		var headshot := _rng.randf() < (0.06 + c.stat(Stats.GROUPING) * 0.0008 + Abilities.HEADSHOT[c.ab(&"headhunter")]) * bullet_scale
+		var dmg := _rng.randf_range(22.0, 30.0) * bullet_scale * d_dmg
+		var headshot := _rng.randf() < (0.06 + c.stat(Stats.GROUPING) * 0.0008 + Abilities.HEADSHOT[c.ab(&"headhunter")]) * bullet_scale * d_head
 		if headshot:
-			dmg *= 2.2
+			dmg *= head_dmg
 			box["headshots"] += 1
 			any_headshot = true
 		killed = MatchHits.land(self, c, target, allies, enemies, band, dist, dmg, headshot)
@@ -2890,6 +2931,14 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 			target.surprise_until = _tick + target.surprise_ticks
 			target.facing = (c.pos - target.pos).normalized()
 		_seek_cover(target, c)
+
+
+## Dice calibration: one DICE_TILT_* dict's factor for `c`'s ratings (1.0 when the dict is empty).
+func _dice_tilt(tilt: Dictionary, c: Combatant) -> float:
+	var m := 1.0
+	for s: StringName in tilt:
+		m *= 1.0 + float(tilt[s]) * (c.stat(s) - 60.0) / 100.0
+	return maxf(0.1, m)
 
 
 ## A burst's first-bullet hit chance: shooter, target, ranges, movement, cover, mode and ability modifiers (draws no random numbers; it
