@@ -31,6 +31,8 @@ var result: Dictionary = {}
 var seed_value := 1
 ## The rounds in the air (live fire, BulletPool).
 var bullets: BulletPool
+## The brass on the floor for the match (CasingFloor).
+var casings: CasingFloor
 
 var _dmg: Dictionary = {}  # victim id -> {attacker id: damage this life}
 var _dead_for: Dictionary = {}  # bot -> seconds dead
@@ -50,9 +52,13 @@ func start(team_a: Team, team_b: Team, p_map: Node, p_seed := 1) -> void:
 	_cover = map.cover_points()
 	init_box(team_a, team_b)
 	bots = [[], []]
-	bullets = BulletPool.new().with_visual()
+	bullets = BulletPool.new()
 	bullets.name = "Bullets"
+	bullets.tier = LiveFireBudget.tier()
 	add_child(bullets)
+	bullets.with_visual()
+	casings = CasingFloor.new(bullets.tier)
+	add_child(casings)
 	for t in 2:
 		var spawns: Array = map.spawn_positions(t)
 		var i := 0
@@ -64,6 +70,7 @@ func start(team_a: Team, team_b: Team, p_map: Node, p_seed := 1) -> void:
 			bot.setup(s, t, Scheme.SLOT_ROLES.get(slot, Scheme.Role.FLEX))
 			if bot.weapon is FpsWeapon:
 				(bot.weapon as FpsWeapon).projectiles = bullets
+				(bot.weapon as FpsWeapon).fired.connect(func(_r: Dictionary) -> void: casings.shell_from(bot))
 			bot.slot = slot
 			bot.rng.seed = seed_value * 1000 + t * 100 + i
 			bot.global_position = spawns[i % spawns.size()]

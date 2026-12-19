@@ -16,6 +16,12 @@ const EYE_OFFSET := 0.15  ## eyes this far below the top of the capsule
 const WALK_SPEED := 4.4   ## the walk at Speed 50 (m/s); Speed sets the walk and the sprint (FpsRatings)
 const CROUCH_MULT := 0.55
 const JUMP_VELOCITY := 4.6
+## Out of a sprint his rifle comes up this long before it fires (s, at Agility 50; Agility scales it), as in PLAY.
+const SPRINT_TO_FIRE := 0.25
+## How far the crosshair line looks for a wall or a soldier (m).
+const AIM_REACH := 120.0
+## Cover this close to the crosshair point does not count as blocking his barrel (m).
+const BARREL_SLACK := 0.3
 
 @export var mouse_sensitivity: float = 0.0022
 @export var max_health: float = 100.0
@@ -26,6 +32,8 @@ const JUMP_VELOCITY := 4.6
 @export var team_id: int = 0
 
 var soldier: Soldier = null
+## His team's kit {main, trim, base?} for his posed body (the career match sets it before he enters the tree).
+var kit := {}
 var weapon: FpsWeapon
 var health: float = 100.0
 var stamina: float = 100.0
@@ -66,6 +74,11 @@ var _stats: Dictionary = {}
 var body: FpsSoldierBody
 ## Where he has been hit: a leg slows him, an arm sways and kicks his rifle, a head hit shakes his aim (FpsWounds).
 var wounds := FpsWounds.new()
+## His own round pool when nobody handed him one (weapon.projectiles), so his rounds always fly.
+var own_rounds: BulletPool
+var _clock := 0.0
+var _sprint_end := -INF
+var _fire_held := false
 
 
 func _init() -> void:
@@ -81,17 +94,16 @@ func _ready() -> void:
 	health = max_health
 	add_to_group(StringName("fps_team_%d" % team_id))
 	_build()
-	body = FpsSoldierBody.new(self, team_id)
+	# A posed, never-drawn soldier: his bone hitboxes ride its bones, so an elbow past cover can be hit (as PLAY's).
+	body = FpsSoldierBody.new(self, team_id, true, kit, soldier, true)
 	weapon.setup(camera, _stats, self)
 	weapon.infinite_reserve = infinite_reserve
 	weapon.equip(weapon_id)
 	weapon.team = team_id
 	weapon.collision_mask = CombatLayers.ROUND_MASK
 	weapon.exclude = body.exclude()
-	# A hitscan shot reports as it fires; a live round (BulletPool) when it lands.
-	weapon.fired.connect(func(r: Dictionary) -> void:
-		if weapon.projectiles == null:
-			shot_fired.emit(r))
+	weapon.muzzle_source = muzzle_origin
+	# Every round flies (BulletPool) and reports when it lands.
 	weapon.landed.connect(func(r: Dictionary) -> void: shot_fired.emit(r))
 	if capture_mouse:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -240,6 +252,7 @@ func _physics_process(delta: float) -> void:
 		if body != null:
 			body.sync(false, crouching, _capsule.height, Vector3.INF)
 		return
+	_ensure_rounds()
 	var input_dir := Vector2.ZERO
 	var want_sprint := false
 	var want_crouch := false
@@ -249,7 +262,9 @@ func _physics_process(delta: float) -> void:
 		want_sprint = Input.is_action_pressed("fps_sprint")
 		want_crouch = Input.is_action_pressed("fps_crouch")
 		want_jump = Input.is_action_just_pressed("fps_jump")
-		weapon.set_trigger(Input.is_action_pressed("fps_fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
+		_fire_held = Input.is_action_pressed("fps_fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+		want_sprint = want_sprint and not _fire_held   # the trigger ends a sprint, as in PLAY
+		weapon.set_trigger(_fire_held and fire_ready())
 		if Input.is_action_just_pressed("fps_reload") and reload_enabled:
 			if weapon.reloading:
 				weapon.reload_tap()  # a second press during a reload is the active-reload press
@@ -263,6 +278,28 @@ func _physics_process(delta: float) -> void:
 				if i < ids.size():
 					weapon.equip(ids[i])
 	simulate(delta, input_dir, want_sprint, want_crouch, want_jump)
+	if own_rounds != null and weapon.projectiles == own_rounds:
+		own_rounds.step(delta)
+
+
+## His rifle can fire now: not sprinting, and the sprint-to-fire delay (SPRINT_TO_FIRE, Agility scales it) is over.
+func fire_ready() -> bool:
+	return not sprinting and _clock - _sprint_end >= SPRINT_TO_FIRE * lerpf(1.4, 0.6, FpsRatings.norm(_stats, Stats.AGILITY))
+
+
+# Nobody handed his rifle a round pool: he gets his own, so no surface fires hitscan.
+func _ensure_rounds() -> void:
+	if weapon == null or weapon.projectiles != null or not is_inside_tree():
+		return
+	if own_rounds == null:
+		own_rounds = BulletPool.new()
+		own_rounds.name = "Rounds"
+		own_rounds.top_level = true
+		own_rounds.tier = LiveFireBudget.tier()
+		add_child(own_rounds)
+		if DisplayServer.get_name() != "headless":
+			own_rounds.with_visual()
+	weapon.projectiles = own_rounds
 
 
 ## Movement step, separated from input so tests and scripted drills can drive the player.
@@ -273,13 +310,19 @@ func simulate(delta: float, input_dir: Vector2, want_sprint: bool, want_crouch: 
 		want_jump = false
 	_set_crouch(want_crouch, delta)
 	var moving := input_dir.length() > 0.1
-	var can_sprint := want_sprint and moving and not crouching and is_on_floor() and input_dir.y <= 0.1 and not sprint_locked
+	_clock += delta
+	# He can walk through a reload but not sprint until it is done.
+	var can_sprint := want_sprint and moving and not crouching and is_on_floor() and input_dir.y <= 0.1 and not sprint_locked \
+		and not (weapon != null and weapon.reloading)
+	var was_sprinting := sprinting
 	var st := step_stamina(stamina, move, can_sprint and not recovering_stamina, recovering_stamina,
 			_stamina_delay, delta)
 	stamina = st["stamina"]
 	recovering_stamina = st["locked"]
 	_stamina_delay = st["delay"]
 	sprinting = can_sprint and not recovering_stamina
+	if was_sprinting and not sprinting:
+		_sprint_end = _clock
 	var speed: float = move["walk_speed"]
 	if crouching:
 		speed = move["crouch_speed"]
@@ -319,8 +362,70 @@ func simulate(delta: float, input_dir: Vector2, want_sprint: bool, want_crouch: 
 	camera.rotation = Vector3.ZERO
 	wounds.tick(delta)
 	wounds.apply(weapon)
-	if body != null:
-		body.sync(not dead, crouching, _capsule.height, Vector3.INF)
+	_sync_body()
+
+
+# His posed body onto him: his gait, crouch, aim and the locomotion rules (sprinting faces travel).
+func _sync_body() -> void:
+	if body == null:
+		return
+	var look := Vector3.INF
+	if head != null and head.is_inside_tree():
+		look = head.global_position - head.global_basis.z * 20.0
+	var rel := weapon != null and weapon.reloading
+	body.sync(not dead, crouching, _capsule.height, look, _fire_held and not dead, health, max_health, rel, Vector3.INF,
+		false, weapon.reload_total if rel else 0.0, {"sprinting": sprinting, "look_yaw": rotation.y})
+
+
+## His rifle's muzzle on his posed body (his eye when there is none): where his rounds leave.
+func muzzle_origin() -> Vector3:
+	var m := body.muzzle() if body != null else Vector3.INF
+	if m.x < INF:
+		return m
+	return head.global_position if head != null and head.is_inside_tree() else global_position + Vector3(0, STAND_HEIGHT - EYE_OFFSET, 0)
+
+
+## The world point under the crosshair (the camera line, no recoil): the first wall or soldier on it, else AIM_REACH out.
+func crosshair_point() -> Vector3:
+	var h := _crosshair_hit()
+	var src := camera.global_transform
+	return src.origin - src.basis.z * AIM_REACH if h.is_empty() else h["position"]
+
+
+## True when the first thing under the crosshair is a teammate's hitbox (his rounds would stop on him harmlessly).
+func aiming_at_teammate() -> bool:
+	var col: Object = _crosshair_hit().get("collider")
+	return col is CombatHitbox and (col as CombatHitbox).friendly_to(team_id)
+
+
+func _crosshair_hit() -> Dictionary:
+	if not is_inside_tree() or camera == null or not camera.is_inside_tree():
+		return {}
+	var src := camera.global_transform
+	var ex: Array[RID] = body.exclude() if body != null else [get_rid()]
+	var q := PhysicsRayQueryParameters3D.create(src.origin, src.origin - src.basis.z * AIM_REACH,
+		CombatLayers.ROUND_MASK, ex)
+	return get_world_3d().direct_space_state.intersect_ray(q)
+
+
+## True when hard cover sits between his barrel and the crosshair point (his rounds would stop on it); soft cover lets
+## rounds through, so it does not count.
+func barrel_blocked() -> bool:
+	if not is_inside_tree() or dead:
+		return false
+	var from := muzzle_origin()
+	var at := crosshair_point()
+	var reach := from.distance_to(at) - BARREL_SLACK
+	var skip: Array[RID] = body.exclude() if body != null else [get_rid()]
+	var space := get_world_3d().direct_space_state
+	for _i in 4:
+		var h := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, at, CombatLayers.WORLD_SOLID | CombatLayers.WORLD_SOFT, skip))
+		if h.is_empty() or from.distance_to(h["position"]) >= reach:
+			return false
+		if CombatMaterial.pass_share(h["collider"]) <= 0.0:
+			return true
+		skip.append(h["rid"])
+	return false
 
 
 func _set_crouch(want: bool, delta: float) -> void:
@@ -371,6 +476,8 @@ func take_region_damage(amount: float, region: StringName, hit: Dictionary = {})
 	var applied := take_damage(amount, hit)
 	if applied > 0.0 and not dead:
 		wounds.hit(region, applied, max_health)
+	if applied > 0.0 and body != null:
+		body.notify_hit(region, hit, applied, dead)
 	return applied
 
 
@@ -423,5 +530,6 @@ func respawn(at: Vector3 = Vector3.INF) -> void:
 	weapon.refill()
 	wounds.reset()
 	wounds.apply(weapon)
-	if body != null:
-		body.sync(true, crouching, _capsule.height, Vector3.INF)
+	sprinting = false
+	_sprint_end = -INF
+	_sync_body()

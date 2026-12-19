@@ -94,6 +94,11 @@ var body: FpsSoldierBody
 var wounds := FpsWounds.new()
 var _firing_t := 0.0
 var _look := Vector3.INF
+## PLAY's sprint-to-fire delay (PilotBody.SPRINT_TO_FIRE): after a sprint the rifle comes up this long (Agility scales it:
+## 1.4x at 0, 0.6x at 99) before he can fire.
+const SPRINT_TO_FIRE := 0.25
+var _sprint := false
+var _since_sprint := 99.0
 
 
 func setup(p_soldier: Soldier, p_team_id: int, p_role = Scheme.Role.FLEX) -> void:
@@ -218,12 +223,15 @@ func respawn(at: Vector3) -> void:
 	_settle_t = 0.0
 	_set_crouch(false)
 	wounds.reset()
+	_sprint = false
+	_since_sprint = 99.0
 	if weapon is FpsWeapon:
 		wounds.apply(weapon)
 	_sync_body(0.0)
 
 
-## A round on one of his bone hitboxes (HitboxRig): the damage, and the wound it leaves.
+## A round on one of his bone hitboxes (HitboxRig): the damage, the wound it leaves, and his model's reaction to where
+## it hit (the flinch / hit clip, the head snap, or the fall away from the shooter: CombatReactions.react, as in PLAY).
 func take_region_damage(amount: float, region: StringName, hit: Dictionary = {}) -> float:
 	var before := health
 	var was := alive
@@ -232,7 +240,7 @@ func take_region_damage(amount: float, region: StringName, hit: Dictionary = {})
 	if applied > 0.0 and alive:
 		wounds.hit(region, applied, max_health)
 	if applied > 0.0 and body != null and was:
-		body.notify_hit()
+		body.notify_hit(region, hit, applied, not alive)
 	return applied
 
 
@@ -269,9 +277,9 @@ func take_damage(amount: float, hit: Dictionary = {}) -> void:
 	damaged.emit(amount, src)
 	if health <= 0.0:
 		alive = false
-		visible = false
 		if body != null:
-			body.rig.sync(false)   # his hitboxes go with him (he no longer runs physics frames)
+			_sync_body(0.0)   # his hitboxes go with him (he no longer runs physics frames); his model starts its fall
+		visible = body != null and body.actor != null   # a drawn soldier lies where he fell until he respawns
 		process_mode = Node.PROCESS_MODE_DISABLED
 		died.emit(src)
 
@@ -347,10 +355,25 @@ func _physics_process(delta: float) -> void:
 	wounds.tick(delta)
 	if weapon is FpsWeapon:
 		wounds.apply(weapon)
+	var was := _sprint
+	_sprint = sprinting_now()
+	_since_sprint = 0.0 if was and not _sprint else _since_sprint + delta
 	_sync_body(delta)
 
 
-## His model and hitboxes onto him after he moved (looking down his head's line, firing just now).
+## The rifle is up: not sprinting, and past the sprint-to-fire delay since his last sprint (PLAY's rule).
+func fire_ready() -> bool:
+	return not _sprint and _since_sprint >= SPRINT_TO_FIRE * lerpf(1.4, 0.6, FpsRatings.norm(_eff, Stats.AGILITY))
+
+
+## His pace before fatigue and wounds: Speed's sprint (FpsRatings.sprint_speed, as the player's) while he sprints, else
+## his tuned move speed.
+func _gait_speed() -> float:
+	return FpsRatings.sprint_speed(_eff) if _sprint else float(tun["move_speed"])
+
+
+## His model and hitboxes onto him after he moved (looking down his head's line, firing just now). Sprinting, his body
+## runs where he is going and only his head looks along his view (SoldierActor's sprinting / look_yaw).
 func _sync_body(delta: float) -> void:
 	if body == null:
 		return
@@ -359,7 +382,7 @@ func _sync_body(delta: float) -> void:
 	var reloading: bool = weapon is FpsWeapon and (weapon as FpsWeapon).reloading
 	var h := 1.0 if crouched else 1.8
 	body.sync(alive, crouched, h, look, _firing_t > 0.0, health, max_health, reloading, Vector3.INF, false,
-		(weapon as FpsWeapon).reload_total if reloading else 0.0)
+		(weapon as FpsWeapon).reload_total if reloading else 0.0, {"sprinting": _sprint, "look_yaw": rotation.y})
 
 
 ## His pace now: fatigue (pace_mult) and a leg wound.
@@ -453,7 +476,7 @@ func _steer_to(vx: float, vz: float, delta: float) -> void:
 
 
 func _move(delta: float) -> void:
-	var speed: float = tun["move_speed"] * _pace() * (1.15 if state == FpsBotBrain.COVER else 1.0)
+	var speed: float = _gait_speed() * _pace() * (1.15 if state == FpsBotBrain.COVER else 1.0)
 	_nav.target_position = _goal
 	var dest := _goal
 	if not _nav.is_navigation_finished():
@@ -488,7 +511,7 @@ func _aim_and_shoot(delta: float) -> void:
 	var to_t := look_at_pos - _head.global_position
 	var pitch := atan2(to_t.y, Vector2(to_t.x, to_t.z).length())
 	_head.rotation.x = lerp_angle(_head.rotation.x, pitch, minf(1.0, 12.0 * delta))
-	if target == null or _target_seen_t < tun["reaction_s"]:
+	if target == null or _target_seen_t < tun["reaction_s"] or not fire_ready():
 		return
 	var err := deg_to_rad(BASE_AIM_ERROR_DEG * _err_mult())
 	var saved := _head.rotation
@@ -527,9 +550,11 @@ func reset_ai() -> void:
 	_set_crouch(false)
 
 
-## Out of contact and on the move: what the sim calls sprinting (no enemy in sight, not shot at lately).
+## Out of contact and on the move: what the sim calls sprinting (no enemy in sight, not shot at lately), never while he
+## reloads or is spent (PLAY's rule: he can walk a reload, not sprint it).
 func sprinting_now() -> bool:
-	return alive and _last_visible == 0 and _since_damaged > 3.0 and move_fraction_now() > 0.3
+	return alive and _last_visible == 0 and _since_damaged > 3.0 and move_fraction_now() > 0.3 and not sprint_locked \
+		and not (weapon is FpsWeapon and (weapon as FpsWeapon).reloading)
 
 
 ## A Flex who has landed his flank (the Flanker ability's situation).
@@ -765,7 +790,7 @@ func _role_move(delta: float) -> void:
 			velocity.z = move_toward(velocity.z, 0, 25.0 * delta)
 		_stuck_t = 0.0
 	else:
-		var speed: float = tun["move_speed"] * _pace()
+		var speed: float = _gait_speed() * _pace()
 		if brain.posture == FpsRoleBrain.POSTURE_BOUND or brain.posture == FpsRoleBrain.POSTURE_FALLBACK:
 			speed *= 1.15
 		elif target != null and brain.posture != FpsRoleBrain.POSTURE_POINT:
@@ -806,7 +831,7 @@ func _role_aim(delta: float) -> void:
 	var to_t := look_at_pos - _head.global_position
 	var pitch := atan2(to_t.y, Vector2(to_t.x, to_t.z).length())
 	_head.rotation.x = lerp_angle(_head.rotation.x, pitch, minf(1.0, 12.0 * delta))
-	if not has_target or _target_seen_t < tun["reaction_s"]:
+	if not has_target or _target_seen_t < tun["reaction_s"] or not fire_ready():
 		return
 	var pos2 := _pos2()
 	if brain.in_cover(pos2) and not brain.peeking:

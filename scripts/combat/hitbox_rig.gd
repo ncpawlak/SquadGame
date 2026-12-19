@@ -203,6 +203,10 @@ class Box extends CombatHitbox:
 	func is_down() -> bool:
 		return FpsWeapon.is_down(body) if body != null and is_instance_valid(body) else true
 
+	## The Mixamo bone the box hangs from ("" on the mannequin): the hit reaction's limb.
+	func bone() -> String:
+		return skel.get_bone_name(b0) if skel != null and is_instance_valid(skel) and b0 >= 0 else ""
+
 	## His ratings and pace, for FpsWeapon's graze.
 	func rating_stats() -> Dictionary:
 		return body.rating_stats() if body != null and is_instance_valid(body) and body.has_method("rating_stats") else {}

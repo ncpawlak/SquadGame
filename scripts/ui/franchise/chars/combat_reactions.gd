@@ -99,6 +99,32 @@ static func flinch_bone(region: StringName, bone := "") -> String:
 	return bone.trim_prefix("mixamorig_") if bone != "" else String(REGION_BONE.get(region, "Spine2"))
 
 
+## A live round on `a`'s `region` (the first-person surfaces: a career match, the Combine; PLAY does the same in
+## PilotFire): the hit clip and flinch, the head snap, or (`killed`) the death falling away from the shooter. `info` is
+## the round's hit (FpsWeapon: source, origin, position, headshot, hitbox), `damage` what it did.
+static func react(a: SoldierActor, region: StringName, info: Dictionary, damage: float, killed: bool) -> void:
+	if a == null or not is_instance_valid(a):
+		return
+	var from := Vector3.INF
+	var src: Variant = info.get("source")
+	if src is Node3D and is_instance_valid(src):
+		from = (src as Node3D).global_position
+	elif info.get("origin") is Vector3:
+		from = info["origin"]
+	var at: Variant = info.get("position")
+	var to: Vector3 = at if at is Vector3 else a.global_position
+	var dir := to - from if from.x < INF else Vector3.ZERO
+	var head := region == HEAD or bool(info.get("headshot", false))
+	if killed:
+		a.notify_kill(Vector2(from.x, from.z) if from.x < INF else Vector2.INF, head, region)
+	elif head:
+		a.notify_headshot(dir)
+	else:
+		var box: Variant = info.get("hitbox")
+		var bone: String = box.bone() if box is Object and is_instance_valid(box) and (box as Object).has_method(&"bone") else ""
+		a.notify_hit(region, dir, big_hit(region, damage), bone)
+
+
 ## A hit he survives: a leg wound slows `c` (a MatchEngine.Combatant) for the rest of his life, by his Injury rating
 ## (Shooter.limp_rate: a sound body keeps more of his pace; LIMP_RATE without match ratings).
 static func wound(c: Object, region: StringName) -> void:

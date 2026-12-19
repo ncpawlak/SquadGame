@@ -38,6 +38,10 @@ var _last := Vector2.INF
 var _was_alive := true
 var _fired_t := 0.0
 var _hit_t := 0.0
+# The last round on him (take_region_damage): his flinch, or the way he falls, reads it (as a franchise soldier's).
+var _hit_region := &""
+var _hit_info := {}
+var _hit_dmg := 0.0
 
 
 ## A figure for OPFOR `p_id` standing at `at` (world x / z).
@@ -89,7 +93,7 @@ func sync(o: CombineOpfor, player: Vector3, dt: float) -> void:
 	# what pokes out, or all of him flanked or seen from above, takes them. (Switching them off in HIDE made him a ghost.)
 	rig.sync(o.alive, CROUCH_H / STAND_H * HitboxRig.STAND if o.crouched() else HitboxRig.STAND)
 	if o.alive != _was_alive and not o.alive:
-		actor.notify_kill(Vector2(player.x, player.z))
+		actor.notify_kill(Vector2(player.x, player.z), _hit_region == HitRegions.HEAD, _hit_region)
 	if _snap_t > 0.0 and o.alive == _was_alive:
 		_set_ground(Vector2(actor.position.x, actor.position.z))
 		return
@@ -126,9 +130,12 @@ func fired() -> void:
 	_fired_t = 0.25
 
 
-## He took a round that didn't put him down (the flinch).
+## He took a round that didn't put him down: the franchise soldiers' reaction to where it hit (CombatReactions: the
+## hit clip and the bone flinch, or the head snap), standing or crouched.
 func flinch() -> void:
 	_hit_t = 0.3
+	if _hit_region != &"":
+		CombatReactions.react(actor, _hit_region, _hit_info, _hit_dmg, false)
 
 
 func _set_ground(p: Vector2) -> void:
@@ -141,7 +148,10 @@ func is_down() -> bool:
 
 
 ## A round on his `region` box (HitboxRig.Box, already scaled by the region): the hit goes to the rep.
-func take_region_damage(amount: float, region: StringName, _info := {}) -> float:
+func take_region_damage(amount: float, region: StringName, info := {}) -> float:
+	_hit_region = region
+	_hit_info = info
+	_hit_dmg = amount
 	hit.emit(id, amount, region == HitRegions.HEAD)
 	return amount
 

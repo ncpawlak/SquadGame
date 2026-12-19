@@ -18,7 +18,7 @@ const FLOOR_Y := 0.02
 const CASING_LIFE := 7.0   # a replay's casings (not kept) fade after this
 const CASING_MAX_AIR := 4.0   # a kept casing still bouncing after this lies down where it is
 const REST_CHUNK := 1024
-const _REST_BOX := AABB(Vector3(-400, -5, -400), Vector3(800, 10, 800))
+const _REST_BOX := AABB(Vector3(-400, -60, -400), Vector3(800, 120, 800))
 const SCUFF_LIFE := 30.0
 
 ## Off on the Low tier: no dust or scuffs (clear() hides what is left). Casings fly either way.
@@ -47,6 +47,7 @@ var _puf := _Pool.new()
 var _scu := _Pool.new()
 var _cas_mm: MultiMesh
 var _keep := PackedByteArray()   # per airborne casing: lies on the floor for the match once still
+var _floor := PackedFloat32Array()   # per airborne casing: the floor height it lands on (eject)
 var _rest: Array[MultiMesh] = []
 var _rest_mat: StandardMaterial3D
 var _cas_mesh: PrismMesh
@@ -90,6 +91,7 @@ class _Pool extends RefCounted:
 func _init() -> void:
 	_cas.setup(CASINGS)
 	_keep.resize(CASINGS)
+	_floor.resize(CASINGS)
 	_puf.setup(PUFFS)
 	_scu.setup(SCUFFS)
 	_cas_mesh = PrismMesh.new()   # 8 triangles
@@ -144,14 +146,23 @@ func _make(mesh: Mesh, count: int, col: Color, alpha: bool) -> MultiMesh:
 ## A casing leaves the shooter's right side. `from` is the shooter's position on the floor (x, z), `dir` the way he shoots.
 ## `keep`: it lies on the floor for the match once still (a replay's fade instead).
 func casing(from: Vector2, dir: Vector2, rng: RandomNumberGenerator, keep := true) -> void:
-	var d := dir.normalized()
+	eject(Vector3(from.x, 1.25, from.y), Vector3(dir.x, 0.0, dir.y), rng, keep, 0.0)
+
+
+## A casing out of the rifle at `at` (world, the ejection port's height; the first-person surfaces), `dir` the way he
+## shoots, landing on the floor at height `floor_y`.
+func eject(at: Vector3, dir: Vector3, rng: RandomNumberGenerator, keep := true, floor_y := 0.0) -> void:
+	var d := Vector2(dir.x, dir.z).normalized()
+	if d == Vector2.ZERO:
+		d = Vector2(0, -1)
 	var right := Vector3(-d.y, 0.0, d.x)
 	var n := _cas.next
 	if _keep[n] == 1 and _cas.age[n] < _cas.life[n]:
 		_lay_from(n)   # the airborne pool is full: its oldest lies down where it is
 	var i := _cas.take()
 	_keep[i] = 1 if keep else 0
-	_cas.pos[i] = Vector3(from.x, 1.25, from.y) + right * 0.25 + Vector3(d.x, 0, d.y) * 0.3
+	_floor[i] = floor_y
+	_cas.pos[i] = at + right * 0.25 + Vector3(d.x, 0, d.y) * 0.3
 	_cas.vel[i] = right * rng.randf_range(1.6, 2.6) + Vector3(0, rng.randf_range(1.8, 2.8), 0) + Vector3(d.x, 0, d.y) * rng.randf_range(-0.4, 0.5)
 	_cas.rot[i] = Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU)
 	_cas.spin[i] = Vector3(rng.randf_range(-18, 18), rng.randf_range(-18, 18), rng.randf_range(-18, 18))
@@ -223,8 +234,8 @@ func update(delta: float) -> void:
 			_cas.vel[i].y -= 9.8 * delta
 			_cas.pos[i] += _cas.vel[i] * delta
 			_cas.rot[i] += _cas.spin[i] * delta
-			if _cas.pos[i].y <= FLOOR_Y + 0.02:
-				_cas.pos[i].y = FLOOR_Y + 0.02
+			if _cas.pos[i].y <= _floor[i] + FLOOR_Y + 0.02:
+				_cas.pos[i].y = _floor[i] + FLOOR_Y + 0.02
 				if _cas.vel[i].y < -1.2:
 					_cas.vel[i].y = -_cas.vel[i].y * 0.35
 					_cas.vel[i].x *= 0.5
@@ -251,7 +262,7 @@ func update(delta: float) -> void:
 # Airborne casing `i` lies down where it is now, and leaves the airborne pool.
 func _lay_from(i: int) -> void:
 	var p := _cas.pos[i]
-	_lay(Vector3(p.x, FLOOR_Y + 0.02, p.z), _cas.rot[i].y)
+	_lay(Vector3(p.x, _floor[i] + FLOOR_Y + 0.02, p.z), _cas.rot[i].y)
 	_cas.age[i] = _cas.life[i]   # hidden at the next flush
 
 

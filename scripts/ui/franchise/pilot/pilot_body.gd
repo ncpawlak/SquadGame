@@ -112,6 +112,8 @@ var pad := PilotInput.new()
 var aim_on_target := Callable()
 ## His own rounds in flight (use_live_rounds; null: the weapon is hitscan or its owner flies them).
 var live_rounds: BulletPool
+## The brass his live rounds leave on the floor (use_live_rounds).
+var casings: CasingFloor
 var _shot_at := -1.0
 var _shot_end := Vector3.INF
 var _stamina_locked := false
@@ -722,20 +724,32 @@ func _on_fired(result: Dictionary) -> void:
 
 
 ## The Combine's live fire: his rifle's rounds fly in a pool of his own (stepped in step()), and shot_fired reports each
-## when it lands, hit or miss, with the target and region it hit. PLAY gives the weapon its own pool instead.
+## when it lands, hit or miss, with the target and region it hit. PLAY gives the weapon its own pool instead. The pool's
+## LiveFireBudget tier is the build's, and every round fired throws a casing that lies on the floor for the session
+## (casings: a CasingFloor).
 func use_live_rounds(team := 0) -> BulletPool:
 	if live_rounds == null:
 		live_rounds = BulletPool.new()
 		live_rounds.name = "Rounds"
 		live_rounds.top_level = true
+		live_rounds.tier = LiveFireBudget.tier()
 		add_child(live_rounds)
 		if DisplayServer.get_name() != "headless":
 			live_rounds.with_visual()
 		weapon.landed.connect(_on_round_landed)
+		casings = CasingFloor.new(live_rounds.tier)
+		casings.top_level = true
+		add_child(casings)
+		weapon.fired.connect(_on_live_fired)
 	weapon.projectiles = live_rounds
 	weapon.team = team
 	weapon.collision_mask |= CombatLayers.WORLD_SOFT
 	return live_rounds
+
+
+func _on_live_fired(result: Dictionary) -> void:
+	if casings != null and result.get("fired", true):
+		casings.shell(muzzle_origin(), aim_direction(), global_position.y)
 
 
 func _on_round_landed(result: Dictionary) -> void:

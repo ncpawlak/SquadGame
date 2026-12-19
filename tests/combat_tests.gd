@@ -311,7 +311,10 @@ func test_exposed_elbow_takes_an_arm_hit_and_a_wound() -> void:
 	var arm := p.body.rig.aim_point(HitRegions.ARM)
 	check(arm.is_finite(), "his rig has an arm box")
 	var hp := p.health
-	var landed := _rifle_at(pool, arm + Vector3(0, 0, 1.5), arm, 1)
+	# His posed rig holds the rifle, so the arm hangs beside the chest: shoot it from its own side.
+	var out := Vector3(arm.x - p.global_position.x, 0.0, arm.z - p.global_position.z)
+	out = out.normalized() if out.length() > 0.01 else Vector3.RIGHT
+	var landed := _rifle_at(pool, arm + out * 1.5, arm, 1)
 	_fly(pool, 1.0 / 30.0, 10)
 	check(landed.size() == 1 and landed[0].get("region", &"") == HitRegions.ARM and landed[0]["target"] == p,
 		"the round lands on his arm and the result names him (%s)" % [landed])

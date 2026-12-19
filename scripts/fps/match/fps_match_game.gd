@@ -139,7 +139,7 @@ func setup(team_a: Team, team_b: Team, p_seed := 1, p_human: Soldier = null, p_f
 	field.ensure_built()
 	weather = wx
 	crowd = Market.crowd_edge(team_a)
-	live = FpsMatchFire.make(self, team_a, team_b, bool(p_opts.get("arena3d", false)))
+	live = FpsMatchFire.make(self, team_a, team_b, p_opts)
 	var ao := {}
 	if not live.kits.is_empty():
 		ao = {"arena3d": true, "weather": weather, "home": team_a.abbrev, "away": team_b.abbrev,
@@ -231,8 +231,7 @@ func _make_bot(s: Soldier, t: int, slot: StringName, index: int) -> Node3D:
 
 
 func _make_human(s: Soldier, t: int) -> Node3D:
-	var p := FpsPlayer.new()
-	p.team_id = t
+	var p: FpsPlayer = live.dress(FpsPlayer.new(), t, s)
 	add_child(p)
 	p.setup(s)
 	p.damage_gate = func(pl: FpsPlayer) -> bool: return not spawn_protected(pl)
