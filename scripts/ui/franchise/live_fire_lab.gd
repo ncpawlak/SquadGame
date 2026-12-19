@@ -36,6 +36,23 @@ var _rating_btns: Array[Button] = []
 var _saved_stats := {}   # Soldier -> his own stats while an override is on
 
 
+## Settings > Developer > Live-Fire Lab: opens the lab over `app`'s screen as its debug layer.
+static func open(app: Node) -> void:
+	if app.debug_layer:
+		return
+	var lab := LiveFireLab.new()
+	lab.app = app
+	app.debug_layer = lab
+	app.add_child(lab)
+	lab.closed.connect(func() -> void:
+		app.debug_layer = null
+		if app.screen:
+			app.screen.visible = true
+			app.focus_first.call_deferred(app.screen))
+	if app.screen:
+		app.screen.visible = false
+
+
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	if season == null:
