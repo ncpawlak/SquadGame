@@ -413,19 +413,9 @@ func _crosshair_hit() -> Dictionary:
 func barrel_blocked() -> bool:
 	if not is_inside_tree() or dead:
 		return false
-	var from := muzzle_origin()
-	var at := crosshair_point()
-	var reach := from.distance_to(at) - BARREL_SLACK
 	var skip: Array[RID] = body.exclude() if body != null else [get_rid()]
-	var space := get_world_3d().direct_space_state
-	for _i in 4:
-		var h := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, at, CombatLayers.WORLD_SOLID | CombatLayers.WORLD_SOFT, skip))
-		if h.is_empty() or from.distance_to(h["position"]) >= reach:
-			return false
-		if CombatMaterial.pass_share(h["collider"]) <= 0.0:
-			return true
-		skip.append(h["rid"])
-	return false
+	return CombatMaterial.hard_between(get_world_3d().direct_space_state, muzzle_origin(), crosshair_point(),
+		CombatLayers.WORLD_SOLID | CombatLayers.WORLD_SOFT, skip, BARREL_SLACK)
 
 
 func _set_crouch(want: bool, delta: float) -> void:

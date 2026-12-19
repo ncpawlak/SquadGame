@@ -92,6 +92,7 @@ func sync(o: CombineOpfor, player: Vector3, dt: float) -> void:
 	# Always solid while he lives: ducked, his crouched body sits behind the plywood (its bullet stop takes the rounds);
 	# what pokes out, or all of him flanked or seen from above, takes them. (Switching them off in HIDE made him a ghost.)
 	rig.sync(o.alive, CROUCH_H / STAND_H * HitboxRig.STAND if o.crouched() else HitboxRig.STAND)
+	o.muzzle = muzzle_at()
 	if o.alive != _was_alive and not o.alive:
 		actor.notify_kill(Vector2(player.x, player.z), _hit_region == HitRegions.HEAD, _hit_region)
 	if _snap_t > 0.0 and o.alive == _was_alive:
@@ -118,6 +119,12 @@ func sync(o: CombineOpfor, player: Vector3, dt: float) -> void:
 	actor.push_snapshot(snap)
 	_last = o.pos
 	_set_ground(o.pos)
+
+
+## His drawn rifle's muzzle (world; INF before he is in the tree): where his rounds leave (CombineOpfor.shot_from).
+func muzzle_at() -> Vector3:
+	var m: Node3D = actor.model.get_muzzle() if actor.model != null and actor.model.has_method(&"get_muzzle") else null
+	return m.global_position if m != null and m.is_inside_tree() else Vector3.INF
 
 
 ## Up and in the fight as last shown (dead figures lie where they fell).

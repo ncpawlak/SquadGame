@@ -65,6 +65,8 @@ var _burst_t := 0.0
 var _move_fire_t := 0.0
 var _peeks := 0
 var _goal := Vector2.INF
+## His drawn rifle's muzzle (world), set each frame by his figure (CombineOpforFigure); INF without one.
+var muzzle := Vector3.INF
 
 
 func _init(p_id := 0, p_kind := Kind.DEFEND, p_spots: Array = [], first := 0, p_face_from := Vector2.ZERO, seed_v := 0) -> void:
@@ -98,6 +100,12 @@ func crouched() -> bool:
 
 func eye(p := pos) -> Vector3:
 	return Vector3(p.x, CombineStations.ground_height(p.x, p.y) + (EYE_DOWN if crouched() else EYE_UP), p.y)
+
+
+## Where his rounds leave: his rifle's muzzle, his eye when he has no figure. A muzzle behind the plywood has no shot.
+func shot_from() -> Vector3:
+	var e := eye()
+	return muzzle if alive and muzzle.x < INF and muzzle.distance_squared_to(e) < 2.25 else e
 
 
 func is_moving() -> bool:
@@ -149,7 +157,7 @@ func tick(dt: float, player_eye: Vector3, sight: Callable, player_alive := true)
 				_move_fire_t -= dt
 				if _move_fire_t <= 0.0:
 					_move_fire_t = MOVE_FIRE_GAP
-					if bool(sight.call(eye(), player_eye)):
+					if bool(sight.call(shot_from(), player_eye)):
 						ev.append(_round(p2, MOVE_HIT_MULT))
 			var step := RUN_SPEED * dt
 			if pos.distance_to(_goal) <= step:
@@ -181,7 +189,7 @@ func tick(dt: float, player_eye: Vector3, sight: Callable, player_alive := true)
 					_peeks += 1
 		State.PEEK:
 			_timer -= dt
-			var sees: bool = player_alive and bool(sight.call(eye(), player_eye))
+			var sees: bool = player_alive and bool(sight.call(shot_from(), player_eye))
 			_seen = _seen + dt if sees else 0.0
 			if sees and _seen >= REACTION and _burst_left > 0:
 				_burst_t -= dt
@@ -196,9 +204,10 @@ func tick(dt: float, player_eye: Vector3, sight: Callable, player_alive := true)
 
 ## One round at the recruit at p2, mult times the 50-rated hit chance at that range.
 func _round(p2: Vector2, mult: float) -> Dictionary:
-	var d := Vector2(eye().x, eye().z).distance_to(p2)
+	var from := shot_from()
+	var d := Vector2(from.x, from.z).distance_to(p2)
 	var hit := rng.randf() < hit_chance(d) * mult
-	return {"type": "fire", "opfor": id, "hit": hit, "damage": DAMAGE if hit else 0.0, "from": eye()}
+	return {"type": "fire", "opfor": id, "hit": hit, "damage": DAMAGE if hit else 0.0, "from": from}
 
 
 func _hide() -> void:

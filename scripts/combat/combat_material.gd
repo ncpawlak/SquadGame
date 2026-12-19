@@ -40,3 +40,22 @@ static func kind_of(collider: Object) -> StringName:
 ## Share of the damage a round keeps going through `collider` (0: it stops there).
 static func pass_share(collider: Object) -> float:
 	return float(PASS.get(kind_of(collider), 0.0))
+
+
+## True when something that stops a round (pass_share 0) sits between `from` and `at` (on `mask`, skipping `skip`), closer
+## than `slack` m short of `at` (cover right at the aim point is what he is aiming at): a blocked barrel. Soft cover
+## lets rounds through, so it does not count. Up to four rays.
+static func hard_between(space: PhysicsDirectSpaceState3D, from: Vector3, at: Vector3, mask: int, skip: Array[RID],
+		slack := 0.3) -> bool:
+	if space == null:
+		return false
+	var reach := from.distance_to(at) - slack
+	var ex := skip.duplicate()
+	for _i in 4:
+		var h := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, at, mask, ex))
+		if h.is_empty() or from.distance_to(h["position"]) >= reach:
+			return false
+		if pass_share(h["collider"]) <= 0.0:
+			return true
+		ex.append(h["rid"])
+	return false

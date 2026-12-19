@@ -119,11 +119,12 @@ func setup(p_soldier: Soldier, p_team_id: int, p_role = Scheme.Role.FLEX) -> voi
 	else:
 		body.set_team(team_id)
 	if weapon is FpsWeapon:
-		# The core weapon: it aims from the bot's head, uses his ratings for spread, recoil and reload, and deals the
-		# damage itself (so the bot must not apply it a second time).
+		# The core weapon: it aims down the bot's head line and its rounds leave his rifle's muzzle (as PLAY's), uses his
+		# ratings for spread, recoil and reload, and deals the damage itself (so the bot must not apply it a second time).
 		var fw := weapon as FpsWeapon
 		fw.setup(null, _eff, self)
 		fw.aim_source = func() -> Transform3D: return _head.global_transform
+		fw.muzzle_source = muzzle_origin
 		fw.infinite_reserve = true
 		fw.equip(&"rifle")
 		fw.team = team_id
@@ -366,10 +367,28 @@ func fire_ready() -> bool:
 	return not _sprint and _since_sprint >= SPRINT_TO_FIRE * lerpf(1.4, 0.6, FpsRatings.norm(_eff, Stats.AGILITY))
 
 
-## His pace before fatigue and wounds: Speed's sprint (FpsRatings.sprint_speed, as the player's) while he sprints, else
-## his tuned move speed.
+## His pace before fatigue and wounds, from Speed as the player's (FpsRatings): his sprint while he sprints, else his
+## walk, CROUCH_MULT of it crouched.
 func _gait_speed() -> float:
-	return FpsRatings.sprint_speed(_eff) if _sprint else float(tun["move_speed"])
+	if _sprint:
+		return FpsRatings.sprint_speed(_eff)
+	return FpsRatings.walk_speed(_eff) * (FpsPlayer.CROUCH_MULT if crouched else 1.0)
+
+
+## His rifle's muzzle on his posed body (his eye when there is none, or his rig is not posed onto him yet): where his
+## rounds leave.
+func muzzle_origin() -> Vector3:
+	var m := body.muzzle() if body != null else Vector3.INF
+	var e := eye_pos()
+	return m if m.x < INF and m.distance_squared_to(e) < 2.25 else e
+
+
+## Hard cover between his muzzle and `at` (PLAY's blocked barrel): his head may see over it, his rounds would not.
+func barrel_blocked(at: Vector3) -> bool:
+	if not is_inside_tree():
+		return false
+	return CombatMaterial.hard_between(get_world_3d().direct_space_state, muzzle_origin(), at,
+		CombatLayers.WORLD_SOLID | CombatLayers.WORLD_SOFT, _own_rids(), FpsPlayer.BARREL_SLACK)
 
 
 ## His model and hitboxes onto him after he moved (looking down his head's line, firing just now). Sprinting, his body
@@ -511,7 +530,7 @@ func _aim_and_shoot(delta: float) -> void:
 	var to_t := look_at_pos - _head.global_position
 	var pitch := atan2(to_t.y, Vector2(to_t.x, to_t.z).length())
 	_head.rotation.x = lerp_angle(_head.rotation.x, pitch, minf(1.0, 12.0 * delta))
-	if target == null or _target_seen_t < tun["reaction_s"] or not fire_ready():
+	if target == null or _target_seen_t < tun["reaction_s"] or not fire_ready() or barrel_blocked(look_at_pos):
 		return
 	var err := deg_to_rad(BASE_AIM_ERROR_DEG * _err_mult())
 	var saved := _head.rotation
@@ -783,7 +802,7 @@ func _role_move(delta: float) -> void:
 			side = brain.strafe_vec(pos2)
 		if side != Vector2.ZERO:
 			# Planted in the open and committed: side-steps across the line to the threat (the sim's strafe-and-fire).
-			var sp: float = tun["move_speed"] * _pace() * float(brain.fight.get("strafe_speed", 0.55))
+			var sp: float = _gait_speed() * _pace() * float(brain.fight.get("strafe_speed", 0.55))
 			_steer_to(side.x * sp, side.y * sp, delta)
 		else:
 			velocity.x = move_toward(velocity.x, 0, 25.0 * delta)
@@ -855,6 +874,8 @@ func _role_aim(delta: float) -> void:
 	elif not disciplined:
 		_burst_len = BURST
 		_fire_mode = &""
+	if barrel_blocked(look_at_pos):
+		return  # his head clears the cover, his barrel does not
 	var err := deg_to_rad(BASE_AIM_ERROR_DEG * _err_mult())
 	var saved := _head.rotation
 	_head.rotation += Vector3(rng.randf_range(-err, err), 0, 0)
