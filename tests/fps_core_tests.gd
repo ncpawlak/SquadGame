@@ -91,7 +91,7 @@ func test_endurance_gives_more_stamina() -> void:
 func test_speed_and_agility_mapping() -> void:
 	var slow := FpsPlayer.derive_movement({Stats.SPEED: 20, Stats.AGILITY: 20})
 	var fast := FpsPlayer.derive_movement({Stats.SPEED: 90, Stats.AGILITY: 90})
-	check(is_equal_approx(fast["walk_speed"], slow["walk_speed"]), "everyone walks the same pace")
+	check(fast["walk_speed"] > slow["walk_speed"], "speed walks faster")
 	check(fast["sprint_speed"] > slow["sprint_speed"], "speed is sprint speed")
 	check(slow["sprint_speed"] > slow["walk_speed"], "sprint faster than walk")
 	check(fast["crouch_speed"] < fast["walk_speed"], "crouch slower than walk")

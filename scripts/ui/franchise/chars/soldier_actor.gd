@@ -37,9 +37,9 @@ const ENGINE_TICK := 0.5
 const HIT_TIME := 0.35
 const SPAWN_TIME := 0.4
 const RUN_SPEED_MIN := 0.4      # m/s below which he counts as standing
-const RUN_SPEED := 1.6          # jog from here (below: walk); the sim moves soldiers about 1.8 to 2.7 m/s
-const SPRINT_SPEED := 3.0       # sprint from here, or from RUSH_SPEED when the posture says he is rushing
-const RUSH_SPEED := 2.0
+const RUN_SPEED := 3.0          # jog from here (below: walk); live soldiers walk 1.6 to 2.8 m/s, sprint 4.2 to 8
+const SPRINT_SPEED := 5.0       # sprint from here, or from RUSH_SPEED when the posture says he is rushing
+const RUSH_SPEED := 4.0
 const LOW_COVER := 1.4
 ## Detail by camera distance (metres), with hysteresis so a soldier on a threshold never flickers: HERO up close (and for the
 ## followed soldier), GAME on the field, LOW far away. Low quality is always LOW.
@@ -579,7 +579,7 @@ func _resolve_state() -> StringName:
 	if posture == &"peeking":
 		return SoldierModel.PEEK
 	if bool(_snap.get("sprinting", false)) and _speed > RUN_SPEED_MIN:
-		return SoldierModel.SPRINT   # the player's sprint: the sprint clip whatever his pace
+		return SoldierModel.SPRINT if _speed >= RUSH_SPEED else SoldierModel.RUN   # the player's sprint (a slow one jogs)
 	if _speed > RUN_SPEED_MIN:
 		var g := _gait(posture)
 		return SoldierModel.RUN if (g == SoldierModel.SPRINT and _aiming) else g   # no sprinting with the rifle up
@@ -592,7 +592,7 @@ func _gait(posture: StringName) -> StringName:
 	var rushing := posture == &"bounding" or posture == &"flanking" or posture == &"falling back"
 	if _speed >= SPRINT_SPEED or (rushing and _speed >= RUSH_SPEED):
 		return SoldierModel.SPRINT
-	if _speed >= RUN_SPEED or (rushing and _speed >= 1.0):
+	if _speed >= RUN_SPEED or (rushing and _speed >= 2.0):
 		return SoldierModel.RUN
 	return SoldierModel.WALK
 

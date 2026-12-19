@@ -166,9 +166,9 @@ static func sway_amplitude(weapon_def: Dictionary, stats: Dictionary) -> float:
 	return float(weapon_def.get("sway", 0.2)) * sway_factor(stats)
 
 
-## RELOAD -> reload time in seconds: 1.4x base at 0, 0.7x at 99.
+## RELOAD -> reload time in seconds: 1.7x base at 0, 0.55x at 99.
 static func reload_time(weapon_def: Dictionary, stats: Dictionary) -> float:
-	var f := lerpf(1.4, 0.7, clampf(_stat(stats, Stats.RELOAD) / 99.0, 0.0, 1.0))
+	var f := lerpf(1.7, 0.55, clampf(_stat(stats, Stats.RELOAD) / 99.0, 0.0, 1.0))
 	return float(weapon_def.get("reload_time", 2.0)) * f
 
 

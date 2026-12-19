@@ -2164,7 +2164,7 @@ func _direct_step(c: Combatant, dir: Vector2, stride: float) -> bool:
 
 
 func _step_rate(c: Combatant) -> float:
-	var walk := LivePace.WALK_RATE if LivePace.on(pilot) else 0.45 + c.stat(Stats.SPEED) / 100.0 * 0.9
+	var walk := LivePace.walk_rate(c) if LivePace.on(pilot) else 0.45 + c.stat(Stats.SPEED) / 100.0 * 0.9
 	return walk * (1.0 - c.fatigue * 0.3) * weather.slow_at(c.pos) * c.limp
 
 
@@ -2746,10 +2746,10 @@ func shot_chance(c: Combatant, target: Combatant, dist: float) -> float:
 	return clampf(engage, 0.01, 0.90)
 
 
-## Starts a reload: 4.0 s at Reload 0, ~1.0 s at 99, in ticks (Reload already includes weather and fatigue).
+## Starts a reload, in ticks (Reload already includes weather and fatigue; live fire's own range: LivePace).
 func _start_reload(c: Combatant) -> void:
-	var base := LEGACY_RELOAD_BASE_S if legacy_combat else RELOAD_BASE_S
-	var per := LEGACY_RELOAD_STAT_S if legacy_combat else RELOAD_STAT_S
+	var base := LivePace.RELOAD_BASE_S if LivePace.on(pilot) else LEGACY_RELOAD_BASE_S if legacy_combat else RELOAD_BASE_S
+	var per := LivePace.RELOAD_STAT_S if LivePace.on(pilot) else LEGACY_RELOAD_STAT_S if legacy_combat else RELOAD_STAT_S
 	c.reload_ticks = maxi(1, ceili((base - c.stat(Stats.RELOAD) * per) \
 		* (1.0 - Abilities.RELOAD_CUT[c.ab(&"quick_hands")]) / TICK_SECONDS))
 	c.soldier.add_usage(Stats.RELOAD, 1.0)

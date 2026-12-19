@@ -8,7 +8,7 @@ extends RefCounted
 ##   Grouping   how fast the crosshair opens and how slowly it closes      expand_mult, recover_mult
 ##   Sway       how far the crosshair climbs while firing                  climb_mult (and idle sway, moving spread)
 ##   Reload     reload time, shown as the ring around the crosshair        FpsWeapon.reload_time
-##   Speed      sprint speed (everyone walks the same pace); fast movers are slightly harder to hurt   graze_mult
+##   Speed      walk and, more, sprint speed; fast movers are slightly harder to hurt   graze_mult
 ##   Agility    acceleration: how soon he is back to pace after a turn, a stop or a start   accel
 ##   Strength   damage absorption only                                     damage_taken_mult
 ##   Endurance  stamina; lingering fatigue that opens the crosshair         fatigue_gain, fatigue_spread_mult
@@ -46,7 +46,12 @@ static func climb_mult(stats: Dictionary) -> float:
 
 # --- physicality ---------------------------------------------------------------------------
 
-## Sprint speed (m/s) from Speed: 5.6 at 0, 8.8 at 99. The walk is the same for everyone (FpsPlayer.WALK_SPEED).
+## Walk speed (m/s) from Speed: 3.8 at 0, 5.0 at 99 (FpsPlayer.WALK_SPEED is Speed 50's).
+static func walk_speed(stats: Dictionary) -> float:
+	return lerpf(3.8, 5.0, norm(stats, Stats.SPEED))
+
+
+## Sprint speed (m/s) from Speed: 5.6 at 0, 8.8 at 99.
 static func sprint_speed(stats: Dictionary) -> float:
 	return lerpf(5.6, 8.8, norm(stats, Stats.SPEED))
 

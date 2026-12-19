@@ -1,12 +1,16 @@
 class_name LivePace
 extends RefCounted
-## Live fire's movement for MatchEngine (the dice sim's stays in the engine, untouched): everyone walks one pace, his
-## Speed is his sprint (sprint_mult) and his Agility how soon he is back to full pace after a start or a turn (agile).
+## Live fire's movement and reload for MatchEngine (the dice sim's stay in the engine, untouched): his Speed sets his walk
+## (walk_rate) and, more, his sprint (sprint_mult); his Agility how soon he is back to full pace after a start or a turn
+## (agile); his Reload how long a magazine change takes (RELOAD_BASE_S, RELOAD_STAT_S).
 ## Draws no random numbers, so it never shifts the engine's dice.
 
-const WALK_RATE := 0.9   ## metres per tick at a walk (the dice sim's Speed-50 pace)
-const SPRINT_MIN := 1.3  ## sprint over walk at Speed 0 and 99
-const SPRINT_MAX := 2.2
+const WALK_MIN := 0.8    ## metres per tick (0.5 s) at a walk at Speed 0 and 99: 1.6 to 2.8 m/s
+const WALK_MAX := 1.4
+const SPRINT_MIN := 2.1  ## metres per tick at a sprint at Speed 0 and 99: 4.2 to 8.0 m/s
+const SPRINT_MAX := 4.0
+const RELOAD_BASE_S := 6.0   ## seconds to reload at Reload 0, and what each Reload point takes off (1.8 s at 99)
+const RELOAD_STAT_S := 0.0424
 const CUT := 0.7         ## the pace a reversal costs (a start from a stand costs it all; a right angle half)
 const REGAIN_MIN := 0.15 ## share of full pace won back per tick at Agility 0 and 99
 const REGAIN_MAX := 0.6
@@ -20,8 +24,13 @@ static func on(p: MatchPilot) -> bool:
 var _state := {}
 
 
+static func walk_rate(c: MatchEngine.Combatant) -> float:
+	return lerpf(WALK_MIN, WALK_MAX, c.curve(c.stat(Stats.SPEED)))
+
+
+## Sprint over walk.
 static func sprint_mult(c: MatchEngine.Combatant) -> float:
-	return lerpf(SPRINT_MIN, SPRINT_MAX, c.curve(c.stat(Stats.SPEED)))
+	return lerpf(SPRINT_MIN, SPRINT_MAX, c.curve(c.stat(Stats.SPEED))) / walk_rate(c)
 
 
 ## The share of full pace soldier `c` moves at on tick `tick`, heading `dir`.

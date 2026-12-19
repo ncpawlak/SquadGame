@@ -423,14 +423,14 @@ func test_live_cone_tightens_with_each_rating() -> void:
 		c.limp, c2.limp])
 
 
-## Live fire's movement: Speed is his sprint, Agility how soon he is back to full pace after a start or a reversal.
+## Live fire's movement: Speed is his walk and, more, his sprint, Agility how soon he is back to full pace after a start or a reversal.
 func test_live_pace_speed_sprints_agility_recovers() -> void:
 	var sprint := []
 	var regain := []
 	for r in [15, 50, 99]:
 		var c := MatchEngine.Combatant.new()
 		c._stats = Stats.make_uniform(r)
-		sprint.append(LivePace.sprint_mult(c))
+		sprint.append([LivePace.walk_rate(c), LivePace.walk_rate(c) * LivePace.sprint_mult(c)])
 		var lp := LivePace.new()
 		var paces := []
 		for t in 4:
@@ -442,7 +442,9 @@ func test_live_pace_speed_sprints_agility_recovers() -> void:
 		check(paces[0] < 0.5 and paces[3] > paces[0] and paces[4] < paces[3], "Agility %d: a start and a reversal cost pace (%s)" % [
 			r, paces])
 		regain.append(total)
-	check(sprint[0] < sprint[1] and sprint[1] < sprint[2], "a faster man sprints faster (%s)" % [sprint])
+	for i in 2:
+		check(sprint[i][0] < sprint[i + 1][0] and sprint[i][1] < sprint[i + 1][1], "a faster man walks and sprints faster (%s)" % [sprint])
+	check(sprint[2][1] - sprint[0][1] > 2.0 * (sprint[2][0] - sprint[0][0]), "Speed shows most in the sprint (%s)" % [sprint])
 	check(regain[0] < regain[1] and regain[1] < regain[2], "an agile man is back to pace sooner after a turn (%s)" % [regain])
 	var actor := SoldierActor.new()
 	actor.set_action_ratings(Stats.make_uniform(15))

@@ -13,7 +13,7 @@ signal died(source)
 const STAND_HEIGHT := 1.8
 const CROUCH_HEIGHT := 1.1
 const EYE_OFFSET := 0.15  ## eyes this far below the top of the capsule
-const WALK_SPEED := 4.4   ## everyone's walk (m/s); Speed sets only the sprint (FpsRatings.sprint_speed)
+const WALK_SPEED := 4.4   ## the walk at Speed 50 (m/s); Speed sets the walk and the sprint (FpsRatings)
 const CROUCH_MULT := 0.55
 const JUMP_VELOCITY := 4.6
 
@@ -131,15 +131,15 @@ func _build() -> void:
 # ---------------------------------------------------------------- stat mapping
 
 ## Ratings -> feel. Pure function so tests (and the HUD) need no scene.
-## SPEED -> sprint speed (the walk is everyone's), AGILITY -> acceleration (back to pace after a turn or a start),
+## SPEED -> walk and sprint speed, AGILITY -> acceleration (back to pace after a turn or a start),
 ## ENDURANCE -> stamina size and recovery. The other ratings live in FpsRatings.
 static func derive_movement(stats: Dictionary) -> Dictionary:
 	var agi := clampf(float(stats.get(Stats.AGILITY, 50)) / 99.0, 0.0, 1.0)
 	var end := clampf(float(stats.get(Stats.ENDURANCE, 50)) / 99.0, 0.0, 1.0)
 	return {
-		"walk_speed": WALK_SPEED,
+		"walk_speed": FpsRatings.walk_speed(stats),
 		"sprint_speed": FpsRatings.sprint_speed(stats),
-		"crouch_speed": WALK_SPEED * CROUCH_MULT,
+		"crouch_speed": FpsRatings.walk_speed(stats) * CROUCH_MULT,
 		"accel": FpsRatings.accel(stats),
 		"air_accel": lerpf(2.0, 3.5, agi),
 		"stamina_max": lerpf(60.0, 140.0, end),
