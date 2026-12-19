@@ -591,7 +591,7 @@ func test_checklist_shows_attempts_and_markers() -> void:
 	s.teleport(Vector2.ZERO)
 	s.tick(DT)
 	check(s.hud.checklist.row_texts[0].ends_with("1/3"), "struck, still showing 1/3: %s" % s.hud.checklist.row_texts[0])
-	check(s.objectives.cycle() == &"lab", "Tab tracks the next station not yet run")
+	check(s.objectives.tracked_id() == &"lab", "done: the next station not yet run is tracked")
 	s.tick(DT)
 	var m := s.marker_list()
 	check(m[0]["state"] == "done" and m[1]["state"] == "tracked", "done Range gets a check, the Lab is tracked")

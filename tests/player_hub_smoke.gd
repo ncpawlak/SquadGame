@@ -37,14 +37,14 @@ func _init() -> void:
 	season.player_combine_done = true
 	PlayerDraft.begin(season)
 	PlayerDraft.run(season)
-	if season.player_draft_state == PlayerDraft.STATE_OFFERS:
-		PlayerDraft.sign_undrafted(season, PlayerDraft.undrafted_offers(season)[0])
+	if PlayerFreeAgency.is_free_agent(season):
+		PlayerFreeAgency.sign_best(season)
 	app.season = season
 	app.show_player_landing()
 	await process_frame
 	var begin: Button = null
 	for b in app.screen.find_children("*", "Button", true, false):
-		if b.text == "Begin your rookie season":
+		if b.text == "Sign and report to camp":
 			begin = b
 	_check(begin != null, "landing has a begin button")
 	begin.pressed.emit()

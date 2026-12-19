@@ -6,7 +6,7 @@ const AMBER := Color("#f5a524")
 const CARD_BG := Color(0.06, 0.08, 0.12, 0.92)
 
 
-## A small outlined key cap ("E", "Tab", "Hold E").
+## A small outlined key cap ("E", "P", "Tab").
 static func key_cap(key: String, color := Color(0.9, 0.92, 0.95)) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.name = "Key"

@@ -20,7 +20,7 @@ static func make(season: Season, on_done: Callable, on_back: Callable) -> Contro
 	head.add_theme_constant_override("separation", 18)
 	root.add_child(head)
 	head.add_child(FrontEnd.back_link(on_back))
-	var tb := FrontEnd.title_block("NEW CAREER  ·  STEP 2 OF 3", "THE COMBINE", FrontEnd.CAREER, 44)
+	var tb := FrontEnd.title_block("NEW CAREER  ·  STEP 3 OF 4", "THE COMBINE", FrontEnd.CAREER, 44)
 	tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(tb)
 
@@ -230,7 +230,7 @@ static func results(season: Season, on_continue: Callable) -> Control:
 	var shell := FrontEnd.backdrop_wrap(FrontEnd.margin(root, 40, 28))
 	var top := HBoxContainer.new()
 	root.add_child(top)
-	var tb := FrontEnd.title_block("NEW CAREER  ·  STEP 2 OF 3", "COMBINE REPORT")
+	var tb := FrontEnd.title_block("NEW CAREER  ·  STEP 3 OF 4", "COMBINE REPORT")
 	tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(tb)
 	var r := combine.ovr_range()

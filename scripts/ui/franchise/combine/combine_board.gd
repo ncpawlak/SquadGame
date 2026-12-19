@@ -20,10 +20,10 @@ const REP_KEYS: Array[String] = ["station", "task", "stat", "raw", "score", "bes
 const ROW_KEYS: Array[String] = ["name", "is_player", "overall", "percentile", "per_station", "draft_round"]
 const UNDRAFTED := Draft.ROUNDS + 1
 
-## Station ids (CombineScoring.STATION_ORDER), in walking order.
-const STATION_ORDER: Array[StringName] = [&"range", &"weapons_lab", &"gauntlet", &"shoot_house", &"hill"]
+## Board station ids (CombineDay.BOARD_ORDER), in walking order.
+const STATION_ORDER: Array[StringName] = [&"range", &"weapons_lab", &"gauntlet", &"ruck", &"shoot_house", &"hill"]
 ## Columns the board shows when no row has scored anything outside them.
-const DEFAULT_STATIONS: Array[StringName] = [&"range", &"weapons_lab", &"gauntlet", &"shoot_house", &"hill"]
+const DEFAULT_STATIONS: Array[StringName] = [&"range", &"weapons_lab", &"gauntlet", &"ruck", &"shoot_house", &"hill"]
 const STATION_TITLES := {
 	&"range": "Marksmanship Range", &"weapons_lab": "Weapons Lab", &"gauntlet": "Gauntlet",
 	&"shoot_house": "Shoot House", &"hill": "Hill", &"lab": "Weapons Lab", &"ruck": "Ruck Track",
@@ -32,11 +32,12 @@ const STATION_SHORT := {
 	&"range": "RANGE", &"weapons_lab": "LAB", &"gauntlet": "GAUNT", &"shoot_house": "HOUSE", &"hill": "HILL",
 	&"lab": "LAB", &"ruck": "RUCK",
 }
-## Stub only: which stats each station's tasks score (as CombineScoring.STATIONS).
+## Stub only: which stats each board station's tasks score (as CombineDay.board_tasks).
 const STATION_STATS := {
 	&"range": [Stats.SHORT_ACC, Stats.MEDIUM_ACC, Stats.LONG_ACC],
 	&"weapons_lab": [Stats.RELOAD, Stats.GROUPING, Stats.SWAY],
-	&"gauntlet": [Stats.SPEED, Stats.AGILITY, Stats.STRENGTH, Stats.ENDURANCE],
+	&"gauntlet": [Stats.SPEED, Stats.AGILITY, Stats.STRENGTH],
+	&"ruck": [Stats.ENDURANCE],
 	&"shoot_house": [Stats.AWARENESS, Stats.TEAMWORK, Stats.COMPOSURE],
 	&"hill": [Stats.BREACH, Stats.ANCHOR, Stats.OBJ_IQ],
 }
@@ -207,7 +208,7 @@ static func is_row(d: Dictionary) -> bool:
 	return missing_keys(d, ROW_KEYS).is_empty()
 
 
-## Board columns: the default five, plus any other station a row has scored (known ones in walking order).
+## Board columns: the default six, plus any other station a row has scored (known ones in walking order).
 static func columns_for(rows: Array) -> Array[StringName]:
 	var seen := {}
 	for r in rows:

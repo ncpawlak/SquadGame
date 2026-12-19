@@ -418,6 +418,8 @@ func _todos() -> Array:
 			out.append(_todo("Set your camp plan", "", UiKit.GOLD, func(): open_plan(true), true))
 		else:
 			out.append(_todo("Camp plan", _plan_summary(p.camp_plan, true), UiKit.TRIM, func(): open_plan(true)))
+		if hub.cscrim.status() != "":
+			out.append(_todo("Camp scrimmage", hub.cscrim.status(), UiKit.GOLD, func(): hub.cscrim.open(), CareerScrimmage.pending(s)))
 	elif not p.plan_confirmed:
 		out.append(_todo("Set your weekly plan", "", UiKit.GOLD, func(): open_plan(false), true))
 	else:
@@ -439,12 +441,10 @@ func _todos() -> Array:
 	out.append(_todo("Money", "%s  ·  %d thing%s you pay for or own" % [Sponsors.money_text(p.cash), _asset_count(p), "" if _asset_count(p) == 1 else "s"], UiKit.TRIM, func(): open_assets()))
 	out.append(_todo("Loadout", "Base %d, gear %+d, effective %d" % [p.base_ovr(), p.best_ovr() - p.base_ovr(), p.best_ovr()], UiKit.TRIM, func(): open_loadout()))
 	var notes := s.player_notes
-	if not notes.is_empty():
-		out.append(_todo("Coach", String(notes[-1]["text"]), UiKit.GOLD, func(): open_game_log()))
+	if not notes.is_empty(): out.append(_todo("Coach", String(notes[-1]["text"]), UiKit.GOLD, func(): open_game_log()))
 	out.append(_todo("Game Log", "", UiKit.TRIM, func(): open_game_log()))
 	out.append(_todo("Milestones", "%d reached" % s.player_milestones.size(), UiKit.TRIM, func(): open_milestones()))
-	if s.phase == Season.PHASE_OFFSEASON:
-		out.append(_todo("Retire?", "", UiKit.GOLD, func(): open_retire()))
+	if s.phase == Season.PHASE_OFFSEASON: out.append(_todo("Retire?", "", UiKit.GOLD, func(): open_retire()))
 	return out
 
 
@@ -643,6 +643,7 @@ func my_player() -> Control:
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cols.add_child(left)
 	left.add_child(UiKit.heading("Ratings", 22))
+	left.get_child(-1).add_child(GlowLabel.make("  %d SKILL POINT%s" % [p.skill_points, "" if p.skill_points == 1 else "S"], 18, UiKit.INFO))
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 10)
@@ -709,9 +710,6 @@ func _hero(s: Season, p: Soldier, team: Team) -> Control:
 	var sub := _label("base %d  ·  gear %+d" % [p.base_ovr(), gear], 13, UiKit.GOOD if gear > 0 else Color(1, 1, 1, 0.6))
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ovr.add_child(sub)
-	var sp := _label("%d skill points" % p.skill_points, 14, UiKit.INFO)
-	sp.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ovr.add_child(sp)
 	h.add_child(ovr)
 	return panel
 
