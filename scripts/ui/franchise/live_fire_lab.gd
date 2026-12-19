@@ -15,6 +15,8 @@ extends Control
 signal closed
 
 const TAKE_KEY := KEY_P
+## The ratings override per side (0: the team's own): every rating of every soldier set to it for the lab game only.
+const RATING_CHOICES := [0, 15, 50, 99]
 
 var app: Node = null
 var season: Season = null
@@ -29,6 +31,9 @@ var done_slide: Control = null   # FINISHED: REPLAY / EXIT
 var _last_pilot := false
 var _hint: Label
 var _seed := 0
+var rating_index := [0, 0]   # into RATING_CHOICES, home and away
+var _rating_btns: Array[Button] = []
+var _saved_stats := {}   # Soldier -> his own stats while an override is on
 
 
 func _ready() -> void:
@@ -113,6 +118,10 @@ func _build_menu() -> void:
 	col.add_child(_away_btn)
 	_mode_btn = UiKit.button("", _cycle_mode, 18)
 	col.add_child(_mode_btn)
+	for side in 2:
+		var b := UiKit.button("", _cycle_rating.bind(side), 18)
+		_rating_btns.append(b)
+		col.add_child(b)
 	_seed_label = UiKit.label("", 16, UiKit.MUTED)
 	col.add_child(_seed_label)
 	col.add_child(UiKit.button("NEW SEED", func() -> void:
@@ -137,6 +146,30 @@ func _refresh() -> void:
 	_away_btn.text = "VS  %s  (change)" % (season.league.teams[away_index] as Team).name.to_upper()
 	_seed_label.text = "Seed %d" % _seed
 	_mode_btn.text = "MODE  %s  (change)" % String(MatchEngine.MODE_NAMES[mode()]).to_upper()
+	for side in _rating_btns.size():
+		var v: int = RATING_CHOICES[rating_index[side]]
+		_rating_btns[side].text = "%s RATINGS  %s  (change)" % ["HOME" if side == 0 else "AWAY", "TEAM'S OWN" if v == 0 else "ALL %d" % v]
+
+
+func _cycle_rating(side: int) -> void:
+	rating_index[side] = (rating_index[side] + 1) % RATING_CHOICES.size()
+	_refresh()
+
+
+## Sets every soldier of 	eam to all- ratings for the lab game (restored by _restore_ratings); 0 leaves him be.
+func _override_ratings(team: Team, v: int) -> void:
+	if v <= 0:
+		return
+	for so: Soldier in team.roster:
+		if not _saved_stats.has(so):
+			_saved_stats[so] = so.stats.duplicate()
+		so.stats = Stats.make_uniform(v)
+
+
+func _restore_ratings() -> void:
+	for so: Soldier in _saved_stats:
+		so.stats = _saved_stats[so]
+	_saved_stats.clear()
 
 
 func mode() -> StringName:
@@ -162,6 +195,8 @@ func _start(pilot: bool) -> void:
 		return
 	_last_pilot = pilot
 	var m := make_match(home(), season.league.teams[away_index], _seed)
+	_override_ratings(m.home, RATING_CHOICES[rating_index[0]])
+	_override_ratings(m.away, RATING_CHOICES[rating_index[1]])
 	TeamKit.choice = {}
 	viewer = open_viewer(m, season, pilot, mode())
 	viewer.finished.connect(func(_r: MatchResult) -> void: _end_match())
@@ -265,6 +300,7 @@ func _end_match() -> void:
 	if _hint != null:
 		_hint.queue_free()
 		_hint = null
+	_restore_ratings()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_seed = randi() & 0x7fffffff
 	_refresh()
@@ -275,5 +311,6 @@ func _close() -> void:
 	if viewer != null:
 		viewer.queue_free()
 		viewer = null
+	_restore_ratings()
 	closed.emit()
 	queue_free()
