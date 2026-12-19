@@ -1,10 +1,10 @@
 ## Phase 9 calibration harness: the same bare games played fully physical (WatchLive: every round a real ray on the animated
 ## bone hitboxes, headless, nothing drawn) and rolled by the dice (MatchEngine on the same field, seed, weather and fatigue
-## rule), measured the same way, so the dice's static tuning (MatchEngine.DICE_*) can be fitted to the physical game.
+## rule), measured the same way, so the dice's static tuning (DiceCalibration.DICE_*) can be fitted to the physical game.
 ##   godot --headless --path . --script res://tools/calibrate_dice.gd -- <experiment> <side> [options]
 ## side: live | dice. Options (key=value): n (seeds, default 4 live / 60 dice), first (first seed, 100), modes (tdm,koth,sd),
 ##   fields (lab,ATL,DET,NYE), fat (1: fatigue on, the default; 0: a scrimmage), out (a JSON file to write the totals to),
-##   set (NAME=value;NAME=value: MatchEngine static vars, e.g. set=DICE_FIRE_MULT=1.2;DICE_HIT_MULT=0.8).
+##   set (NAME=value;NAME=value: DiceCalibration static vars, e.g. set=DICE_FIRE_MULT=1.2;DICE_HIT_MULT=0.8).
 ## Experiments:
 ##   mix           league pairs (Season 81's rosters as they are): per mode x field the tempo, accuracy, lethality and
 ##                 how often the better side wins
@@ -44,7 +44,7 @@ func _main() -> void:
 		_opt[kv[0]] = kv[1] if kv.size() > 1 else "1"
 	for pair: String in String(_opt.get("set", "")).split(";", false):
 		var kv := pair.split("=")
-		var scr: Script = load("res://scripts/sim/match_engine.gd")
+		var scr: Script = load("res://scripts/sim/dice_calibration.gd")
 		var name := kv[0].get_slice(".", 0)
 		if kv[0].contains("."):
 			var d: Dictionary = scr.get(name)
