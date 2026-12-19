@@ -193,6 +193,7 @@ func _build_body() -> void:
 	add_child(body)
 	CombineKit.dress(body, soldier)
 	CombineKit.arm(body)
+	body.use_live_rounds()   # his rounds fly to the targets (shot_fired reports each where it lands)
 	body.fire_gate = func() -> bool: return rep != null and rep.is_live()
 	body.set_armed(false)
 	body.interact_pressed.connect(_on_interact)

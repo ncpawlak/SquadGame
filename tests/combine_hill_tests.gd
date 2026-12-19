@@ -262,7 +262,7 @@ func _to_assault(s: CombineHillSlice) -> void:
 	s.interact()
 
 
-## Rounds into every live OPFOR's hit capsule (as the rifle would), keeping him topped up so he isn't downed.
+## Rounds into every live OPFOR's chest box (as the rifle would), keeping him topped up so he isn't downed.
 func _shoot_all(s: CombineHillSlice) -> void:
 	for f in s.live_figures():
 		var fig := f as CombineOpforFigure
@@ -335,7 +335,7 @@ func test_slice_abort() -> void:
 	s.queue_free()
 
 ## The real rifle (PilotBody trigger, FpsWeapon ray, full-auto) on an assault defender: rounds land and put him down,
-## including while he's ducked (his capsule stays solid; only the plywood stops rounds).
+## including while he's ducked (his hitboxes stay solid; only the plywood stops rounds).
 func test_slice_rifle_kills_defender() -> void:
 	var s := _slice()
 	_to_assault(s)
@@ -346,7 +346,7 @@ func test_slice_rifle_kills_defender() -> void:
 	var hits := [0, 0]   # shots, hits on him
 	s.body.shot_fired.connect(func(r: Dictionary) -> void:
 		hits[0] += 1
-		if r.get("collider") == fig.target:
+		if fig.owns(r.get("collider")):
 			hits[1] += 1)
 	var hidden_solid := true
 	var guard := 0
@@ -357,14 +357,14 @@ func test_slice_rifle_kills_defender() -> void:
 		var c2 := Vector2(c.x, c.z)
 		if s.pos2().distance_to(c2) > 7.0:
 			s.teleport(c2 + (s.pos2() - c2).normalized() * 6.0)
-		if o.state == CombineOpfor.State.HIDE and fig._cs.disabled:
+		if o.state == CombineOpfor.State.HIDE and not fig.rig.on():
 			hidden_solid = false
 		s.body.look_at_point(c + Vector3(0, 0.2, 0))
 		s.body.script_input = {"fire": true}
 		s.tick(DT)
 		await physics_frame
 	s.body.script_input = {}
-	check(hidden_solid, "a ducked defender keeps his hit capsule")
+	check(hidden_solid, "a ducked defender keeps his hitboxes")
 	check(hits[1] >= 1, "rounds hit the defender (%d/%d)" % [hits[1], hits[0]])
 	check(not o.alive and s.rep.b_kills >= 1, "defender down within 3 s of full-auto (hp %s)" % o.hp)
 	s.queue_free()
@@ -379,7 +379,7 @@ func test_slice_kill_shows_kill_marker() -> void:
 	var o := s.rep.find_opfor(fig.id)
 	var kills := [0, 0]   # results flagged killed, body hits that weren't
 	s.body.shot_fired.connect(func(r: Dictionary) -> void:
-		if r.get("collider") == fig.target:
+		if fig.owns(r.get("collider")):
 			if r.get("killed", false):
 				kills[0] += 1
 			else:
@@ -400,7 +400,7 @@ func test_slice_kill_shows_kill_marker() -> void:
 	var mk := s.hud.crosshair.marker
 	check(not o.alive and kills[0] == 1, "exactly the killing round is flagged killed (%d kill, %d hits)" % kills)
 	check(mk.active() and mk.kill and mk.color == FpsHitMarker.KILL, "the crosshair shows the red kill marker")
-	check(bool(fig.target.call("is_down")), "the dead defender's capsule reports down")
+	check(bool(fig.target.call("is_down")), "the dead defender's hitboxes report down")
 	s.queue_free()
 
 

@@ -163,6 +163,7 @@ func _build_body() -> void:
 	add_child(body)
 	CombineKit.dress(body, soldier)
 	CombineKit.arm(body)
+	body.use_live_rounds()   # his rounds fly; where they land on a defender's bones decides the damage
 	body.fire_gate = func() -> bool: return fighting()
 	body.set_armed(false)
 	body.interact_pressed.connect(_on_interact)
@@ -542,14 +543,14 @@ func _on_phase(p: int) -> void:
 func _on_shot(result: Dictionary) -> void:
 	if not fighting() or not bool(result.get("fired", true)):
 		return
-	var t: Variant = result.get("target", null)
+	var t: Variant = HitboxRig.body_of(result.get("target", null))
 	var id := -1
-	if t is Node and (t as Node).get(&"figure") is CombineOpforFigure:
-		id = ((t as Node).get(&"figure") as CombineOpforFigure).id
+	if t is CombineOpforFigure:
+		id = (t as CombineOpforFigure).id
 	rep.player_shot(id)
 
 
-## The recruit's round reached OPFOR `id`'s hit capsule.
+## The recruit's round reached one of OPFOR `id`'s bone hitboxes (already scaled by where it hit).
 func _on_opfor_hit(id: int, amount: float, _headshot: bool) -> void:
 	if not fighting():
 		return

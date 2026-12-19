@@ -41,6 +41,7 @@ var weather: Weather = null
 ## Rating points the home crowd adds in the part of the match that is simmed (see Market.crowd_edge).
 var crowd := 0.0
 var arena: FpsArena
+var live: FpsMatchFire  # the rounds in the air (BulletPool) and the 3D arena's kits
 var human: FpsPlayer = null
 ## FpsBot per team (the human's soldier is not in here, see `squad()` for everyone).
 var bots: Array = [[], []]
@@ -116,10 +117,6 @@ static func launch(parent: Node, team_a: Team, team_b: Team, seed_value := 1, p_
 	return g
 
 
-static func box_template(soldier: Soldier, team: int, slot: StringName) -> Dictionary:
-	return FpsMatchRules.box_template(soldier.id, team, slot)
-
-
 ## `p_opts`: arena3d (bool) draws the field with the franchise's Arena3D (props, floor, floodlights, weather) over the same
 ## colliders; quality (Arena3D.Quality) picks its tier. Left out, the plain box arena is built (tests, low-end fallback).
 ## To resume a match part-way (the person was on the bench for some games, see FpsBench): `prefix` is the result so far (games already
@@ -142,11 +139,11 @@ func setup(team_a: Team, team_b: Team, p_seed := 1, p_human: Soldier = null, p_f
 	field.ensure_built()
 	weather = wx
 	crowd = Market.crowd_edge(team_a)
+	live = FpsMatchFire.make(self, team_a, team_b, bool(p_opts.get("arena3d", false)))
 	var ao := {}
-	if bool(p_opts.get("arena3d", false)):
-		var kits := TeamKit.outfits(team_a, team_b)
+	if not live.kits.is_empty():
 		ao = {"arena3d": true, "weather": weather, "home": team_a.abbrev, "away": team_b.abbrev,
-			"team_colors": [kits[0]["main"], kits[1]["main"]],
+			"team_colors": [live.kits[0]["main"], live.kits[1]["main"]],
 			"quality": p_opts.get("quality", Arena3D.default_quality)}
 	arena = FpsArena.make(field, ao)
 	add_child(arena)
@@ -182,9 +179,7 @@ func setup(team_a: Team, team_b: Team, p_seed := 1, p_human: Soldier = null, p_f
 			_spawn_at[s.id] = 0.0
 			unit.died.connect(_on_unit_died.bind(unit))
 			unit.damaged.connect(_on_unit_damaged.bind(unit))
-			var w = unit.get("weapon")
-			if w != null and w is Object and (w as Object).has_signal("fired"):
-				w.fired.connect(_on_unit_fired.bind(unit))
+			live.arm(unit, _on_unit_fired.bind(unit), _on_unit_fired.bind(unit, true))
 			_wire_unit(unit)
 			_last_pos[s.id] = unit.global_position
 			i += 1
@@ -226,6 +221,7 @@ func _start_result() -> void:
 func _make_bot(s: Soldier, t: int, slot: StringName, index: int) -> Node3D:
 	var bot: Node3D = bot_factory.call() if bot_factory.is_valid() else FpsBot.new()
 	bot.set("world", self)
+	live.dress(bot, t)
 	add_child(bot)
 	bot.setup(s, t, Scheme.SLOT_ROLES.get(slot, Scheme.Role.FLEX))
 	bot.set("slot", slot)
@@ -484,6 +480,7 @@ func step(delta: float) -> void:
 				_begin_play()
 		Phase.PLAY:
 			_step_play(delta)
+			live.pool.step(delta)
 
 
 func _step_play(delta: float) -> void:
@@ -876,6 +873,7 @@ func _respawn_unit(u: Node3D) -> void:
 
 
 func _freeze_all(on: bool) -> void:
+	live.pool.clear()   # nothing left in the air across a break
 	for t in 2:
 		for u in _units[t]:
 			if u == human:
@@ -912,19 +910,21 @@ func _on_unit_damaged(amount: float, source, victim: Node3D) -> void:
 		result.box[aid]["damage"] += amount
 
 
-func _on_unit_fired(res: Dictionary, unit: Node3D) -> void:
+func _on_unit_fired(res: Dictionary, unit: Node3D, landed := false) -> void:
 	if phase != Phase.PLAY or not result.box.has(unit.soldier.id):
 		return
 	var line: Dictionary = result.box[unit.soldier.id]
-	line["shots"] += 1
-	if _tires() and unit.has_method("move_fraction_now") and unit.move_fraction_now() > 0.05:
-		lineups.add_fatigue(unit.soldier.id, FpsStamina.fire_move_cost(_endurance(unit)))
-	if res.get("hit", false):
-		line["hits"] += 1
-		var head: bool = res.get("headshot", false)
-		if head:
-			line["headshots"] += 1
-		_last_hit[unit.soldier.id] = {"victim": res.get("target", res.get("collider")), "headshot": head}
+	if not landed:   # one of his live rounds came down (BulletPool): only its hit counts, the shot did when he fired
+		line["shots"] += 1
+		if _tires() and unit.has_method("move_fraction_now") and unit.move_fraction_now() > 0.05:
+			lineups.add_fatigue(unit.soldier.id, FpsStamina.fire_move_cost(_endurance(unit)))
+	if not res.get("hit", false) or res.get("friendly", false):
+		return
+	line["hits"] += 1
+	var head: bool = res.get("headshot", false)
+	if head:
+		line["headshots"] += 1
+	_last_hit[unit.soldier.id] = {"victim": res.get("target", res.get("collider")), "headshot": head}
 
 
 func _flush_kills() -> void:

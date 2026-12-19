@@ -65,6 +65,10 @@ var sway_offset: Vector2 = Vector2.ZERO  ## idle sway degrees (pitch, yaw)
 ## Multipliers on the idle sway the owner can set: a scope drill exaggerates it, holding your breath steadies it.
 var sway_mult: float = 1.0
 var steady: float = 1.0
+## Wounds (FpsWounds.apply): a shot arm sways and kicks more, a head hit keeps the aim shaking.
+var wound_sway: float = 1.0
+var wound_recoil: float = 1.0
+var wound_shake: float = 0.0
 
 var reloading: bool = false
 var reload_left: float = 0.0
@@ -387,7 +391,7 @@ func tick(delta: float) -> void:
 	bloom = maxf(0.0, bloom - float(def.get("bloom_recover", 4.0)) * FpsRatings.recover_mult(stats) * delta)
 	suppression = Shooter.decay(suppression, delta, stats)
 	# While you are being shot at the crosshair keeps wandering; a calm soldier (high composure) wanders far less.
-	var shake_amp := suppression * 0.9 * FpsRatings.flinch_scale(stats)
+	var shake_amp := suppression * 0.9 * FpsRatings.flinch_scale(stats) + wound_shake
 	shake_offset = Vector2(sin(_time * 19.0) + 0.6 * sin(_time * 31.0 + 1.0), cos(_time * 23.0) + 0.6 * cos(_time * 37.0 + 2.0)) * shake_amp
 	if flinch.length() > 0.0:
 		flinch = flinch.move_toward(Vector2.ZERO, (3.0 + flinch.length() * 3.0) * delta)
@@ -396,7 +400,7 @@ func tick(delta: float) -> void:
 	if mag > 0.0:
 		var step := (rate + mag * 2.0) * delta
 		recoil = recoil.move_toward(Vector2.ZERO, step)
-	var amp := sway_amplitude(def, stats) * sway_mult * steady
+	var amp := sway_amplitude(def, stats) * sway_mult * steady * wound_sway
 	sway_offset = Vector2(sin(_time * 1.3) * amp, sin(_time * 0.9 + 1.7) * amp) * 0.5
 	if reloading:
 		reload_left -= delta
@@ -538,8 +542,14 @@ func _resolve(result: Dictionary, collider, pos: Vector3, normal: Vector3, dist:
 		var info := result.duplicate()
 		info["source"] = shooter
 		var was_down := is_down(target)
-		target.take_damage(dmg, info)
+		var dealt = target.take_damage(dmg, info)
 		result["killed"] = not was_down and is_down(target)
+		if target is HitboxRig.Box:   # a bone hitbox: the soldier is the target, the region what was hit
+			var box := target as HitboxRig.Box
+			result["region"] = box.region
+			if dealt is float:
+				result["damage"] = dealt
+			result["target"] = box.body
 
 
 ## A round of ours (projectile mode) ended: the hit resolves where and when it landed.
@@ -575,7 +585,7 @@ func _scatter(basis: Basis, spread_deg: float) -> Vector3:
 
 func _apply_kick() -> void:
 	# Sway sets how far the crosshair climbs; grouping sets how fast it opens (and, in tick, how slowly it closes).
-	var climb := FpsRatings.climb_mult(stats)
+	var climb := FpsRatings.climb_mult(stats) * wound_recoil
 	var kick_p := float(def.get("recoil_pitch", 0.8)) * climb
 	var kick_y := _rng.randf_range(-1.0, 1.0) * float(def.get("recoil_yaw", 0.3)) * climb
 	var mx := float(def.get("recoil_max", 10.0))

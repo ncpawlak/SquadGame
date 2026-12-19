@@ -84,6 +84,15 @@ var _pick_i := 0
 var _pick_ally := false
 var _col: CollisionShape3D
 var _mesh: MeshInstance3D
+## His kit {main, trim, base?} (the match sets it before setup): he is drawn as a SoldierActor wearing it. Empty: the plain
+## capsule mesh (tests, the hill match).
+var kit: Dictionary = {}
+## His bone hitboxes (and actor): the rounds hit those, the capsule only moves him (FpsSoldierBody).
+var body: FpsSoldierBody
+## Where he has been hit: a leg slows him, an arm shakes his rifle, a head hit his aim (FpsWounds).
+var wounds := FpsWounds.new()
+var _firing_t := 0.0
+var _look := Vector3.INF
 
 
 func setup(p_soldier: Soldier, p_team_id: int, p_role = Scheme.Role.FLEX) -> void:
@@ -95,6 +104,12 @@ func setup(p_soldier: Soldier, p_team_id: int, p_role = Scheme.Role.FLEX) -> voi
 	add_to_group(StringName("fps_team_%d" % team_id))
 	if _nav == null:
 		_build_nodes()
+	if body == null:
+		body = FpsSoldierBody.new(self, team_id, not kit.is_empty(), kit, soldier)
+		if body.actor != null:
+			_mesh.visible = false
+	else:
+		body.set_team(team_id)
 	if weapon is FpsWeapon:
 		# The core weapon: it aims from the bot's head, uses his ratings for spread, recoil and reload, and deals the
 		# damage itself (so the bot must not apply it a second time).
@@ -103,6 +118,12 @@ func setup(p_soldier: Soldier, p_team_id: int, p_role = Scheme.Role.FLEX) -> voi
 		fw.aim_source = func() -> Transform3D: return _head.global_transform
 		fw.infinite_reserve = true
 		fw.equip(&"rifle")
+		fw.team = team_id
+		fw.collision_mask = CombatLayers.ROUND_MASK
+		fw.exclude = body.exclude()
+		if not fw.landed.is_connected(_on_landed):
+			fw.landed.connect(_on_landed)   # a live round (BulletPool) reports its hit when it gets there
+			fw.fired.connect(_on_fired)
 		apply_damage_itself = false
 	elif weapon.has_method("setup"):
 		weapon.setup(soldier)
@@ -193,6 +214,28 @@ func respawn(at: Vector3) -> void:
 	_pick_target = null
 	_settle_t = 0.0
 	_set_crouch(false)
+	wounds.reset()
+	if weapon is FpsWeapon:
+		wounds.apply(weapon)
+	_sync_body(0.0)
+
+
+## A round on one of his bone hitboxes (HitboxRig): the damage, and the wound it leaves.
+func take_region_damage(amount: float, region: StringName, hit: Dictionary = {}) -> float:
+	var before := health
+	var was := alive
+	take_damage(amount, hit)
+	var applied := maxf(before - maxf(health, 0.0), 0.0)
+	if applied > 0.0 and alive:
+		wounds.hit(region, applied, MAX_HEALTH)
+	if applied > 0.0 and body != null and was:
+		body.notify_hit()
+	return applied
+
+
+## Where to aim at him, most wanted first (his bone hitboxes as drawn now; empty without them).
+func hit_points() -> Array:
+	return body.rig.points() if body != null and alive else []
 
 
 func take_damage(amount: float, hit: Dictionary = {}) -> void:
@@ -224,6 +267,8 @@ func take_damage(amount: float, hit: Dictionary = {}) -> void:
 	if health <= 0.0:
 		alive = false
 		visible = false
+		if body != null:
+			body.rig.sync(false)   # his hitboxes go with him (he no longer runs physics frames)
 		process_mode = Node.PROCESS_MODE_DISABLED
 		died.emit(src)
 
@@ -259,9 +304,17 @@ func _allies_near() -> int:
 func has_los(to: Node3D) -> bool:
 	var to_pos: Vector3 = to.global_position + Vector3(0, EYE_HEIGHT * 0.8, 0)
 	var q := PhysicsRayQueryParameters3D.create(eye_pos(), to_pos)
-	q.exclude = [get_rid()]
+	q.exclude = _own_rids()
 	var r := get_world_3d().direct_space_state.intersect_ray(q)
-	return r.is_empty() or r["collider"] == to
+	return r.is_empty() or HitboxRig.body_of(r["collider"]) == to
+
+
+## His capsule and his own hitboxes: his sight lines and rounds skip them.
+func _own_rids() -> Array[RID]:
+	if body != null:
+		return body.exclude()
+	var out: Array[RID] = [get_rid()]
+	return out
 
 
 func _scan() -> void:
@@ -287,6 +340,40 @@ func _scan() -> void:
 func _physics_process(delta: float) -> void:
 	if not alive or world == null:
 		return
+	_think_step(delta)
+	wounds.tick(delta)
+	if weapon is FpsWeapon:
+		wounds.apply(weapon)
+	_sync_body(delta)
+
+
+## His model and hitboxes onto him after he moved (looking down his head's line, firing just now).
+func _sync_body(delta: float) -> void:
+	if body == null:
+		return
+	_firing_t = maxf(_firing_t - delta, 0.0)
+	var look := eye_pos() + (-_head.global_transform.basis.z * 20.0 if _head != null and _head.is_inside_tree() else Vector3.ZERO)
+	var reloading: bool = weapon is FpsWeapon and (weapon as FpsWeapon).reloading
+	var h := 1.0 if crouched else 1.8
+	body.sync(alive, crouched, h, look, _firing_t > 0.0, health, MAX_HEALTH, reloading)
+
+
+## His pace now: fatigue (pace_mult) and a leg wound.
+func _pace() -> float:
+	return pace_mult * wounds.speed_mult()
+
+
+func _on_fired(_res: Dictionary) -> void:
+	_firing_t = 0.25
+
+
+## A live round of his got there: a hit reports like a hitscan one did (shot_fired).
+func _on_landed(res: Dictionary) -> void:
+	if res.get("hit", false):
+		shot_fired.emit(res)
+
+
+func _think_step(delta: float) -> void:
 	if brain == null and _arena == null and world.has_method("arena_map"):
 		_role_init()
 	if brain != null:
@@ -355,7 +442,7 @@ func _find_cover() -> Vector3:
 
 
 func _move(delta: float) -> void:
-	var speed: float = tun["move_speed"] * (1.15 if state == FpsBotBrain.COVER else 1.0)
+	var speed: float = tun["move_speed"] * _pace() * (1.15 if state == FpsBotBrain.COVER else 1.0)
 	_nav.target_position = _goal
 	var dest := _goal
 	if not _nav.is_navigation_finished():
@@ -528,9 +615,9 @@ func _role_scan() -> void:
 		if d > tun["spot_range"]:
 			continue
 		var q := PhysicsRayQueryParameters3D.create(from, e.global_position + Vector3(0, _aim_height(e), 0))
-		q.exclude = [get_rid()]
+		q.exclude = _own_rids()
 		var r := get_world_3d().direct_space_state.intersect_ray(q)
-		if not (r.is_empty() or r["collider"] == e):
+		if not (r.is_empty() or HitboxRig.body_of(r["collider"]) == e):
 			continue
 		count += 1
 		_vis[e.get_instance_id()] = true
@@ -661,7 +748,7 @@ func _role_move(delta: float) -> void:
 			side = brain.strafe_vec(pos2)
 		if side != Vector2.ZERO:
 			# Planted in the open and committed: side-steps across the line to the threat (the sim's strafe-and-fire).
-			var sp: float = tun["move_speed"] * pace_mult * float(brain.fight.get("strafe_speed", 0.55))
+			var sp: float = tun["move_speed"] * _pace() * float(brain.fight.get("strafe_speed", 0.55))
 			velocity.x = side.x * sp
 			velocity.z = side.y * sp
 		else:
@@ -669,7 +756,7 @@ func _role_move(delta: float) -> void:
 			velocity.z = move_toward(velocity.z, 0, 25.0 * delta)
 		_stuck_t = 0.0
 	else:
-		var speed: float = tun["move_speed"] * pace_mult
+		var speed: float = tun["move_speed"] * _pace()
 		if brain.posture == FpsRoleBrain.POSTURE_BOUND or brain.posture == FpsRoleBrain.POSTURE_FALLBACK:
 			speed *= 1.15
 		elif target != null and brain.posture != FpsRoleBrain.POSTURE_POINT:
@@ -782,6 +869,10 @@ func _aim_point(delta: float) -> Vector3:
 	var base := target.global_position
 	var pts: Array = [base + Vector3(0, h, 0), base + Vector3(0, h + 0.3, 0), base + Vector3(0, h * 0.7, 0),
 		base + Vector3(0, h * 0.3, 0)]
+	if target.has_method(&"hit_points"):
+		var hp: Array = target.hit_points()   # his bones as drawn: an elbow past the wall is a point too
+		if not hp.is_empty():
+			pts = hp
 	_pick_t -= delta
 	if _pick_target != target or _pick_t <= 0.0:
 		_pick_t = PICK_S
@@ -791,11 +882,15 @@ func _aim_point(delta: float) -> Vector3:
 		var me := self
 		var tgt := target
 		var space := get_world_3d().direct_space_state if is_inside_tree() else null
-		var ex: Array[RID] = [get_rid()]
+		var ex := _own_rids()
 		var got := Shooter.pick_point(space, _head.global_position, pts, mask, ex,
-			func(col: Object) -> bool: return col == tgt or (col is Node and (col as Node).is_ancestor_of(tgt)) \
-				or (col is Node and tgt.is_ancestor_of(col as Node)),
-			func(col: Object) -> bool: return col is Node and col != me and (col as Node).is_in_group(ally_group))
+			func(col: Object) -> bool:
+				var b := HitboxRig.body_of(col)
+				return b == tgt or (b is Node and (b as Node).is_ancestor_of(tgt)) \
+					or (b is Node and tgt.is_ancestor_of(b as Node)),
+			func(col: Object) -> bool:
+				var b := HitboxRig.body_of(col)
+				return b is Node and b != me and (b as Node).is_in_group(ally_group))
 		_pick_i = maxi(int(got["index"]), 0)
 		_pick_ally = bool(got["ally"])
 	return pts[mini(_pick_i, pts.size() - 1)]
