@@ -4,10 +4,14 @@
 ##   godot --headless --path . --script res://tools/calibrate_dice.gd -- <experiment> <side> [options]
 ## side: live | dice. Options (key=value): n (seeds, default 4 live / 60 dice), first (first seed, 100), modes (tdm,koth,sd),
 ##   fields (lab,ATL,DET,NYE), fat (1: fatigue on, the default; 0: a scrimmage), out (a JSON file to write the totals to),
-##   set (NAME=value;NAME=value: DiceCalibration static vars, e.g. set=DICE_FIRE_MULT=1.2;DICE_HIT_MULT=0.8).
+##   set (NAME=value;NAME=value: DiceCalibration static vars, e.g. set=DICE_FIRE_MULT=1.2;DICE_HIT_MULT=0.8),
+##   legacy (1: MatchEngine.legacy_combat, the pre-Phase 9 dice).
 ## Experiments:
 ##   mix           league pairs (Season 81's rosters as they are): per mode x field the tempo, accuracy, lethality and
-##                 how often the better side wins
+##                 "fav", how often the higher team_ovr wins. Only 10 fixed pairs (teams 2p/2p+1, 2p at home), 4 of them
+##                 2+ OVR apart, so fav there is a 4-matchup, home-only sample: use the fav experiment for the favourite
+##   fav           n random league pairs (seeded by first), each played from both sides: the higher team_ovr's win share
+##                 per mode, by side and by OVR gap
 ##   sweep:<stat>  both sides all BASE, one side's <stat> at each of SWEEP (from both ends): the swept side's win share,
 ##                 K/D and hit rate (the rating's effect); sweepall: every rating in turn
 ##   report <a.json> <b.json> ...: side-by-side table of saved totals (mix: per mode; sweep: per rating)
@@ -52,6 +56,7 @@ func _main() -> void:
 		else:
 			scr.set(name, float(kv[1]))
 		print("set %s = %s" % [name, scr.get(name)])
+	MatchEngine.legacy_combat = String(_opt.get("legacy", "0")) == "1"
 	var n := int(_opt.get("n", 4 if _side == "live" else 60))
 	var first := int(_opt.get("first", 100))
 	var modes: Array = Array(String(_opt.get("modes", "tdm,koth,sd")).split(",")).map(func(m): return MODES[m])
@@ -59,6 +64,8 @@ func _main() -> void:
 	var out := {"side": _side, "exp": exp, "n": n}
 	if exp == "mix":
 		out["rows"] = await _mix(n, first, modes, fields)
+	elif exp == "fav":
+		out["rows"] = await _fav(n, first, modes, fields)
 	elif exp.begins_with("sweep"):
 		var stats: Array = Stats.ALL if exp == "sweepall" else [StringName(exp.substr(6))]
 		out["rows"] = {}
@@ -89,6 +96,53 @@ func _mix(n: int, first: int, modes: Array, fields: Array) -> Dictionary:
 		rows[String(mode)] = tot
 		print("%-6s ALL  %s" % [MatchEngine.MODE_SHORT[mode], _fmt(_derive(tot))])
 	return rows
+
+
+const FAV_GAPS := [[1, 2], [3, 5], [6, 9], [10, 99]]
+
+
+## Per mode: [wins, games] of the higher team_ovr, "home"/"away" by its side and "gap a-b" by the OVR gap (level pairs skipped).
+func _fav(n: int, first: int, modes: Array, fields: Array) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = first
+	var nt := Season.new_franchise(81, 0).league.teams.size()
+	var rows := {}
+	for k in n:
+		var i := rng.randi() % nt
+		var j := (i + 1 + rng.randi() % (nt - 1)) % nt
+		for mode: StringName in modes:
+			var tot: Dictionary = rows.get(String(mode), {})
+			for field: String in fields:
+				for home in [Vector2i(i, j), Vector2i(j, i)]:
+					var g := await _game(first + k, mode, field, {}, {}, -1, home)
+					var ovr: Array = g["ovr"]
+					if ovr[0] == ovr[1]:
+						continue
+					var fav := 0 if ovr[0] > ovr[1] else 1
+					var won := 1 if int(g["winner"]) == fav else 0
+					var gap := absi(ovr[0] - ovr[1])
+					var keys := ["all", "home" if fav == 0 else "away"]
+					for b: Array in FAV_GAPS:
+						if gap >= b[0] and gap <= b[1]:
+							keys.append("gap %d-%d" % b)
+					for key: String in keys:
+						var c: Array = tot.get(key, [0, 0])
+						tot[key] = [c[0] + won, c[1] + 1]
+			rows[String(mode)] = tot
+		if k % 10 == 9:
+			print("%d pairs" % (k + 1))
+	for mode: String in rows:
+		print("%-6s %s" % [MatchEngine.MODE_SHORT[StringName(mode)], _fmt_fav(rows[mode])])
+	return rows
+
+
+func _fmt_fav(tot: Dictionary) -> String:
+	var line := ""
+	for key: String in ["all", "home", "away"] + FAV_GAPS.map(func(b): return "gap %d-%d" % b):
+		var c: Array = tot.get(key, [0, 0])
+		var p := float(c[0]) / maxf(1.0, float(c[1]))
+		line += "  %s %4.1f%%±%.1f (%d)" % [key, 100.0 * p, 196.0 * sqrt(p * (1.0 - p) / maxf(1.0, float(c[1]))), c[1]]
+	return line
 
 
 func _sweep(stat: StringName, n: int, first: int, modes: Array, fields: Array) -> Dictionary:
@@ -124,11 +178,14 @@ func _as_side(g: Dictionary, side: int) -> Dictionary:
 
 # ---- one game ------------------------------------------------------------------------------------------------------------
 
-func _teams(home_stats: Dictionary, away_stats: Dictionary, pair: int) -> Array:
+func _teams(home_stats: Dictionary, away_stats: Dictionary, pair: int, idx := Vector2i(-1, -1)) -> Array:
 	var s := Season.new_franchise(81, 0)
 	var nt := s.league.teams.size()
 	var a: Team = s.league.teams[(2 * maxi(pair, 0)) % nt]
 	var b: Team = s.league.teams[(2 * maxi(pair, 0) + 1) % nt]
+	if idx.x >= 0:
+		a = s.league.teams[idx.x]
+		b = s.league.teams[idx.y]
 	for t in [[a, home_stats], [b, away_stats]]:
 		if (t[1] as Dictionary).is_empty():
 			continue
@@ -147,10 +204,12 @@ func _match(t: Array, seed: int, field: String) -> ScheduledMatch:
 	return m
 
 
-## One bare game of `mode` on `field`: {winner, secs, fav (the better-rated side, -1 even), teams: [per team], regions, fire}.
-## pair >= 0: league teams 2*pair and 2*pair+1 as they are; -1: the stats given.
-func _game(seed: int, mode: StringName, field: String, home_stats: Dictionary, away_stats: Dictionary, pair: int) -> Dictionary:
-	var t := _teams(home_stats, away_stats, pair)
+## One bare game of `mode` on `field`: {winner, secs, ovr (both team_ovr), fav (the better-rated side, -1 even), teams: [per team],
+## regions, fire}. pair >= 0: league teams 2*pair and 2*pair+1 as they are; -1: the stats given (league teams idx.x home and idx.y
+## away when idx is set, else pair 0).
+func _game(seed: int, mode: StringName, field: String, home_stats: Dictionary, away_stats: Dictionary, pair: int,
+		idx := Vector2i(-1, -1)) -> Dictionary:
+	var t := _teams(home_stats, away_stats, pair, idx)
 	var m := _match(t, seed, field)
 	var fat := String(_opt.get("fat", "1")) == "1"
 	var eng: MatchEngine
@@ -261,6 +320,7 @@ func _finish(g: Dictionary, eng: MatchEngine, ttk: Array, t: Array) -> void:
 	g["winner"] = winner
 	g["secs"] = eng._tick * MatchEngine.TICK_SECONDS
 	var ovr := [(t[1] as Team).team_ovr(), (t[2] as Team).team_ovr()]
+	g["ovr"] = ovr
 	g["fav"] = -1 if absi(ovr[0] - ovr[1]) < 2 else (0 if ovr[0] > ovr[1] else 1)
 	g["ttk_s"] = ttk[1][0]
 	g["ttk_n"] = ttk[1][1]
@@ -387,6 +447,8 @@ func _report(args: Array) -> void:
 				continue
 			if docs[label]["exp"] == "mix":
 				print("%-18s %-8s %s" % [key, label, _fmt(_derive(row))])
+			elif docs[label]["exp"] == "fav":
+				print("%-18s %-8s%s" % [key, label, _fmt_fav(row)])
 			else:
 				var line := ""
 				for v: int in SWEEP:
@@ -396,12 +458,18 @@ func _report(args: Array) -> void:
 				print("%-10s %-8s%s" % [key, label, line])
 
 
-## Sums `b` into `a` (numbers added, dictionaries merged key by key).
+## Sums `b` into `a` (numbers added, dictionaries merged key by key, arrays element by element).
 func _merge(a: Dictionary, b: Dictionary) -> void:
 	for k in b:
 		if b[k] is Dictionary:
 			if not a.has(k):
 				a[k] = {}
 			_merge(a[k], b[k])
+		elif b[k] is Array:
+			var arr: Array = a.get(k, [])
+			arr.resize(maxi(arr.size(), (b[k] as Array).size()))
+			for i in (b[k] as Array).size():
+				arr[i] = float(arr[i] if arr[i] != null else 0.0) + float(b[k][i])
+			a[k] = arr
 		else:
 			a[k] = float(a.get(k, 0.0)) + float(b[k])
