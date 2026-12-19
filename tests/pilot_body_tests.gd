@@ -371,6 +371,29 @@ func test_barrel_behind_cover_is_blocked() -> void:
 	b.queue_free()
 
 
+## A teammate under the crosshair: aiming_at_teammate (the HUD's green X); an enemy there is not.
+func test_teammate_under_the_crosshair() -> void:
+	var b := _body()
+	b.use_live_rounds(0)
+	var aim := Vector3(0, 1.6, -20)
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 600:
+		b.look_at_point(aim)
+		await process_frame
+	check(not b.aiming_at_teammate(), "open field: nobody there")
+	var hb := CombatHitbox.new()
+	hb.team = 0
+	root.add_child(hb)
+	hb.place(b.crosshair_point().lerp(b.camera.global_position, 0.5), 0.6, 2.0)
+	await physics_frame
+	await process_frame
+	check(b.aiming_at_teammate(), "a teammate under the crosshair")
+	hb.team = 1
+	check(not b.aiming_at_teammate(), "an enemy there is no teammate")
+	hb.queue_free()
+	b.queue_free()
+
+
 func test_dress_with_look() -> void:
 	var b := _body()
 	var s := Soldier.new()

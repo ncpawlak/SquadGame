@@ -339,12 +339,23 @@ func muzzle_origin() -> Vector3:
 ## His model faces it and lines its rifle up on it, so the barrel points where his tracers go.
 func crosshair_point() -> Vector3:
 	var src := _aim_source()
-	var end := src.origin - src.basis.z * AIM_REACH
+	var h := _crosshair_hit()
+	return src.origin - src.basis.z * AIM_REACH if h.is_empty() else h["position"]
+
+
+## True when the first thing under the crosshair is a teammate's hitbox (his rounds would stop on him harmlessly).
+func aiming_at_teammate() -> bool:
+	var col: Object = _crosshair_hit().get("collider")
+	return col is CombatHitbox and (col as CombatHitbox).friendly_to(weapon.team)
+
+
+func _crosshair_hit() -> Dictionary:
 	if not is_inside_tree() or not camera.is_inside_tree():
-		return end
-	var q := PhysicsRayQueryParameters3D.create(src.origin, end, LAYER_WORLD | LAYER_SOLDIERS, [get_rid()])
-	var h := get_world_3d().direct_space_state.intersect_ray(q)
-	return end if h.is_empty() else h["position"]
+		return {}
+	var src := _aim_source()
+	var q := PhysicsRayQueryParameters3D.create(src.origin, src.origin - src.basis.z * AIM_REACH,
+		LAYER_WORLD | LAYER_SOLDIERS, [get_rid()])
+	return get_world_3d().direct_space_state.intersect_ray(q)
 
 
 ## True when hard cover sits between his barrel and the crosshair point (his rounds would stop on it); soft cover lets
