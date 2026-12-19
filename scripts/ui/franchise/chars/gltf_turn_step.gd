@@ -61,8 +61,11 @@ func turn_clip(left: bool, crouched: bool) -> StringName:
 	return c if model._anim.has_animation(c) else &""
 
 
-## Each frame from the model's advance(): moves the feet and returns `offset`, the rig's extra yaw.
+## Each frame from the model's advance(): moves the feet and returns `offset`, the rig's extra yaw. Before the model's
+## _ready has set it up (advanced while still out of the tree) there are no feet to turn yet.
 func tick(delta: float) -> float:
+	if model == null:
+		return 0.0
 	var y := _body_yaw()
 	if is_nan(_feet) or not _still():
 		_step = -1.0

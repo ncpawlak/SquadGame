@@ -40,6 +40,7 @@ func _run() -> void:
 		if _failures == before:
 			_passes += 1
 	print("\n%d passed, %d failed" % [_passes, tests.size() - _passes])
+	Arena3D.release_shared()   # a static holding lambdas segfaults at exit
 	quit(0 if _passes == tests.size() else 1)
 
 

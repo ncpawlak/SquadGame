@@ -68,6 +68,8 @@ func _process_modification_with_delta(delta: float) -> void:
 		if ang.length() < 1e-4 and (sp[1] as Vector3).length() < 1e-3:
 			_springs.erase(b)
 			continue
+		if ang.length_squared() < 1e-12:
+			continue   # just kicked (or a zero-delta frame): moving, but not turned yet
 		var q := Quaternion(ang.normalized(), ang.length())
 		var p := sk.get_bone_parent(b)
 		var pq := sk.get_bone_global_pose(p).basis.get_rotation_quaternion() if p >= 0 else Quaternion.IDENTITY

@@ -289,12 +289,13 @@ func test_spawn_zone_safety() -> void:
 	var w := _scene(ArenaMap.legacy(), &"tdm")
 	await _run_frames(3)
 	var b: FpsBot = w.bots[0][0]
+	var full := b.max_health   # his Strength pool (Phase 10: 200 + Str), not 100
 	check(ArenaMap.in_spawn_zone(0, Vector2(b.global_position.x, b.global_position.z)), "bot spawns in his zone")
 	b.take_damage(50.0, {})
-	check(is_equal_approx(b.health, 100.0), "no damage in the spawn zone")
+	check(is_equal_approx(b.health, full), "no damage in the spawn zone (%.1f/%.1f)" % [b.health, full])
 	b.global_position = Vector3(0, 0.1, 0)
 	b.take_damage(10.0, {})
-	check(b.health < 100.0, "damage outside the zone lands")
+	check(b.health < full, "damage outside the zone lands (%.1f/%.1f)" % [b.health, full])
 	w.queue_free()
 
 

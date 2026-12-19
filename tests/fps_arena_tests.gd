@@ -105,7 +105,9 @@ func test_every_field_builds() -> void:
 		_free(a)
 
 
-## Under Arena3D the colliders and cover are exactly the box arena's; only the drawing changes.
+## Under Arena3D the colliders and cover are the box arena's except where a prop is collided as drawn (PropColliders):
+## each such compound stands on the footprint of exactly one rect box it replaces, and every other collider is the same
+## box. The nav is baked from those colliders, so it only has to bake (a drum wall's gaps change its polygons).
 func test_arena3d_keeps_collision_identical() -> void:
 	for ab in ArenaMap.authored().slice(0, 3):
 		var f := ArenaMap.for_team(ab)
@@ -116,9 +118,19 @@ func test_arena3d_keeps_collision_identical() -> void:
 		check(plain.visuals == null, "%s plain arena has none" % ab)
 		var rects_plain := _collider_boxes(plain)
 		var rects_3d := _collider_boxes(a3)
-		check(rects_plain.size() > 5 and rects_plain == rects_3d, "%s colliders identical (%d)" % [ab, rects_plain.size()])
+		var shaped := _shaped_colliders(a3)
+		check(_shaped_colliders(plain).is_empty(), "%s plain arena is all rect boxes" % ab)
+		var left := rects_plain.duplicate()
+		for b: StaticBody3D in shaped:
+			check(b.get_child_count() > 0, "%s %s compound has shapes" % [ab, b.name])
+			var at := Vector2(snappedf(b.position.x, 0.001), snappedf(b.position.z, 0.001))
+			var i := left.find_custom(func(x): return Vector2(x[0], x[2]) == at)
+			check(i >= 0, "%s %s compound replaces a rect box at %s" % [ab, b.name, at])
+			if i >= 0:
+				left.remove_at(i)
+		check(rects_plain.size() > 5 and left == rects_3d, "%s other colliders identical (%d, %d shaped)" % [ab, rects_3d.size(), shaped.size()])
 		check(a3.cover_points() == plain.cover_points(), "%s cover points identical" % ab)
-		check(a3.nav_region.navigation_mesh.get_polygon_count() == plain.nav_region.navigation_mesh.get_polygon_count(), "%s nav identical" % ab)
+		check(a3.nav_region.navigation_mesh.get_polygon_count() > 0, "%s nav baked" % ab)
 		var meshes := 0
 		for n in a3.nav_region.find_children("*", "MeshInstance3D", true, false):
 			meshes += 1
@@ -128,9 +140,26 @@ func test_arena3d_keeps_collision_identical() -> void:
 		_free(a3)
 
 
+## A rect-box collider (FpsArena._box): one unrotated BoxShape3D at the body's origin (the plain arena also draws its
+## BoxMesh under it).
+static func _is_rect_box(b: StaticBody3D) -> bool:
+	var shapes := b.get_children().filter(func(n): return n is CollisionShape3D)
+	if b.has_meta(&"meshy_id") or shapes.size() != 1 or not b.basis.is_equal_approx(Basis.IDENTITY):
+		return false
+	var cs := shapes[0] as CollisionShape3D
+	return cs.shape is BoxShape3D and cs.transform.is_equal_approx(Transform3D.IDENTITY)
+
+
+## The props collided as drawn (PropColliders compounds), not rect boxes.
+func _shaped_colliders(a: FpsArena) -> Array:
+	return a.find_children("*", "StaticBody3D", true, false).filter(func(b): return not _is_rect_box(b))
+
+
 func _collider_boxes(a: FpsArena) -> Array:
 	var out: Array = []
-	for b in a.find_children("*", "StaticBody3D", true, false):
+	for b: StaticBody3D in a.find_children("*", "StaticBody3D", true, false):
+		if not _is_rect_box(b):
+			continue
 		var cs: CollisionShape3D = b.get_child(0)
 		out.append([snappedf(b.position.x, 0.001), snappedf(b.position.y, 0.001), snappedf(b.position.z, 0.001), (cs.shape as BoxShape3D).size])
 	out.sort_custom(func(x, y): return str(x) < str(y))

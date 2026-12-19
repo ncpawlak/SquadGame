@@ -439,7 +439,8 @@ func test_play_seat_pulled_at_a_break() -> void:
 	var v := await _play_to_first_break(me, false)
 	check(v._pilot == null and v.pilot_id == me.id, "pulled: watching, still his match to play")
 	check(v._return_btn.visible, "pulled: Sim to my return offered")
-	check(v.engine.get("pilot") == null, "pulled: the engine runs everyone")
+	var ep: MatchPilot = v.engine.get("pilot")
+	check(ep == null or ep.soldier_id < 0, "pulled: the engine runs everyone (no one piloted; WatchLive's live fire may be on)")
 	check(v.find_child("CoachCard", true, false) != null, "pulled: the coach's card")
 	await _close_viewer()
 

@@ -37,6 +37,7 @@ func _run() -> void:
 	await _viewer_flow()
 	await _reel_flow()
 	print("Replay tests: %d passed, %d failed" % [_passes, _fails])
+	Arena3D.release_shared()   # a static holding lambdas segfaults at exit
 	quit(1 if _fails > 0 else 0)
 
 
