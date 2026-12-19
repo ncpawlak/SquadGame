@@ -9,6 +9,8 @@ extends SceneTree
 ##    combat = pose sync + aim (sight rays) + rounds (sweep rays, the tracers' MultiMesh).
 ##  - watch: the franchise watch fully physical (MatchViewer3D + WatchLive, 5v5): the engine's volleys flown by PilotFire.
 ##    combat = WatchLive.frame (pose sync, aim, rounds, impacts) + fx (the sparks, ImpactFx's casings, dust and scuffs).
+##  - procedural: the skirmish on the authored field with the most procedural prop kinds (ProceduralProps drawn and
+##    collided as drawn, see ProceduralColliders). Ask for it by name (the third argument).
 ##  - casings: the watch with the floor already full of spent casings (the tier's LiveFireBudget.casings, as at the end
 ##    of a long match): what lying casings cost a frame. Ask for it by name (the third argument).
 ## Prints, per tier and scenario, the mean / p95 combat ms a frame and its parts, live rounds (mean / peak), rays a frame
@@ -54,6 +56,8 @@ func _run() -> void:
 			rows.append(await _skirmish(t, frames))
 		if scen.has("watch"):
 			rows.append(await _watch(t, frames))
+		if scen.has("procedural"):
+			rows.append(await _skirmish(t, frames, true))
 		if scen.has("casings"):
 			rows.append(await _watch(t, frames, true))
 	_set_tier("")
@@ -103,13 +107,18 @@ class Man:
 	var target: Man
 
 
-func _skirmish(tier: String, frames: int) -> Dictionary:
+func _skirmish(tier: String, frames: int, procedural := false) -> Dictionary:
 	var prev := Arena3D.prop_library
-	Arena3D.prop_library = PropsMeshy.lab_library()
+	Arena3D.prop_library = PropsMeshy.over(ProceduralProps.library()) if procedural else PropsMeshy.lab_library()
 	var world := Node3D.new()
 	world.name = "Bench"
 	root.add_child(world)
-	world.add_child(FpsArena.make(ArenaMap.meshy_lab(), {"colliders_only": true}))
+	var field := _procedural_field() if procedural else ArenaMap.meshy_lab()
+	var arena := FpsArena.make(field, {"colliders_only": true})
+	world.add_child(arena)
+	if procedural:
+		print("procedural field %s: %d props, %d prop shapes" % [field.id, field.props.size(),
+			arena.find_children("*", "CollisionShape3D", true, false).size()])
 	var cam := Camera3D.new()
 	world.add_child(cam)
 	cam.global_position = Vector3(0.0, 26.0, 34.0)
@@ -183,7 +192,7 @@ func _skirmish(tier: String, frames: int) -> Dictionary:
 			st["live"].append(float(pool.live()))
 			st["rays"].append(float(pool.rays - r0))
 			peak = maxi(peak, pool.live())
-	var out := {"tier": tier, "scenario": "skirmish 10v10", "mean": _mean(st["total"]), "p95": _pct(st["total"], 0.95),
+	var out := {"tier": tier, "scenario": "procedural 10v10" if procedural else "skirmish 10v10", "mean": _mean(st["total"]), "p95": _pct(st["total"], 0.95),
 		"sync": _mean(st["sync"]), "aim": _mean(st["aim"]), "rounds": _mean(st["rounds"]), "fx": 0.0,
 		"live": _mean(st["live"]), "peak": peak, "rays": _mean(st["rays"]), "instant": _instant(pool) - instant0,
 		"frame": _mean(st["frame"])}
@@ -194,6 +203,24 @@ func _skirmish(tier: String, frames: int) -> Dictionary:
 	await process_frame
 	Arena3D.prop_library = prev
 	return out
+
+
+## The authored field with the most distinct prop kinds (ties: the most props).
+static func _procedural_field() -> ArenaMap:
+	var best: ArenaMap = null
+	var best_score := -1
+	var ids := ArenaMap.authored()
+	ids.sort()
+	for a: String in ids:
+		var f := ArenaMap.for_team(a)
+		var kinds := {}
+		for p in f.props:
+			kinds[p["k"]] = true
+		var score := kinds.size() * 1000 + f.props.size()
+		if score > best_score:
+			best_score = score
+			best = f
+	return best
 
 
 static func _instant(pool: BulletPool) -> int:

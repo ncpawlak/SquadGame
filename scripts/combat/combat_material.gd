@@ -14,10 +14,12 @@ const WOOD := &"wood"
 const CONCRETE := &"concrete"
 const STEEL := &"steel"
 const SANDBAG := &"sandbag"
+## Vehicle windows: a round goes through and keeps most of its punch.
+const GLASS := &"glass"
 
 ## Share of a round's damage that comes out the other side (0 = it stops).
 const PASS := {SOLID: 0.0, FOLIAGE: 0.75, MESH: 0.85, CLOTH: 0.9, HAY: 0.4, WOOD: 0.5, CONCRETE: 0.0, STEEL: 0.0,
-	SANDBAG: 0.0}
+	SANDBAG: 0.0, GLASS: 0.8}
 
 
 ## Tags `body` as `kind`. Only rounds read it: the body stays on its layer, so a hedge still blocks movement and sight.

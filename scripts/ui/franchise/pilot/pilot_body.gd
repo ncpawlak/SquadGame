@@ -133,7 +133,7 @@ func _init() -> void:
 	add_to_group(&"damageable")
 	add_to_group(&"fps_player")
 	collision_layer = LAYER_SOLDIERS
-	collision_mask = LAYER_WORLD
+	collision_mask = LAYER_WORLD | CombatLayers.MOVE_BLOCK
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = RADIUS

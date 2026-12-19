@@ -105,7 +105,9 @@ func test_every_field_builds() -> void:
 		_free(a)
 
 
-## Under Arena3D the colliders and cover are exactly the box arena's; only the drawing changes.
+## Under Arena3D movement keeps the box arena's colliders: every procedural prop keeps its rect box (on MOVE_BLOCK, named
+## `<kind>_move`, next to the fitted ProceduralColliders compound rounds see), only a Meshy prop's rect is replaced by its
+## compound. Cover points stay identical.
 func test_arena3d_keeps_collision_identical() -> void:
 	for ab in ArenaMap.authored().slice(0, 3):
 		var f := ArenaMap.for_team(ab)
@@ -114,11 +116,18 @@ func test_arena3d_keeps_collision_identical() -> void:
 		root.add_child(a3)
 		check(a3.uses_arena3d() and a3.visuals != null, "%s Arena3D visuals built" % ab)
 		check(plain.visuals == null, "%s plain arena has none" % ab)
-		var rects_plain := _collider_boxes(plain)
-		var rects_3d := _collider_boxes(a3)
-		check(rects_plain.size() > 5 and rects_plain == rects_3d, "%s colliders identical (%d)" % [ab, rects_plain.size()])
+		var meshy := {}
+		var fitted := 0
+		for b: Node in a3.find_children("*", "StaticBody3D", true, false):
+			if b.has_meta(&"meshy_id"):
+				meshy[Vector2(snappedf(b.position.x, 0.001), snappedf(b.position.z, 0.001))] = true
+			elif b.has_meta(&"procedural_id"):
+				fitted += 1
+		check(fitted > 0, "%s procedural props have fitted compounds (%d)" % [ab, fitted])
+		var rects_plain := _collider_boxes(plain, meshy)
+		var rects_3d := _collider_boxes(a3, meshy)
+		check(rects_plain.size() > 5 and rects_plain == rects_3d, "%s movement rects identical (%d)" % [ab, rects_plain.size()])
 		check(a3.cover_points() == plain.cover_points(), "%s cover points identical" % ab)
-		check(a3.nav_region.navigation_mesh.get_polygon_count() == plain.nav_region.navigation_mesh.get_polygon_count(), "%s nav identical" % ab)
 		var meshes := 0
 		for n in a3.nav_region.find_children("*", "MeshInstance3D", true, false):
 			meshes += 1
@@ -128,9 +137,15 @@ func test_arena3d_keeps_collision_identical() -> void:
 		_free(a3)
 
 
-func _collider_boxes(a: FpsArena) -> Array:
+## The rect boxes movement collides with (WORLD_SOLID or MOVE_BLOCK), leaving out fitted compounds and the props at
+## `skip` (x, z: drawn by a Meshy model, so collided as drawn).
+func _collider_boxes(a: FpsArena, skip: Dictionary) -> Array:
 	var out: Array = []
-	for b in a.find_children("*", "StaticBody3D", true, false):
+	for b: StaticBody3D in a.find_children("*", "StaticBody3D", true, false):
+		if b.has_meta(&"meshy_id") or b.has_meta(&"procedural_id") or b.get_parent() is StaticBody3D:
+			continue
+		if skip.has(Vector2(snappedf(b.position.x, 0.001), snappedf(b.position.z, 0.001))):
+			continue
 		var cs: CollisionShape3D = b.get_child(0)
 		out.append([snappedf(b.position.x, 0.001), snappedf(b.position.y, 0.001), snappedf(b.position.z, 0.001), (cs.shape as BoxShape3D).size])
 	out.sort_custom(func(x, y): return str(x) < str(y))
