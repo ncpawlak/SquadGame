@@ -43,12 +43,12 @@ func _mover(step: float, posture: StringName, extra := {}) -> SoldierActor:
 
 
 func _run() -> void:
-	# --- gait by ground speed (position delta over a 0.5 s tick)
+	# --- gait by ground speed (position delta over a 0.5 s tick; SoldierActor RUN_SPEED 3, SPRINT_SPEED 5, RUSH_SPEED 4 m/s)
 	_check(_mover(0.6, &"advancing").state == SoldierModel.WALK, "0.6 m per tick (1.2 m/s) walks")
-	_check(_mover(1.0, &"advancing").state == SoldierModel.RUN, "1.0 m per tick (2 m/s) jogs")
-	_check(_mover(1.8, &"advancing").state == SoldierModel.SPRINT, "1.8 m per tick (3.6 m/s) sprints")
-	_check(_mover(1.1, &"bounding").state == SoldierModel.SPRINT, "bounding between cover at 2.2 m/s sprints")
-	_check(_mover(0.6, &"bounding").state == SoldierModel.RUN, "bounding slowly still jogs")
+	_check(_mover(2.0, &"advancing").state == SoldierModel.RUN, "2.0 m per tick (4 m/s) jogs")
+	_check(_mover(2.8, &"advancing").state == SoldierModel.SPRINT, "2.8 m per tick (5.6 m/s) sprints")
+	_check(_mover(2.2, &"bounding").state == SoldierModel.SPRINT, "bounding between cover at 4.4 m/s sprints")
+	_check(_mover(1.2, &"bounding").state == SoldierModel.RUN, "bounding slowly (2.4 m/s) still jogs")
 	# sprint looks different from the jog: forward lean, rifle low, free arm
 	var sp := PlaceholderSoldierModel.new()
 	var jg := PlaceholderSoldierModel.new()
