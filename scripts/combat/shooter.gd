@@ -6,7 +6,7 @@ extends RefCounted
 ##
 ## Fire policy (policy()): a man close, panicked or rattled holds the trigger down (AUTO); at mid range he fires bursts of
 ## 3-5 rounds (BURST, longer with better Grouping and Sway, the rest between them shorter with Awareness); at long range,
-## or when he groups well and is calm, he taps single rounds (TAP).
+## or when he groups well and is calm, he taps controlled pairs (TAP; a loose grouper taps threes).
 ## Recoil walk (recoil_step()): every round of a string climbs and wanders a little more off the first, by his Sway.
 ## Target point (pick_point()): he shoots what he can see of the target: the chest, else the head over the crate, else the
 ## elbow past the wall. He never fires through a teammate.
@@ -32,7 +32,7 @@ const LOW_COMPOSURE := 0.25
 const DISCIPLINED := 0.75
 ## Seconds between bursts (min, max) and between taps.
 const BURST_REST := Vector2(0.25, 0.45)
-const TAP_REST := Vector2(0.35, 0.6)
+const TAP_REST := Vector2(0.25, 0.45)
 
 ## Recoil walk per round (radians at climb_mult 1): the climb, the sideways wander (sd), and the most it can add up to.
 ## The burst's follow-up hit chance carries part of the recoil; this is the drift of a string that Sway controls (at Sway 15
@@ -172,7 +172,7 @@ static func policy(stats: Dictionary, dist: float, pressure: float, rng: RandomN
 	if dist < CLOSE_M or pressure >= PANIC or comp < LOW_COMPOSURE:
 		return {"mode": AUTO, "rounds": AUTO_ROUNDS, "rest": 0.0}
 	if dist >= LONG_M or (g >= DISCIPLINED and comp >= DISCIPLINED):
-		return {"mode": TAP, "rounds": 1 if g >= 0.5 else 2, "rest": lerpf(TAP_REST.x, TAP_REST.y, rng.randf()) * quick}
+		return {"mode": TAP, "rounds": 2 if g >= 0.5 else 3, "rest": lerpf(TAP_REST.x, TAP_REST.y, rng.randf()) * quick}
 	var control := g * 0.5 + _n(stats, Stats.SWAY) * 0.5
 	return {"mode": BURST, "rounds": 3 + roundi(control * 2.0),
 		"rest": lerpf(BURST_REST.x, BURST_REST.y, rng.randf()) * quick}

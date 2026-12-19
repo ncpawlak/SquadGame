@@ -49,7 +49,13 @@ var engine: MatchEngine
 var match_ref: ScheduledMatch
 var teams: Array = []
 var speed := 2.0
-var paused := false
+## Paused the engine stops, and so do the soldiers' clips, the sparks and the impact fx (the camera stays free).
+var paused := false:
+	set(v):
+		paused = v
+		for n in [_actor_root, _spark_root]:
+			if n != null:
+				n.process_mode = Node.PROCESS_MODE_DISABLED if v else Node.PROCESS_MODE_INHERIT
 ## Cheaper rendering: no shadows or crowd, thinner particles, no MSAA. Set before adding to the tree.
 var low_quality := false
 ## Auto quality: starts on whatever low_quality says (High) and drops to Low when the frame rate cannot hold about 60.
@@ -340,7 +346,6 @@ func _add_actor(c: MatchEngine.Combatant, i: int) -> void:
 		a.set_skin(Look.SKIN[c.soldier.look.skin])
 	a.set_look_soldier(c.soldier)
 	a.set_ring_color(_rings[i])
-	a.show_stamina = MatchEngine.stamina_v2
 	_actor_root.add_child(a)
 	a.snap_to(c.pos)
 	actors[c.soldier.id] = a
@@ -930,8 +935,8 @@ func _process(delta: float) -> void:
 			_celebrate[i] -= delta
 			if _celebrate[i] <= 0.0:
 				_set_celebrating(i, false)
-	_update_sparks(delta)
-	_fx.update(delta)
+	ImpactFx.tick_sparks(_sparks, 0.0 if paused else delta)
+	_fx.update(0.0 if paused else delta)
 	_update_hill()
 	if auto_quality and not low_quality and _governor.feed(delta, not paused and intro == null and victory == null):
 		low_quality = true
@@ -1179,7 +1184,8 @@ func _update_rings() -> void:
 	for id in actors:
 		var a: SoldierActor = actors[id]
 		a.ring_scale = sc
-		a.show_ring = _pilot == null or id != _pilot.camera_subject()
+		a.show_ring = _pilot == null   # watching: the health rings underfoot
+		a.show_health = _pilot != null and id != _pilot.camera_subject()   # PLAY: a health bar overhead instead (not his own)
 		a.emphasised = (_view == View.FOLLOW and id == _selected) or id == _replay_focus
 
 
@@ -1364,22 +1370,8 @@ func _burst(at: Vector3, col: Color, n: int, spread: float) -> void:
 		mi.scale = Vector3.ONE * s["base"]
 
 
-func _update_sparks(delta: float) -> void:
-	for s in _sparks:
-		if s["age"] >= s["life"]:
-			continue
-		s["age"] += delta
-		var mi: MeshInstance3D = s["node"]
-		if s["age"] >= s["life"]:
-			mi.visible = false
-			continue
-		mi.position += s["vel"] * delta
-		s["vel"] += Vector3(0, -6.0, 0) * delta
-		mi.scale = Vector3.ONE * s["base"] * (1.0 - s["age"] / s["life"])
-
 
 # --- quality ------------------------------------------------------------------------------------
-
 func _apply_quality() -> void:
 	arena3d.set_quality(Arena3D.Quality.LOW if low_quality else Arena3D.Quality.HIGH)
 	_vp.msaa_3d = Viewport.MSAA_DISABLED if low_quality else Viewport.MSAA_2X

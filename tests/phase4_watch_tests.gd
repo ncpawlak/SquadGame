@@ -240,6 +240,21 @@ func test_sim_to_end_hands_to_dice() -> void:
 	await _close(v)
 
 
+func test_pause_freezes_the_soldiers() -> void:
+	var lv: Array = await _lab()
+	var v: MatchViewer3D = lv[0]
+	await _frames(v, 120)
+	v.toggle_pause()
+	var a: Node = v.actors.values()[0]
+	var e0: float = a._elapsed
+	for i in 6:
+		await process_frame
+	check(not a.can_process(), "a paused soldier's clips stop")
+	check(a._elapsed == e0, "and his clock with them (%.3f -> %.3f)" % [e0, a._elapsed])
+	v.toggle_pause()
+	check(a.can_process(), "resumed, he plays on")
+	await _close(v)
+
 func test_take_and_give_back() -> void:
 	var lv: Array = await _lab()
 	var v: MatchViewer3D = lv[0]
@@ -255,10 +270,15 @@ func test_take_and_give_back() -> void:
 	var n := v.live_log.size()
 	await _frames(v, 300)
 	check(v.live_log.size() > n, "the AI's rounds still fly and log while he plays")
+	var mine: SoldierActor = v.actors[me.soldier.id]
+	var other: SoldierActor = v.actors[v.engine.squads[1][0].soldier.id]
+	check(other.show_health and not other.show_ring and not mine.show_health and not mine.show_ring,
+		"PLAY: health bars overhead (not his own), no rings")
 	if v._pilot != null:
 		v._pilot.release(true)
 	v._process(DT)
 	check(v._pilot == null and v._live != null, "giving him back: the watch is live again")
+	check(other.show_ring and not other.show_health and mine.show_ring, "watching: the rings, no overhead bars")
 	check(v.engine.pilot != null and v.engine.pilot.soldier_id == -1 and v.engine.pilot.resolver != null,
 		"nobody piloted, rounds resolve")
 	await _close(v)

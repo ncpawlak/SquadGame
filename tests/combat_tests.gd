@@ -274,7 +274,8 @@ func test_exposed_elbow_takes_an_arm_hit_and_a_wound() -> void:
 	check(landed.size() == 1 and landed[0].get("region", &"") == HitRegions.ARM and landed[0]["target"] == p,
 		"the round lands on his arm and the result names him (%s)" % [landed])
 	var full := FpsWeapon.final_damage(FpsWeaponDefs.get_def(&"rifle"), 1.5, false)
-	check(p.health < hp and hp - p.health < full * 0.75, "an arm hit does limb damage (%.1f of %.1f)" % [hp - p.health, full])
+	check(p.health < hp and hp - p.health < full * FpsRatings.DAMAGE_MULT * 0.75,
+		"an arm hit does limb damage (%.1f of %.1f)" % [hp - p.health, full * FpsRatings.DAMAGE_MULT])
 	check(p.wounds.arm > 0.0 and p.wounds.leg == 0.0, "and leaves an arm wound")
 	await physics_frame
 	check(p.weapon.wound_sway > 1.0 and p.weapon.wound_recoil > 1.0, "the wound sways and kicks his rifle")
@@ -453,6 +454,18 @@ func test_live_pace_speed_sprints_agility_recovers() -> void:
 	check(actor.flinch < slow[0] and actor._quickness > slow[1], "Toughness shortens his flinch, Agility quickens his crouch")
 	actor.free()
 
+
+func test_live_strength_is_a_health_pool() -> void:
+	var cost := []
+	for r in [15, 99]:
+		var c := MatchEngine.Combatant.new()
+		c._stats = Stats.make_uniform(r)
+		cost.append(LivePace.hp_cost(c, 16.8))
+		c.hp = 100.0
+		check(is_equal_approx(LivePace.shown_hp(c), 200.0 + r), "Strength %d: %d health" % [r, 200 + r])
+	var hits := [ceili(100.0 / cost[0]), ceili(100.0 / cost[1])]
+	check(cost[1] < cost[0] and hits[1] - hits[0] <= 2 and hits[1] > hits[0],
+		"a strong man takes a hit or two more, not twice as many (%s chest hits)" % [hits])
 
 func test_aim_point_is_what_he_can_see() -> void:
 	_wall(Vector3(2, 2, 0.4), Vector3(0, 1, -20))

@@ -217,3 +217,18 @@ func _flush(force: bool) -> void:
 		_scu_mm.set_instance_transform(i, Transform3D(Basis.from_euler(_scu.rot[i]).scaled(Vector3.ONE * _scu.base[i]), _scu.pos[i]))
 		var a := clampf((_scu.life[i] - _scu.age[i]) / 6.0, 0.0, 1.0) * 0.55
 		_scu_mm.set_instance_color(i, Color(1, 1, 1, a))
+
+
+## Ages the viewer's pooled hit sparks (a zero delta holds them, as when paused).
+static func tick_sparks(sparks: Array, delta: float) -> void:
+	for s in sparks:
+		if s["age"] >= s["life"]:
+			continue
+		s["age"] += delta
+		var mi: MeshInstance3D = s["node"]
+		if s["age"] >= s["life"]:
+			mi.visible = false
+			continue
+		mi.position += s["vel"] * delta
+		s["vel"] += Vector3(0, -6.0, 0) * delta
+		mi.scale = Vector3.ONE * s["base"] * (1.0 - s["age"] / s["life"])

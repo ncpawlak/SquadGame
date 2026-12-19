@@ -2,7 +2,9 @@ class_name LivePace
 extends RefCounted
 ## Live fire's movement and reload for MatchEngine (the dice sim's stay in the engine, untouched): his Speed sets his walk
 ## (walk_rate) and, more, his sprint (sprint_mult); his Agility how soon he is back to full pace after a start or a turn
-## (agile); his Reload how long a magazine change takes (RELOAD_BASE_S, RELOAD_STAT_S).
+## (agile); his Reload how long a magazine change takes (RELOAD_BASE_S, RELOAD_STAT_S); his Strength his health pool
+## (HP_BASE + Strength, rounds doing flat damage x DAMAGE_MULT; FpsRatings uses the same). The engine keeps hp as a share of that pool (0..100),
+## so its retreat and hurt thresholds read the same for everyone: hp_cost turns a round into that share.
 ## Draws no random numbers, so it never shifts the engine's dice.
 
 const WALK_MIN := 0.8    ## metres per tick (0.5 s) at a walk at Speed 0 and 99: 1.6 to 2.8 m/s
@@ -41,3 +43,25 @@ func agile(c: MatchEngine.Combatant, dir: Vector2, tick: int) -> float:
 	var regain := lerpf(REGAIN_MIN, REGAIN_MAX, c.curve(c.stat(Stats.AGILITY)))
 	_state[c] = [minf(1.0, frac + regain), dir, tick]
 	return frac
+
+
+const HP_BASE := 200.0     ## health at Strength 0; each Strength point adds 1 (200 to 299)
+const DAMAGE_MULT := 2.0   ## rounds do flat damage, doubled for the 200-point pool so a kill takes as many hits as before
+
+
+static func health_for(strength: float) -> float:
+	return HP_BASE + clampf(strength, 0.0, 99.0)
+
+
+static func max_hp(c: MatchEngine.Combatant) -> float:
+	return health_for(c.stat(Stats.STRENGTH))
+
+
+## What a live round of dmg (the engine's bullet scale) takes off c's hp share: flat damage out of his pool.
+static func hp_cost(c: MatchEngine.Combatant, dmg: float) -> float:
+	return dmg * DAMAGE_MULT / max_hp(c) * 100.0
+
+
+## His health points to show (the hp share of his pool).
+static func shown_hp(c: MatchEngine.Combatant) -> float:
+	return c.hp / 100.0 * max_hp(c)

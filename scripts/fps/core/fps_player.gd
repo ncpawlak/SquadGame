@@ -175,6 +175,8 @@ func setup(p_soldier: Soldier) -> void:
 	_stats = soldier.effective_stats() if soldier else {}
 	move = derive_movement(_stats)
 	stamina = move["stamina_max"]
+	max_health = FpsRatings.max_health(_stats)
+	health = max_health
 	if weapon:
 		weapon.apply_stats(_stats)
 
@@ -347,8 +349,8 @@ func take_damage(amount: float, hit: Dictionary = {}) -> float:
 		return 0.0
 	if damage_gate.is_valid() and not damage_gate.call(self):
 		return 0.0
-	# Strength absorbs damage; standing on the hill, anchor does too; teamwork helps a little.
-	amount *= FpsRatings.damage_taken_mult(_stats) * (1.0 - team_bonus * 0.5) * FpsAbilityFx.damage_taken_mult(abil, health)
+	# Standing on the hill, anchor absorbs damage; teamwork helps a little (Strength is his bigger health pool).
+	amount *= FpsRatings.DAMAGE_MULT * (1.0 - team_bonus * 0.5) * FpsAbilityFx.damage_taken_mult(abil, health / max_health * 100.0)
 	if FpsHill.on_hill(global_position):
 		amount *= FpsRatings.anchor_damage_mult(_stats)
 	if weapon:

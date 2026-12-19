@@ -10,7 +10,7 @@ extends RefCounted
 ##   Reload     reload time, shown as the ring around the crosshair        FpsWeapon.reload_time
 ##   Speed      walk and, more, sprint speed; fast movers are slightly harder to hurt   graze_mult
 ##   Agility    acceleration: how soon he is back to pace after a turn, a stop or a start   accel
-##   Strength   damage absorption only                                     damage_taken_mult
+##   Strength   his health pool: 200 + Strength (every round does flat damage)   max_health
 ##   Endurance  stamina; lingering fatigue that opens the crosshair         fatigue_gain, fatigue_spread_mult
 ##   Awareness  how far you sense enemies (edge ticks), hit direction      awareness_radius
 ##   Composure  how much being shot at shakes the crosshair                flinch_scale, suppress_spread_mult
@@ -62,9 +62,12 @@ static func accel(stats: Dictionary) -> float:
 	return lerpf(6.0, 26.0, norm(stats, Stats.AGILITY))
 
 
-## Strength only absorbs damage: up to 25% less at 99.
-static func damage_taken_mult(stats: Dictionary) -> float:
-	return 1.0 - norm(stats, Stats.STRENGTH) * 0.25
+const HP_BASE := LivePace.HP_BASE
+const DAMAGE_MULT := LivePace.DAMAGE_MULT
+
+## His health pool: base plus his Strength rating. A round does the same damage to anyone.
+static func max_health(stats: Dictionary) -> float:
+	return LivePace.health_for(float(stats.get(Stats.STRENGTH, 50)))
 
 
 ## Fatigue (0..1) gained per second of sprinting; endurance slows it. About 0.045 at 0, 0.012 at 99.

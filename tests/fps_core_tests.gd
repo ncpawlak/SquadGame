@@ -286,7 +286,7 @@ func test_rating_map_is_monotonic_and_bounded() -> void:
 	check(FpsRatings.climb_mult(hi) < FpsRatings.climb_mult(lo), "sway: climbs less at 99")
 	check(FpsRatings.sprint_speed(hi) > FpsRatings.sprint_speed(lo), "speed: sprints faster")
 	check(FpsRatings.accel(hi) > FpsRatings.accel(lo), "agility: back to pace sooner")
-	check(is_equal_approx(FpsRatings.damage_taken_mult(hi), 0.75) and is_equal_approx(FpsRatings.damage_taken_mult(lo), 1.0), "strength: up to 25% less damage")
+	check(FpsRatings.max_health(hi) == 299.0 and FpsRatings.max_health(lo) == 200.0, "strength: 200 health plus a point per Strength")
 	check(FpsRatings.fatigue_gain(hi) < FpsRatings.fatigue_gain(lo), "endurance: tires slower")
 	check(FpsRatings.fatigue_spread_mult(1.0) > FpsRatings.fatigue_spread_mult(0.0), "fatigue opens the crosshair")
 	check(FpsRatings.awareness_radius(hi) > FpsRatings.awareness_radius(lo), "awareness: senses further")
@@ -348,7 +348,7 @@ func test_hill_ratings_anchor_and_breach() -> void:
 	holder.queue_free()
 
 
-func test_strength_and_anchor_absorb_damage_for_the_player() -> void:
+func test_strength_is_his_pool_not_armour() -> void:
 	var weak := FpsPlayer.new()
 	var strong := FpsPlayer.new()
 	var a := Soldier.new()
@@ -361,7 +361,8 @@ func test_strength_and_anchor_absorb_damage_for_the_player() -> void:
 	strong._stats = b.stats
 	var dw := weak.take_damage(40.0)
 	var ds := strong.take_damage(40.0)
-	check(ds < dw and is_equal_approx(dw, 40.0), "strength absorbs damage (%f vs %f)" % [ds, dw])
+	check(is_equal_approx(ds, dw) and is_equal_approx(dw, 40.0 * FpsRatings.DAMAGE_MULT),
+		"rounds do flat damage whatever his Strength (%f vs %f)" % [ds, dw])
 	weak.free()
 	strong.free()
 
@@ -443,7 +444,7 @@ func test_player_takes_damage_and_dies() -> void:
 	p.damaged.connect(func(a: float, _s) -> void: log.append(a))
 	p.died.connect(func(s) -> void: log.append(s))
 	p.health = 100.0
-	p.take_damage(30.0, {"source": "bot"})
+	p.take_damage(30.0 / FpsRatings.DAMAGE_MULT, {"source": "bot"})
 	check(is_equal_approx(p.health, 70.0), "player health drops")
 	p.weapon = FpsWeapon.new()
 	p.take_damage(100.0, {"source": "bot"})

@@ -90,7 +90,8 @@ var ragdoll_props: Array = []
 var camo := false
 ## Detail level the model is on while High quality (0 HERO, 1 GAME, 2 LOW), see update_lod().
 var _lod := 1
-## Stamina 0..1 (1 - fatigue): a thin bar under the callsign, which dims under DIM_BELOW. Hidden until show_stamina is on.
+## Health: a thin bar under the callsign (green, amber under half, red under DIM_BELOW). Shown only while show_health is on
+## (the viewer turns it on in PLAY, never while watching).
 const DIM_BELOW := 0.25
 const BAR_W := 0.9
 const BAR_H := 0.07
@@ -101,12 +102,14 @@ var stamina := 1.0:
 		if is_equal_approx(v, stamina):
 			return
 		stamina = v
-		_apply_stamina()
-var show_stamina := false:
+var show_health := false:
 	set(v):
-		show_stamina = v
+		if v == show_health:
+			return
+		show_health = v
 		if _bar:
 			_bar.visible = v
+		_apply_bar()
 var show_nameplate := true:
 	set(v):
 		show_nameplate = v
@@ -198,7 +201,6 @@ func set_team_color(c: Color) -> void:
 		model.set_team_color(c)
 	if _label:
 		_label.modulate = c.lightened(0.5)
-		_apply_stamina()
 
 ## Two-colour outfit: `main` kit and `trim` accent. The main colour also tints the nameplate, muzzle flash and tracers.
 func set_outfit(main: Color, trim: Color, base := Color(0, 0, 0, 0)) -> void:
@@ -209,7 +211,6 @@ func set_outfit(main: Color, trim: Color, base := Color(0, 0, 0, 0)) -> void:
 		model.set_outfit(main, trim, base)
 	if _label:
 		_label.modulate = main.lightened(0.5)
-		_apply_stamina()
 	if _ring_mat:
 		_ring_mat.set_shader_parameter("kit", main)
 	fx.set_tint(main)
@@ -463,6 +464,8 @@ func push_snapshot(s: Dictionary) -> void:
 	if _alive and not was_alive:
 		_hp_trail = hp_frac   # respawn: no drain trail
 	_hp = hp_frac
+	if show_health:
+		_apply_bar()
 
 func _process(delta: float) -> void:
 	_elapsed += delta
@@ -760,19 +763,18 @@ func _build_nameplate() -> void:
 	_bar.material_override = _bar_mat
 	_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_bar.position.y = -0.03
-	_bar.visible = show_stamina
+	_bar.visible = show_health
 	_plate.add_child(_bar)
-	_apply_stamina()
+	_apply_bar()
 
 
-## Bar fill and colour (green, amber, red) and the callsign's dimming when he is nearly spent.
-func _apply_stamina() -> void:
+## Health bar fill and colour (green, amber, red).
+func _apply_bar() -> void:
 	if _bar_mat != null:
-		var col := Color("#22c55e") if stamina > 0.5 else (Color("#f59e0b") if stamina > DIM_BELOW else Color("#ef4444"))
-		_bar_mat.set_shader_parameter("fill", stamina)
+		var hp := _hp if _alive else 0.0
+		var col := Color("#22c55e") if hp > 0.5 else (Color("#f59e0b") if hp > DIM_BELOW else Color("#ef4444"))
+		_bar_mat.set_shader_parameter("fill", hp)
 		_bar_mat.set_shader_parameter("tint", col)
-	if _label != null:
-		_label.modulate.a = 0.45 if (show_stamina and stamina < DIM_BELOW) else 1.0
 
 func _unshaded(m: StandardMaterial3D, prio: int) -> void:
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED

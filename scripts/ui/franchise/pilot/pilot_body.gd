@@ -189,6 +189,8 @@ func setup_stats(p_stats: Dictionary, overrides := {}) -> void:
 		stats.merge(overrides, true)
 	move = FpsPlayer.derive_movement(stats)
 	stamina = move["stamina_max"]
+	max_health = FpsRatings.max_health(stats)
+	health = max_health
 	weapon.apply_stats(stats)
 	if actor != null:
 		actor.set_action_ratings(stats)
@@ -546,7 +548,7 @@ func _eye() -> float:
 func apply_damage(amount: float, from_pos := Vector3.INF, head := false) -> float:
 	if is_downed or amount <= 0.0:
 		return 0.0
-	amount *= FpsRatings.damage_taken_mult(stats)
+	amount *= FpsRatings.DAMAGE_MULT
 	var applied := minf(amount, health)
 	health -= applied
 	weapon.suppress(minf(1.0, amount / 25.0))

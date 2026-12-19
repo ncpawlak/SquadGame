@@ -34,6 +34,7 @@ var sprint_locked := false
 static var fight_behaviours := true
 var _vis: Dictionary = {}  # instance ids of the enemies he sees right now
 var _slow_seen := -1
+var max_health := MAX_HEALTH   ## Strength's health pool (FpsRatings.max_health)
 var health := MAX_HEALTH
 var alive := true
 var weapon  # FpsWeapon (core) or StubFpsWeapon
@@ -100,6 +101,8 @@ func setup(p_soldier: Soldier, p_team_id: int, p_role = Scheme.Role.FLEX) -> voi
 	team_id = p_team_id
 	role = int(p_role)
 	_eff = soldier.effective_stats() if soldier != null else {}  # base + gear + warm-up (folded into stats) + morale and chemistry: what the sim reads
+	max_health = FpsRatings.max_health(_eff)
+	health = max_health
 	tun = FpsBotBrain.tuning(soldier, role)
 	add_to_group(StringName("fps_team_%d" % team_id))
 	if _nav == null:
@@ -188,12 +191,12 @@ func eye_pos() -> Vector3:
 
 
 func hp_frac() -> float:
-	return clampf(health / MAX_HEALTH, 0.0, 1.0)
+	return clampf(health / max_health, 0.0, 1.0)
 
 
 func respawn(at: Vector3) -> void:
 	global_position = at
-	health = MAX_HEALTH
+	health = max_health
 	alive = true
 	target = null
 	state = FpsBotBrain.HOLD
@@ -227,7 +230,7 @@ func take_region_damage(amount: float, region: StringName, hit: Dictionary = {})
 	take_damage(amount, hit)
 	var applied := maxf(before - maxf(health, 0.0), 0.0)
 	if applied > 0.0 and alive:
-		wounds.hit(region, applied, MAX_HEALTH)
+		wounds.hit(region, applied, max_health)
 	if applied > 0.0 and body != null and was:
 		body.notify_hit()
 	return applied
@@ -254,9 +257,9 @@ func take_damage(amount: float, hit: Dictionary = {}) -> void:
 			var d := sp - _pos2()
 			if d.length() > 0.05:
 				rotation.y = atan2(-d.x, -d.y)
-	# Strength absorbs damage; on the hill, anchor does too (same rating map as the player).
+	# On the hill, anchor absorbs damage (same rating map as the player; Strength is his health pool).
 	var st: Dictionary = _eff
-	amount *= FpsRatings.damage_taken_mult(st) * FpsAbilityFx.damage_taken_mult(abil, health)
+	amount *= FpsRatings.DAMAGE_MULT * FpsAbilityFx.damage_taken_mult(abil, health / max_health * 100.0)
 	if FpsHill.on_hill(global_position):
 		amount *= FpsRatings.anchor_damage_mult(st)
 	if weapon != null and weapon.has_method("suppress"):
@@ -355,7 +358,7 @@ func _sync_body(delta: float) -> void:
 	var look := eye_pos() + (-_head.global_transform.basis.z * 20.0 if _head != null and _head.is_inside_tree() else Vector3.ZERO)
 	var reloading: bool = weapon is FpsWeapon and (weapon as FpsWeapon).reloading
 	var h := 1.0 if crouched else 1.8
-	body.sync(alive, crouched, h, look, _firing_t > 0.0, health, MAX_HEALTH, reloading, Vector3.INF, false,
+	body.sync(alive, crouched, h, look, _firing_t > 0.0, health, max_health, reloading, Vector3.INF, false,
 		(weapon as FpsWeapon).reload_total if reloading else 0.0)
 
 
