@@ -423,6 +423,17 @@ func _run() -> void:
 	var lw := m.leg_layer()
 	_check(m.current_clip() == &"idle" and lw[1] == &"limp_walk" and float(lw[0]) > 0.5,
 		"limping: limp_walk legs (%s, %.2f) under %s" % [lw[1], lw[0], m.current_clip()])
+	m.set_hint({"move": Vector2.ZERO, "engaged": true})
+	m.set_state(SoldierModel.AIM, true, 0.0, 0.0)
+	await _step(m, 0.4)
+	var aim_fwd := -m.get_muzzle().global_basis.z.normalized()
+	m.set_hint({"move": Vector2(0, -1), "engaged": true, "limp": true})
+	for i in 30:
+		m.set_state(SoldierModel.RUN, true, 1.5, 0.1)
+		await _step(m, 1.0 / 60.0)
+	var limp_fwd := -m.get_muzzle().global_basis.z.normalized()
+	_check(m.current_clip() == &"idle_aiming" and rad_to_deg(aim_fwd.angle_to(limp_fwd)) < 10.0,
+		"limping and firing he keeps the rifle up on the aim (%.1f deg off)" % rad_to_deg(aim_fwd.angle_to(limp_fwd)))
 	m.set_hint({})
 	m.set_state(SoldierModel.IDLE, false, 0.0, 0.0)
 	await _step(m, 0.2)
