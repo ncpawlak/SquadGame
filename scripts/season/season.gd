@@ -76,15 +76,14 @@ var player_archetype: StringName = &""
 ## The combine (phase 2): drill scores so far, and whether it is locked in (ratings written to `player`).
 var player_combine: Combine = null
 var player_combine_done := false
-## The player's draft (phase 3): the pre-season rookie class with him in it, his entry in it, the state (see
-## PlayerDraft.STATE_*), the pick he went at (0 = undrafted) and the club he landed with.
+## His draft: the class with him in it, his entry, the PlayerDraft.STATE_*, his pick (0 = undrafted) and his club.
 var player_draft: Draft = null
 var player_prospect: Prospect = null
 var player_draft_state: StringName = &""
 var player_pick := 0
 var player_team: Team = null
-## Player mode: one entry per match he was in the squad for (see PlayerGrade.record), and the coach's notes
-## ({year, week, text}).
+var player_fa: Dictionary = {}  # undrafted and unsigned: see PlayerFreeAgency
+## Player mode: one entry per match he was in the squad for (see PlayerGrade.record), and coach's notes {year, week, text}.
 var player_log: Array = []
 ## Scratch for PlayerGrade.record: his state just before a match's XP was paid (never saved).
 var player_pre: Dictionary = {}
@@ -1311,7 +1310,7 @@ func _run_camps() -> void:
 			confirm_camp()
 		else:
 			camp.ai_run(t, _rng)
-			Scrimmage.ai_equivalent(self, t, _rng)
+			CareerScrimmage.ai_camp(self, t, _rng)   # his club (career mode) plays the real scrimmage instead
 	_camp_star_news()
 
 

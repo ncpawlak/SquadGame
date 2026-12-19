@@ -160,11 +160,23 @@ static func ordinal(n: int) -> String:
 	return "%d%s" % [n, suffix]
 
 
-## Marker look for station `id`: "tracked" (amber, with distance), "done" (green check) or "idle" (small white).
+## Marker look for station `id`: "done" (green check) once a scored try is in, else "tracked" (amber, with distance) or
+## "idle" (small white). A finished station shows its check even while it is still the tracked one.
 func marker_state(id: StringName) -> String:
-	if id == tracked_id():
-		return "tracked"
-	return "done" if completed(id) else "idle"
+	if completed(id):
+		return "done"
+	return "tracked" if id == tracked_id() else "idle"
+
+
+## Tracks the next station not yet run, in checklist order after the tracked one (stays put when all are done).
+func track_next() -> StringName:
+	if completed(tracked_id()):
+		for k in range(1, ROWS.size()):
+			var i := (tracked + k) % ROWS.size()
+			if not completed(ROWS[i]["id"]):
+				tracked = i
+				break
+	return tracked_id()
 
 
 ## The approach card: {id, badge, name, sub, tasks [labels], runs [{rep, state, scores [0..100 or -1 per task],
@@ -188,7 +200,7 @@ func approach(id: StringName) -> Dictionary:
 		"tasks": tasks.map(func(t: Dictionary) -> String: return t["label"]), "runs": rows_out,
 		"completed": completed(id), "tries_left": left, "practice_only": left <= 0,
 		"enter_text": "" if left <= 0 else "E  Enter  -  uses try %d of %d" % [used(id) + 1, Combine.TRIES],
-		"practice_text": ("E  Practice (unscored)" if left <= 0 else "Hold E  Practice (unscored)"),
+		"practice_text": ("E  Practice (unscored)" if left <= 0 else "P  Practice (unscored)"),
 	}
 
 
@@ -203,6 +215,7 @@ func begin(id: StringName, is_practice := false) -> void:
 func end() -> void:
 	active = &""
 	_done = {}
+	track_next()
 
 
 func is_done(step: StringName) -> bool:

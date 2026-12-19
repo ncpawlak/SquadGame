@@ -5,7 +5,7 @@ extends Node3D
 ## separate entry scene.
 ## Run: godot --path . res://scenes/fps/combine/combine_range_slice.tscn
 ##   You start in the concourse, unarmed. The COMBINE DAY checklist (left) and numbered markers show the stations; Tab
-##   tracks the next one. At the Range entry the approach card offers E Enter (a scored try) or Hold E Practice. The
+##   tracks the next one. At the Range entry the approach card offers E Enter (a scored try) or P Practice. The
 ##   doors seal behind you, the RO briefs you; E at the arms rack picks up a rifle. On booth 3's glowing mark press E:
 ##   the RO calls the range hot (the try is spent now) and the 10 m row pops, then 25 m, then 50 m (SHORT / MEDIUM /
 ##   LONG accuracy). The scout card follows: Again / Practice / Concourse. E at the exit rack returns the rifle and the
@@ -24,10 +24,12 @@ enum Mode { ROAM, RACK, REP, CARD, BEAT }
 const BUILT: Array[StringName] = [&"range", &"lab"]
 const PLAYER_BOOTH := 2
 const RACK_REACH := 3.2
+## An entry gate's half-width and how far on the concourse side he is held at a gate he hasn't chosen to enter (m).
+const GATE_HALF := 2.5
+const GATE_HOLD := 0.5
 const MARK_REACH := 1.2
-## The approach card shows within this of a station entry; Hold E this long enters as practice.
+## The approach card shows within this of a station entry.
 const APPROACH_REACH := 3.0
-const HOLD_SECS := 0.6
 ## The short beat while the doors seal behind him.
 const BEAT_SECS := 0.8
 const BRIEFING := "Rifle from the rack, then booth 3 on the glowing mark and press E. Three strings, 10 m, 25 m, then 50 m: " + \
@@ -85,6 +87,7 @@ var soldier: Soldier
 var facility: CombineFacility
 var body: PilotBody
 var day: CombineDay
+var router: Callable   # the career Combine Center: router.call(id, practice) runs a station this scene doesn't
 ## The station he is in (or last was in): its objectives row id.
 var station := &"range"
 var rep: CombineRangeRep
@@ -106,8 +109,6 @@ var paused := false
 ## The try shown in the steps widget ("Try 2 of 3").
 var visit_try := 0
 var _beat_t := 0.0
-var _e_down := false
-var _e_hold := 0.0
 var _hud_sig := ""
 var _rack_t := 0.0
 var _rack_arming := false
@@ -130,7 +131,8 @@ func _ready() -> void:
 	CombineFacility.add_environment(self)
 	facility = CombineFacility.create(false, false, spawn_npcs)
 	add_child(facility)
-	day = CombineDay.make(Combine.make(&"marksman", soldier.age), seed_value, _player_name(), 12)
+	if day == null:
+		day = CombineDay.make(Combine.make(&"marksman", soldier.age), seed_value, _player_name(), 12)
 	objectives = CombineObjectives.new(day)
 	_hide_lane_props()
 	_build_targets()
@@ -177,11 +179,6 @@ func tick(delta: float) -> void:
 		_update_hud(0.0)
 		return
 	_clock += delta
-	if _e_down:
-		_e_hold += delta
-		if _e_hold >= HOLD_SECS:
-			_e_down = false
-			approach_enter(true)
 	if body != null and not body.self_driven:
 		body.step(delta)
 		body.drive_actor()
@@ -310,29 +307,31 @@ func at_mark() -> bool:
 
 
 func _roam() -> void:
-	var walked := walked_in_station()
-	if objectives.active == &"" and walked != &"":
-		station = walked
-		enter_station(day.tries_left(day_id()) <= 0, false)
+	if objectives.active == &"":
+		hold_at_gates(self)
 	elif objectives.active == station and station == &"range" and body.armed and at_mark() and not objectives.is_done(&"booth"):
 		objectives.tick(&"booth")
-	elif body.armed and in_concourse():
+	if body.armed and in_concourse():
 		body.set_armed(false)   # range rifles never leave the range
 		toast("Rifle checked back in - range rifles stay on the range.")
 
 
-## The built station whose open entry he just walked through (&"" when none).
-func walked_in_station() -> StringName:
-	for id in BUILT:
-		if walked_in(id):
-			return id
-	return &""
-
-
-## He walked through the open entry of `id` without the approach card's E (counts the same as E).
-func walked_in(id: StringName = &"range") -> bool:
-	var e := anchor2("entry_gate", id)
-	return pos2().distance_to(e) < 2.5 and (pos2() - e).dot(CombineStations.inward(e)) < -0.4
+## Between stations every open entry is a threshold, not a trigger: walking into one holds him on the concourse side,
+## that station's approach card up, until he chooses (E / P). Nothing starts and no try is spent by walking in.
+## `s` is any station scene (pos2, anchor2, teleport, facility). True when it held him.
+static func hold_at_gates(s: Node3D) -> bool:
+	var p: Vector2 = s.pos2()
+	for r in CombineObjectives.ROWS:
+		if s.facility.anchor(r["id"], "entry_gate") == null:
+			continue
+		var e: Vector2 = s.anchor2("entry_gate", r["id"])
+		var inn := CombineStations.inward(e)
+		var depth := (p - e).dot(inn)
+		var side := (p - e) - inn * depth
+		if side.length() < GATE_HALF and depth < GATE_HOLD and depth > -GATE_HOLD * 2.0:
+			s.teleport(e + side + inn * GATE_HOLD)
+			return true
+	return false
 
 
 ## The rack sequence: the pickup clip (backwards when returning), the rifle changing hands part way.
@@ -408,14 +407,15 @@ func finish_rack() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if InputMap.has_action(&"combine_practice") and event.is_action_pressed(&"combine_practice") \
+			and not paused and approach_station() != &"":
+		hud.briefing.visible = false
+		approach_enter(true)   # P (pad Y): practice. E is always the scored try.
+		get_viewport().set_input_as_handled()
+		return
 	if not (event is InputEventKey) or event.echo:
 		return
 	var key := (event as InputEventKey).physical_keycode
-	if key == KEY_E and not event.pressed:
-		if _e_down:
-			_e_down = false
-			approach_enter(false)
-		return
 	if not event.pressed:
 		return
 	var used := false
@@ -432,18 +432,14 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-## E (PilotBody's interact_pressed): dismiss the briefing, enter at the approach card (hold for practice), or interact.
+## E (PilotBody's interact_pressed): dismiss the briefing, enter at the approach card (P for practice), or interact.
 func _on_interact() -> void:
 	if paused:
 		return
 	if hud.briefing.visible:
 		hud.briefing.visible = false
 	elif approach_station() != &"":
-		if objectives.approach(approach_station())["practice_only"]:
-			approach_enter(true)
-		else:
-			_e_down = true
-			_e_hold = 0.0
+		approach_enter(bool(objectives.approach(approach_station())["practice_only"]))
 	else:
 		interact()
 
@@ -483,7 +479,7 @@ func approach_station() -> StringName:
 	return &""
 
 
-## The approach card's E (scored, or practice with no tries left) / Hold E (practice). The Range and the Lab are built.
+## The approach card's E (scored, or practice with no tries left) / P (practice). The Range and the Lab are built.
 func approach_enter(practice: bool) -> bool:
 	var id := approach_station()
 	if id == &"":
@@ -492,6 +488,8 @@ func approach_enter(practice: bool) -> bool:
 		ruck.enter(practice)
 		return true
 	if id not in BUILT:
+		if router.is_valid():
+			return router.call(id, practice)
 		toast("%s opens in a later build." % CombineObjectives.row_def(id)["name"])
 		return false
 	station = id
@@ -500,7 +498,8 @@ func approach_enter(practice: bool) -> bool:
 
 
 ## Into the station: past the entry (`step_in`), the doors seal behind him after a short beat and the RO / coach
-## briefs him. Entering costs nothing: the try is spent when the rep goes live.
+## briefs him. Entering costs nothing: the try is spent when the rep goes live. Back in a station he has already run, he
+## goes straight to its start mark with a rifle (redo_at_mark).
 func enter_station(practice: bool, step_in := true) -> void:
 	rack_rifles = _rack_props.get(station, [[], []])
 	objectives.begin(station, practice)
@@ -512,10 +511,29 @@ func enter_station(practice: bool, step_in := true) -> void:
 		var into := -CombineStations.inward(e)
 		teleport(e + into * 2.2, atan2(-into.x, -into.y))
 	facility.set_door(station, true, not manual)
-	body.lock_movement = true
 	body.velocity = Vector3.ZERO
+	if objectives.completed(station):
+		redo_at_mark()
+		return
+	body.lock_movement = true
 	_beat_t = 0.0
 	mode = Mode.BEAT
+
+
+## Back in for another go at a station he has already run: rifle in hand on the start mark, ready for E (he isn't
+## sent back to the rack and the briefing).
+func redo_at_mark() -> void:
+	_rack_arming = true
+	_rack_swapped = false
+	var rack := anchor2("arms_rack")
+	_rack_to = Vector3(rack.x, 0, rack.y)
+	_swap_rack_rifle()
+	objectives.tick(&"rifle")
+	if station == &"lab":
+		lab.clear_prospects(true)
+	teleport(anchor2("start_mark"), 0.0 if station == &"range" else CombineLabStation.FACING["reload_bay"])
+	body.lock_movement = false
+	mode = Mode.ROAM
 
 
 ## The rifle is back on the rack: the doors open and he walks out the exit.
@@ -923,7 +941,7 @@ func _update_hud(delta: float) -> void:
 	else:
 		hud.string_label.text = ""
 	var at := approach_station()
-	hud.show_approach(objectives.approach(at) if at != &"" else {}, _e_hold / HOLD_SECS if _e_down else 0.0)
+	hud.show_approach(objectives.approach(at) if at != &"" else {}, 0.0)
 	var markers := marker_list()
 	hud.markers.set_markers(markers)
 	var me := body.global_position if body.is_inside_tree() else body.position

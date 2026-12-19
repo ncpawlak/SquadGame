@@ -50,16 +50,18 @@ static func next_sens(v: float) -> float:
 	return SENS_STEPS[0]
 
 
-## The keyboard actions (FpsPlayer's, plus fps_interact) with the pad's events added, and the pad-only ones.
+## The keyboard actions (FpsPlayer's, plus fps_interact and combine_practice) with pad events added, and the pad-only ones.
 static func ensure_actions() -> void:
 	FpsPlayer.ensure_input_actions()
 	_add_key(&"fps_interact", KEY_E)
+	_add_key(&"combine_practice", KEY_P)
 	_add_axis(&"fps_forward", JOY_AXIS_LEFT_Y, -1.0)
 	_add_axis(&"fps_back", JOY_AXIS_LEFT_Y, 1.0)
 	_add_axis(&"fps_left", JOY_AXIS_LEFT_X, -1.0)
 	_add_axis(&"fps_right", JOY_AXIS_LEFT_X, 1.0)
 	_add_button(&"fps_reload", JOY_BUTTON_X)
 	_add_button(&"fps_interact", JOY_BUTTON_A)
+	_add_button(&"combine_practice", JOY_BUTTON_Y)
 	_add_axis(&"pad_look_left", JOY_AXIS_RIGHT_X, -1.0)
 	_add_axis(&"pad_look_right", JOY_AXIS_RIGHT_X, 1.0)
 	_add_axis(&"pad_look_up", JOY_AXIS_RIGHT_Y, -1.0)

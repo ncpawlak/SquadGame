@@ -8,10 +8,9 @@ extends RefCounted
 ## no standings yet); AI teams pick as they always do. Every pick starts on his club's Green Team, as always.
 ##
 ## `begin` builds the class, `report` is what the scouting report shows, `run` plays the draft out and lands the
-## player (or, undrafted, leaves him choosing between `undrafted_offers`). `Season.draft` (this year's normal class)
+## player (or, undrafted, puts him on the market: see PlayerFreeAgency). `Season.draft` (this year's normal class)
 ## is not touched.
 
-const OFFERS := 3
 ## Spread on a pick projection: two teams' noise and the need bonus (see Draft.AI_NOISE / NEED_BONUS).
 const RANGE_SPREAD := 4.2
 ## Draft stock per year the player is under (or over) AGE_STOCK_PIVOT: scouts like a younger body with upside.
@@ -20,6 +19,7 @@ const AGE_STOCK_PIVOT := 22
 
 const STATE_NONE := &""
 const STATE_READY := &"ready"
+## Saves from before PlayerFreeAgency: undrafted and choosing one of three offers. Loads move him into free agency.
 const STATE_OFFERS := &"offers"
 const STATE_DONE := &"done"
 
@@ -119,7 +119,7 @@ static func report(season: Season) -> Dictionary:
 
 ## Plays the draft out. Returns the player's result: {pick (0 = undrafted), team (Team or null), projected (rank),
 ## slide (picks below his projection, negative = went early), picks: Array of {pick, team, prospect}}.
-## A drafted player is landed at once; an undrafted one waits for `sign_undrafted`.
+## A drafted player is landed at once; an undrafted one becomes a free agent (PlayerFreeAgency.enter).
 static func run(season: Season) -> Dictionary:
 	var d := season.player_draft
 	var p := season.player_prospect
@@ -134,7 +134,8 @@ static func run(season: Season) -> Dictionary:
 	if p.drafted_by != null:
 		_land(season, p.drafted_by)
 	else:
-		season.player_draft_state = STATE_OFFERS
+		_settle(season)
+		PlayerFreeAgency.enter(season)
 	return result(season)
 
 
@@ -157,41 +158,16 @@ static func _fix_callsigns(season: Season) -> void:
 			season.league.give_callsign(q.soldier)
 
 
-## Teams that would sign the undrafted player to a Green Team deal: those whose weakest position is his, then the
-## weakest clubs. Deterministic.
-static func undrafted_offers(season: Season) -> Array:
-	var role := int(season.player_prospect.listed_role)
-	var teams: Array = season.league.teams.duplicate()
-	teams.sort_custom(func(a: Team, b: Team) -> bool:
-		var na := 0 if Draft.weakest_role(a) == role else 1
-		var nb := 0 if Draft.weakest_role(b) == role else 1
-		if na != nb:
-			return na < nb
-		return a.team_ovr() < b.team_ovr() if a.team_ovr() != b.team_ovr() else a.id < b.id)
-	return teams.slice(0, OFFERS)
-
-
-## The undrafted player signs a Green Team deal with `team`. Returns "" or why it failed.
-static func sign_undrafted(season: Season, team: Team) -> String:
-	if season.player_draft_state != STATE_OFFERS:
-		return "He is not choosing an offer."
-	if not undrafted_offers(season).has(team):
-		return "That team did not make an offer."
-	var s := season.player
-	s.contract = Contracts.green_contract(Contracts.green_salary_for(s), season.year)
-	s.draft_year = 0
-	s.draft_pick = 0
-	s.morale = 80.0
-	s.reps = 0.0
-	s.green_seasons = 0
-	team.green_team.append(s)
-	_land(season, team)
-	return ""
-
-
-## Everything after the player has a club: other prospects' leftovers hit free agency, Green Teams are trimmed
-## (the player is never the one cut), the user's club becomes his, and the class is filed away.
+## The player lands with `team`: the class settles and the club becomes his.
 static func _land(season: Season, team: Team) -> void:
+	_settle(season)
+	season.player_team = team
+	season.player_draft_state = STATE_DONE
+
+
+## Everything after the draft, whether he went or not: other prospects' leftovers hit free agency (never him),
+## Green Teams are trimmed (the player is never the one cut) and the class is filed away.
+static func _settle(season: Season) -> void:
 	var d := season.player_draft
 	var undrafted: Array = d.available()
 	undrafted = undrafted.filter(func(q: Prospect) -> bool: return q.soldier != season.player)
@@ -208,8 +184,6 @@ static func _land(season: Season, team: Team) -> void:
 	# New rookies and free agents get their abilities now, as every week and every load does.
 	Abilities.refresh_league(season.league, season.year)
 	season.past_drafts.append(d)
-	season.player_team = team
-	season.player_draft_state = STATE_DONE
 
 
 ## Short line about how the night went for the player.
@@ -217,7 +191,7 @@ static func story(season: Season) -> String:
 	var p := season.player_prospect
 	var s := season.player
 	if p.pick_number == 0:
-		return "%s went undrafted, but %s teams called with Green Team offers." % [s.full_name(), OFFERS]
+		return "%s went undrafted. He is a free agent: every club can still call." % s.full_name()
 	var pick := p.pick_number
 	var slide := pick - p.projected_rank
 	var team := p.drafted_by.name

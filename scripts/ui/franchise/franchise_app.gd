@@ -130,7 +130,7 @@ func show_mode_select() -> void:
 		"Control a single soldier from the combine to retirement while the rest of the league runs on its own. "
 		+ "Build your ratings, earn your starting spot and chase a place in the Hall of Fame.",
 		["Create a soldier and pick an archetype", "Combine, draft and rookie season", "Ratings, training and playing time", "Retirement and the Hall of Fame"],
-		false, show_player_create))
+		false, show_career_start))
 	var i := 0
 	for c in cards.get_children():
 		UiKit.fade_in(c, 0.08 * i, 0.3)
@@ -200,12 +200,17 @@ func _mode_card(title: String, tagline: String, desc: String, points: Array, soo
 	return b
 
 
-## Player mode step 1: create the soldier (face, name, callsign, archetype). The combine and the draft follow.
-func show_player_create() -> void:
+## Player mode step 1: where he starts (Phenom, Graduated Class, Late Bloomer, Walk On). Creating him follows.
+func show_career_start(story: StringName = Backstory.DEFAULT) -> void:
+	_set_screen(CareerStartPick.make(show_mode.bind("career"), show_player_create, story))
+
+
+## Player mode step 2: create the soldier (face, name, callsign, archetype) for the start `story`. The combine follows.
+func show_player_create(story: StringName = Backstory.DEFAULT) -> void:
 	if preview_seed == 0:
 		preview_seed = randi_range(1, 999999)
 	var taken := PlayerCareer.taken_callsigns(League.load_fixed(preview_seed))
-	_set_screen(PlayerCreate.make(taken, show_mode.bind("career"), _on_player_created))
+	_set_screen(PlayerCreate.make(taken, func(): show_career_start(story), _on_player_created, story))
 
 
 func _on_player_created(choice: Dictionary) -> void:
@@ -222,9 +227,9 @@ func _on_player_created(choice: Dictionary) -> void:
 	show_combine()
 
 
-## Player mode step 2: the combine drills. Locking in rolls the hidden talent and writes the ratings.
+## Player mode step 3: the Combine in the 3D Combine Center; checking out (untried drills simmed) locks it in.
 func show_combine() -> void:
-	_set_screen(CombineScreen.make(season, _lock_combine, show_title))
+	_set_screen(CareerCombineScreen.make(season, _lock_combine))
 
 
 func _lock_combine() -> void:
@@ -250,14 +255,28 @@ func show_draft_report() -> void:
 
 func show_draft_night() -> void:
 	var res := PlayerDraft.run(season)
-	_set_screen(PlayerDraftPages.night(season, res, _after_draft_night))
+	_set_screen(PlayerDraftPages.night(season, res, func(): (show_free_agency if PlayerFreeAgency.is_free_agent(season) else show_player_landing).call()))
 
 
-func _after_draft_night() -> void:
-	if season.player_draft_state == PlayerDraft.STATE_OFFERS:
-		_set_screen(PlayerDraftPages.offers(season, show_player_landing))
+## Player mode, undrafted: the free agency hub (train, work out, wait for an offer) until he signs, or Career Over
+## once he is still unsigned when year 2's season starts (Main menu or a new career).
+func show_free_agency() -> void:
+	if PlayerFreeAgency.is_over(season):
+		_set_screen(FreeAgentPages.career_over(season, show_title, show_career_start))
 	else:
-		show_player_landing()
+		_set_screen(FreeAgentPages.hub(season, _fa_sim_week, show_player_landing, show_free_agency))
+
+
+## Free agency: the league plays a week (or an offseason step) without him, he trains, then autosave and redraw.
+func _fa_sim_week() -> void:
+	var ls := LoadingScreen.make(null, "Free agency", "")
+	add_child(ls)
+	await ls.step("Around the league", 0.2, 1.0)
+	PlayerFreeAgency.advance(season)
+	var err := SaveSystem.autosave(season)
+	ls.queue_free()
+	show_free_agency()
+	if err != "": toast("Autosave failed: " + err)
 
 
 ## Where the career begins; the button opens the hub on Week 1.
@@ -668,9 +687,14 @@ func load_franchise(slot: int) -> void:
 	await ls.step("Opening your front office", 0.9, 1.0)
 	season = loaded
 	season.settings.apply()
-	show_hub()
+	PlayerFreeAgency.normalize(season)
+	if PlayerFreeAgency.is_free_agent(season) or PlayerFreeAgency.is_over(season):
+		show_free_agency()
+	else:
+		show_hub()
 	ls.queue_free()
-	toast("Loaded %s %d." % [loaded.user_team().name, loaded.year])
+	var team := loaded.user_team()
+	toast("Loaded %s %d." % [team.name if team != null else "free agency", loaded.year])
 
 
 func show_hub() -> void:
