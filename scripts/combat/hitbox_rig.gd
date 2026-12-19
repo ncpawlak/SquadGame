@@ -30,11 +30,17 @@ var team := -1
 var layer := CombatLayers.HITBOX
 var boxes: Array = []
 var _on := false
+var _slot := 0
+static var _slots := 0
+static var _stride_frame := -1
+static var _stride := 1
 
 
 func _init(p_body: Node3D, p_owner_id := -1, p_team := -1) -> void:
 	body = p_body
 	owner_id = p_owner_id
+	_slots += 1
+	_slot = _slots
 	team = p_team
 
 
@@ -66,11 +72,17 @@ func skinned() -> bool:
 
 
 ## Every frame after his model posed: boxes onto the bones (or the mannequin onto him, `height` tall) and on while `on`.
+## On Low and Web a standing rig re-poses every LiveFireBudget.pose_stride() frames (rigs staggered), so a round meets the
+## pose of a frame or so ago; High re-poses every frame. Going on or off always applies at once.
 func sync(on: bool, height := STAND) -> void:
 	var lay := layer if on else 0
+	if on and _on and _skip():
+		return
 	var k := clampf(height / STAND, 0.3, 1.2)
 	var src := anchor if anchor != null else body
 	var xf := src.global_transform if src != null and src.is_inside_tree() else Transform3D.IDENTITY
+	var shared := false
+	var sx := Transform3D()
 	for b: Box in boxes:
 		if not is_instance_valid(b):
 			continue
@@ -78,9 +90,24 @@ func sync(on: bool, height := STAND) -> void:
 		b.owner_id = owner_id
 		if lay != b.collision_layer:
 			b.collision_layer = lay
-		if (on or _on) and b.is_inside_tree() and not b.follow():
+		if not (on or _on) or not b.is_inside_tree():
+			continue
+		var ok := b.follow_from(sx) if shared else b.follow()
+		if ok and not shared:
+			shared = true
+			sx = b._pose.xform()   # one skeleton under all his boxes
+		if not ok:
 			b.place(xf * Vector3(b.at.x, b.at.y * k, 0.0), b.radius, b.h)
 	_on = on
+
+
+# Whether this frame is not this rig's to re-pose (LiveFireBudget.pose_stride).
+func _skip() -> bool:
+	var f := Engine.get_process_frames()
+	if f != _stride_frame:
+		_stride_frame = f
+		_stride = LiveFireBudget.pose_stride(LiveFireBudget.tier())
+	return _stride > 1 and (f + _slot) % _stride != 0
 
 
 func on() -> bool:

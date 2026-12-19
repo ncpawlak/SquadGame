@@ -46,6 +46,8 @@ func _build() -> void:
 	_root.add_child(bullets)
 	bullets.with_visual()
 	hitboxes = PilotHitboxes.new(self, _root)
+	hitboxes.lazy = true   # only whoever a ray may meet is posed (PilotHitboxes.touch)
+	bullets.before_ray = hitboxes.touch
 	fire = PilotFire.new(self, hitboxes)
 	fire.rng.seed = (viewer.match_ref.match_seed if viewer.match_ref != null else 0) ^ 0x11fe
 	fire.log = viewer.live_log   # one log for the match (PLAY spells write to it too)
@@ -69,9 +71,11 @@ func _live() -> bool:
 ## bodies were drawn last frame: hit what you see).
 func frame(delta: float) -> void:
 	hitboxes.sync()
+	bullets.tier = LiveFireBudget.tier(viewer.low_quality)
 	for id: int in viewer.actors:
 		(viewer.actors[id] as SoldierActor).external_fire = true   # every round is drawn by the bullet pool
 	if viewer.paused:
+		hitboxes.release()
 		return   # rounds in the air wait for play
 	if _live():
 		var d := delta * viewer.speed * viewer.clutch_time_scale()
@@ -80,6 +84,7 @@ func frame(delta: float) -> void:
 	else:
 		fire.update(0.0, false)
 		bullets.clear()
+	hitboxes.release()
 
 
 ## Ends live fire (Sim to End, a person taking a soldier, the viewer closing): the rounds still to fire go back in their

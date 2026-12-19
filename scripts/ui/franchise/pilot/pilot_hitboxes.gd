@@ -19,7 +19,18 @@ const POINT_RANK := {HitRegions.CHEST: 0, HitRegions.HEAD: 1, HitRegions.BELLY: 
 
 var mode   # PilotMode or WatchLive (see PilotFire.mode)
 var root: Node3D
+## Lazy (the watch): sync() only says who is up; a soldier's boxes go onto his bones the first time this frame something
+## may meet them (ensure): a ray near him (touch, BulletPool.before_ray, PilotFire's sight lines) or his points asked for.
+## The rest keep last frame's place and no ray goes near them, so what is hit is the same as syncing everyone.
+var lazy := false
 var _sets := {}   # soldier id -> Array[Hitbox]
+var _dirty := {}  # id -> true: up, his boxes not yet on this frame's pose
+var _at := {}     # id -> the middle of the pose his boxes are on (POSE_R holds them all)
+var _held: Array = []   # CombatHitbox.Drawn kept at the pose sync() saw until release()
+
+## Around the middle of a pose (the chest bone; a body without a skeleton, a metre up), the radius every box of it lies in
+## (Spine1 to a foot or an outstretched hand is under 1.3 m on a life-size soldier).
+const POSE_R := 1.5 * SoldierActor.BODY_SCALE
 
 
 func _init(p_mode: Node, p_root: Node3D) -> void:
@@ -35,6 +46,8 @@ func sync() -> void:
 			for h: Hitbox in _sets[id]:
 				h.queue_free()
 			_sets.erase(id)
+			_dirty.erase(id)
+			_at.erase(id)
 	for id: int in v.actors:
 		var a: SoldierActor = v.actors[id]
 		if not _sets.has(id):
@@ -48,9 +61,74 @@ func sync() -> void:
 			h.collision_layer = layer
 			if c != null:
 				h.team = c.team
-			if on and not h.follow():
-				var up := PilotMode.HEAD_Y + h.radius if h.is_head() else PilotMode.HEAD_Y * 0.5
-				h.place(a.position + Vector3(0.0, up, 0.0), PilotMode.RADIUS, PilotMode.HEAD_Y)
+		if on:
+			_dirty[id] = true
+			if lazy:   # a rifle's kick re-poses his skeleton mid-frame: the boxes go on the pose there was at sync()
+				var d: CombatHitbox.Drawn = (_sets[id][0] as Hitbox)._pose if not _sets[id].is_empty() else null
+				if d != null and not d.held:
+					d.hold(true)
+					_held.append(d)
+			if not lazy or not _at.has(id):   # the first pose sizes his boxes (CombatHitbox._len): as in a full sync
+				ensure(id)
+		else:
+			_dirty.erase(id)
+
+
+## The end of the frame (lazy): the skeletons' drawn poses are kept again (CombatHitbox.Drawn.held).
+func release() -> void:
+	for d: CombatHitbox.Drawn in _held:
+		d.hold(false)
+	_held.clear()
+
+
+## Soldier `id`'s boxes onto this frame's pose, if they are not yet.
+func ensure(id: int) -> void:
+	if not _dirty.has(id):
+		return
+	_dirty.erase(id)
+	var a: SoldierActor = mode.viewer.actors.get(id)
+	for h: Hitbox in _sets.get(id, []):
+		if not h.follow() and a != null:
+			var up := PilotMode.HEAD_Y + h.radius if h.is_head() else PilotMode.HEAD_Y * 0.5
+			h.place(a.position + Vector3(0.0, up, 0.0), PilotMode.RADIUS, PilotMode.HEAD_Y)
+	if lazy:
+		_at[id] = _middle(id)
+
+
+## A ray from `from` to `to` is about to be cast: everyone whose boxes it may meet (where they are, or where his pose is
+## now) onto this frame's pose first.
+func touch(from: Vector3, to: Vector3) -> void:
+	if _dirty.is_empty():
+		return
+	for id: int in _dirty.keys():
+		if near(id, from, to, 0.0):
+			ensure(id)
+
+
+## Whether any box of soldier `id` (where it is, or where his pose has it this frame) may lie within `margin` of the
+## segment `from`-`to`. Never false when one does.
+func near(id: int, from: Vector3, to: Vector3, margin: float) -> bool:
+	var r := POSE_R + margin
+	if _at.has(id):
+		var s: Vector3 = _at[id]
+		if Geometry3D.get_closest_point_to_segment(s, from, to).distance_squared_to(s) <= r * r:
+			return true
+	if not _dirty.has(id) and _at.has(id):
+		return false
+	var m := _middle(id)
+	return m == Vector3.INF or Geometry3D.get_closest_point_to_segment(m, from, to).distance_squared_to(m) <= r * r
+
+
+# The middle of soldier `id`'s pose as drawn now (INF: not known, treat him as near).
+func _middle(id: int) -> Vector3:
+	var hs: Array = _sets.get(id, [])
+	for h: Hitbox in hs:
+		if h.region == HitRegions.CHEST:
+			var m := h.middle()
+			if m != Vector3.INF:
+				return m
+	var a: SoldierActor = mode.viewer.actors.get(id)
+	return a.position + Vector3(0.0, 1.0, 0.0) if a != null else Vector3.INF
 
 
 func ids() -> Array:
@@ -59,6 +137,7 @@ func ids() -> Array:
 
 ## Where to aim at soldier `id`: the middle of his chest as drawn (or of `region`, e.g. his head).
 func aim_point(id: int, region := HitRegions.CHEST) -> Vector3:
+	ensure(id)
 	for h: Hitbox in _sets.get(id, []):
 		if h.region == region:
 			return h.global_position
@@ -78,6 +157,7 @@ func rids(id: int) -> Array[RID]:
 ## Where an AI rifle may aim at soldier `id`, most wanted first: the chest, the head, the belly, the neck, then the arms
 ## and the legs (what pokes out past cover). Shooter.pick_point takes the first it can see.
 func points(id: int) -> Array:
+	ensure(id)
 	var ranked: Array = []
 	for h: Hitbox in _sets.get(id, []):
 		if h.collision_layer == 0:
@@ -114,6 +194,7 @@ func _build(id: int, a: SoldierActor) -> Array:
 func _add(id: int, region: StringName, r: float, sk: Skeleton3D, b0: int, b1: int) -> Hitbox:
 	var h := Hitbox.new()
 	h.mode = mode
+	h.eager = true   # lazy sync moves boxes between rays
 	h.soldier_id = id
 	h.region = region
 	h.radius = r
@@ -122,6 +203,7 @@ func _add(id: int, region: StringName, r: float, sk: Skeleton3D, b0: int, b1: in
 	h.b1 = b1
 	h.name = "Hit_%d_%s" % [id, region]
 	root.add_child(h)
+	h.prepare()
 	return h
 
 

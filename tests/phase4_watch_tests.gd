@@ -302,7 +302,11 @@ func test_hitboxes_on_drawn_pose() -> void:
 	if live == null:
 		await _close(v)
 		return
-	(live.hitboxes as PilotHitboxes).sync()
+	var hb: PilotHitboxes = live.hitboxes
+	hb.sync()
+	for id: int in v.actors:
+		hb.ensure(id)   # lazy: a soldier's boxes go onto his pose when a ray may meet them (PilotHitboxes.touch)
+	hb.release()
 	var near := 0
 	var total := 0
 	for id: int in v.actors:

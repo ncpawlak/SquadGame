@@ -375,6 +375,7 @@ func frame(delta: float) -> void:
 		return
 	var c := pilot.combatant()
 	hitboxes.sync()
+	bullets.tier = LiveFireBudget.tier(viewer.low_quality)
 	for id: int in viewer.actors:
 		(viewer.actors[id] as SoldierActor).external_fire = true   # every round is drawn by the bullet pool
 	fire.update(delta, _fighting())

@@ -14,15 +14,27 @@ extends Node3D
 ##   soft things), penetrated (int), passed (PackedVector3Array: where it went through soft things), friendly (bool: it
 ##   stopped on a teammate), team, data (the spawn's `data`).
 ## Nothing here is random: the shooter's scatter decides the direction, the world decides the rest.
+##
+## Budget (LiveFireBudget, by `tier`): past the tier's live rounds, or on Low / Web for a round whose path stays far from
+## the camera, a new round is instant: at the next step one ray goes down its whole path (through soft things as above)
+## against the same geometry, and it ends there. Still physical, only without a flight.
 
 ## m/s when the weapon def has no "muzzle_velocity": game speed (real rifle rounds are ~3x this), so a round can be seen.
 const DEFAULT_SPEED := 300.0
 const MAX_PASSES := 4
 const DEFAULT_CAPACITY := 512
+## How far down a round's path the camera check looks (m).
+const FAR_LOOK := 120.0
 
 var capacity := DEFAULT_CAPACITY
 ## Draws the rounds (null: none drawn, e.g. tests and the dedicated sim).
 var visual: BulletVisual
+## LiveFireBudget tier (-1: LiveFireBudget.tier() for the build).
+var tier := -1
+## Called with (from, to) before the rays down a round's path this step (lazy hitbox sync: PilotHitboxes.touch).
+var before_ray := Callable()
+## Rounds that went instant (the budget) since the pool was made.
+var instant := 0
 
 var _n := 0
 var _pos := PackedVector3Array()
@@ -39,6 +51,9 @@ var _excl: Array = []
 var _passed: Array = []
 var _cb: Array = []
 var _data: Array = []
+var _look: Array[Basis] = []
+var _inst := PackedByteArray()
+var _pend := 0   # instant rounds waiting for the next step
 var _q := PhysicsRayQueryParameters3D.new()
 ## Rays cast since the pool was made (perf checks).
 var rays := 0
@@ -60,8 +75,13 @@ func with_visual() -> BulletPool:
 	return self
 
 
+## Rounds in flight (not counting the instant ones waiting for the next step).
 func live() -> int:
-	return _n
+	return _n - _pend
+
+
+func budget_tier() -> int:
+	return tier if tier >= 0 else LiveFireBudget.tier()
 
 
 ## A round from `from` along `dir` (normalised here), flying `speed` m/s for at most `max_range` m, seeing `mask` but
@@ -70,13 +90,23 @@ func live() -> int:
 func spawn(from: Vector3, dir: Vector3, speed: float, max_range: float, mask: int, exclude: Array[RID], team: int,
 		done: Callable, data = null) -> int:
 	if _n >= capacity:
+		if _inst[0] == 1:
+			_pend -= 1
 		_finish(0, _end(0, false, {}))   # full: the oldest lands where it is
 		_remove(0)
+	var d := dir.normalized()
+	var t := budget_tier()
+	var inst := _n - _pend >= LiveFireBudget.max_live(t) or _far(from, d, max_range, LiveFireBudget.far_m(t))
 	var i := _n
 	_n += 1
 	_grow(_n)
+	_inst[i] = 1 if inst else 0
+	if inst:
+		_pend += 1
+		instant += 1
 	_pos[i] = from
-	_dir[i] = dir.normalized()
+	_dir[i] = d
+	_look[i] = Basis.looking_at(d, Vector3.UP if absf(d.y) < 0.95 else Vector3.RIGHT)
 	_origin[i] = from
 	_speed[i] = maxf(speed, 1.0)
 	_left[i] = maxf(max_range, 0.0)
@@ -102,7 +132,12 @@ func step(delta: float) -> void:
 	var i := _n - 1
 	while i >= 0:
 		if i < _n:
-			var r := _advance(i, delta, space)
+			var inst := _inst[i] == 1
+			var r := _advance(i, INF if inst else delta, space)
+			if inst:
+				_pend -= 1
+				if r.is_empty():
+					r = _end(i, false, {})
 			if not r.is_empty():
 				_remove(i)
 				_finish_cb(r)
@@ -114,6 +149,7 @@ func step(delta: float) -> void:
 ## Drops every round in the air (a break, a pause): none of them lands.
 func clear() -> void:
 	_n = 0
+	_pend = 0
 	if visual != null:
 		visual.draw(self, 0)
 
@@ -127,8 +163,25 @@ func round_dir(i: int) -> Vector3:
 	return _dir[i]
 
 
+## Round `i` nose first (-Z along its flight), kept from its spawn.
+func round_basis(i: int) -> Basis:
+	return _look[i]
+
+
 func round_speed(i: int) -> float:
 	return _speed[i]
+
+
+# Whether the round's path (its first FAR_LOOK m) stays beyond `far` of the camera.
+func _far(from: Vector3, dir: Vector3, max_range: float, far: float) -> bool:
+	if far == INF or not is_inside_tree():
+		return false
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return false
+	var c := cam.global_position
+	var to := from + dir * minf(max_range, FAR_LOOK)
+	return Geometry3D.get_closest_point_to_segment(c, from, to).distance_squared_to(c) > far * far
 
 
 # Empty: still flying. Otherwise the result (the round is done).
@@ -136,6 +189,8 @@ func _advance(i: int, delta: float, space: PhysicsDirectSpaceState3D) -> Diction
 	var seg := minf(_speed[i] * delta, _left[i])
 	var from := _pos[i]
 	var dir := _dir[i]
+	if before_ray.is_valid() and space != null and seg > 0.0:
+		before_ray.call(from, from + dir * seg)
 	for _pass in MAX_PASSES + 1:
 		var to := from + dir * seg
 		var h := {}
@@ -213,6 +268,8 @@ func _remove(i: int) -> void:
 		_passed[i] = _passed[last]
 		_cb[i] = _cb[last]
 		_data[i] = _data[last]
+		_look[i] = _look[last]
+		_inst[i] = _inst[last]
 	_excl[last] = null
 	_passed[last] = null
 	_cb[last] = Callable()
@@ -238,3 +295,5 @@ func _grow(n: int) -> void:
 	_passed.resize(m)
 	_cb.resize(m)
 	_data.resize(m)
+	_look.resize(m)
+	_inst.resize(m)

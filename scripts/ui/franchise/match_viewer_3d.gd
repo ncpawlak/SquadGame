@@ -167,7 +167,7 @@ var _actor_root: Node3D
 var _spark_root: Node3D
 var _sparks: Array = []  # {node, age, life, base}
 var _spark_next := 0
-var _fx: ImpactFx   # casings, dust and scuffs (High tier only)
+var _fx: ImpactFx   # casings (every tier, they stay all match), dust and scuffs (High tier only)
 var _roster_cols: Array = []  # [away column (left), home column (right)]
 var _rows := {}  # soldier id -> RosterRow
 var _perf_hits: Array = []
@@ -327,6 +327,7 @@ func _build_world() -> void:
 	_build_sparks()
 	_fx = ImpactFx.new()
 	_fx.enabled = not low_quality
+	_fx.rest_cap = LiveFireBudget.casings(LiveFireBudget.tier(low_quality))   # the casings lie there all match
 	_world.add_child(_fx)
 
 
@@ -1093,7 +1094,7 @@ func _set_celebrating(team: int, on: bool) -> void:
 func _shot_fx(e: Dictionary) -> void:
 	var to: Vector2 = e["to"]
 	var from: Vector2 = e["from"]
-	_fx.casing(from, to - from, _rng)   # every shot throws a brass casing
+	_fx.casing(from, to - from, _rng, _rp_stage == null)   # every shot throws a brass casing (a replay's do not stay)
 	if _live != null or (_pilot != null and _pilot.pilot.is_live()):
 		return   # live fire: PilotFire draws each real round where it lands
 	if e["hits"] > 0:
@@ -1377,6 +1378,7 @@ func _apply_quality() -> void:
 	_vp.msaa_3d = Viewport.MSAA_DISABLED if low_quality else Viewport.MSAA_2X
 	if _fx != null:
 		_fx.enabled = not low_quality
+		_fx.rest_cap = LiveFireBudget.casings(LiveFireBudget.tier(low_quality))
 	for a in actors.values():
 		a.ground_fx = not low_quality
 		a.ragdoll_fx = not low_quality

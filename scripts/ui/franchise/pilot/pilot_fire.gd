@@ -288,12 +288,16 @@ func _aim_at(sc: MatchEngine.Combatant, tc: MatchEngine.Combatant, from: Vector3
 		var is_ally := func(col: Object) -> bool: return col is PilotHitboxes.Hitbox and (col as PilotHitboxes.Hitbox).team == team
 		# A marksman (Grouping) goes for the head when he can see it.
 		if not pts.is_empty() and rng.randf() < Shooter.head_aim_chance(stats_of(sid), sc.pos.distance_to(tc.pos)):
-			var hd := Shooter.pick_point(space, from, [hitboxes.aim_point(tid, HitRegions.HEAD)], ROUND_MASK,
+			var head := hitboxes.aim_point(tid, HitRegions.HEAD)
+			hitboxes.touch(from, head)
+			var hd := Shooter.pick_point(space, from, [head], ROUND_MASK,
 				hitboxes.rids(sid), is_target, is_ally)
 			if bool(hd["clear"]):
 				pk = {"to": tid, "at": _clock, "index": 0, "ally": false, "head": true}
 				_pick[sid] = pk
 				return {"point": hitboxes.aim_point(tid, HitRegions.HEAD), "ally": false}
+		for p: Vector3 in pts:
+			hitboxes.touch(from, p)
 		var got := Shooter.pick_point(space, from, pts, ROUND_MASK, hitboxes.rids(sid), is_target, is_ally)
 		pk = {"to": tid, "at": _clock, "index": maxi(int(got["index"]), 0), "ally": bool(got["ally"])}
 		_pick[sid] = pk
@@ -440,6 +444,8 @@ func _near_miss(team: int, from: Vector3, end: Vector3, skip := -1) -> void:
 		var me: bool = id == mode.pilot.soldier_id
 		if me and mode.spectate.dead:
 			continue
+		if not me and not hitboxes.near(id, from, end, NEAR_MISS_M):
+			continue   # nowhere near his pose (lazy hitboxes: no need to pose him)
 		var head: Vector3 = mode.body.global_position + Vector3(0.0, PilotMode.EYE, 0.0) if me \
 			else hitboxes.aim_point(id, HitRegions.HEAD)
 		var d := Geometry3D.get_closest_point_to_segment(head, from, end).distance_to(head)

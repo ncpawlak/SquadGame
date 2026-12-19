@@ -53,6 +53,4 @@ func draw(pool: BulletPool, n: int) -> void:
 	n = mini(n, mm.instance_count)
 	mm.visible_instance_count = n
 	for i in n:
-		var d := pool.round_dir(i)
-		var up := Vector3.UP if absf(d.y) < 0.95 else Vector3.RIGHT
-		mm.set_instance_transform(i, Transform3D(Basis.looking_at(d, up), pool.round_pos(i)))
+		mm.set_instance_transform(i, Transform3D(pool.round_basis(i), pool.round_pos(i)))

@@ -111,6 +111,48 @@ func test_round_takes_time_to_land() -> void:
 	check(pool.live() == 0, "and is gone")
 
 
+func test_over_budget_round_is_instant_on_the_same_geometry() -> void:
+	for t: int in [LiveFireBudget.HIGH, LiveFireBudget.LOW]:
+		var pool := _pool()
+		pool.tier = t
+		var d := _box(Vector3(0, 1, -30), 0.3, 1.8)
+		await physics_frame
+		for i in LiveFireBudget.max_live(LiveFireBudget.LOW):
+			_shot(pool, Vector3(0, 1, 0), Vector3(0, 100, 0))   # into the sky, still flying
+		var out := _shot(pool, Vector3(0, 1, 0), Vector3(0, 1, -30))
+		pool.step(1.0 / 60.0)
+		if t == LiveFireBudget.LOW:
+			check(pool.instant == 1, "Low: the round past its 96 live is instant")
+			check(out.size() == 1 and out[0]["hit"] and out[0]["collider"] == d, "and still hits what is there, at once")
+		else:
+			check(pool.instant == 0 and out.is_empty(), "High: the 97th round still flies")
+			_fly(pool, 1.0 / 60.0, 10)
+			check(out.size() == 1 and out[0]["collider"] == d, "and lands on the same target")
+		pool.queue_free()
+		d.queue_free()
+
+
+func test_far_round_is_instant_on_low_only() -> void:
+	var cam := _keep(Camera3D.new()) as Camera3D
+	cam.current = true
+	for t: int in [LiveFireBudget.HIGH, LiveFireBudget.LOW]:
+		var pool := _pool()
+		pool.tier = t
+		var far := Vector3(LiveFireBudget.far_m(LiveFireBudget.LOW) + 50.0, 1, 0)
+		var d := _box(far + Vector3(0, 0, -30), 0.3, 1.8)
+		await physics_frame
+		var out := _shot(pool, far, far + Vector3(0, 0, -30))
+		var near := _shot(pool, Vector3(0, 1, 0), Vector3(0, 1, -30))
+		pool.step(1.0 / 60.0)
+		if t == LiveFireBudget.LOW:
+			check(out.size() == 1 and out[0]["collider"] == d, "Low: a round far from the camera is one ray, on its target")
+			check(near.is_empty(), "a round near the camera still flies")
+		else:
+			check(out.is_empty(), "High: every round flies")
+		pool.queue_free()
+		d.queue_free()
+
+
 func test_no_tunnelling_through_a_thin_limb() -> void:
 	var pool := _pool()
 	var d := _box(Vector3(0, 1, -40), 0.045, 0.3, 1, HitRegions.ARM)
