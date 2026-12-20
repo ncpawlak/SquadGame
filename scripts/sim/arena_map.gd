@@ -121,6 +121,8 @@ static func flank_point(t: float, right: bool) -> Vector2:
 static func for_team(abbrev: String) -> ArenaMap:
 	if _cache.has(abbrev):
 		return _cache[abbrev]
+	if abbrev == LAB_ID:
+		return meshy_lab()
 	_load_json()
 	var field: ArenaMap
 	if _fields_json.has(abbrev):
@@ -146,6 +148,31 @@ static func legacy() -> ArenaMap:
 	for e in _CRATES_Q:
 		field._add_quad(&"crate", e[0], e[1])
 	_cache[""] = field
+	return field
+
+
+## Id of meshy_lab(): never in data/fields.json, so no team plays on it (for_team) and it is out of league rotation.
+const LAB_ID := "meshy_lab"
+
+## Live-fire test field (tools, tests): a small layout of only the textured Meshy props (jersey barriers, concrete pillars,
+## wooden crates, steel drums and drum walls), mirrored exactly (no re-skin). Draw and collide it with
+## PropsMeshy.lab_library() so the walls are drum walls.
+static func meshy_lab() -> ArenaMap:
+	if _cache.has(LAB_ID):
+		return _cache[LAB_ID]
+	var field := from_data(LAB_ID, {"name": "Meshy Lab", "surface": "concrete", "vary": false, "props": [
+		{"k": "barrier", "x": -20, "y": -8, "w": 6, "h": 1},
+		{"k": "barrier", "x": -12, "y": 12, "w": 1, "h": 4},
+		{"k": "pillar", "x": -9, "y": -4, "w": 2, "h": 2},
+		{"k": "pillar", "x": -26, "y": 14, "w": 2, "h": 2},
+		{"k": "crate", "x": -16, "y": 0, "w": 2.2, "h": 2.2},
+		{"k": "crate", "x": -30, "y": -18, "w": 3, "h": 2},
+		{"k": "barrels", "x": -22, "y": 6, "w": 3.2, "h": 1.6},
+		{"k": "barrels", "x": -6, "y": 12, "w": 1.6, "h": 1.6},
+		{"k": "wall", "x": -14, "y": -16, "w": 6, "h": 1.6},
+		{"k": "wall", "x": -30, "y": 4, "w": 1.6, "h": 6},
+	]})
+	_cache[LAB_ID] = field
 	return field
 
 

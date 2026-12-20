@@ -9,7 +9,8 @@ extends RefCounted
 ## True if the hit killed him. `dmg` is the raw bullet damage (headshot already applied).
 static func land(eng: MatchEngine, c: MatchEngine.Combatant, target: MatchEngine.Combatant, allies: Array, enemies: Array,
 		band: StringName, dist: float, dmg: float, headshot: bool) -> bool:
-	dmg *= 1.0 - target.stat(Stats.STRENGTH) / 100.0 * 0.25
+	# Live fire: flat damage out of his health pool (200 + Strength); the dice: Strength soaks up to a quarter.
+	dmg = LivePace.hp_cost(target, dmg) if LivePace.on(eng.pilot) else dmg * (1.0 - target.stat(Stats.STRENGTH) / 100.0 * 0.25)
 	if target.hp < 50.0:
 		dmg *= 1.0 - Abilities.GUARD[target.ab(&"stand_fast")]
 	if eng._mode == MatchEngine.MODE_KOTH and target.on_point():

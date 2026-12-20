@@ -10,6 +10,8 @@
 ##   posture: StringName   a MatchEngine.POSTURE_* value ("advancing", "bounding", "ducked", "peeking",
 ##                         "flanking", "falling back", "point")
 ##   reload_ticks: int     > 0 while reloading
+##   reload_secs: float    how long this reload takes (his Reload rating's); absent: reload_ticks engine ticks when it
+##                         starts. The reload clip is played over it.
 ##   firing: bool          fired this tick
 ##   target_pos: Vector2   what he shoots at; Vector2.INF or absent = none
 ##   hit_recently: bool    took damage recently (flinch on the rising edge)
@@ -35,9 +37,9 @@ const ENGINE_TICK := 0.5
 const HIT_TIME := 0.35
 const SPAWN_TIME := 0.4
 const RUN_SPEED_MIN := 0.4      # m/s below which he counts as standing
-const RUN_SPEED := 1.6          # jog from here (below: walk); the sim moves soldiers about 1.8 to 2.7 m/s
-const SPRINT_SPEED := 3.0       # sprint from here, or from RUSH_SPEED when the posture says he is rushing
-const RUSH_SPEED := 2.0
+const RUN_SPEED := 3.0          # jog from here (below: walk); live soldiers walk 1.6 to 2.8 m/s, sprint 4.2 to 8
+const SPRINT_SPEED := 5.0       # sprint from here, or from RUSH_SPEED when the posture says he is rushing
+const RUSH_SPEED := 4.0
 const LOW_COVER := 1.4
 ## Detail by camera distance (metres), with hysteresis so a soldier on a threshold never flickers: HERO up close (and for the
 ## followed soldier), GAME on the field, LOW far away. Low quality is always LOW.
@@ -72,6 +74,9 @@ var drive_speed := -1.0
 var drive_move := Vector3.ZERO
 ## Set by a controller playing a one-off clip on his model (PilotBody.play_override): the state machine leaves it alone.
 var held_clip := &""
+## Set true by a controller that draws his rounds itself (PLAY's live fire, PilotFire: a tracer per real round): the
+## cosmetic tracers of `firing` stop; the firing pose stays.
+var external_fire := false
 var _driven_from := Vector3.ZERO
 ## Set true by the viewer for a goal / round / match win; overrides everything but death and hit.
 var celebrating := false
@@ -85,7 +90,8 @@ var ragdoll_props: Array = []
 var camo := false
 ## Detail level the model is on while High quality (0 HERO, 1 GAME, 2 LOW), see update_lod().
 var _lod := 1
-## Stamina 0..1 (1 - fatigue): a thin bar under the callsign, which dims under DIM_BELOW. Hidden until show_stamina is on.
+## Health: a thin bar under the callsign (green, amber under half, red under DIM_BELOW). Shown only while show_health is on
+## (the viewer turns it on in PLAY, never while watching).
 const DIM_BELOW := 0.25
 const BAR_W := 0.9
 const BAR_H := 0.07
@@ -96,12 +102,14 @@ var stamina := 1.0:
 		if is_equal_approx(v, stamina):
 			return
 		stamina = v
-		_apply_stamina()
-var show_stamina := false:
+var show_health := false:
 	set(v):
-		show_stamina = v
+		if v == show_health:
+			return
+		show_health = v
 		if _bar:
 			_bar.visible = v
+		_apply_bar()
 var show_nameplate := true:
 	set(v):
 		show_nameplate = v
@@ -109,6 +117,7 @@ var show_nameplate := true:
 			_plate.visible = v
 
 var model: SoldierModel
+var _reload_secs := 0.0   # the reload the model's clip is timed to (0: none)
 var _trim_color := Color.WHITE
 var _base_color := Color(0, 0, 0, 0)   # base layer; alpha 0 = none given (the model derives one from the main colour)
 var _skin := Color(0, 0, 0, 0)         # skin tone; alpha 0 = none given (the model keeps its own)
@@ -142,8 +151,9 @@ var _cover_h := -1.0
 var _lean_default := 1.0
 var _kill_from := Vector2.INF
 var _kill_head := false
+var _kill_region := &""
 var _just_died := false
-var _death := {}        # how his current death began ({dir, head}), so a restored scene lays him down the same way
+var _death := {}        # how his current death began ({dir, head, region}), so a restored scene lays him down the same way
 var _settle := false    # the next frame jumps straight to the current pose (restore_snapshot)
 var _aim_at: Variant = null       # engaged: where the rifle points, whatever the legs do
 var _aiming := false              # facing the aim point this frame (false: facing travel)
@@ -191,7 +201,6 @@ func set_team_color(c: Color) -> void:
 		model.set_team_color(c)
 	if _label:
 		_label.modulate = c.lightened(0.5)
-		_apply_stamina()
 
 ## Two-colour outfit: `main` kit and `trim` accent. The main colour also tints the nameplate, muzzle flash and tracers.
 func set_outfit(main: Color, trim: Color, base := Color(0, 0, 0, 0)) -> void:
@@ -202,7 +211,6 @@ func set_outfit(main: Color, trim: Color, base := Color(0, 0, 0, 0)) -> void:
 		model.set_outfit(main, trim, base)
 	if _label:
 		_label.modulate = main.lightened(0.5)
-		_apply_stamina()
 	if _ring_mat:
 		_ring_mat.set_shader_parameter("kit", main)
 	fx.set_tint(main)
@@ -220,6 +228,7 @@ func set_model(m: SoldierModel) -> void:
 		model.set_skin(_skin)
 	model.set_base_detail(_lod)
 	_apply_look3d()
+	_apply_action_ratings()
 	if _plate:
 		_plate.position.y = model.head_height() * BODY_SCALE + 0.45
 
@@ -239,6 +248,27 @@ func set_skin(c: Color) -> void:
 func set_look_soldier(s: Soldier) -> void:
 	_look_soldier = s
 	_apply_look3d()
+	if s != null:
+		set_action_ratings(s.effective_stats())
+
+
+## His ratings in his body language: Toughness shortens his flinch when hit (`flinch`), Agility quickens his getting down
+## and up (meta quickness on his model). 50 is the clips as authored.
+func set_action_ratings(st: Dictionary) -> void:
+	flinch = lerpf(1.4, 0.6, FpsRatings.norm(st, Stats.TOUGHNESS))
+	_quickness = lerpf(0.75, 1.25, FpsRatings.norm(st, Stats.AGILITY))
+	_apply_action_ratings()
+
+
+func _apply_action_ratings() -> void:
+	if model != null:
+		model.set_meta(&"quickness", _quickness)
+		model.set_meta(&"hit_pace", flinch)
+
+
+## How long his flinch lasts over HIT_TIME (his Toughness; set_action_ratings).
+var flinch := 1.0
+var _quickness := 1.0
 
 
 var _look_soldier: Soldier
@@ -279,20 +309,44 @@ func update_lod(cam_pos: Vector3, force := -1) -> void:
 			model.set_base_detail(_lod)
 
 
-## The killing shot: where the shooter stood and whether it was a headshot. Call before the snapshot that has alive = false;
-## the fall (away from the shooter: backward from the front, forward from behind, sideways from the flank) follows it.
-func notify_kill(killer_pos: Vector2, headshot := false) -> void:
+## The killing shot: where the shooter stood, whether it was a headshot and (when known) the HitRegions region it hit.
+## Call before the snapshot that has alive = false; the fall (away from the shooter: backward from the front, forward
+## from behind, sideways from the flank; by region and posture, CombatReactions.death_clip) follows it. A region, once
+## given, holds until the death begins (a later call without one, e.g. the sim's kill event, keeps it).
+func notify_kill(killer_pos: Vector2, headshot := false, region := &"") -> void:
 	_kill_from = killer_pos
-	_kill_head = headshot
+	_kill_head = headshot or region == HitRegions.HEAD
+	if region != &"":
+		_kill_region = region
 
 
 ## A non-lethal headshot (the sim's "shot" event with result HEADSHOT): flinch now, and models with a head-hit
-## reaction play it (the "head_hit" hint) for the rest of this HIT.
-func notify_headshot() -> void:
+## reaction play it (the "head_hit" hint) for the rest of this HIT; the head snaps along `dir` (the round's travel,
+## world; ZERO: from the front) over it, crouched too.
+func notify_headshot(dir := Vector3.ZERO) -> void:
 	if not _alive:
 		return
-	_hit_left = HIT_TIME
+	_hit_left = HIT_TIME * flinch
 	_hit_head = true
+	_flinch(HitRegions.HEAD, dir, "", true)
+
+
+## A hit landed now (PLAY's live fire, between engine ticks): the bone it hit (`bone`, else the region's) kicks along
+## `dir` (the round's travel, world; ZERO: from the front), and a `big` one plays the hit clip too.
+func notify_hit(region := &"", dir := Vector3.ZERO, big := true, bone := "") -> void:
+	if not _alive:
+		return
+	if big:
+		_hit_left = HIT_TIME * flinch
+	if region != &"":
+		_flinch(region, dir, bone, big)
+
+
+func _flinch(region: StringName, dir: Vector3, bone: String, big: bool) -> void:
+	if model == null:
+		return
+	var d := dir if dir.length_squared() > 1e-6 else global_basis.z   # he faces -Z: a round from the front travels +Z
+	model.flinch(CombatReactions.flinch_bone(region, bone), d, CombatReactions.KICK_BIG if big else CombatReactions.KICK_SMALL)
 
 
 ## Teleport (spawn, round reset) without interpolating.
@@ -309,7 +363,7 @@ func set_driven(on: bool) -> void:
 		model.set_driven(on)
 
 
-## How his current death began ({dir: Vector2 bullet travel in his frame, head: bool}); empty while alive.
+## How his current death began ({dir: Vector2 bullet travel in his frame, head: bool, region: StringName}); empty while alive.
 func death_info() -> Dictionary:
 	return _death.duplicate()
 
@@ -333,16 +387,34 @@ func restore_snapshot(s: Dictionary, death := {}) -> void:
 	_hp_trail = _hp
 	_kill_from = Vector2.INF
 	_kill_head = false
+	_kill_region = &""
 	_death = {}
 	_settle = true
 	if not _alive and model:
-		_death = {"dir": death.get("dir", Vector2(0, 1)), "head": bool(death.get("head", false))}
-		model.begin_death(_death["dir"], _death["head"], false)
+		_death = {"dir": death.get("dir", Vector2(0, 1)), "head": bool(death.get("head", false)),
+			"region": StringName(death.get("region", &""))}
+		model.begin_death(_death["dir"], _death["head"], false, _death["region"])
+
+
+## The reload clip runs as long as his reload does (snapshot reload_secs, else the engine ticks it starts with).
+func _sync_reload(s: Dictionary) -> void:
+	var ticks := int(s.get("reload_ticks", 0))
+	var secs := float(s.get("reload_secs", 0.0)) if ticks > 0 else 0.0
+	if ticks > 0 and secs <= 0.0:
+		secs = _reload_secs if _reload_secs > 0.0 else ticks * MatchEngine.TICK_SECONDS
+	if is_equal_approx(secs, _reload_secs):
+		return
+	_reload_secs = secs
+	var ap: AnimationPlayer = (model as GltfSoldierModel).animation_player() if model is GltfSoldierModel else null
+	var len := ap.get_animation(&"reload").length if ap != null and ap.has_animation(&"reload") else 0.0
+	if len > 0.0:   # the model plays the reload clip at meta reload_rate
+		model.set_meta(&"reload_rate", len / secs if secs > 0.0 else 1.0)
 
 
 func push_snapshot(s: Dictionary) -> void:
 	var was_alive := _alive
 	_snap = s
+	_sync_reload(s)
 	_alive = bool(s.get("alive", true))
 	var p: Vector2 = s.get("pos", Vector2.ZERO)
 	var pp: Vector2 = s.get("prev_pos", p)
@@ -378,11 +450,11 @@ func push_snapshot(s: Dictionary) -> void:
 	_ground_depth = float(s.get("ground_depth", 1.0))
 	var hit := bool(s.get("hit_recently", false))
 	if hit and not _was_hit and _alive:
-		_hit_left = HIT_TIME
+		_hit_left = HIT_TIME * flinch
 	_was_hit = hit
 	var sup := bool(s.get("suppressed", false))
 	if sup and not _was_suppressed and _alive and _hit_left <= 0.0:
-		_hit_left = HIT_TIME * 0.6
+		_hit_left = HIT_TIME * flinch * 0.6
 	_was_suppressed = sup
 	_mark_on = _alive and bool(s.get("called", false))
 	if _alive and not was_alive:
@@ -392,6 +464,8 @@ func push_snapshot(s: Dictionary) -> void:
 	if _alive and not was_alive:
 		_hp_trail = hp_frac   # respawn: no drain trail
 	_hp = hp_frac
+	if show_health:
+		_apply_bar()
 
 func _process(delta: float) -> void:
 	_elapsed += delta
@@ -423,10 +497,11 @@ func _process(delta: float) -> void:
 		blend = 0.0
 	if _just_died:
 		_just_died = false
-		_death = {"dir": _death_direction(), "head": _kill_head}
-		model.begin_death(_death["dir"], _kill_head, ragdoll_fx)
+		_death = {"dir": _death_direction(), "head": _kill_head, "region": _kill_region}
+		model.begin_death(_death["dir"], _kill_head, ragdoll_fx, _kill_region)
 		_kill_from = Vector2.INF
 		_kill_head = false
+		_kill_region = &""
 	model.set_hint(_hint(sight))
 	var g := model as GltfSoldierModel
 	if held_clip != &"" and _alive:
@@ -506,6 +581,8 @@ func _resolve_state() -> StringName:
 		return SoldierModel.CROUCH
 	if posture == &"peeking":
 		return SoldierModel.PEEK
+	if bool(_snap.get("sprinting", false)) and _speed > RUN_SPEED_MIN:
+		return SoldierModel.SPRINT if _speed >= RUSH_SPEED else SoldierModel.RUN   # the player's sprint (a slow one jogs)
 	if _speed > RUN_SPEED_MIN:
 		var g := _gait(posture)
 		return SoldierModel.RUN if (g == SoldierModel.SPRINT and _aiming) else g   # no sprinting with the rifle up
@@ -518,7 +595,7 @@ func _gait(posture: StringName) -> StringName:
 	var rushing := posture == &"bounding" or posture == &"flanking" or posture == &"falling back"
 	if _speed >= SPRINT_SPEED or (rushing and _speed >= RUSH_SPEED):
 		return SoldierModel.SPRINT
-	if _speed >= RUN_SPEED or (rushing and _speed >= 1.0):
+	if _speed >= RUN_SPEED or (rushing and _speed >= 2.0):
 		return SoldierModel.RUN
 	return SoldierModel.WALK
 
@@ -559,6 +636,10 @@ func _hint(sight: Variant) -> Dictionary:
 		h["move"] = Vector2(l.x, l.z)
 	h["engaged"] = _aiming
 	h["head_hit"] = _hit_head and _hit_left > 0.0
+	h["limp"] = _alive and bool(_snap.get("limp", false))
+	h["crouched"] = _snap.get("posture", &"") == &"ducked"
+	h["sprint"] = state == SoldierModel.SPRINT and bool(_snap.get("sprinting", false))
+	h["look"] = _look(sight)
 	if sight != null and _aiming:
 		var chest := Vector3((sight as Vector3).x, CHEST, (sight as Vector3).z) - (position + Vector3(0, CHEST * 0.9, 0))
 		h["aim"] = b.inverse() * chest
@@ -566,6 +647,21 @@ func _hint(sight: Variant) -> Dictionary:
 	var ap: Variant = _snap.get("aim_point", Vector3.INF)
 	h["aim_point"] = ap if ap is Vector3 and _alive and _aiming else Vector3.INF
 	return h
+
+
+## Where his head turns, relative to his body (radians, + to his left): the player's view (look_yaw) while his body runs
+## another way, or a soldier running from the sight he is not aiming at looking back at it. The model clamps it.
+func _look(sight: Variant) -> float:
+	if not _alive:
+		return 0.0
+	var lv: Variant = _snap.get("look_yaw", null)
+	if lv is float:
+		return angle_difference(_yaw, lv)
+	if sight != null and not _aiming:
+		var to := (sight as Vector3) - position
+		if Vector2(to.x, to.z).length() > 0.5:
+			return angle_difference(_yaw, atan2(-to.x, -to.z))
+	return 0.0
 
 
 ## What he is looking at: the engaged aim point, or (ducked / peeking) the last known threat.
@@ -585,7 +681,7 @@ func _sight() -> Variant:
 ## with no shot to take (then he turns and runs); the moment he fires again he turns back and shoots.
 func _update_aiming(sight: Variant) -> void:
 	_aiming = false
-	if sight == null:
+	if sight == null or bool(_snap.get("sprinting", false)):
 		_fleeing = false
 		return
 	var posture: StringName = _snap.get("posture", &"advancing")
@@ -617,6 +713,8 @@ func _face(delta: float, moved: Vector3, sight: Variant) -> void:
 		# Direction of this tick's whole move, not the per-frame step: a frame step is tiny at high fps or low
 		# speed and fell under the 0.05 m turn threshold below, leaving the soldier stuck facing his old heading.
 		dir = _to - _from if _to.distance_to(_from) > 0.05 else moved
+		if drive_speed >= 0.0 and drive_move.length() > 0.05:
+			dir = drive_move   # player mode: the controller's velocity
 	elif sight != null:
 		dir = (sight as Vector3) - position
 	dir.y = 0.0
@@ -626,7 +724,7 @@ func _face(delta: float, moved: Vector3, sight: Variant) -> void:
 	rotation.y = _yaw
 
 func _do_fire(delta: float, firing: bool) -> void:
-	if not firing:
+	if not firing or external_fire:
 		_fire_left = 0.0
 		return
 	_fire_left -= delta
@@ -665,19 +763,18 @@ func _build_nameplate() -> void:
 	_bar.material_override = _bar_mat
 	_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_bar.position.y = -0.03
-	_bar.visible = show_stamina
+	_bar.visible = show_health
 	_plate.add_child(_bar)
-	_apply_stamina()
+	_apply_bar()
 
 
-## Bar fill and colour (green, amber, red) and the callsign's dimming when he is nearly spent.
-func _apply_stamina() -> void:
+## Health bar fill and colour (green, amber, red).
+func _apply_bar() -> void:
 	if _bar_mat != null:
-		var col := Color("#22c55e") if stamina > 0.5 else (Color("#f59e0b") if stamina > DIM_BELOW else Color("#ef4444"))
-		_bar_mat.set_shader_parameter("fill", stamina)
+		var hp := _hp if _alive else 0.0
+		var col := Color("#22c55e") if hp > 0.5 else (Color("#f59e0b") if hp > DIM_BELOW else Color("#ef4444"))
+		_bar_mat.set_shader_parameter("fill", hp)
 		_bar_mat.set_shader_parameter("tint", col)
-	if _label != null:
-		_label.modulate.a = 0.45 if (show_stamina and stamina < DIM_BELOW) else 1.0
 
 func _unshaded(m: StandardMaterial3D, prio: int) -> void:
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED

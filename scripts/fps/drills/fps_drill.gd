@@ -39,6 +39,10 @@ var weapon_mode: StringName = &""
 ## False for drills where reloading would get in the way: R does nothing and the magazine is deep enough not to run dry.
 var allow_reload := true
 var shots := 0
+## The player's rounds in flight (his rifle fires live rounds here; each scores where and when it lands).
+var bullets: BulletPool
+## The brass on the floor (the player's casings; _live_rounds).
+var casings: CasingFloor
 var _built := false
 
 
@@ -69,6 +73,7 @@ func start(p: Node3D = null, seed_value: int = -1) -> void:
 			add_child(player)
 		player.position = player_spawn
 		_apply_loadout()
+		_live_rounds()
 		if player.has_signal(&"shot_fired") and not player.is_connected(&"shot_fired", _on_shot_fired):
 			player.connect(&"shot_fired", _on_shot_fired)
 	state = State.COUNTDOWN
@@ -105,6 +110,33 @@ func _apply_loadout() -> void:
 			w.refill()
 
 
+## The player's rifle fires live rounds into this drill's pool (stepped in advance()); each throws a casing that lies on
+## the floor for the session (casings).
+func _live_rounds() -> void:
+	var w = player.get("weapon") if "weapon" in player else null
+	if not (w is FpsWeapon):
+		return
+	if bullets == null:
+		bullets = BulletPool.new()
+		bullets.name = "Bullets"
+		bullets.tier = LiveFireBudget.tier()
+		add_child(bullets)
+		if DisplayServer.get_name() != "headless":
+			bullets.with_visual()
+		casings = CasingFloor.new(bullets.tier)
+		add_child(casings)
+	(w as FpsWeapon).projectiles = bullets
+	if not (w as FpsWeapon).fired.is_connected(_shell):
+		(w as FpsWeapon).fired.connect(_shell)
+	(w as FpsWeapon).collision_mask |= CombatLayers.WORLD_SOFT
+
+
+# A casing out of the player's rifle for each round fired.
+func _shell(res: Dictionary) -> void:
+	if casings != null and player != null and is_instance_valid(player) and res.get("fired", true):
+		casings.shell_from(player)
+
+
 ## Every rating at 50 with the given overrides.
 static func standard_stats(overrides: Dictionary = {}) -> Dictionary:
 	var out := {}
@@ -117,6 +149,8 @@ static func standard_stats(overrides: Dictionary = {}) -> Dictionary:
 
 ## Move time forward. Safe to call at any rate and after the drill is done (it then does nothing).
 func advance(delta: float) -> void:
+	if bullets != null:
+		bullets.step(delta)
 	match state:
 		State.COUNTDOWN:
 			countdown_left -= delta

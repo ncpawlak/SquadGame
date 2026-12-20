@@ -10,6 +10,7 @@ var _season: Season
 
 
 func _init() -> void:
+	MatchViewer3D.live_fire_default = false   # dice (comparable with MatchEngine.simulate); live fire: phase4_watch_tests
 	Season.fixture_teams = 5
 	Season.backfill_careers = false
 	Season.seed_records = false
@@ -31,6 +32,7 @@ func _run() -> void:
 	_kit_checks()
 	await _clutch_checks(m)
 	print("Viewer3D tests: %d passed, %d failed" % [_passes, _failures])
+	Arena3D.release_shared()   # a static holding lambdas segfaults at exit
 	quit(1 if _failures > 0 else 0)
 
 

@@ -68,9 +68,14 @@ func kick() -> void:
 	pass
 
 ## The soldier has just been killed. `shot_local` is the direction the killing bullet travelled in the model's frame
-## (x right, y back: a front hit is (0, 1)), `headshot` a head hit, `ragdoll` allows the physics ragdoll (High tier).
-## Call before set_state(DEATH).
-func begin_death(_shot_local: Vector2, _headshot: bool, _ragdoll := false) -> void:
+## (x right, y back: a front hit is (0, 1)), `headshot` a head hit, `ragdoll` allows the physics ragdoll (High tier),
+## `region` the HitRegions region it hit (&"" unknown). Call before set_state(DEATH).
+func begin_death(_shot_local: Vector2, _headshot: bool, _ragdoll := false, _region := &"") -> void:
+	pass
+
+## A hit he survives kicks Mixamo bone `bone` (no prefix) along `dir_world` (the round's travel) at `strength` rad/s, over
+## whatever plays (CombatReactions). Optional: the default does nothing.
+func flinch(_bone: String, _dir_world: Vector3, _strength: float) -> void:
 	pass
 
 ## Driven playback (the replay): every clock the model runs on (animation players included) advances only through

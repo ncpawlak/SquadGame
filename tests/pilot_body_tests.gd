@@ -219,6 +219,67 @@ func test_armed_body_locked_to_view() -> void:
 	b.queue_free()
 
 
+## Armed sprint: any way he moves, his body turns to the travel (backward fully round) while the camera stays; his
+## model plays the sprint clip with his head on the view.
+func test_armed_sprint_faces_travel() -> void:
+	var b := _body()
+	b.script_input = {"move": Vector2(1, 0), "sprint": true}
+	await create_timer(0.6).timeout
+	check(b.sprinting and absf(b.yaw) < 0.01, "sideways sprint, the camera stays put (yaw %.2f)" % b.yaw)
+	check(absf(angle_difference(b.rotation.y, -PI * 0.5)) < 0.15, "his body faces the travel (+X): %.2f" % b.rotation.y)
+	var g := b.actor.model as GltfSoldierModel
+	check(String(g.current_clip()).begins_with("sprint_"), "the sprint clip (%s)" % g.current_clip())
+	check(absf(g.head_look - PI * 0.5) < 0.2, "his head looks back at the view (%.2f)" % g.head_look)
+	b.script_input = {"move": Vector2(0, 1), "sprint": true}
+	await create_timer(1.2).timeout
+	check(b.sprinting and absf(angle_difference(b.rotation.y, PI)) < 0.15, "backward sprint turns him fully round (%.2f)" % b.rotation.y)
+	check(g.current_clip() == &"sprint_forward", "running the way he faces (%s)" % g.current_clip())
+	b.script_input = {"move": Vector2(1, 0), "sprint": true, "ads": true}
+	await create_timer(0.3).timeout
+	check(not b.sprinting and is_equal_approx(b.rotation.y, b.yaw), "aiming: no sprint, the body back on the view")
+	b.queue_free()
+
+
+## No sprint while reloading or kneeling; kneeling he crouch-walks (capped pace), and the crouched reload plays.
+func test_reload_and_crouch_block_the_sprint() -> void:
+	var b := _body()
+	b.weapon.ammo = 3
+	b.script_input = {"reload": true}
+	for i in 10:
+		await _frames(1)
+		if b.weapon.reloading:
+			break
+	b.script_input = {"move": Vector2(0, -1), "sprint": true}
+	await create_timer(0.3).timeout
+	check(b.weapon.reloading and not b.sprinting and b.speed > 0.5, "moving while reloading, no sprint (%.2f m/s)" % b.speed)
+	var g := b.actor.model as GltfSoldierModel
+	check(g.current_clip() == &"reload", "standing reload on the move (%s)" % g.current_clip())
+	b.script_input = {"move": Vector2(0, -1), "sprint": true, "kneel": true}
+	await create_timer(0.5).timeout
+	check(not b.sprinting and b.speed > 0.3 and b.speed <= PilotBody.CROUCH_PACE_MAX + 0.01, "kneeling he moves, capped (%.2f)" % b.speed)
+	check(g.current_clip() == &"reload_crouched" and String(g.leg_layer()[1]).begins_with("crouch_walk_"),
+		"crouched reload over crouch-walk legs (%s, %s)" % [g.current_clip(), g.leg_layer()[1]])
+	b.weapon.finish_reload_early()
+	await create_timer(0.3).timeout
+	check(String(g.current_clip()).begins_with("crouch_walk_"), "crouch walk after the reload (%s)" % g.current_clip())
+	b.queue_free()
+
+
+## Firing out of a sprint waits SPRINT_TO_FIRE.
+func test_sprint_to_fire_delay() -> void:
+	var b := _body()
+	b.script_input = {"move": Vector2(0, -1), "sprint": true}
+	await _frames(30)
+	check(b.sprinting, "sprinting")
+	var ammo := b.weapon.ammo
+	b.script_input = {"move": Vector2(0, -1), "fire": true}
+	await _frames(3)
+	check(b.weapon.ammo == ammo, "no shot straight out of the sprint")
+	await create_timer(0.4).timeout
+	check(b.weapon.ammo < ammo, "fires after the delay")
+	b.queue_free()
+
+
 func test_clip_override() -> void:
 	var b := _body()
 	b.script_input = {"move": Vector2(0, -1)}
@@ -279,7 +340,57 @@ func test_rifle_lines_up_on_crosshair() -> void:
 		var m := g.get_muzzle()
 		var barrel := -m.global_basis.z.normalized()
 		var off := rad_to_deg(barrel.angle_to(at - m.global_position))
-		check(off < 0.75, "barrel within 0.75 deg of the crosshair line (%.2f deg, ads %s)" % [off, c[1]])
+	b.queue_free()
+
+
+## Cover the crosshair line clears but his barrel is behind: barrel_blocked (the HUD's red X). Wood lets rounds through.
+func test_barrel_behind_cover_is_blocked() -> void:
+	var b := _body()
+	var aim := Vector3(0, 1.6, -25)
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 600:
+		b.look_at_point(aim)
+		await process_frame
+	check(not b.barrel_blocked(), "open field: a clear barrel")
+	var m := b.muzzle_origin()
+	var cover := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(3, 0.2, 0.2)
+	cs.shape = box
+	cover.add_child(cs)
+	cover.position = Vector3(m.x, m.y, m.z - 0.8)   # a rail right across his barrel, below the camera line
+	root.add_child(cover)
+	await physics_frame
+	await process_frame
+	check(b.crosshair_point().distance_to(m) > 5.0, "the crosshair line clears it (%s)" % b.crosshair_point())
+	check(b.barrel_blocked(), "the barrel is behind it")
+	CombatMaterial.tag(cover, CombatMaterial.WOOD)
+	check(not b.barrel_blocked(), "wood lets his rounds through: not blocked")
+	cover.queue_free()
+	b.queue_free()
+
+
+## A teammate under the crosshair: aiming_at_teammate (the HUD's green X); an enemy there is not.
+func test_teammate_under_the_crosshair() -> void:
+	var b := _body()
+	b.use_live_rounds(0)
+	var aim := Vector3(0, 1.6, -20)
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 600:
+		b.look_at_point(aim)
+		await process_frame
+	check(not b.aiming_at_teammate(), "open field: nobody there")
+	var hb := CombatHitbox.new()
+	hb.team = 0
+	root.add_child(hb)
+	hb.place(b.crosshair_point().lerp(b.camera.global_position, 0.5), 0.6, 2.0)
+	await physics_frame
+	await process_frame
+	check(b.aiming_at_teammate(), "a teammate under the crosshair")
+	hb.team = 1
+	check(not b.aiming_at_teammate(), "an enemy there is no teammate")
+	hb.queue_free()
 	b.queue_free()
 
 

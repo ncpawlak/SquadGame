@@ -281,14 +281,17 @@ func _close_range_rate() -> void:
 			_check(chances[1] >= chances[4] * 1.6, "an enemy at 2.5 m gets at least 1.6x the shot chance of one at 22 m (%.3f vs %.3f)" % [chances[1], chances[4]])
 			_check(chances[2] > chances[3] * 1.1, "and 6 m more than 12 m")
 	_check(r["close_on"] > r["far_on"], "in a duel the close enemy still draws more bursts than the far one (%.3f vs %.3f)" % [r["close_on"], r["far_on"]])
-	_check(r["close_on"] > r["close_off"] * 2.0, "at 2 m the new fight fires well above the legacy rate (%.3f vs %.3f)" % [r["close_on"], r["close_off"]])
+	# x1.4, not x2: the Phase 9 dice calibration (DiceCalibration.DICE_ENGAGE_MULT) raised every shot chance, legacy fight included,
+	# and the fight-on one at 2 m now sits near the 0.9 cap, so the gap narrowed (was 0.32 vs 0.15, now ~0.41 vs 0.27).
+	_check(r["close_on"] > r["close_off"] * 1.4, "at 2 m the new fight fires well above the legacy rate (%.3f vs %.3f)" % [r["close_on"], r["close_off"]])
 	# Skill: sharp soldiers (Reload, Grouping, Composure) fire faster at 2 m than clumsy ones.
 	var sharp := Vector2.ZERO
 	var dull := Vector2.ZERO
 	for s in range(12):
 		sharp += _bursts_over(_duel(_team(3, {Stats.RELOAD: 95, Stats.GROUPING: 95, Stats.COMPOSURE: 95}), b, 200 + s, 2.0), 60)
 		dull += _bursts_over(_duel(_team(4, {Stats.RELOAD: 20, Stats.GROUPING: 20, Stats.COMPOSURE: 20}), b, 200 + s, 2.0), 60)
-	_check(sharp.x / maxf(sharp.y, 1.0) > dull.x / maxf(dull.y, 1.0) * 1.15, "a sharp soldier fires faster at 2 m than a clumsy one (%.3f vs %.3f)" % [sharp.x / sharp.y, dull.x / dull.y])
+	# x1.1: near the cap (see above) the skill gap compresses too.
+	_check(sharp.x / maxf(sharp.y, 1.0) > dull.x / maxf(dull.y, 1.0) * 1.1, "a sharp soldier fires faster at 2 m than a clumsy one (%.3f vs %.3f)" % [sharp.x / sharp.y, dull.x / dull.y])
 
 
 func _close_quarters() -> void:

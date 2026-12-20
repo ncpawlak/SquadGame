@@ -994,8 +994,7 @@ func _close_preseason_camp() -> void:
 			player_ui.open_plan(true)
 			app.toast("You have not set a camp plan: its 8 points are wasted. Set one, or advance again to skip.")
 			return
-		if cscrim.stop():
-			return
+		if cscrim.stop(): return
 	elif not _camp_pending().is_empty() and not _camp_skip_warned:
 		_camp_skip_warned = true
 		_rebuild_and_open("Training Camp", pages.training_camp)

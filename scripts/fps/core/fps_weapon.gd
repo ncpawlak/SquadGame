@@ -9,9 +9,16 @@ extends Node
 ## Headshot: collider meta "headshot"==true, or target/collider is_headshot(world_pos) -> true.
 ## Down (optional): is_down() -> bool, else an `alive` / `dead` bool property; it drives the kill hit marker.
 ##
+## Projectiles (optional): with `projectiles` set, each shot leaves as a real round in that BulletPool instead of a ray.
+## `fired` then reports only the shot (hit false, `pending` true), and the hit resolves when the round lands: the same
+## damage contract at the distance it flew, scaled by what soft things it went through, then `landed(result)`. A round of
+## `team` that hits a teammate's CombatHitbox stops there with no damage (friendly in the result).
+##
 ## Rules live in static functions (accuracy_factor, spread_for, ...) so tests need no scene.
 
 signal fired(result: Dictionary)
+## Projectile mode only: a round of this weapon ended. Same keys as `fired` (fired true), plus friendly, penetrated.
+signal landed(result: Dictionary)
 signal reload_started(duration: float)
 signal reloaded
 ## R pressed again while a reload is running; `progress` is how far along it is (0..1). Drills (active reload) listen.
@@ -27,8 +34,15 @@ var shooter: Node = null
 var camera: Camera3D = null
 ## Optional Callable() -> Transform3D giving the aim origin/basis (bots use this; default is the camera).
 var aim_source: Callable = Callable()
+## Optional Callable() -> Vector3, the rifle's muzzle. With projectiles, each round leaves from here toward the point the
+## aim line (with spread) finds, so cover between the barrel and the target stops it even when the crosshair clears it.
+var muzzle_source: Callable = Callable()
 var exclude: Array[RID] = []
 var collision_mask: int = 0xFFFFFFFF
+## Projectile mode: rounds fly in this pool (null: hitscan, the default).
+var projectiles: BulletPool = null
+## The shooter's team for projectiles (-1: none, everyone can be hit).
+var team: int = -1
 
 var ammo: int = 0
 var reserve: int = 0
@@ -54,6 +68,10 @@ var sway_offset: Vector2 = Vector2.ZERO  ## idle sway degrees (pitch, yaw)
 ## Multipliers on the idle sway the owner can set: a scope drill exaggerates it, holding your breath steadies it.
 var sway_mult: float = 1.0
 var steady: float = 1.0
+## Wounds (FpsWounds.apply): a shot arm sways and kicks more, a head hit keeps the aim shaking.
+var wound_sway: float = 1.0
+var wound_recoil: float = 1.0
+var wound_shake: float = 0.0
 
 var reloading: bool = false
 var reload_left: float = 0.0
@@ -148,9 +166,9 @@ static func sway_amplitude(weapon_def: Dictionary, stats: Dictionary) -> float:
 	return float(weapon_def.get("sway", 0.2)) * sway_factor(stats)
 
 
-## RELOAD -> reload time in seconds: 1.4x base at 0, 0.7x at 99.
+## RELOAD -> reload time in seconds: 1.7x base at 0, 0.55x at 99.
 static func reload_time(weapon_def: Dictionary, stats: Dictionary) -> float:
-	var f := lerpf(1.4, 0.7, clampf(_stat(stats, Stats.RELOAD) / 99.0, 0.0, 1.0))
+	var f := lerpf(1.7, 0.55, clampf(_stat(stats, Stats.RELOAD) / 99.0, 0.0, 1.0))
 	return float(weapon_def.get("reload_time", 2.0)) * f
 
 
@@ -312,10 +330,11 @@ func damage_mult(target: Node) -> float:
 	return m
 
 
-## Being shot at: builds suppression and knocks the aim, both scaled by composure (low composure shakes more).
+## Being shot at: builds suppression (the composure pressure meter every shooter shares, Shooter.add_pressure: Composure
+## and Toughness resist it) and knocks the aim, scaled by composure (low composure shakes more).
 func suppress(amount: float) -> void:
 	var f := FpsRatings.flinch_scale(stats)
-	suppression = clampf(suppression + amount, 0.0, 1.5)
+	suppression = Shooter.add_pressure(suppression, amount, stats)
 	var kick := amount * 1.6 * f
 	flinch += Vector2(_rng.randf_range(0.2, 1.0) * kick, _rng.randf_range(-1.0, 1.0) * kick)
 	flinch = Vector2(clampf(flinch.x, -6.0, 6.0), clampf(flinch.y, -6.0, 6.0))
@@ -373,9 +392,9 @@ func tick(delta: float) -> void:
 	_cooldown = maxf(0.0, _cooldown - delta)
 	# bloom and recoil recover
 	bloom = maxf(0.0, bloom - float(def.get("bloom_recover", 4.0)) * FpsRatings.recover_mult(stats) * delta)
-	suppression = maxf(0.0, suppression - 0.8 * delta)
+	suppression = Shooter.decay(suppression, delta, stats)
 	# While you are being shot at the crosshair keeps wandering; a calm soldier (high composure) wanders far less.
-	var shake_amp := suppression * 0.9 * FpsRatings.flinch_scale(stats)
+	var shake_amp := suppression * 0.9 * FpsRatings.flinch_scale(stats) + wound_shake
 	shake_offset = Vector2(sin(_time * 19.0) + 0.6 * sin(_time * 31.0 + 1.0), cos(_time * 23.0) + 0.6 * cos(_time * 37.0 + 2.0)) * shake_amp
 	if flinch.length() > 0.0:
 		flinch = flinch.move_toward(Vector2.ZERO, (3.0 + flinch.length() * 3.0) * delta)
@@ -384,7 +403,7 @@ func tick(delta: float) -> void:
 	if mag > 0.0:
 		var step := (rate + mag * 2.0) * delta
 		recoil = recoil.move_toward(Vector2.ZERO, step)
-	var amp := sway_amplitude(def, stats) * sway_mult * steady
+	var amp := sway_amplitude(def, stats) * sway_mult * steady * wound_sway
 	sway_offset = Vector2(sin(_time * 1.3) * amp, sin(_time * 0.9 + 1.7) * amp) * 0.5
 	if reloading:
 		reload_left -= delta
@@ -492,35 +511,77 @@ func _shoot() -> Dictionary:
 	_suppress_near(origin, dir, rng_len)
 	var result := _empty_result()
 	result["fired"] = true
-	if space:
+	if projectiles != null:
+		result["pending"] = true
+		result["position"] = origin + fwd * aim_dist
+		if muzzle_source.is_valid():
+			var muzzle: Vector3 = muzzle_source.call()
+			var aim_pt := origin + dir * rng_len
+			if space:
+				var h := _ray(space, origin, aim_pt)
+				if not h.is_empty():
+					aim_pt = h["position"]
+			if aim_pt.distance_to(muzzle) > 0.05:
+				dir = (aim_pt - muzzle).normalized()
+				origin = muzzle
+		projectiles.spawn(origin, dir, BulletPool.speed_of(def), rng_len, collision_mask, exclude, team, _on_round)
+	elif space:
 		var h := _ray(space, origin, origin + dir * rng_len)
 		if not h.is_empty():
-			var pos: Vector3 = h["position"]
-			var collider = h["collider"]
-			var dist := origin.distance_to(pos)
-			var target := find_damageable(collider)
-			var head := is_headshot_hit(collider, target, pos)
-			if not head and headshot_bonus > 0.0 and target != null and _rng.randf() < headshot_bonus:
-				head = true  # Headhunter: a body hit that lands as a headshot
-			var dmg := final_damage(def, dist, head) * damage_mult(target)
-			result["hit"] = true
-			result["collider"] = collider
-			result["target"] = target
-			result["position"] = pos
-			result["normal"] = h["normal"]
-			result["distance"] = dist
-			result["headshot"] = head
-			result["damage"] = dmg
-			if target and target.has_method("take_damage"):
-				var info := result.duplicate()
-				info["source"] = shooter
-				var was_down := is_down(target)
-				target.take_damage(dmg, info)
-				result["killed"] = not was_down and is_down(target)
+			_resolve(result, h["collider"], h["position"], h["normal"], origin.distance_to(h["position"]), 1.0)
 	_apply_kick()
 	ammo_changed.emit(ammo, reserve)
 	fired.emit(result)
 	return result
+
+
+## Fills `result` for a hit on `collider` at `pos`, `dist` m from the muzzle, and deals the damage (times `share`: what
+## is left of the round after the soft things it went through).
+func _resolve(result: Dictionary, collider, pos: Vector3, normal: Vector3, dist: float, share: float) -> void:
+	var target := find_damageable(collider)
+	var head := is_headshot_hit(collider, target, pos)
+	if not head and headshot_bonus > 0.0 and target != null and _rng.randf() < headshot_bonus:
+		head = true  # Headhunter: a body hit that lands as a headshot
+	var dmg := final_damage(def, dist, head) * damage_mult(target) * share
+	result["hit"] = true
+	result["collider"] = collider
+	result["target"] = target
+	result["position"] = pos
+	result["normal"] = normal
+	result["distance"] = dist
+	result["headshot"] = head
+	result["damage"] = dmg
+	if target and target.has_method("take_damage"):
+		var info := result.duplicate()
+		info["source"] = shooter
+		var was_down := is_down(target)
+		var dealt = target.take_damage(dmg, info)
+		result["killed"] = not was_down and is_down(target)
+		if target is HitboxRig.Box:   # a bone hitbox: the soldier is the target, the region what was hit
+			var box := target as HitboxRig.Box
+			result["region"] = box.region
+			if dealt is float:
+				result["damage"] = dealt
+			result["target"] = box.body
+
+
+## A round of ours (projectile mode) ended: the hit resolves where and when it landed.
+func _on_round(r: Dictionary) -> void:
+	var result := _empty_result()
+	result["fired"] = true
+	result["origin"] = r["origin"]
+	result["position"] = r["position"]
+	result["normal"] = r["normal"]
+	result["distance"] = r["distance"]
+	result["friendly"] = r["friendly"]
+	result["penetrated"] = r["penetrated"]
+	if r["hit"] and is_instance_valid(r["collider"]):
+		if r["friendly"]:
+			result["hit"] = true
+			result["collider"] = r["collider"]
+		else:
+			_resolve(result, r["collider"], r["position"], r["normal"], r["distance"], r["share"])
+	landed.emit(result)
 
 
 func _ray(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3) -> Dictionary:
@@ -537,7 +598,7 @@ func _scatter(basis: Basis, spread_deg: float) -> Vector3:
 
 func _apply_kick() -> void:
 	# Sway sets how far the crosshair climbs; grouping sets how fast it opens (and, in tick, how slowly it closes).
-	var climb := FpsRatings.climb_mult(stats)
+	var climb := FpsRatings.climb_mult(stats) * wound_recoil
 	var kick_p := float(def.get("recoil_pitch", 0.8)) * climb
 	var kick_y := _rng.randf_range(-1.0, 1.0) * float(def.get("recoil_yaw", 0.3)) * climb
 	var mx := float(def.get("recoil_max", 10.0))

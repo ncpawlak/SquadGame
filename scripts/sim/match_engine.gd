@@ -529,6 +529,8 @@ class Combatant:
 	var cq_break_hp := 30.0
 	var cq_target := 3.0
 	var sprint := 1.3
+	## His pace while wounded in the leg (CombatReactions.wound; 1 = unhurt), until he respawns.
+	var limp := 1.0
 	var focus := 0.5
 	var mood_iq := 0.5
 	var retreat_hp := 30.0
@@ -695,6 +697,7 @@ var _mode: StringName = MODE_TDM
 var _game_number := 0
 var _round_number := 0
 var _tick := 0
+var _live := LivePace.new()   # live fire's movement (Agility's recovery)
 var _everyone: Array = []
 ## Arena scoreboard for the current game: TDM points or KOTH hold seconds.
 var _arena_score: Array[float] = [0.0, 0.0]
@@ -1014,6 +1017,8 @@ func fatigue_state() -> Dictionary:
 
 ## Fatigue for soldiers at the start (set before start()/start_from(); stamina v2 only).
 var initial_fatigue: Dictionary = {}
+## One game, then the match is over (the Live-Fire Lab: set _game_number for the mode first). No break, no sub screen.
+var single_game := false
 
 
 ## The next game's mode (what the sub screen is for), or &"" when the match is over.
@@ -1267,7 +1272,7 @@ func _finish_game(winner: int) -> void:
 	_result.events.append("=== Game %d -> %s %s  (games %d-%d) ===" % [_game_number, _result.teams[winner].abbrev,
 		MatchResult.game_score_text(_game), _result.score[0], _result.score[1]])
 	_emit({"t": "game_end", "game": _game})
-	if _result.score[0] >= GAMES_TO_WIN or _result.score[1] >= GAMES_TO_WIN:
+	if single_game or _result.score[0] >= GAMES_TO_WIN or _result.score[1] >= GAMES_TO_WIN:
 		_finish_match()
 	else:
 		_need_game = true
@@ -1313,6 +1318,7 @@ func _pick_flank_side(c: Combatant) -> void:
 func _reset_life(c: Combatant) -> void:
 	c.hp = 100.0
 	c.alive = true
+	c.limp = 1.0
 	c.mag = mag_size()
 	c.fresh = true
 	c.reload_ticks = 0
@@ -2046,11 +2052,10 @@ func _move(c: Combatant, allies: Array, enemies: Array) -> void:
 	if c.pos.distance_squared_to(goal) < 0.04:
 		c.jam_ticks = 0
 		return
-	var rate := (0.45 + c.stat(Stats.SPEED) / 100.0 * 0.9) * (1.0 - c.fatigue * 0.3)
-	# Rain and snow patches slow whoever is standing in one.
-	rate *= weather.slow_at(c.pos)
+	# Rain and snow patches slow whoever is standing in one (the dice sim's product order is kept exactly).
+	var rate := _step_rate(c) if LivePace.on(pilot) else (0.45 + c.stat(Stats.SPEED) / 100.0 * 0.9) * (1.0 - c.fatigue * 0.3) * (weather.slow_at(c.pos) * c.limp)
 	if _f_sprint and _tick - c.pinned_tick > 6 and (not stamina_v2 or c.fatigue < ST_SPRINT_CAP) and _enemies_clear(c):
-		rate *= c.sprint
+		rate *= _sprint_mult(c)
 		c.sprinting = true
 	elif _f_leap and c.posture == POSTURE_BOUND:
 		rate *= c.leap_dash
@@ -2073,9 +2078,11 @@ func _move(c: Combatant, allies: Array, enemies: Array) -> void:
 	if d < 0.001:
 		return
 	var dir := to / d
-	var stride := minf(rate, d)
 	if aware:
 		dir = _steer(c, allies, dir, d)
+	if LivePace.on(pilot):
+		rate *= _live.agile(c, dir, _tick)
+	var stride := minf(rate, d)
 	var np := c.pos + dir * stride
 	if arena.blocked(np):
 		# Slide along whatever is in the way, then re-plan next tick.
@@ -2157,7 +2164,12 @@ func _direct_step(c: Combatant, dir: Vector2, stride: float) -> bool:
 
 
 func _step_rate(c: Combatant) -> float:
-	return (0.45 + c.stat(Stats.SPEED) / 100.0 * 0.9) * (1.0 - c.fatigue * 0.3) * weather.slow_at(c.pos)
+	var walk := LivePace.walk_rate(c) if LivePace.on(pilot) else 0.45 + c.stat(Stats.SPEED) / 100.0 * 0.9
+	return walk * (1.0 - c.fatigue * 0.3) * weather.slow_at(c.pos) * c.limp
+
+
+func _sprint_mult(c: Combatant) -> float:   # sprint over walk: dice Endurance and Speed, live his Speed (LivePace)
+	return LivePace.sprint_mult(c) if LivePace.on(pilot) else c.sprint
 
 
 ## Side step while fighting: alternating short sidesteps across the line to the threat, kept near where he stood.
@@ -2700,7 +2712,7 @@ func _act(c: Combatant, allies: Array, enemies: Array) -> void:
 	var band := _band(dist)
 
 	c.soldier.add_usage(Stats.AWARENESS, 0.1)
-	if _rng.randf() > shot_chance(c, target, dist):
+	if not (pilot.may_fire(c, target, dist) if pilot != null and pilot.is_live() else _rng.randf() <= shot_chance(c, target, dist, DiceCalibration.engage_mult(c, _mode, legacy_combat))):
 		return
 
 	_fire(c, allies, enemies, target, band, dist)
@@ -2708,9 +2720,8 @@ func _act(c: Combatant, allies: Array, enemies: Array) -> void:
 		_start_reload(c)
 
 
-## The chance per tick that a soldier standing as he is now gets a burst off at `target` `dist` metres away.
-## Getting a shot off: shooter awareness vs target agility (harder to pin down). Public: the tests read it.
-func shot_chance(c: Combatant, target: Combatant, dist: float) -> float:
+## Per-tick chance he gets a burst off at `target` `dist` m away: awareness vs agility (FpsFight parity; dice pass `mult`).
+func shot_chance(c: Combatant, target: Combatant, dist: float, mult := 1.0) -> float:
 	var band := _band(dist)
 	var engage := BASE_ENGAGE * (1.0 + c.behaviour("engage_mod")) \
 		* (1.0 + (c.stat(Stats.AWARENESS) - 60.0) * 0.006 - (target.stat(Stats.AGILITY) - 60.0) * 0.004)
@@ -2731,13 +2742,13 @@ func shot_chance(c: Combatant, target: Combatant, dist: float) -> float:
 		engage *= SUPPRESS_FIRE_MULT
 	if _f_react and (_tick < c.react_until or _tick < c.surprise_until):
 		engage *= REACT_FIRE_MULT
-	return clampf(engage, 0.01, 0.90)
+	return clampf(engage * mult, 0.01, 0.90)
 
 
-## Starts a reload: 4.0 s at Reload 0, ~1.0 s at 99, in ticks (Reload already includes weather and fatigue).
+## Starts a reload, in ticks (Reload already includes weather and fatigue; live fire's own range: LivePace).
 func _start_reload(c: Combatant) -> void:
-	var base := LEGACY_RELOAD_BASE_S if legacy_combat else RELOAD_BASE_S
-	var per := LEGACY_RELOAD_STAT_S if legacy_combat else RELOAD_STAT_S
+	var base := LivePace.RELOAD_BASE_S if LivePace.on(pilot) else LEGACY_RELOAD_BASE_S if legacy_combat else RELOAD_BASE_S
+	var per := LivePace.RELOAD_STAT_S if LivePace.on(pilot) else LEGACY_RELOAD_STAT_S if legacy_combat else RELOAD_STAT_S
 	c.reload_ticks = maxi(1, ceili((base - c.stat(Stats.RELOAD) * per) \
 		* (1.0 - Abilities.RELOAD_CUT[c.ab(&"quick_hands")]) / TICK_SECONDS))
 	c.soldier.add_usage(Stats.RELOAD, 1.0)
@@ -2850,19 +2861,22 @@ func _fire(c: Combatant, allies: Array, enemies: Array, target: Combatant, band:
 	var any_headshot := false
 	var killed := false
 	var target_pos := target.pos
-	for i in shots:
+	# PLAY's live fire: the rounds fly in the 3D match (MatchPilot.queue_volley) instead of these dice.
+	var live := pilot != null and pilot.queue_volley(c, target, shots, p, p_follow, covered)
+	var d := DiceCalibration.burst(c, target, band, _mode, legacy_combat)   # dice-only [hit, damage, head chance, head damage]
+	for i in (0 if live else shots):
 		if not target.alive:
 			break
-		var hit_p := p if i == 0 else p_follow
+		var hit_p := (p if i == 0 else p_follow) * d[0]
 		if _rng.randf() > hit_p:
 			target.soldier.add_usage(Stats.AGILITY, 0.15)
 			continue
 		hits += 1
 		box["hits"] += 1
-		var dmg := _rng.randf_range(22.0, 30.0) * bullet_scale
-		var headshot := _rng.randf() < (0.06 + c.stat(Stats.GROUPING) * 0.0008 + Abilities.HEADSHOT[c.ab(&"headhunter")]) * bullet_scale
+		var dmg := _rng.randf_range(22.0, 30.0) * bullet_scale * d[1]
+		var headshot := _rng.randf() < (0.06 + c.stat(Stats.GROUPING) * 0.0008 + Abilities.HEADSHOT[c.ab(&"headhunter")]) * bullet_scale * d[2]
 		if headshot:
-			dmg *= 2.2
+			dmg *= d[3]
 			box["headshots"] += 1
 			any_headshot = true
 		killed = MatchHits.land(self, c, target, allies, enemies, band, dist, dmg, headshot)

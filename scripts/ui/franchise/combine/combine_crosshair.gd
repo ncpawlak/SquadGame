@@ -6,6 +6,7 @@ extends Control
 ## It reads the station's PilotBody: `body`, else the `body` of the node that owns the HUD.
 ## Over it, the match hit marker (FpsHitMarker, as PilotHud): every shot of his that lands on something damageable
 ## (PilotBody.shot_fired) flashes it; gold for a headshot, red for a kill (the target drops / the enemy dies).
+## As in PLAY the ticks become a red X while his barrel is behind hard cover and a green X over a teammate.
 
 const GAP_MIN := 4.0
 const GAP_MAX := 120.0
@@ -18,6 +19,8 @@ var body: PilotBody:
 		body = v
 		_bind(v)
 var marker := FpsHitMarker.new()
+## The X over the dot (PilotHud's): red while his barrel is behind hard cover, green over a teammate; clear: none.
+var x_color := Color(0, 0, 0, 0)
 
 
 func _init() -> void:
@@ -28,7 +31,13 @@ func _init() -> void:
 
 func _process(delta: float) -> void:
 	marker.tick(delta)
-	_body()
+	var b := _body()
+	x_color = Color(0, 0, 0, 0)
+	if visible and b != null and b.is_inside_tree():
+		if b.barrel_blocked():
+			x_color = PilotHud.BLOCKED_COLOR
+		elif b.aiming_at_teammate():
+			x_color = PilotHud.FRIENDLY_COLOR
 	if visible:
 		queue_redraw()
 
@@ -75,9 +84,14 @@ func _draw() -> void:
 	var c := aim_point()
 	var g := gap()
 	var col := Color(1, 1, 1, 0.9)
-	for d: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
-		draw_line(c + d * g, c + d * (g + TICK), Color(0, 0, 0, 0.6), 4.0)
-		draw_line(c + d * g, c + d * (g + TICK), col, 2.0)
+	if x_color.a > 0.0:
+		for d: Vector2 in [Vector2(1, 1), Vector2(1, -1)]:
+			draw_line(c - d * 9.0, c + d * 9.0, Color(0, 0, 0, 0.6), 5.0)
+			draw_line(c - d * 9.0, c + d * 9.0, x_color, 3.0)
+	else:
+		for d: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+			draw_line(c + d * g, c + d * (g + TICK), Color(0, 0, 0, 0.6), 4.0)
+			draw_line(c + d * g, c + d * (g + TICK), col, 2.0)
 	draw_circle(c, 2.4, Color(0, 0, 0, 0.6))
 	draw_circle(c, 1.6, col)
 	marker.draw(self, c)

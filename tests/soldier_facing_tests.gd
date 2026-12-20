@@ -177,12 +177,12 @@ func _aim_checks() -> void:
 	root.add_child(c)
 	c.snap_to(Vector2.ZERO)
 	for tick in 6:
-		c.push_snapshot({"pos": Vector2(0, 1.3 * (tick + 1)), "prev_pos": Vector2(0, 1.3 * tick), "posture": &"falling back", "aim_pos": target})
+		c.push_snapshot({"pos": Vector2(0, 2.2 * (tick + 1)), "prev_pos": Vector2(0, 2.2 * tick), "posture": &"falling back", "aim_pos": target})
 		for f in 30:
 			c._process(1.0 / 60.0)
 	_check((-c.global_transform.basis.z).z > 0.9, "running away fast with no shot to take: he turns and runs (facing %s)" % (-c.global_transform.basis.z))
 	_check(c.state == SoldierModel.SPRINT, "and sprints with the rifle low (%s)" % c.state)
-	c.push_snapshot({"pos": Vector2(0, 1.3 * 7), "prev_pos": Vector2(0, 1.3 * 6), "posture": &"falling back", "aim_pos": target, "target_pos": target, "firing": true})
+	c.push_snapshot({"pos": Vector2(0, 2.2 * 7), "prev_pos": Vector2(0, 2.2 * 6), "posture": &"falling back", "aim_pos": target, "target_pos": target, "firing": true})
 	for f in 25:
 		c._process(1.0 / 60.0)
 	_check((-c.global_transform.basis.z).z < -0.9, "when he fires he turns round and shoots, backpedalling")
@@ -193,7 +193,7 @@ func _aim_checks() -> void:
 	root.add_child(e)
 	e.snap_to(Vector2.ZERO)
 	for tick in 5:
-		e.push_snapshot({"pos": Vector2(1.6 * (tick + 1), 0), "prev_pos": Vector2(1.6 * tick, 0), "posture": &"bounding", "aim_pos": Vector2.INF})
+		e.push_snapshot({"pos": Vector2(2.2 * (tick + 1), 0), "prev_pos": Vector2(2.2 * tick, 0), "posture": &"bounding", "aim_pos": Vector2.INF})
 		for f in 30:
 			e._process(1.0 / 60.0)
 	_check((-e.global_transform.basis.z).x > 0.95 and e.state == SoldierModel.SPRINT, "not engaged: he faces his travel and sprints")

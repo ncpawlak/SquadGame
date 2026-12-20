@@ -1,30 +1,56 @@
 class_name ImpactFx
 extends Node3D
-## Purely visual impact effects for the 3D viewer, three pooled MultiMeshes (so three draw calls however many pieces fly):
-##   shell casings  brass boxes thrown out of the shooter's right side that tumble, bounce on the floor and lie there a while
+## Purely visual impact effects for the 3D viewer, pooled MultiMeshes (a draw call per pool, however many pieces fly):
+##   shell casings  brass casings thrown out of the shooter's right side that tumble and bounce on the floor (a small
+##                  airborne pool), then lie there for the whole match: once still, a casing is written once into a
+##                  resting MultiMesh (chunks of REST_CHUNK) and never touched again, so a floor of thousands costs no
+##                  CPU a frame. Up to `rest_cap` lie at once (LiveFireBudget.casings: High 30000, Low and Web 12000);
+##                  past it the oldest goes. Casings fly on every tier.
 ##   dust puffs     soft grey clouds where a missed round lands, rising, swelling and fading
 ##   scuffs         dark marks left on the floor where rounds landed, fading after a long while
 ## The viewer feeds it from the same visual events as its sparks, with its own RandomNumberGenerator (nothing here touches the
-## sim). On the Low quality tier it does nothing at all.
+## sim). On the Low quality tier only the casings are made.
 
-const CASINGS := 48
+const CASINGS := 64
 const PUFFS := 40
 const SCUFFS := 48
 const FLOOR_Y := 0.02
-const CASING_LIFE := 7.0
+const CASING_LIFE := 7.0   # a replay's casings (not kept) fade after this
+const CASING_MAX_AIR := 4.0   # a kept casing still bouncing after this lies down where it is
+const REST_CHUNK := 1024
+const _REST_BOX := AABB(Vector3(-400, -60, -400), Vector3(800, 120, 800))
 const SCUFF_LIFE := 30.0
 
-## Off on the Low tier: nothing spawns, update does no work and clear() hides what is left.
+## Off on the Low tier: no dust or scuffs (clear() hides what is left). Casings fly either way.
 var enabled := true:
 	set(v):
 		if enabled and not v:
 			clear()
 		enabled = v
+## How many casings lie on the floor at most (the tier's LiveFireBudget.casings). Lowered below what lies there, the
+## casings past it go.
+var rest_cap := LiveFireBudget.casings(LiveFireBudget.HIGH):
+	set(v):
+		v = maxi(v, 1)
+		if v == rest_cap:
+			return
+		var n := resting()
+		rest_cap = v
+		rested = mini(n, v)
+		for c in _rest.size():
+			_rest[c].visible_instance_count = mini(_rest[c].visible_instance_count, maxi(v - c * REST_CHUNK, 0))
+## Casings laid on the floor so far (the newest is at (rested - 1) % rest_cap).
+var rested := 0
 
 var _cas := _Pool.new()
 var _puf := _Pool.new()
 var _scu := _Pool.new()
 var _cas_mm: MultiMesh
+var _keep := PackedByteArray()   # per airborne casing: lies on the floor for the match once still
+var _floor := PackedFloat32Array()   # per airborne casing: the floor height it lands on (eject)
+var _rest: Array[MultiMesh] = []
+var _rest_mat: StandardMaterial3D
+var _cas_mesh: PrismMesh
 var _puf_mm: MultiMesh
 var _scu_mm: MultiMesh
 
@@ -64,10 +90,18 @@ class _Pool extends RefCounted:
 
 func _init() -> void:
 	_cas.setup(CASINGS)
+	_keep.resize(CASINGS)
+	_floor.resize(CASINGS)
 	_puf.setup(PUFFS)
 	_scu.setup(SCUFFS)
-	_cas_mm = _make(BoxMesh.new(), CASINGS, Color(0.86, 0.62, 0.2), false)
-	(_cas_mm.mesh as BoxMesh).size = Vector3(0.11, 0.035, 0.035)
+	_cas_mesh = PrismMesh.new()   # 8 triangles
+	_cas_mesh.size = Vector3(0.035, 0.035, 0.11)
+	_cas_mm = _make(_cas_mesh, CASINGS, Color(0.86, 0.62, 0.2), false)
+	_rest_mat = StandardMaterial3D.new()
+	_rest_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
+	_rest_mat.albedo_color = Color(0.86, 0.62, 0.2)
+	_rest_mat.metallic = 0.6
+	_rest_mat.roughness = 0.45
 	var sph := SphereMesh.new()
 	sph.radius = 0.5
 	sph.height = 1.0
@@ -110,17 +144,29 @@ func _make(mesh: Mesh, count: int, col: Color, alpha: bool) -> MultiMesh:
 
 
 ## A casing leaves the shooter's right side. `from` is the shooter's position on the floor (x, z), `dir` the way he shoots.
-func casing(from: Vector2, dir: Vector2, rng: RandomNumberGenerator) -> void:
-	if not enabled:
-		return
-	var d := dir.normalized()
+## `keep`: it lies on the floor for the match once still (a replay's fade instead).
+func casing(from: Vector2, dir: Vector2, rng: RandomNumberGenerator, keep := true) -> void:
+	eject(Vector3(from.x, 1.25, from.y), Vector3(dir.x, 0.0, dir.y), rng, keep, 0.0)
+
+
+## A casing out of the rifle at `at` (world, the ejection port's height; the first-person surfaces), `dir` the way he
+## shoots, landing on the floor at height `floor_y`.
+func eject(at: Vector3, dir: Vector3, rng: RandomNumberGenerator, keep := true, floor_y := 0.0) -> void:
+	var d := Vector2(dir.x, dir.z).normalized()
+	if d == Vector2.ZERO:
+		d = Vector2(0, -1)
 	var right := Vector3(-d.y, 0.0, d.x)
+	var n := _cas.next
+	if _keep[n] == 1 and _cas.age[n] < _cas.life[n]:
+		_lay_from(n)   # the airborne pool is full: its oldest lies down where it is
 	var i := _cas.take()
-	_cas.pos[i] = Vector3(from.x, 1.25, from.y) + right * 0.25 + Vector3(d.x, 0, d.y) * 0.3
+	_keep[i] = 1 if keep else 0
+	_floor[i] = floor_y
+	_cas.pos[i] = at + right * 0.25 + Vector3(d.x, 0, d.y) * 0.3
 	_cas.vel[i] = right * rng.randf_range(1.6, 2.6) + Vector3(0, rng.randf_range(1.8, 2.8), 0) + Vector3(d.x, 0, d.y) * rng.randf_range(-0.4, 0.5)
 	_cas.rot[i] = Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU)
 	_cas.spin[i] = Vector3(rng.randf_range(-18, 18), rng.randf_range(-18, 18), rng.randf_range(-18, 18))
-	_cas.life[i] = CASING_LIFE
+	_cas.life[i] = CASING_MAX_AIR if keep else CASING_LIFE
 
 
 ## A dust cloud at a missed round's landing point (x, z on the floor).
@@ -146,28 +192,50 @@ func scuff(at: Vector2, rng: RandomNumberGenerator) -> void:
 	_scu.life[i] = SCUFF_LIFE
 
 
-## Hide everything (a new game or the Low tier switch).
+## Lays a still casing on the floor at `pos` (floor x, z), turned `yaw`: it lies there for the match.
+func lay_casing(pos: Vector2, yaw: float) -> void:
+	_lay(Vector3(pos.x, FLOOR_Y + 0.02, pos.y), yaw)
+
+
+## How many casings lie on the floor now.
+func resting() -> int:
+	return mini(rested, rest_cap)
+
+
+## Clears the floor of casings (the match is over).
+func clear_casings() -> void:
+	rested = 0
+	for mm in _rest:
+		mm.visible_instance_count = 0
+
+
+## Hide what flies (but the casings that will lie down), the dust and the scuffs (the Low tier switch). The casings on
+## the floor stay.
 func clear() -> void:
-	for pool in [_cas, _puf, _scu]:
+	for pool in [_puf, _scu]:
 		for i in (pool as _Pool).age.size():
 			(pool as _Pool).age[i] = 99.0
+	for i in CASINGS:
+		if _keep[i] == 0:
+			_cas.age[i] = 99.0
 	_flush(true)
 
 
 func update(delta: float) -> void:
-	if not enabled:
-		return
-	# casings: ballistic with floor bounces, then they lie still until they fade
+	# casings: ballistic with floor bounces; a kept one then lies on the floor for good, a replay's fades
 	for i in CASINGS:
 		if _cas.age[i] >= _cas.life[i]:
 			continue
 		_cas.age[i] += delta
+		if _keep[i] == 1 and (_cas.landed[i] == 1 or _cas.age[i] >= _cas.life[i]):
+			_lay_from(i)
+			continue
 		if _cas.landed[i] == 0:
 			_cas.vel[i].y -= 9.8 * delta
 			_cas.pos[i] += _cas.vel[i] * delta
 			_cas.rot[i] += _cas.spin[i] * delta
-			if _cas.pos[i].y <= FLOOR_Y + 0.02:
-				_cas.pos[i].y = FLOOR_Y + 0.02
+			if _cas.pos[i].y <= _floor[i] + FLOOR_Y + 0.02:
+				_cas.pos[i].y = _floor[i] + FLOOR_Y + 0.02
 				if _cas.vel[i].y < -1.2:
 					_cas.vel[i].y = -_cas.vel[i].y * 0.35
 					_cas.vel[i].x *= 0.5
@@ -176,6 +244,9 @@ func update(delta: float) -> void:
 				else:
 					_cas.landed[i] = 1
 					_cas.rot[i] = Vector3(0, _cas.rot[i].y, 0)
+	if not enabled:
+		_flush_casings(false)
+		return
 	for i in PUFFS:
 		if _puf.age[i] >= _puf.life[i]:
 			continue
@@ -188,7 +259,47 @@ func update(delta: float) -> void:
 	_flush(false)
 
 
+# Airborne casing `i` lies down where it is now, and leaves the airborne pool.
+func _lay_from(i: int) -> void:
+	var p := _cas.pos[i]
+	_lay(Vector3(p.x, _floor[i] + FLOOR_Y + 0.02, p.z), _cas.rot[i].y)
+	_cas.age[i] = _cas.life[i]   # hidden at the next flush
+
+
+func _lay(at: Vector3, yaw: float) -> void:
+	var slot := rested % rest_cap
+	rested += 1
+	var c := slot / REST_CHUNK
+	while _rest.size() <= c:
+		_rest.append(_rest_chunk())
+	var mm := _rest[c]
+	var k := slot % REST_CHUNK
+	mm.set_instance_transform(k, Transform3D(Basis(Vector3.UP, yaw), at))
+	if k >= mm.visible_instance_count:
+		mm.visible_instance_count = k + 1
+
+
+func _rest_chunk() -> MultiMesh:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _cas_mesh
+	mm.instance_count = REST_CHUNK
+	mm.visible_instance_count = 0
+	mm.custom_aabb = _REST_BOX   # no bounds to work out as the floor fills
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.material_override = _rest_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	return mm
+
+
 func _flush(force: bool) -> void:
+	_flush_casings(force)
+	_flush_others(force)
+
+
+func _flush_casings(force: bool) -> void:
 	for i in CASINGS:
 		if _cas.age[i] >= _cas.life[i]:
 			if force or _cas.age[i] < _cas.life[i] + 1.0:
@@ -198,6 +309,9 @@ func _flush(force: bool) -> void:
 		_cas_mm.set_instance_transform(i, Transform3D(Basis.from_euler(_cas.rot[i]), _cas.pos[i]))
 		var fade := clampf((_cas.life[i] - _cas.age[i]) / 1.0, 0.0, 1.0)
 		_cas_mm.set_instance_color(i, Color(1, 1, 1, fade))
+
+
+func _flush_others(force: bool) -> void:
 	for i in PUFFS:
 		if _puf.age[i] >= _puf.life[i]:
 			if force or _puf.age[i] < _puf.life[i] + 1.0:
@@ -217,3 +331,18 @@ func _flush(force: bool) -> void:
 		_scu_mm.set_instance_transform(i, Transform3D(Basis.from_euler(_scu.rot[i]).scaled(Vector3.ONE * _scu.base[i]), _scu.pos[i]))
 		var a := clampf((_scu.life[i] - _scu.age[i]) / 6.0, 0.0, 1.0) * 0.55
 		_scu_mm.set_instance_color(i, Color(1, 1, 1, a))
+
+
+## Ages the viewer's pooled hit sparks (a zero delta holds them, as when paused).
+static func tick_sparks(sparks: Array, delta: float) -> void:
+	for s in sparks:
+		if s["age"] >= s["life"]:
+			continue
+		s["age"] += delta
+		var mi: MeshInstance3D = s["node"]
+		if s["age"] >= s["life"]:
+			mi.visible = false
+			continue
+		mi.position += s["vel"] * delta
+		s["vel"] += Vector3(0, -6.0, 0) * delta
+		mi.scale = Vector3.ONE * s["base"] * (1.0 - s["age"] / s["life"])

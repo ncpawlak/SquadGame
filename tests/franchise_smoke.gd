@@ -6,6 +6,7 @@ var ok := true
 
 
 func _init() -> void:
+	MatchViewer3D.live_fire_default = false   # dice (comparable with MatchEngine.simulate); live fire: phase4_watch_tests
 	var app = load("res://scenes/franchise.tscn").instantiate()
 	root.add_child(app)
 	await process_frame

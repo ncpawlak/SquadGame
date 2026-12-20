@@ -335,10 +335,11 @@ func test_crosshair_opens_after_firing() -> void:
 	s.body.script_input = {"fire": true}
 	s.tick(DT)
 	s.body.script_input = {}
-	check(shots[0] == 1 and w.bloom > 0.0, "he fired and the shot blooms the spread")
+	check(w.bloom > 0.0, "he fired and the shot blooms the spread")
 	var fired := ch.gap()
 	check(fired > rest, "the crosshair opens after a shot: %.2f -> %.2f" % [rest, fired])
 	_tick(s, 1.0)
+	check(shots[0] == 1, "his one round landed (%d)" % shots[0])
 	check(is_equal_approx(ch.gap(), rest), "and closes again as the bloom recovers: %.2f" % ch.gap())
 	s.free()
 
@@ -393,21 +394,35 @@ func _up_target(s: CombineRangeSlice) -> FpsDrillTarget:
 	return null
 
 
-## Aims at `at` (ADS, settled) and fires one round. Returns the shot result.
+## Aims at `at` (ADS, settled) and fires one round. Returns the shot result. His live round leaves the rifle's muzzle,
+## and the skeleton (so the muzzle's bone attachment) only poses on a process frame, so it holds the aim over a few.
 func _fire_at(s: CombineRangeSlice, at: Vector3) -> Dictionary:
 	var shots: Array = []
 	var f := func(h: Dictionary) -> void: shots.append(h)
 	s.body.shot_fired.connect(f)
 	s.body.script_input = {"ads": true}
 	_tick(s, 0.6)
+	for i in 4:
+		s.body.look_at_point(at)
+		s.body.drive_actor()
+		await process_frame
 	s.body.look_at_point(at)
 	s.body.weapon.recoil = Vector2.ZERO
 	s.body.weapon.bloom = 0.0
 	s.body.script_input = {"ads": true, "fire": true}
 	s.tick(DT)
 	s.body.script_input = {}
+	_land(s, shots)
 	s.body.shot_fired.disconnect(f)
 	return shots[0] if not shots.is_empty() else {}
+
+
+## Ticks until his live round lands (shot_fired reports it there), at most a second.
+func _land(s: CombineRangeSlice, shots: Array) -> void:
+	var guard := 0
+	while shots.is_empty() and guard < 60:
+		guard += 1
+		s.tick(DT)
 
 
 func test_hit_marker_on_a_hit_not_a_miss() -> void:
@@ -416,10 +431,10 @@ func test_hit_marker_on_a_hit_not_a_miss() -> void:
 	var t := _up_target(s)
 	check(t != null, "a target is up")
 	t.sticky = true   # stays up when hit: a hit that is not a kill
-	var miss := _fire_at(s, t.global_position + FpsDrillTarget.BULLSEYE + Vector3(3.0, 0, 0))
+	var miss := await _fire_at(s, t.global_position + FpsDrillTarget.BULLSEYE + Vector3(3.0, 0, 0))
 	check(miss.get("fired", false) and miss.get("target", null) == null, "the wide shot hits nothing damageable")
 	check(not m.active(), "a miss shows no hit marker")
-	var hit := _fire_at(s, t.global_position + FpsDrillTarget.BULLSEYE)
+	var hit := await _fire_at(s, t.global_position + FpsDrillTarget.BULLSEYE)
 	check(hit.get("target", null) == t, "the aimed shot hits the target: %s" % hit.get("target", null))
 	check(m.active() and not m.kill and not m.head and m.color == FpsHitMarker.BODY, "a body hit shows the white marker")
 	check(is_equal_approx(m.t, FpsHitMarker.HIT_S), "for the match marker's time")
@@ -432,7 +447,7 @@ func test_hit_marker_kill_variant_when_the_target_drops() -> void:
 	var s := _live_on_mark()
 	var m := s.hud.crosshair.marker
 	var t := _up_target(s)
-	var hit := _fire_at(s, t.global_position + FpsDrillTarget.BULLSEYE)
+	var hit := await _fire_at(s, t.global_position + FpsDrillTarget.BULLSEYE)
 	check(hit.get("target", null) == t and not t.up, "the shot drops the pop-up")
 	check(hit.get("killed", false), "the shot result says it dropped it")
 	check(m.active() and m.kill and m.color == FpsHitMarker.KILL, "a drop shows the red kill marker")

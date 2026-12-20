@@ -50,6 +50,15 @@ const CLIPS := {
 }
 # The pack's death names don't match the falls: only "death from front headshot" falls backward; "death from the
 # front" falls forward like the back ones. GltfSoldierModel.death_clip maps by the actual fall.
+# Mixamo death names don't reliably say which way the body falls: check each new one's end pose (head and hips) before
+# naming it. Measured falls (hips travel in m, + forward):
+#   death_front            standing, falls forward (+1.06)       death_back            standing, falls forward (+1.17)
+#   death_right            standing, falls to its right (0.89 m)  death_front_headshot  standing, falls backward (-0.23)
+#   death_back_headshot    standing, falls forward (+0.99)       death_crouch_headshot crouched, falls forward (+0.97)
+#   tools/combat_clips.json ("Crouch Death", "Rifle Hit To Back", "Rifle Run To Dying"), named by the real fall:
+#   death_crouch_back      crouched, falls backward, slightly to its right (-0.97)
+#   death_fall_back        standing, falls backward (-1.37)
+#   death_running          running, falls forward and slightly left (+3.92, kept: the body carries on)
 const DIRS := ["forward", "forward left", "forward right", "left", "right", "backward", "backward left", "backward right"]
 
 var src := ""

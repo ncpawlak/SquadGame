@@ -9,6 +9,7 @@ var _current := ""
 
 
 func _init() -> void:
+	MatchViewer3D.live_fire_default = false   # dice (comparable with MatchEngine.simulate); live fire: phase4_watch_tests
 	_run()
 
 
@@ -105,12 +106,12 @@ func test_spawn_protection_fades_in_game() -> void:
 	var b: FpsBot = g.bots[0][0]
 	check(g.spawn_protected(b), "protected in the zone at the start")
 	b.take_damage(50.0, {})
-	check(is_equal_approx(b.health, 100.0), "no damage while protected")
+	check(is_equal_approx(b.health, b.max_health), "no damage while protected")
 	_begin(g)
 	g.step(FpsSpawnRules.protect_s() + 1.0)
 	check(not g.spawn_protected(b), "protection faded for a soldier who stayed in the zone")
 	b.take_damage(30.0, {})
-	check(b.health < 100.0, "he can be hit now")
+	check(b.health < b.max_health, "he can be hit now")
 	# a fresh spawn restores it
 	b.global_position = Vector3(0, 0.1, 0)
 	check(not g.spawn_protected(b), "outside a zone there is never protection")
@@ -138,12 +139,12 @@ func test_human_protection_and_fire_gate() -> void:
 	var h := g.human
 	check(g.spawn_protected(h), "the human is protected at his spawn")
 	h.take_damage(40.0, {})
-	check(is_equal_approx(h.health, 100.0), "no damage on the human while protected")
+	check(is_equal_approx(h.health, h.max_health), "no damage on the human while protected")
 	check(not h.weapon.try_fire()["fired"], "the human cannot fire out of the zone either")
 	_begin(g)
 	g.step(FpsSpawnRules.protect_s() + 1.0)
 	h.take_damage(40.0, {})
-	check(h.health < 100.0, "protection fades for the human")
+	check(h.health < h.max_health, "protection fades for the human")
 	_free(g)
 
 

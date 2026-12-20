@@ -28,7 +28,6 @@ static func tuning(soldier: Soldier, role: int = Scheme.Role.FLEX) -> Dictionary
 	var tw := _n(soldier, Stats.TEAMWORK)
 	var iq := _n(soldier, Stats.OBJ_IQ)
 	var anc := _n(soldier, Stats.ANCHOR)
-	var spd := _n(soldier, Stats.SPEED)
 	var agi := _n(soldier, Stats.AGILITY)
 	var value := clampf(0.15 + iq * 0.5 + anc * 0.25 + (0.1 if role == Scheme.Role.FRONTMAN else 0.0), 0.0, 1.0)
 	return {
@@ -40,7 +39,7 @@ static func tuning(soldier: Soldier, role: int = Scheme.Role.FLEX) -> Dictionary
 		"stack_dist": lerpf(14.0, 3.0, tw),
 		"trade_chance": tw,
 		"point_value": value,
-		"move_speed": 4.0 + spd * 3.0 + agi * 0.5,
+		"accel": lerpf(6.0, 26.0, agi),  # Agility: how soon he is back to pace after a turn (FpsRatings.accel)
 		"role": role,
 	}
 

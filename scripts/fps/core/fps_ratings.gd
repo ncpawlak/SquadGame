@@ -8,9 +8,9 @@ extends RefCounted
 ##   Grouping   how fast the crosshair opens and how slowly it closes      expand_mult, recover_mult
 ##   Sway       how far the crosshair climbs while firing                  climb_mult (and idle sway, moving spread)
 ##   Reload     reload time, shown as the ring around the crosshair        FpsWeapon.reload_time
-##   Speed      move speed; fast movers are slightly harder to hurt        graze_mult
-##   Agility    left/right (strafe) speed                                  strafe_mult
-##   Strength   damage absorption only                                     damage_taken_mult
+##   Speed      walk and, more, sprint speed; fast movers are slightly harder to hurt   graze_mult
+##   Agility    acceleration: how soon he is back to pace after a turn, a stop or a start   accel
+##   Strength   his health pool: 200 + Strength (every round does flat damage)   max_health
 ##   Endurance  stamina; lingering fatigue that opens the crosshair         fatigue_gain, fatigue_spread_mult
 ##   Awareness  how far you sense enemies (edge ticks), hit direction      awareness_radius
 ##   Composure  how much being shot at shakes the crosshair                flinch_scale, suppress_spread_mult
@@ -18,6 +18,7 @@ extends RefCounted
 ##   Anchor     holding the hill: less damage taken, steadier             anchor_damage_mult, anchor_spread_mult
 ##   Breach     attacking a held hill: better aim and damage              breach_spread_mult, breach_damage_mult
 ##   Obj IQ     how much the hill readout tells you                       intel_level
+## The live AI under physical fire (watch, PLAY) gets the same map through Shooter's live cone (PilotFire.skill_mult).
 
 const HILL_NEAR_M := 14.0  ## a teammate this close counts for the teamwork bonus
 
@@ -45,14 +46,28 @@ static func climb_mult(stats: Dictionary) -> float:
 
 # --- physicality ---------------------------------------------------------------------------
 
-## Left/right speed from agility: 0.8x at 0, 1.2x at 99.
-static func strafe_mult(stats: Dictionary) -> float:
-	return lerpf(0.8, 1.2, norm(stats, Stats.AGILITY))
+## Walk speed (m/s) from Speed: 3.8 at 0, 5.0 at 99 (FpsPlayer.WALK_SPEED is Speed 50's).
+static func walk_speed(stats: Dictionary) -> float:
+	return lerpf(3.8, 5.0, norm(stats, Stats.SPEED))
 
 
-## Strength only absorbs damage: up to 25% less at 99.
-static func damage_taken_mult(stats: Dictionary) -> float:
-	return 1.0 - norm(stats, Stats.STRENGTH) * 0.25
+## Sprint speed (m/s) from Speed: 5.6 at 0, 8.8 at 99.
+static func sprint_speed(stats: Dictionary) -> float:
+	return lerpf(5.6, 8.8, norm(stats, Stats.SPEED))
+
+
+## Acceleration (m/s^2 toward the wanted velocity) from Agility: 6 at 0, 26 at 99. A turn, a reversal or a start costs
+## pace until he has accelerated back to it, about four times sooner at 99 than at 0.
+static func accel(stats: Dictionary) -> float:
+	return lerpf(6.0, 26.0, norm(stats, Stats.AGILITY))
+
+
+const HP_BASE := LivePace.HP_BASE
+const DAMAGE_MULT := LivePace.DAMAGE_MULT
+
+## His health pool: base plus his Strength rating. A round does the same damage to anyone.
+static func max_health(stats: Dictionary) -> float:
+	return LivePace.health_for(float(stats.get(Stats.STRENGTH, 50)))
 
 
 ## Fatigue (0..1) gained per second of sprinting; endurance slows it. About 0.045 at 0, 0.012 at 99.

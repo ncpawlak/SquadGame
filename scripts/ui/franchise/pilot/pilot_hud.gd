@@ -3,7 +3,8 @@ extends Control
 ## Player mode HUD over the broadcast HUD. It shows:
 ## - a crosshair that opens with the live spread (his ratings, movement, bloom), with a reload ring around it
 ## - hit / kill markers
-## - red arcs toward whoever is shooting at him (faint white for near misses)
+## - red arcs toward whoever is shooting at him (white for near misses), a red flash when a round lands, and the edges
+##   closing in white as fire rattles him (his rifle's suppression, which also shakes his aim)
 ## - chevrons toward enemies he would sense off screen (his Awareness radius, FpsRatings)
 ## - a broadcast-style vitals panel: his tag, ammo with pips, health and stamina
 ## While he is down it shows who got him, then who the camera follows.
@@ -11,12 +12,16 @@ extends Control
 const PANEL_W := 300.0
 const PANEL_H := 118.0
 const MARGIN := Vector2(36, 40)
-const ARC_R := 110.0
-const ARC_SPAN := deg_to_rad(30.0)
+const ARC_R := 150.0
+const ARC_SPAN := deg_to_rad(28.0)
+const FLASH_S := 0.45
 const HIT_S := 1.4
 const MISS_S := 0.8
 const TICK_R := 150.0
 const LOW_AMMO := 5
+## The crosshair becomes an X this colour while his barrel is behind hard cover.
+const BLOCKED_COLOR := Color(0.95, 0.2, 0.15, 0.95)
+const FRIENDLY_COLOR := Color(0.25, 0.9, 0.35, 0.95)   # the X over a teammate under the crosshair
 
 var mode: PilotMode
 var marker := FpsHitMarker.new()
@@ -24,6 +29,7 @@ var _banner: Label
 var _sub: Label
 var _take: Label   # franchise PLAY while spectating: "E / Y  TAKE OVER <tag>"
 var _incoming: Array = []   # {from: Vector2 (sim x,z), t: seconds left, life, hit}
+var _flash := 0.0
 
 
 func _ready() -> void:
@@ -56,12 +62,18 @@ func hit_marker(head: bool, kill: bool) -> void:
 func incoming(from: Vector2, hit: bool) -> void:
 	var life := HIT_S if hit else MISS_S
 	_incoming.append({"from": from, "t": life, "life": life, "hit": hit})
-	if _incoming.size() > 8:
+	if _incoming.size() > 12:
 		_incoming.pop_front()
+
+
+## A round hit him: the screen flashes red (strength 0-1).
+func flash(strength: float) -> void:
+	_flash = maxf(_flash, clampf(strength, 0.2, 1.0))
 
 
 func _process(delta: float) -> void:
 	marker.tick(delta)
+	_flash = maxf(0.0, _flash - delta / FLASH_S)
 	for i in range(_incoming.size() - 1, -1, -1):
 		_incoming[i]["t"] -= delta
 		if _incoming[i]["t"] <= 0.0:
@@ -90,7 +102,7 @@ func _down_text() -> void:
 	var back := "Back in next round" if mode.viewer.engine.mode() == MatchEngine.MODE_SUDDEN_DEATH \
 		else "Back in when your squad respawns"
 	_sub.text = "SPECTATING  %s  ·  HP %d\n%s   ·   LMB / RMB (pad RB / LB) switch" % [t.soldier.tag() if t else "?",
-		roundi(t.hp) if t else 0, back]
+		roundi(LivePace.shown_hp(t)) if t else 0, back]
 
 
 func _draw() -> void:
@@ -98,6 +110,7 @@ func _draw() -> void:
 	if c == null or not c.alive:
 		return
 	var mid := size * 0.5
+	_draw_tension()
 	_draw_crosshair(mid)
 	_draw_incoming(mid, c)
 	_draw_awareness(mid, c)
@@ -110,10 +123,16 @@ func _draw_crosshair(mid: Vector2) -> void:
 	var px := tan(deg_to_rad(w.current_spread(30.0))) / tan(deg_to_rad(mode.camera.fov * 0.5)) * size.y * 0.5
 	var gap := clampf(px, 4.0, 120.0)
 	var col := Color(1, 1, 1, 0.9)
-	for d: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
-		draw_line(mid + d * gap, mid + d * (gap + 10.0), Color(0, 0, 0, 0.6), 4.0)
-		draw_line(mid + d * gap, mid + d * (gap + 10.0), col, 2.0)
-	draw_circle(mid, 1.6, col)
+	var x_col := BLOCKED_COLOR if mode.body.barrel_blocked() else (FRIENDLY_COLOR if mode.body.aiming_at_teammate() else col)
+	if x_col != col:   # red: his barrel is behind cover; green: a teammate is under the crosshair
+		for d: Vector2 in [Vector2(1, 1), Vector2(1, -1)]:
+			draw_line(mid - d * 9.0, mid + d * 9.0, Color(0, 0, 0, 0.6), 5.0)
+			draw_line(mid - d * 9.0, mid + d * 9.0, x_col, 3.0)
+	else:
+		for d: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+			draw_line(mid + d * gap, mid + d * (gap + 10.0), Color(0, 0, 0, 0.6), 4.0)
+			draw_line(mid + d * gap, mid + d * (gap + 10.0), col, 2.0)
+		draw_circle(mid, 1.6, col)
 	marker.draw(self, mid)
 	if w.reloading:
 		var p := mode.body.reload_progress()
@@ -137,9 +156,13 @@ func _draw_incoming(mid: Vector2, c: MatchEngine.Combatant) -> void:
 			continue
 		var a := dir.angle()
 		var k := clampf(float(s["t"]) / float(s["life"]), 0.0, 1.0)
-		var col := Color(1.0, 0.18, 0.12, 0.9 * k) if s["hit"] else Color(1, 1, 1, 0.45 * k)
-		draw_arc(mid, ARC_R, a - ARC_SPAN, a + ARC_SPAN, 24, Color(0, 0, 0, 0.35 * k), 9.0, true)
-		draw_arc(mid, ARC_R, a - ARC_SPAN, a + ARC_SPAN, 24, col, 6.0 if s["hit"] else 3.0, true)
+		var col2 := Color(1.0, 0.18, 0.12, 0.9 * k) if s["hit"] else Color(1, 1, 1, 0.6 * k)
+		draw_arc(mid, ARC_R, a - ARC_SPAN, a + ARC_SPAN, 24, Color(0, 0, 0, 0.4 * k), 14.0, true)
+		draw_arc(mid, ARC_R, a - ARC_SPAN, a + ARC_SPAN, 24, col2, 10.0 if s["hit"] else 5.0, true)
+		var tip := mid + Vector2.from_angle(a) * (ARC_R + 22.0)
+		var side := Vector2.from_angle(a).orthogonal() * 10.0
+		var base := mid + Vector2.from_angle(a) * (ARC_R + 8.0)
+		draw_colored_polygon(PackedVector2Array([tip, base + side, base - side]), col2)
 
 
 ## A small chevron toward each living enemy within his Awareness radius that he cannot see on screen.
@@ -200,9 +223,38 @@ func _draw_vitals(c: MatchEngine.Combatant) -> void:
 	draw_string(bold, Vector2(x0, top + 89), "HP", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UiKit.MUTED)
 	draw_rect(bar, Color(1, 1, 1, 0.1))
 	draw_rect(Rect2(bar.position, Vector2(bar.size.x * hp, bar.size.y)), UiKit.GOOD if hp > 0.5 else (UiKit.GOLD if hp > 0.25 else UiKit.BAD))
-	draw_string(bold, Vector2(bar.end.x + 6, top + 90), str(roundi(c.hp)), HORIZONTAL_ALIGNMENT_RIGHT, 38, 15, UiKit.TEXT)
+	draw_string(bold, Vector2(bar.end.x + 6, top + 90), str(roundi(LivePace.shown_hp(c))), HORIZONTAL_ALIGNMENT_RIGHT, 38, 15, UiKit.TEXT)
 	# Stamina: a thin bar, dimmed while full.
 	var st := mode.body.stamina_fraction()
 	var sbar := Rect2(x0 + 26, top + 100, inner - 26 - 44, 3)
 	draw_rect(sbar, Color(1, 1, 1, 0.08))
 	draw_rect(Rect2(sbar.position, Vector2(sbar.size.x * st, sbar.size.y)), Color(UiKit.INFO, 0.35 if st >= 0.999 else 0.9))
+
+## Composure: the screen edges close in white with his suppression (FpsHud's vignette), and flash red at a hit.
+func _draw_tension() -> void:
+	var a := FpsHud.vignette_alpha(mode.weapon.suppression)
+	var t := minf(size.x, size.y) * 0.26
+	if a > 0.01:
+		_edges(Color(1, 1, 1, a * 0.55), t)
+	if _flash > 0.0:
+		_edges(Color(0.85, 0.05, 0.03, 0.55 * _flash), t * 1.2)
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.8, 0.0, 0.0, 0.12 * _flash))
+
+
+func _edges(col: Color, t: float) -> void:
+	var clear := Color(col, 0.0)
+	var w := size.x
+	var h := size.y
+	var strips := [[Vector2(0, 0), Vector2(w, 0), Vector2(w, t), Vector2(0, t), true],
+		[Vector2(0, h - t), Vector2(w, h - t), Vector2(w, h), Vector2(0, h), false],
+		[Vector2(0, 0), Vector2(t, 0), Vector2(t, h), Vector2(0, h), true],
+		[Vector2(w - t, 0), Vector2(w, 0), Vector2(w, h), Vector2(w - t, h), false]]
+	for i in strips.size():
+		var s: Array = strips[i]
+		var pts := PackedVector2Array([s[0], s[1], s[2], s[3]])
+		var cols: PackedColorArray
+		if i < 2:   # top / bottom: the outer edge solid
+			cols = PackedColorArray([col, col, clear, clear]) if s[4] else PackedColorArray([clear, clear, col, col])
+		else:   # left / right
+			cols = PackedColorArray([col, clear, clear, col]) if s[4] else PackedColorArray([clear, col, col, clear])
+		draw_polygon(pts, cols)

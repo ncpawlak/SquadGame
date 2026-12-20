@@ -13,6 +13,8 @@ var _hit_t: float = 0.0
 var _hit_color := Color.WHITE
 var _spread_px: float = 8.0
 var _hits: Array = []  # recent hits taken: {pos, t}
+## The crosshair's X colour now (PilotHud's): red while his barrel is behind hard cover, green over a teammate; clear: none.
+var x_color := Color(0, 0, 0, 0)
 
 
 func _ready() -> void:
@@ -102,6 +104,11 @@ func _process(delta: float) -> void:
 		stamina_bar.value = player.stamina_fraction()
 		var target_px := spread_to_pixels(w.current_spread(), player.camera.fov, get_viewport().get_visible_rect().size.y)
 		_spread_px = lerpf(_spread_px, target_px, clampf(delta * 30.0, 0.0, 1.0))
+		x_color = Color(0, 0, 0, 0)
+		if player.barrel_blocked():
+			x_color = PilotHud.BLOCKED_COLOR
+		elif not player.dead and player.aiming_at_teammate():
+			x_color = PilotHud.FRIENDLY_COLOR
 	overlay.queue_redraw()
 
 
@@ -164,8 +171,13 @@ func _draw_overlay() -> void:
 		c = centre + aim_to_pixels(w.aim_offset(), player.camera.fov, get_viewport().get_visible_rect().size.y)
 	var gap := maxf(4.0, _spread_px)
 	var col := Color(1, 1, 1, 0.9)
-	for d in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
-		overlay.draw_line(c + d * gap, c + d * (gap + 10.0), col, 2.0)
+	if x_color.a > 0.0:   # red: his barrel is behind cover; green: a teammate is under the crosshair (as in PLAY)
+		for d: Vector2 in [Vector2(1, 1), Vector2(1, -1)]:
+			overlay.draw_line(c - d * 9.0, c + d * 9.0, Color(0, 0, 0, 0.6), 5.0)
+			overlay.draw_line(c - d * 9.0, c + d * 9.0, x_color, 3.0)
+	else:
+		for d in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+			overlay.draw_line(c + d * gap, c + d * (gap + 10.0), col, 2.0)
 	overlay.draw_circle(c, 1.5, col)
 	# Reload meter: a ring around the crosshair that fills as the reload completes (faster with the Reload rating).
 	if w != null and w.reloading:

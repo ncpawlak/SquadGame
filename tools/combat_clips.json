@@ -1,0 +1,13 @@
+[
+	{"file": "Crouch Death", "name": "death_crouch_back", "loop": false, "armed": true},
+	{"file": "Rifle Hit To Back", "name": "death_fall_back", "loop": false, "armed": true},
+	{"file": "Rifle Run To Dying", "name": "death_running", "loop": false, "armed": true},
+
+	{"file": "Reload", "name": "reload_crouched", "loop": false, "armed": true},
+	{"file": "Rifle Stand To Kneel", "name": "stand_to_crouch", "loop": false, "armed": true, "strip": true},
+	{"file": "Crouch To Standing With Rifle", "name": "crouch_to_stand", "loop": false, "armed": true},
+	{"file": "Rifle Crouch Walk", "name": "crouch_walk_high", "loop": true, "armed": true},
+	{"file": "Firing Rifle", "name": "advance_firing", "loop": true, "armed": true},
+	{"file": "Rifle Pull Out", "name": "rifle_draw", "loop": false, "armed": true},
+	{"file": "Rifle Put Away", "name": "rifle_holster", "loop": false, "armed": true}
+]

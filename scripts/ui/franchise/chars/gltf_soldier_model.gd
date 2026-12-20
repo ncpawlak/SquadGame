@@ -12,11 +12,11 @@ extends SoldierModel
 ##                      (strafe, backpedal), phase kept across changes, playback rate = ground speed / the clip's
 ##                      stride speed (stride_speed: how fast its planted toe travels), and FootPlant pins each stance
 ##                      toe to its spot on the ground, so the feet don't skate at sim speeds
-##   HIT    by the state he was hit in: hit_crouched / hit_sprinting / hit_walking (walk, run) / hit_standing;
-##          a non-lethal headshot (the head_hit hint) plays hit_headshot unless crouched
-##   DEATH  by the killing shot, falling away from the shooter (death_clip): death_front_headshot (front, and his left
-##          with a quarter turn toward it) / death_back / death_back_headshot / death_crouch_headshot / death_right; held on
-##          its last frame (deterministic: no randomness, the sim is deterministic)
+##   HIT    CombatReactions.hit_clip by the state he was hit in (hit_headshot for a non-lethal headshot unless crouched);
+##          every hit also kicks the bone it landed on (flinch: GltfFlinch, a spring over the clip)
+##   DEATH  CombatReactions.death_clip by region x posture x shot direction x moving, falling away from the shooter;
+##          held on its last frame. A crouched head shot from behind ragdolls on High (GltfRagdoll)
+##   Leg wound (the limp hint): moving, limp_walk's legs under the rifle upper body (LegLayer)
 ##   On the move, reload / peek / celebrate / hit_standing keep their upper body over the gait's hips and legs (LegLayer).
 ## The clips are in place (loop root drift removed by the build tool), so the actor's interpolated positions move him.
 ## The M4 is placed every frame by RifleRig (GltfRifleRig in gltf_rifle_rig.gd, a SkeletonModifier3D, after the clip): the clips were retargeted onto this
@@ -56,6 +56,7 @@ const ACTOR_SCALE := 1.25
 ## Locomotion playback-rate limits: outside them the stride looks wrong, so the feet slide a little instead.
 const RATE_MIN := 0.3
 const RATE_MAX := 1.6
+const SPRINT_RATE_MIN := 0.6   # the forced sprint's slowest playback (slow motion reads worse than a little slide)
 ## The gait clips, slowest first. Mixamo authored them fast (world 2.6 / 6.4 / 9.6 m/s after ACTOR_SCALE) and the
 ## sim moves soldiers about 1.8-3 m/s, so the gait is picked by ground speed, not by the actor's WALK / RUN / SPRINT:
 ## the clip whose natural speed is nearest plays at about 1x and the planted foot keeps pace with the ground.
@@ -113,7 +114,7 @@ const PALM_DROP := 0.025
 ## (right, up, forward) axes, in metres.
 const POCKET := Vector3(-0.05, -0.02, 0.09)
 ## Clips that carry the rifle in the right hand only, the arms left to the clip (the rest hold it with both), and those that shoulder it.
-const ONE_HAND_CLIPS := [&"reload", &"victory", &"rack_pickup"]
+const ONE_HAND_CLIPS := [&"reload", &"reload_crouched", &"victory", &"rack_pickup"]
 const AIM_CLIPS := [&"idle_aiming", &"crouch_aiming"]
 ## Clips with empty hands (the rifle is not drawn while they play in tools/outfit_lab.gd).
 const UNARMED_CLIPS := [&"breathing_idle", &"standby_dwarf", &"standby_neck_stretch", &"standby_shoulder_rub",
@@ -142,7 +143,7 @@ const UNARMED_RATE_MAX := 2.6
 ## Standing upper-body clips that can play while he moves (reload on the move, peeking out, a stumble, celebrating):
 ## their legs stand still, so while he is moving LegLayer poses the hips and legs from the gait clip for his speed and
 ## direction (LEG_BONES), stride-matched like locomotion, fading in and out at LEG_RATE per second.
-const LEG_LAYER_CLIPS := [&"reload", &"idle_aiming", &"idle", &"victory", &"hit_standing", &"hit_headshot"]
+const LEG_LAYER_CLIPS := [&"reload", &"reload_crouched", &"idle_aiming", &"idle", &"victory", &"hit_standing", &"hit_headshot"]
 const LEG_BONES := ["Hips", "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase", "RightUpLeg", "RightLeg", "RightFoot",
 		"RightToeBase"]
 const LEG_MIN_SPEED := 0.3
@@ -204,6 +205,7 @@ var _prev_state := IDLE
 var _firing := false
 var _engaged := false
 var _head_hit := false
+var _limp := false
 var _move := Vector2.ZERO
 var _speed := 0.0
 var _clip := &""
@@ -223,11 +225,16 @@ var _legs_on := false
 var _legs_mod := GltfLegLayer.new()
 var _plant_mod := GltfFootPlant.new()
 var _pitch_mod := GltfAimPitch.new()
-## Radians his rifle points up (+) or down (-) (hint "pitch", player mode); GltfAimPitch bends the spine to it.
-var aim_pitch := 0.0
-## The world point his rifle is turned onto (hint "aim_point", player mode: the crosshair's); Vector3.INF = none. The
-## clip and the body's facing leave the barrel a few degrees off it; RifleRig swings the rifle about its butt to close
-## that, up to AIM_FIX_MAX.
+var _flinch_mod := GltfFlinch.new()
+var _turn_mod := GltfTurnStep.new()
+var _head_mod := GltfHeadLook.new()
+var _shift := GltfCrouchShift.new()   # stand_to_crouch / crouch_to_stand on the spot
+var _crouched := false   # hint "crouched": a reload is reload_crouched, its legs crouch_walk
+var _sprint := false     # hint "sprint": the sprint gait whatever the pace
+var head_look := 0.0     # hint "look": where his head turns from his facing (radians, + left), GltfHeadLook
+var aim_pitch := 0.0     # hint "pitch" (player mode): radians his rifle points up (+); GltfAimPitch bends the spine to it
+## The world point his rifle is turned onto (hint "aim_point", player mode: the crosshair's); Vector3.INF = none. The clip
+## and body leave the barrel a few degrees off it; RifleRig swings the rifle about its butt to close that, to AIM_FIX_MAX.
 var aim_point := Vector3.INF
 var _since_gait := 9.0
 var _standby := Standby.OFF
@@ -264,6 +271,7 @@ func _init() -> void:
 	if base_body and default_loadout != null:
 		set_loadout(default_loadout.duplicate(true))
 	_build_rifle()
+	CombatReactions.add_mirrors(_anim)
 	_anim.play(&"idle")
 	_clip = &"idle"
 
@@ -350,18 +358,11 @@ func _ready() -> void:
 		_solved_base = base_body
 		_anim.play(_clip)
 		_anim.seek(0.0, true)
-	_legs_mod.name = "LegLayer"
-	_legs_mod.setup(self)
-	_skel.add_child(_legs_mod)
-	_plant_mod.name = "FootPlant"
-	_plant_mod.setup(self)
-	_skel.add_child(_plant_mod)
-	_pitch_mod.name = "AimPitch"
-	_pitch_mod.setup(self)
-	_skel.add_child(_pitch_mod)
-	_rig_mod.name = "RifleRig"
-	_rig_mod.setup(self)
-	_skel.add_child(_rig_mod)
+	for m: Array in [[_legs_mod, "LegLayer"], [_plant_mod, "FootPlant"], [_turn_mod, "TurnStep"], [_pitch_mod, "AimPitch"],
+			[_head_mod, "HeadLook"], [_flinch_mod, "Flinch"], [_rig_mod, "RifleRig"]]:
+		m[0].name = m[1]
+		m[0].setup(self)
+		_skel.add_child(m[0])
 
 
 ## Roughness 0.8, not metallic (G = roughness, B = metallic), for a body that comes with an albedo only.
@@ -543,6 +544,10 @@ func set_hint(hint: Dictionary) -> void:
 	_move = hint.get("move", Vector2.ZERO)
 	_engaged = hint.get("engaged", false)
 	_head_hit = hint.get("head_hit", false)
+	_limp = hint.get("limp", false)
+	_crouched = hint.get("crouched", false)
+	_sprint = hint.get("sprint", false)
+	head_look = hint.get("look", 0.0)
 	aim_pitch = hint.get("pitch", 0.0)
 	aim_point = hint.get("aim_point", Vector3.INF)
 
@@ -648,11 +653,12 @@ func set_state(state: StringName, firing: bool, speed: float, blend: float) -> v
 	if entering:
 		_prev_state = _state
 		_state = state
-	var clip := _choose()
+	var clip := _shift.pick(self, state)
+	clip = clip if clip != &"" else _choose()
 	var restart := entering and state in [HIT, RELOAD, DEATH]
 	_update_legs(clip)
 	_play(clip, blend, restart)
-	_anim.speed_scale = _rate(clip)
+	_anim.speed_scale = _shift.rate(self) if _shift.clip != &"" else _rate(clip)
 
 
 ## Picks the leg layer's gait clip while a standing upper-body clip plays on the move; it starts in step with the
@@ -661,11 +667,11 @@ func _update_legs(clip: StringName) -> void:
 	var on := clip in LEG_LAYER_CLIPS and _speed > LEG_MIN_SPEED and _move.length() > 0.1
 	if on:
 		_pick_gait()
-		var legs := StringName("%s_%s" % [_gait, _dir])
+		var legs := &"limp_walk" if _limp and _anim.has_animation(&"limp_walk") else StringName("%s_%s" % ["crouch_walk" if _crouched else _gait, _dir])
 		if not _legs_on and _legs_w <= 0.0 and _is_gait(_clip) and _anim.current_animation_length > 0.0:
 			_legs_phase = fposmod(_anim.current_animation_position / _anim.current_animation_length, 1.0)
 		_legs_clip = legs
-		_legs_rate = _rate(legs)
+		_legs_rate = clampf(_speed / maxf(_natural(legs), 0.01), RATE_MIN, RATE_MAX) if legs == &"limp_walk" else _rate(legs)
 	_legs_on = on
 
 
@@ -674,7 +680,7 @@ func _pick_gait() -> void:
 	if _since_gait < GAIT_HOLD:
 		return
 	var d := nearest_dir(_move, _dir)
-	var g := gait_for(_speed, _gait_speeds(), _gait)
+	var g := "sprint" if _sprint else gait_for(_speed, _gait_speeds(), _gait)
 	if d != _dir or g != _gait:
 		_since_gait = 0.0
 	_dir = d
@@ -685,6 +691,8 @@ func _pick_gait() -> void:
 func _choose() -> StringName:
 	match _state:
 		WALK, RUN, SPRINT:
+			if _limp and _anim.has_animation(&"limp_walk"):   # the rifle upper body over limp_walk's legs
+				return &"idle_aiming" if _firing or _engaged else &"idle"
 			_pick_gait()
 			return StringName("%s_%s" % [_gait, _dir])
 		CROUCH:
@@ -695,11 +703,11 @@ func _choose() -> StringName:
 		AIM, PEEK:
 			return &"idle_aiming"
 		RELOAD:
-			return &"reload"
+			return &"reload_crouched" if _crouched and _anim.has_animation(&"reload_crouched") else &"reload"
 		CELEBRATE:
 			return &"victory"
 		HIT:
-			return hit_clip(_prev_state, _head_hit)
+			return CombatReactions.hit_clip(_prev_state, _head_hit)
 		DEATH:
 			return _death_clip
 	return &"idle_aiming" if _firing else &"idle"
@@ -757,45 +765,6 @@ static func stride_ground(anim: Animation, skel: Skeleton3D) -> float:
 	return GltfFootPlant.stride(anim, skel).y
 
 
-## A head hit snaps the head back (hit_headshot, a standing clip: the leg layer keeps a moving soldier striding),
-## except crouched, where hit_crouched keeps him down.
-static func hit_clip(was: StringName, head := false) -> StringName:
-	if head and was != CROUCH:
-		return &"hit_headshot"
-	match was:
-		CROUCH:
-			return &"hit_crouched"
-		SPRINT:
-			return &"hit_sprinting"
-		WALK, RUN:
-			return &"hit_walking"
-	return &"hit_standing"
-
-
-## Deterministic death by the killing shot (`shot_local`: bullet travel, x right, y back): he falls the way the bullet
-## travels, away from the shooter. By where each clip actually falls (the pack's names don't say): death_front_headshot
-## is the only one that falls backward, so it is every shot from the front; death_back / death_back_headshot /
-## death_crouch_headshot fall forward (shots from behind); death_right falls to his left (shots from his right). There
-## is no fall to his right, so a shot from his left turns him to face it (death_turn) and he falls backward.
-## death_front also falls forward and is not used.
-static func death_clip(shot_local: Vector2, headshot: bool, crouched: bool) -> StringName:
-	var d := shot_local.normalized() if shot_local.length() > 0.01 else Vector2(0, 1)
-	if d.x < -0.7:    # travelling to his left: shot from his right
-		return &"death_right"
-	if d.x > 0.7 or d.y >= 0.0:    # from his left (turned to face it) or from the front: falls backward
-		return &"death_front_headshot"
-	if headshot:
-		return &"death_crouch_headshot" if crouched else &"death_back_headshot"
-	return &"death_back"
-
-
-## The yaw (radians, + turns him to his left) he twists through as he dies so death_clip's fall goes away from the
-## shooter: a quarter turn toward a shot from his left, else none.
-static func death_turn(shot_local: Vector2) -> float:
-	var d := shot_local.normalized() if shot_local.length() > 0.01 else Vector2(0, 1)
-	return PI * 0.5 if d.x > 0.7 else 0.0
-
-
 func _play(clip: StringName, blend: float, restart: bool) -> void:
 	if clip == _clip and not restart:
 		return
@@ -824,10 +793,12 @@ func _rate(clip: StringName) -> float:
 	var a := _anim.get_animation(clip)
 	if _is_gait(clip):
 		var natural := _natural(clip)
-		return clampf(_speed / natural, RATE_MIN, RATE_MAX) if natural > 0.0 and _speed > 0.05 else 1.0
+		var lo := SPRINT_RATE_MIN if _sprint and String(clip).begins_with("sprint_") else RATE_MIN
+		return clampf(_speed / natural, lo, RATE_MAX) if natural > 0.0 and _speed > 0.05 else 1.0
 	if String(clip).begins_with("hit_"):
-		return maxf(1.0, a.length / HIT_SHOWN)
-	return float(get_meta(&"reload_rate", 1.0)) if clip == &"reload" else 1.0   # the Weapons Lab's mag-seat sync
+		return maxf(1.0, a.length / (HIT_SHOWN * float(get_meta(&"hit_pace", 1.0))))   # his Toughness (SoldierActor)
+	var rr := float(get_meta(&"reload_rate", 1.0))   # the Weapons Lab's mag-seat sync; a crouched reload takes as long
+	return rr * a.length / _anim.get_animation(&"reload").length if String(clip).begins_with("reload") else 1.0
 
 
 func get_muzzle() -> Node3D:
@@ -964,10 +935,18 @@ func kick() -> void:
 	_kick = 1.0
 
 
-func begin_death(shot_local: Vector2, headshot: bool, _ragdoll := false) -> void:
-	var crouched := _state == CROUCH or (_state == HIT and _prev_state == CROUCH)
-	_death_clip = death_clip(shot_local, headshot, crouched)
-	_death_turn = death_turn(shot_local)
+func begin_death(shot_local: Vector2, headshot: bool, ragdoll := false, region := &"") -> void:
+	var was := _prev_state if _state == HIT else _state
+	var mirror := _anim.has_animation(CombatReactions.DEATH_LEFT)
+	_death_clip = CombatReactions.death_clip(shot_local, headshot, was == CROUCH, was in [RUN, SPRINT], region, mirror)
+	_death_turn = CombatReactions.death_turn(shot_local, mirror)
+	if ragdoll and CombatReactions.wants_ragdoll(shot_local, headshot, was == CROUCH, region) and is_inside_tree():
+		GltfRagdoll.spawn(self, global_basis * Vector3(shot_local.x, 0.0, shot_local.y), "Head")
+
+
+## The procedural flinch: kicks Mixamo bone `bone` (no prefix) along `dir_world` at `strength` rad/s (GltfFlinch).
+func flinch(bone: String, dir_world: Vector3, strength: float) -> void:
+	_flinch_mod.kick(bone, dir_world, strength)
 
 
 ## Driven (the replay): the clips advance only in advance(), on the replay's scaled clock, so a slow-motion kill
@@ -996,7 +975,7 @@ func advance(delta: float) -> void:
 	if _state == DEATH:
 		_rig.rotation.y = lerp_angle(_rig.rotation.y, PI + _death_turn, 1.0 - exp(-DEATH_TURN_RATE * delta))
 	else:
-		_rig.rotation.y = PI
+		_rig.rotation.y = PI + _turn_mod.tick(delta)   # the feet's own yaw while he turns on the spot
 	_since_gait += delta
 	_legs_w = move_toward(_legs_w, 1.0 if _legs_on else 0.0, delta * LEG_RATE)
 	if _legs_clip != &"" and (_legs_on or _legs_w > 0.0):
@@ -1007,7 +986,7 @@ func advance(delta: float) -> void:
 
 ## The two-hand (0 = right hand only) and shoulder (1 = butt in the pocket) weights the current clip asks of the rig.
 func rig_targets() -> Vector2:
-	var two := 0.0 if _clip in ONE_HAND_CLIPS or String(_clip).begins_with("death_") else 1.0
+	var two := 0.0 if _clip in ONE_HAND_CLIPS or String(_clip).contains("death_") else 1.0
 	return Vector2(two, 1.0 if _clip in AIM_CLIPS else 0.0)
 
 

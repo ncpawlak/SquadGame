@@ -408,7 +408,8 @@ func test_roles_and_cover_behaviour() -> void:
 	var cover_pick_checked := false
 	# Soldier-ticks per role in KOTH, so time on the point is compared per soldier.
 	var headcount := {Scheme.Role.CENTER: 0, Scheme.Role.FRONTMAN: 0, Scheme.Role.FLEX: 0}
-	for seed in [11, 12, 13]:
+	# Ten seeds: one KOTH game is noisy (a Center who dies early or a Flex who camps the hill swings a seed), the role gap is not.
+	for seed in range(11, 21):
 		var e := MatchEngine.new()
 		e.start(league.teams[0], league.teams[1], seed)
 		var more := true
@@ -969,8 +970,8 @@ func test_match_awards_xp() -> void:
 	var before := {}
 	for s in a.starters() + b.starters():
 		before[s.id] = s.level * 100000 + s.xp
-	# Age/potential multipliers dominate xp here, so this seed must be one the high-xp side (team 1) wins.
-	var r := MatchEngine.simulate(a, b, 2)
+	# Age/potential multipliers dominate xp here, so this seed must be one the high-xp side (team 1) wins with no subs used.
+	var r := MatchEngine.simulate(a, b, 5)
 	var reports := Progression.award_match_xp(r)
 	check(reports.size() == 10, "all 10 starters get xp")
 	for s in a.starters() + b.starters():

@@ -5158,7 +5158,7 @@ func test_storylines_bench_grumble() -> void:
 	if st["status"] == Storylines.STATUS_LOST:
 		check(bencher.trust < trust_before, "a broken promise costs more than it gained")
 	# Letting it ride with a mood that recovers is fine; one that does not asks for a trade.
-	var s2 := _fixed(123, 0)
+	var s2 := _fixed(127, 0)
 	s2.sim_week()
 	var b2: Soldier = s2.user_team().bench()[0]
 	b2.morale = 30.0

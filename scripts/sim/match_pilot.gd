@@ -39,6 +39,26 @@ var kneeling := false
 var _last_shot_tick := -100
 var _aim_target: MatchEngine.Combatant = null
 
+## Live fire (franchise PLAY in the 3D viewer): while a resolver is set (PilotFire, with volley(shooter, target, shots,
+## aim, follow, aim_k) -> rounds it fires, and ducks(shooter)), the AI fights at the person's pace and its rounds are real
+## rays on the animated bodies:
+## - every AI soldier with a target in sight may fire every tick once he has reacted (react_ticks: his Awareness) until
+##   the magazine is dry; suppressed or surprised he hesitates, rattled he may duck; how he fires (full auto, bursts, taps)
+##   is the resolver's fire discipline from his ratings and the range (Shooter.policy), the rounds he holds back are
+##   refunded
+## - MatchEngine._fire does the bookkeeping and hands the burst to the resolver (queue_volley) instead of rolling dice;
+##   the burst's hit chance (all his ratings, the target's evasion) becomes the aim cone of each round, while cover and
+##   kneeling are the geometry's job (the rounds hit the crate or fly over him)
+## Null (headless, tests, Sim to End): the sim's dice, unchanged.
+var resolver: Object = null
+## PLAY difficulty for the enemies' fire at him only (0 Recruit, 1 Regular, 2 Veteran): their reaction and aim, never damage.
+var difficulty := 1
+const DIFF_REACT := [1.6, 1.0, 0.65]
+const DIFF_AIM := [1.45, 1.0, 0.75]
+## Ticks without seeing his target before a soldier has to react to it again.
+const LOSE_TICKS := 2
+var _acq := {}   # soldier id -> [target id, acquired tick, last seen tick]
+
 
 ## Puts a person in control of soldier `soldier_id` of `eng`.
 static func attach(eng: MatchEngine, p_soldier_id: int) -> MatchPilot:
@@ -189,16 +209,84 @@ func reload_started() -> void:
 ## One of his bullets hit `target` for `dmg` raw damage (headshot multiplier applied). Resolved now, between ticks, so the
 ## kill lands when the person sees it. False when the hit does not count (dead, a teammate, spawn protection).
 func land(target: MatchEngine.Combatant, dmg: float, headshot: bool) -> bool:
-	var c := combatant()
+	return land_from(combatant(), target, dmg, headshot) >= 0
+
+
+## A round of shooter `c` (him or any AI soldier under live fire) hit `target` for `dmg` raw damage. -1: it does not count
+## (dead, a teammate, spawn protection, the match over); 0: a hit; 1: it killed.
+func land_from(c: MatchEngine.Combatant, target: MatchEngine.Combatant, dmg: float, headshot: bool) -> int:
 	if c == null or engine.finished or not c.alive or target == null or not target.alive or target.team == c.team:
-		return false
+		return -1
 	if target.spawn_safe() or (engine._f_zones and c.in_zone()):
-		return false
+		return -1
 	var box: Dictionary = engine._result.box[c.soldier.id]
 	box["hits"] += 1
 	if headshot:
 		box["headshots"] += 1
 	var dist := c.pos.distance_to(target.pos)
 	target.pinned_tick = engine._tick
-	MatchHits.land(engine, c, target, engine.squads[c.team], engine.squads[1 - c.team], engine._band(dist), dist, dmg, headshot)
+	return 1 if MatchHits.land(engine, c, target, engine.squads[c.team], engine.squads[1 - c.team], engine._band(dist), dist,
+		dmg, headshot) else 0
+
+
+func is_live() -> bool:
+	return resolver != null
+
+
+## Live fire: whether AI soldier `c` fires at `target` (`dist` m) this tick. He reacts first (react_ticks after he picks the
+## target up, again after losing him), then holds the trigger every tick (how many rounds go and when is the resolver's
+## fire discipline: Shooter.policy). Suppressed or surprised he hesitates; rattled (the resolver's composure pressure) he
+## may duck.
+func may_fire(c: MatchEngine.Combatant, target: MatchEngine.Combatant, dist: float) -> bool:
+	var id := c.soldier.id
+	var t := engine._tick
+	var a: Array = _acq.get(id, [])
+	if a.is_empty() or int(a[0]) != target.soldier.id or t - int(a[2]) > LOSE_TICKS:
+		a = [target.soldier.id, t, t]
+		_acq[id] = a
+	a[2] = t
+	if t - int(a[1]) < react_ticks(c, target):
+		return false
+	if engine.is_suppressed(c) or engine.is_surprised(c):
+		return engine._rng.randf() < 0.5
+	if resolver != null and resolver.has_method(&"ducks") and resolver.ducks(c):
+		return false
 	return true
+
+
+## Ticks AI soldier `c` takes to start shooting at `target`: about 0.35 s at Awareness 100 to 0.85 s at 0, slower at
+## Recruit and faster at Veteran when `target` is the person.
+func react_ticks(c: MatchEngine.Combatant, target: MatchEngine.Combatant) -> int:
+	var s := 0.85 - c.stat(Stats.AWARENESS) / 100.0 * 0.5
+	if target.soldier.id == soldier_id:
+		s *= DIFF_REACT[clampi(difficulty, 0, 2)]
+	return maxi(1, ceili(s / MatchEngine.TICK_SECONDS - 0.001))
+
+
+## Live fire: hands an AI burst (`shots` rounds, first-round hit chance `p`, later rounds `p_follow`, `covered`: cover in the
+## way) to the resolver as aim quality. The resolver answers how many of the rounds it will fire this tick (its fire
+## discipline: a burst and a pause, a tap); the rest go back in his magazine. False (the engine rolls dice) when nothing
+## resolves it.
+func queue_volley(c: MatchEngine.Combatant, target: MatchEngine.Combatant, shots: int, p: float, p_follow: float,
+		covered: bool) -> bool:
+	if resolver == null:
+		return false
+	var cut := MatchEngine.COVER_HIT_MULT if covered else 1.0
+	if target.in_cover():
+		cut *= MatchEngine.PEEKING_HIT_MULT if target.peeking else MatchEngine.DUCKED_HIT_MULT
+	var k: float = DIFF_AIM[clampi(difficulty, 0, 2)] if target.soldier.id == soldier_id else 1.0
+	var used = resolver.volley(c, target, shots, clampf(p / cut, 0.02, 0.95), clampf(p_follow / cut, 0.02, 0.95), k)
+	if used is int and int(used) < shots:
+		refund(c, shots - maxi(int(used), 0))
+	return true
+
+
+## Live fire: `n` rounds the engine counted for AI soldier `c` were never fired (his fire discipline held them, or a
+## teammate stood in the line): back in the magazine and off his box score.
+func refund(c: MatchEngine.Combatant, n: int) -> void:
+	if c == null or n <= 0:
+		return
+	c.mag = mini(c.mag + n, MatchEngine.mag_size())
+	var box: Dictionary = engine._result.box.get(c.soldier.id, {})
+	if box.has("shots"):
+		box["shots"] = maxi(int(box["shots"]) - n, 0)

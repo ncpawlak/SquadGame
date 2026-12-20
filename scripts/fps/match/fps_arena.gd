@@ -26,6 +26,8 @@ const KIND_COLORS := {
 }
 const ZONE_COLORS := [Color(0.25, 0.5, 0.95, 0.35), Color(0.9, 0.3, 0.25, 0.35)]
 const HILL_COLOR := Color(1.0, 0.85, 0.2, 0.4)
+## Props a round goes through, losing some damage (CombatMaterial); they still block movement and sight.
+const SOFT_KINDS := {&"hedge": CombatMaterial.FOLIAGE, &"fence": CombatMaterial.MESH}
 
 var field: ArenaMap
 ## Set by make() with `arena3d: true`: the franchise's Arena3D draws the field (props, floor, floodlights, weather) while the
@@ -95,6 +97,8 @@ func build() -> void:
 	field.ensure_built()
 	if not uses_arena3d():
 		_build_light()
+	elif Arena3D.prop_library == null:   # the props are collided as Arena3D will draw them
+		Arena3D.prop_library = PropsMeshy.over(ProceduralProps.library())
 	nav_region = NavigationRegion3D.new()
 	nav_region.name = "Nav"
 	add_child(nav_region)
@@ -227,13 +231,27 @@ func _build_prop(p: Dictionary) -> void:
 		_box(self, Vector3(r.size.x, DECAL_H, r.size.y), Vector3(c.x, 0.02 + DECAL_H * 0.5, c.y), col, false)
 		return
 	var h := WALL_H if def["tall"] else (COVER_H if def["cover"] else FENCE_H)
+	# Under Arena3D a prop is collided as drawn (PropColliders: Meshy or ProceduralColliders), else the rect box. A
+	# procedural compound is for rounds only: capsules and bots' sight keep its rect on MOVE_BLOCK (no new walk gaps).
+	var mc := PropColliders.build(kind, r, field.surface, Arena3D.prop_library) if uses_arena3d() else null
+	if mc != null:
+		mc.name = String(kind)
+		nav_region.add_child(mc)
+		if not mc.has_meta(&"procedural_id"):
+			return
+		var mb := _box(nav_region, Vector3(r.size.x, h, r.size.y), Vector3(c.x, h * 0.5, c.y), col, true)
+		mb.name = String(kind) + "_move"
+		mb.collision_layer = CombatLayers.MOVE_BLOCK
+		return
 	var n := _box(nav_region, Vector3(r.size.x, h, r.size.y), Vector3(c.x, h * 0.5, c.y), col, true)
 	n.name = String(kind)
+	if SOFT_KINDS.has(kind):
+		CombatMaterial.tag(n, SOFT_KINDS[kind])
 
 
 func _build_visuals() -> void:
 	if Arena3D.prop_library == null:
-		Arena3D.prop_library = ProceduralProps.library()
+		Arena3D.prop_library = PropsMeshy.over(ProceduralProps.library())
 	var o := {"home": _opts.get("home", field.id), "away": _opts.get("away", ""),
 		"quality": _opts.get("quality", Arena3D.default_quality)}
 	if _opts.has("team_colors"):

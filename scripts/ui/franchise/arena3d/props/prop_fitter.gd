@@ -7,6 +7,8 @@ extends RefCounted
 const FRONT_KINDS: Array[StringName] = [&"bleachers", &"dugout", &"stall", &"cabana"]
 ## Never stretch a TILE_X module by more than this much, or add another tile.
 const MAX_TILE_STRETCH := 1.35
+## GRID never lays out more than this many rows of a model (e.g. 2 rows of a 4-drum row = 8 drums).
+const GRID_MAX_ROWS := 2
 
 
 static func hash_of(c: Vector2) -> int:
@@ -59,6 +61,21 @@ static func fit(native: Vector3, L: float, W: float, height: float, mode: int) -
 			var sy := (tile / nx + sz) * 0.5 if height < 0.0 else height / ny
 			for k in n:
 				out.append(Transform3D(Basis.from_scale(Vector3(tile / nx, sy, sz)), Vector3(-L * 0.5 + (k + 0.5) * tile, 0, 0)))
+		PropSpec.Fit.GRID:
+			# True proportions, never stretched to the rect: stacked in layers up to the height (drum walls), with
+			# one uniform scale so the layers end exactly at it (close to 1: the layer count is rounded).
+			var layers := 1 if height < 0.0 else maxi(1, ceili(height / ny - 0.15))
+			var s := 1.0 if height < 0.0 else height / (layers * ny)
+			var cols := maxi(1, roundi(L / (nx * s)))
+			var rows := clampi(floori(W / (nz * s) + 0.15), 1, GRID_MAX_ROWS)
+			for i in cols:
+				for j in rows:
+					for k in layers:
+						var b := Basis.from_scale(Vector3(s, s, s))
+						if (i + j + k) % 2 == 1:
+							b = Basis(Vector3.UP, PI) * b
+						var at := Vector3((i - (cols - 1) * 0.5) * nx * s, k * ny * s, (j - (rows - 1) * 0.5) * nz * s)
+						out.append(Transform3D(b, at))
 		_:
 			var sx := L / nx
 			var sz := W / nz

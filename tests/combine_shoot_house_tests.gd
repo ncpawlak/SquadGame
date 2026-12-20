@@ -402,6 +402,9 @@ func test_dropping_a_target_shows_the_kill_marker() -> void:
 	while t.up and guard < 30:
 		guard += 1
 		s.body.look_at_point(t.global_position + FpsDrillTarget.BULLSEYE)
+		s.body.drive_actor()
+		await process_frame   # his round leaves the muzzle, whose bone attachment only poses on a process frame
+		s.body.look_at_point(t.global_position + FpsDrillTarget.BULLSEYE)
 		s.body.script_input = {"fire": guard % 2 == 1}
 		s.tick(DT)
 		if not t.up:
