@@ -44,6 +44,7 @@ func _run() -> void:
 	_check(off_got == off_want, "flag off: viewer with a user team equals simulate and never shows the sub screen")
 	MatchEngine.stamina_v2 = true
 	print("Sub UI tests: %d passed, %d failed" % [_passes, _failures])
+	Arena3D.release_shared()   # a static holding lambdas segfaults at exit
 	quit(1 if _failures > 0 else 0)
 
 

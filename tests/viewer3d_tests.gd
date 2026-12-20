@@ -32,6 +32,7 @@ func _run() -> void:
 	_kit_checks()
 	await _clutch_checks(m)
 	print("Viewer3D tests: %d passed, %d failed" % [_passes, _failures])
+	Arena3D.release_shared()   # a static holding lambdas segfaults at exit
 	quit(1 if _failures > 0 else 0)
 
 
