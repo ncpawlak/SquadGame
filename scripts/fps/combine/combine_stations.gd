@@ -172,13 +172,13 @@ static func concourse() -> Dictionary:
 		_box(Vector3(0, 7.0, -19.4), Vector3(14, 6, 0.5), Color(0.08, 0.09, 0.11), false),   # jumbotron
 		_box(Vector3(-7.5, 2.0, -19.4), Vector3(0.5, 4.0, 0.5), C_STEEL),
 		_box(Vector3(7.5, 2.0, -19.4), Vector3(0.5, 4.0, 0.5), C_STEEL),
-		_box(Vector3(-12, 0.55, 15.5), Vector3(6, 1.1, 1.2), C_TABLE),       # check-in / sim kiosk desk
 		_box(Vector3(10, 0.38, 12), Vector3(3.6, 0.75, 1.3), C_TABLE),       # scout tables
 		_box(Vector3(15, 0.38, 12), Vector3(3.6, 0.75, 1.3), C_TABLE),
 		_box(Vector3(-15, 0.5, -15.5), Vector3(3.0, 1.0, 1.0), C_TABLE),     # reload practice table
 		_box(Vector3(-17.5, 0.8, -15.5), Vector3(0.6, 1.6, 2.0), C_RACK),    # its rack of practice rifles
 	]
 	boxes.append_array(seating())
+	boxes.append_array(kiosk())
 	var marks: Array = [
 		_mark(Vector2(-7, -5), Vector2(4, 6), C_MAT), _mark(Vector2(-1.5, -5), Vector2(4, 6), C_MAT),
 		_mark(Vector2(0, 4), Vector2(2.4, 2.4), Color(0.2, 0.55, 0.8)),
@@ -188,7 +188,7 @@ static func concourse() -> Dictionary:
 		_label(Vector3(0, 6.2, -19.1), "1  RVS 91.2  PROJ RD 1\n2  KMB 88.0  PROJ RD 1\n3  YOU --.-  PROJ RD ?", 40, false, C_WHITE),
 	]
 	var anchors := {
-		"hub_center": Vector2(0, 4), "player_spawn": Vector2(-12, 11), "check_in": Vector2(-12, 14),
+		"hub_center": Vector2(0, 4), "player_spawn": Vector2(-12, 11), "check_out": KIOSK, "check_in": KIOSK,
 		"jumbotron": Vector3(0, 7.0, -19.1), "scout_tables": Vector2(12.5, 12), "reload_practice": Vector2(-15, -14),
 	}
 	var npc: Array = [
@@ -203,7 +203,6 @@ static func concourse() -> Dictionary:
 		_npc(Vector2(11, 13.4), ROLE_SEATED_SCOUT, Vector2(11, 0)),
 		_npc(Vector2(14, 13.4), ROLE_SEATED_SCOUT, Vector2(14, 0)),
 		_npc(Vector2(16, 13.4), ROLE_SEATED_SCOUT, Vector2(16, 0)),
-		_npc(Vector2(-12, 16.8), ROLE_STANDING_SCOUT, Vector2(-12, 0), {"activity": "check_in"}),
 		# Against the concourse walls (lean_wall / take_knee in the director's warm-up pool).
 		_npc(Vector2(-19.4, 0.5), ROLE_WARMUP, Vector2(0, 0.5), {"near_wall": true, "activity": "lean_wall"}),
 		_npc(Vector2(-19.4, -1.5), ROLE_WARMUP, Vector2(0, -1.5), {"near_wall": true, "activity": "take_knee"}),
@@ -216,6 +215,10 @@ static func concourse() -> Dictionary:
 		npc.append(_npc(Vector2(x, CANTEEN.y + 1.0), ROLE_SEATED_RECRUIT, Vector2(x, 0), {"table": "canteen"}))
 	for x: float in [BENCH.x - 0.6, BENCH.x + 0.6]:
 		npc.append(_npc(Vector2(x, BENCH.y), ROLE_SEATED_RECRUIT, Vector2(x, 0), {"table": "bench"}))
+	# A check-out staffer behind each kiosk desk, facing out: he can talk to any of them.
+	for d: Vector2 in [Vector2(0, 1), Vector2(0, -1), Vector2(1, 0), Vector2(-1, 0)]:
+		var p := KIOSK + d * KIOSK_STAFF
+		npc.append(_npc(p, ROLE_STANDING_SCOUT, p + d * 5.0, {"activity": "check_out"}))
 	# Recruits milling about between drills: CombineMingle moves them (wandering, standing in loose groups).
 	for p: Vector2 in [Vector2(4, -2), Vector2(6, -1), Vector2(9, -6), Vector2(11, -5), Vector2(14, 0), Vector2(15, 2),
 			Vector2(5, 7), Vector2(7, 6), Vector2(-6, 7), Vector2(12, -12), Vector2(3, 12)]:
@@ -236,6 +239,33 @@ static func concourse() -> Dictionary:
 ## The concourse canteen table (a top on two end panels, room for knees) with a bench either side, and a free bench.
 const CANTEEN := Vector2(-4, 13)
 const BENCH := Vector2(5, 15.5)
+## The check-out kiosk in the middle of the concourse: a square of four counters (KIOSK_HALF out from its centre,
+## KIOSK_DESK deep, KIOSK_DESK_H high) with a staffer inside each, under a canopy. Its four Check-Out signs are
+## CombineFacility.CONCOURSE_SIGNS.
+const KIOSK := Vector2(0, 4)
+const KIOSK_HALF := 2.2
+const KIOSK_DESK := 0.7
+const KIOSK_DESK_H := 1.05
+const KIOSK_STAFF := 1.05
+const C_KIOSK := Color(0.85, 0.6, 0.15)
+
+
+static func kiosk() -> Array:
+	var c := KIOSK
+	var h := KIOSK_HALF
+	var dd := KIOSK_DESK
+	var y := KIOSK_DESK_H * 0.5
+	var side := h * 2.0 - dd * 2.0
+	return [
+		_box(Vector3(c.x, y, c.y - h + dd * 0.5), Vector3(h * 2.0, KIOSK_DESK_H, dd), C_TABLE),   # north counter
+		_box(Vector3(c.x, y, c.y + h - dd * 0.5), Vector3(h * 2.0, KIOSK_DESK_H, dd), C_TABLE),   # south counter
+		_box(Vector3(c.x - h + dd * 0.5, y, c.y), Vector3(dd, KIOSK_DESK_H, side), C_TABLE),      # west counter
+		_box(Vector3(c.x + h - dd * 0.5, y, c.y), Vector3(dd, KIOSK_DESK_H, side), C_TABLE),      # east counter
+		# An amber trim along the counter tops and a canopy over the whole kiosk.
+		_box(Vector3(c.x, KIOSK_DESK_H + 0.02, c.y), Vector3(h * 2.0 + 0.1, 0.04, h * 2.0 + 0.1), C_KIOSK, false, true),
+		_box(Vector3(c.x, 3.05, c.y), Vector3(h * 2.0 + 0.6, 0.18, h * 2.0 + 0.6), C_STEEL, false),
+		_box(Vector3(c.x, 3.18, c.y), Vector3(h * 2.0 + 0.7, 0.08, h * 2.0 + 0.7), C_KIOSK, false, true),
+	]
 
 
 static func seating() -> Array:

@@ -19,7 +19,7 @@ const STATION_ANCHORS := {
 	&"hill": ["hill_ring_a", "hill_ring_b", "attack_lane", "return_lane", "opfor_spawn_0", "opfor_defend_0"],
 	&"ruck": ["track_start", "track_finish", "checkpoint_0", "checkpoint_1", "checkpoint_2", "checkpoint_3"],
 }
-const CONCOURSE_ANCHORS := ["hub_center", "player_spawn", "check_in", "jumbotron", "scout_tables", "reload_practice"]
+const CONCOURSE_ANCHORS := ["hub_center", "player_spawn", "check_in", "check_out", "jumbotron", "scout_tables", "reload_practice"]
 
 
 func _initialize() -> void:
@@ -95,7 +95,7 @@ func test_signs() -> void:
 				"%s rendered text %s inside panel %s" % [text, aabb.size, panel])
 		check(ext.y >= 0.12, "%s text is legible (%.2f m tall)" % [text, ext.y])
 	for want in ["Marksmanship Range", "Weapons Lab", "Gauntlet", "Shoot House", "Hill", "Ruck Track", "Warm-Up",
-			"Reload Bay", "Check-In", "Scout Tables"]:
+			"Reload Bay", "Check-Out", "Scout Tables"]:
 		check(names.has(want), "a sign names %s" % want)
 	# Long names still fit a small panel (autofit shrinks or splits).
 	var tiny := CombineSign.fit_text("Marksmanship Range", Vector2(0.9, 0.35))

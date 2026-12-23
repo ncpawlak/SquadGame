@@ -80,7 +80,7 @@ func test_a_station_in_another_scene_is_swapped_in_at_his_spot() -> void:
 
 func test_check_out_desk_opens_the_card() -> void:
 	var c := _center()
-	c.slice.teleport(c.slice.anchor2("check_in", &"concourse"), 0.0)
+	c.slice.teleport(c.slice.anchor2("check_out", &"concourse") + Vector2(0, CombineStations.KIOSK_HALF + 0.6), 0.0)
 	_tick(c, 0.2)
 	check(c.at_desk(), "at the desk")
 	check(c.slice.hud.prompt_text() == CombineCenter.DESK_PROMPT, "the desk prompt shows: %s" % c.slice.hud.prompt_text())
@@ -92,6 +92,82 @@ func test_check_out_desk_opens_the_card() -> void:
 	check(c.slice.body.controls_enabled, "Keep going hands control back")
 	c.slice.teleport(c.slice.anchor2("player_spawn", &"concourse") + Vector2(0, -4), 0.0)
 	check(not c.at_desk(), "away from the desk no prompt")
+	c.queue_free()
+
+
+## The check-out kiosk is a square of desks in the middle of the concourse: he can check out at any side of it, under
+## the big icon, and no longer at the old desk by the Shoot House.
+func test_check_out_kiosk_in_the_middle_from_every_side() -> void:
+	var c := _center()
+	var k: Vector2 = c.slice.anchor2("check_out", &"concourse")
+	check(k.length() < 6.0, "the kiosk is in the middle of the concourse (%s)" % k)
+	for d: Vector2 in [Vector2(0, 1), Vector2(0, -1), Vector2(1, 0), Vector2(-1, 0)]:
+		c.slice.teleport(k + d * (CombineStations.KIOSK_HALF + 0.5), 0.0)
+		_tick(c, 0.1)
+		check(c.at_desk(), "at the desk on side %s" % d)
+		c._on_interact()
+		check(c.checkout.visible, "E on side %s opens the check-out card" % d)
+		c.show_checkout(false)
+	c.slice.teleport(Vector2(-12, 14), 0.0)
+	check(not c.at_desk(), "nothing at the old desk spot by the Shoot House")
+	var icon := c.get_node_or_null("CheckOutIcon") as Sprite3D
+	check(icon != null and icon.texture != null, "a big icon hangs over the kiosk")
+	if icon != null:
+		check(Vector2(icon.position.x, icon.position.z).distance_to(k) < 0.01 and icon.position.y > 4.0,
+			"right over it, high up (%s)" % icon.position)
+		check(icon.billboard == BaseMaterial3D.BILLBOARD_ENABLED and icon.pixel_size * icon.texture.get_width() >= 2.0,
+			"billboarded and at least 2 m across")
+	var staff: Array = c.slice.facility.npc_anchors(CombineStations.ROLE_STANDING_SCOUT).filter(
+		func(m): return Vector2(m.global_position.x, m.global_position.z).distance_to(k) < CombineStations.KIOSK_HALF)
+	check(staff.size() == 4, "a staffer behind each desk (%d)" % staff.size())
+	c.queue_free()
+
+
+## He can run everywhere in the Combine: stamina only runs down on the Ruck Track and in the Gauntlet.
+func test_stamina_is_unlimited_except_ruck_and_gauntlet() -> void:
+	var c := _center()
+	var b = c.slice.body
+	var full := float(b.move["stamina_max"])
+	b.stamina = 1.0
+	b._stamina_locked = true
+	_tick(c, 0.1)
+	check(is_equal_approx(b.stamina, full) and not b._stamina_locked, "in the concourse it refills (%.1f)" % b.stamina)
+	for id in [&"range", &"lab"]:
+		c.slice.objectives.begin(id)
+		b.stamina = 1.0
+		_tick(c, 0.1)
+		check(is_equal_approx(b.stamina, full), "at %s it stays full" % id)
+	for id in [&"ruck", &"gauntlet"]:
+		c.slice.objectives.begin(id)
+		b.stamina = 1.0
+		_tick(c, 0.1)
+		check(b.stamina < full * 0.5, "at %s it's his own (%.1f)" % [id, b.stamina])
+	c.slice.objectives.end()
+	c.queue_free()
+
+
+## Once every drill is on the board, the banner says so and everything points at the kiosk.
+func test_all_done_sends_him_to_check_out() -> void:
+	var c := _center()
+	var o: CombineObjectives = c.slice.objectives
+	check(not o.concourse_markers(c.slice.facility).any(func(m): return m["id"] == CombineObjectives.CHECK_OUT),
+		"no check-out marker while drills are left")
+	for r in CombineObjectives.ROWS:
+		c.day.begin_rep(r["station"])
+	_tick(c, 0.1)
+	check(o.all_done(), "every drill has a scored try")
+	check(c.slice.hud.toast_text().contains("CHECK OUT"), "a toast says where to go (%s)" % c.slice.hud.toast_text())
+	var ms: Array = o.concourse_markers(c.slice.facility)
+	var out: Array = ms.filter(func(m): return m["id"] == CombineObjectives.CHECK_OUT)
+	check(out.size() == 1 and out[0]["state"] == "tracked" and out[0]["label"] == "CHECK OUT",
+		"the tracked marker is CHECK OUT")
+	check(ms.filter(func(m): return m["state"] == "tracked").size() == 1, "and it's the only tracked one")
+	var k: Vector2 = c.slice.anchor2("check_out", &"concourse")
+	var t: Node3D = o.concourse_target(c.slice.facility)
+	check(t != null and Vector2(t.global_position.x, t.global_position.z).distance_to(k) < 0.01,
+		"the checklist measures to the kiosk")
+	check(c.slice.hud.checklist.row_texts.has("Check out at the kiosk"), "the checklist has a check-out row: %s" %
+		[c.slice.hud.checklist.row_texts])
 	c.queue_free()
 
 

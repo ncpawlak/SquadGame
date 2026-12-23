@@ -33,7 +33,11 @@ const AREA_SIGN := Vector2(1.9, 0.6)
 const CONCOURSE_SIGNS := [
 	{"text": "Warm-Up", "pos": Vector3(-4.2, 2.2, -8.7), "yaw": 0.0},
 	{"text": "Reload Bay", "pos": Vector3(-13.0, 2.2, -17.4), "yaw": 0.0},
-	{"text": "Check-In", "pos": Vector3(-16.2, 2.2, 15.5), "yaw": PI * 0.5},
+	# The check-out kiosk in the middle of the concourse (CombineStations.KIOSK): one sign over each desk, facing out.
+	{"text": "Check-Out", "pos": Vector3(0.0, 2.6, 6.26), "yaw": 0.0},
+	{"text": "Check-Out", "pos": Vector3(0.0, 2.6, 1.74), "yaw": PI},
+	{"text": "Check-Out", "pos": Vector3(2.26, 2.6, 4.0), "yaw": PI * 0.5},
+	{"text": "Check-Out", "pos": Vector3(-2.26, 2.6, 4.0), "yaw": -PI * 0.5},
 	{"text": "Scout Tables", "pos": Vector3(12.5, 2.4, 15.0), "yaw": PI},
 ]
 

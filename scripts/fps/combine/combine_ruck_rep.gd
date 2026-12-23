@@ -29,6 +29,8 @@ const COUNT_SECS := 1.0
 const COUNT_FROM := 3
 ## A lap still going after this ends with the share covered.
 const MAX_SECS := 420.0
+## The projected lap time shows once this many seconds and metres are in (before that the average is noise).
+const PROJECT_AFTER := Vector2(5.0, 20.0)
 
 var phase := Phase.READY
 var practice := false
@@ -125,6 +127,34 @@ static func clock(t: float, tenths := true) -> String:
 	return "%d:%04.1f" % [m, s] if tenths else "%d:%02d" % [m, int(s)]
 
 
+## The lap time of the field's prospect `q` of the way down (0 = fastest, 0.5 = the median), from `times` sorted fastest
+## first; 0 for an empty field.
+static func field_mark(times: Array, q: float) -> float:
+	if times.is_empty():
+		return 0.0
+	return float(times[clampi(roundi(q * float(times.size() - 1)), 0, times.size() - 1)])
+
+
+## His 1-based place if he posts `secs` against the field's `times` (ties go his way).
+static func field_place(times: Array, secs: float) -> int:
+	var place := 1
+	for t in times:
+		if float(t) < secs:
+			place += 1
+	return place
+
+
+## The verdict for a lap time against the field: ELITE in its top quarter, PAR in its top half, else BELOW PAR.
+static func field_band(times: Array, secs: float) -> StringName:
+	if times.is_empty() or secs <= 0.0:
+		return &""
+	if secs <= field_mark(times, 0.25):
+		return &"elite"
+	if secs <= field_mark(times, 0.5):
+		return &"par"
+	return &"below"
+
+
 # ---- the lap ----------------------------------------------------------------------------------------------------------
 
 ## On the toe line: the 3-2-1 starts.
@@ -157,6 +187,15 @@ func distance() -> float:
 ## Average m/s since GO.
 func avg_pace() -> float:
 	return distance() / secs if secs > 0.5 else 0.0
+
+
+## His lap time at his average pace so far (the finish time once done); 0 until PROJECT_AFTER s and m are in.
+func projected_secs() -> float:
+	if finished:
+		return secs
+	if phase != Phase.LIVE or secs < PROJECT_AFTER.x or distance() < PROJECT_AFTER.y:
+		return 0.0
+	return minf(lap_length() / avg_pace(), MAX_SECS)
 
 
 ## Next corner he is running to (0..3), or 4 for the finish.

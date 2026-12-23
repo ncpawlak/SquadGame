@@ -23,6 +23,9 @@ const MINUTES := {&"range": 3, &"lab": 4, &"gauntlet": 4, &"ruck": 6, &"shoot_ho
 ## What the approach card says about the station beyond its tasks.
 const NOTES := {&"range": "rifle issued inside", &"lab": "rifle issued inside", &"shoot_house": "rifle issued inside",
 	&"hill": "rifle issued inside"}
+## The check-out kiosk's marker id, and its height over the kiosk's centre.
+const CHECK_OUT := &"check_out"
+const CHECK_OUT_MARKER_Y := 3.0
 
 ## Station id -> its drill steps [{id, text}], in order.
 static var _steps := {
@@ -137,6 +140,33 @@ func done_count() -> int:
 	for d in ROWS:
 		n += 1 if completed(d["id"]) else 0
 	return n
+
+
+## Every station has a scored try in: what's left is checking out at the kiosk.
+func all_done() -> bool:
+	return done_count() == ROWS.size()
+
+
+## The concourse markers: every station's number above its entry and, once all_done(), the tracked CHECK OUT marker
+## over the kiosk (so something always points where to go next).
+func concourse_markers(facility: CombineFacility) -> Array:
+	var out: Array = []
+	for r in ROWS:
+		var m := facility.anchor(r["id"], "marker")
+		if m != null:
+			out.append({"id": r["id"], "pos": m.global_position, "badge": r["badge"], "state": marker_state(r["id"])})
+	var k := facility.anchor(&"concourse", "check_out")
+	if all_done() and k != null:
+		out.append({"id": CHECK_OUT, "pos": k.global_position + Vector3(0, CHECK_OUT_MARKER_Y, 0), 		"badge": "",
+					"label": "CHECK OUT", "state": "tracked"})
+	return out
+
+
+## Where the concourse checklist measures to: the tracked station's entry gate, or the kiosk once all_done().
+func concourse_target(facility: CombineFacility) -> Node3D:
+	if all_done():
+		return facility.anchor(&"concourse", "check_out")
+	return facility.anchor(tracked_id(), "entry_gate")
 
 
 ## "Proj Rd 2-3 · 14th of 32": the projected round range and his place on the overall board.

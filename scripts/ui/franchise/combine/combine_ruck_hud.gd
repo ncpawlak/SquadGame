@@ -1,11 +1,13 @@
 class_name CombineRuckHud
 extends Control
-## The Ruck Track's lap HUD (approved mockups ruck_1 / ruck_2): the bottom strip (lap clock, pace with its par / elite
-## band and lap average, distance, stamina with the 25% unlock tick and the SPRINTING / JOG / GASSED state, the lap bar
+## The Ruck Track's lap HUD (approved mockups ruck_1 / ruck_2): the bottom strip (lap clock, his projected lap time with
+## its ELITE / PAR / BELOW PAR verdict and place against the other prospects' lap times at this Combine, distance, a
+## lap-pace bar against the field, stamina with the 25% unlock tick and the SPRINTING / JOG / GASSED state, the lap bar
 ## with its four corner ticks), the lap map (top right) and the other prospects' tags over their heads.
 ## CombineRuckStation fills it with show_lap(state); nothing here knows the rules.
 ##
-## state: {clock (s), live (bool), pace, avg, par, elite, top (m/s, the bar's right end), dist, lap (m), corners [m],
+## state: {clock (s), live (bool), pace (m/s now), avg (lap m/s), proj (projected lap s, 0 = not yet), field (the other
+##   prospects' lap times, fastest first), top (m/s, the bar's right end), dist, lap (m), corners [m],
 ##   stamina (0..1), unlock (0..1), gassed, sprinting, count (3..1 on the line, 0 after GO), practice,
 ##   you (Vector2, XZ), pacers [{name, pos Vector2, ahead (m, + ahead)}],
 ##   wind (Vector2 lo, hi: the second-wind band on the stamina meter), wind_t / wind_secs (free sprint left / full),
@@ -43,13 +45,16 @@ func hide_lap() -> void:
 	visible = false
 
 
-## "ELITE" / "PAR" / "BELOW PAR" for `pace` m/s, and its colour.
-static func pace_band(pace: float, par: float, elite: float) -> Array:
-	if pace >= elite:
-		return ["ELITE", UiKit.GOOD]
-	if pace >= par:
-		return ["PAR", CombineHudKit.AMBER]
-	return ["BELOW PAR", GREY]
+## "ELITE" / "PAR" / "BELOW PAR" and its colour for a CombineRuckRep.field_band verdict.
+static func band_look(band: StringName) -> Array:
+	match band:
+		&"elite":
+			return ["ELITE", UiKit.GOOD]
+		&"par":
+			return ["PAR", CombineHudKit.AMBER]
+		&"below":
+			return ["BELOW PAR", GREY]
+	return ["", UiKit.MUTED]
 
 
 ## "SPRINTING" / "JOG" / "GASSED" and its colour.
@@ -96,42 +101,54 @@ func _draw_strip(r: Rect2) -> void:
 	var clock := CombineRuckRep.clock(float(state.get("clock", 0.0)))
 	_text(Vector2(x0, y + 62), clock, 34, Color.WHITE, UiKit.font_heavy)
 	var pace := float(state.get("pace", 0.0))
-	var par := float(state.get("par", 5.1))
-	var elite := float(state.get("elite", 6.2))
 	var live: bool = state.get("live", false)
-	var band := pace_band(pace, par, elite)
-	var px := x0 + w * 0.38
-	_caps(Vector2(px, y + 24), "PACE")
-	if live:
-		_caps(Vector2(px + 44, y + 24), band[0], band[1])
-		_text(Vector2(px, y + 62), "%.1f" % pace, 32, band[1], UiKit.font_heavy)
-		_text(Vector2(px + 62, y + 62), "m/s", 16, UiKit.MUTED, UiKit.font_bold)
+	var field: Array = state.get("field", [])
+	var proj := float(state.get("proj", 0.0))
+	var lap := float(state.get("lap", CombineScoring.RUCK_LAP))
+	var band := band_look(CombineRuckRep.field_band(field, proj))
+	var px := x0 + w * 0.34
+	_caps(Vector2(px, y + 24), "PROJECTED")
+	if live and proj > 0.0:
+		_caps(Vector2(px + 84, y + 24), band[0], band[1])
+		_text(Vector2(px, y + 62), CombineRuckRep.clock(proj, false), 32, band[1], UiKit.font_heavy)
+		if not field.is_empty():
+			var place := CombineRuckRep.field_place(field, proj)
+			_text(Vector2(px + 84, y + 62), "%s of %d" % [CombineObjectives.ordinal(place), field.size() + 1], 16,
+				UiKit.MUTED, UiKit.font_bold)
 	else:
 		_text(Vector2(px, y + 62), "-", 32, UiKit.MUTED, UiKit.font_heavy)
-	var lap := float(state.get("lap", CombineScoring.RUCK_LAP))
 	var dist := float(state.get("dist", 0.0))
 	_caps(Vector2(x0, y + 24), "DISTANCE", UiKit.MUTED, HORIZONTAL_ALIGNMENT_RIGHT, w)
 	_text(Vector2(x0, y + 62), "%d / %d m" % [roundi(dist), roundi(lap)], 28, Color.WHITE, UiKit.font_heavy,
 		HORIZONTAL_ALIGNMENT_RIGHT, w)
-	# Pace bar: grey below par, amber par, green elite; white needle = now, blue = lap average.
+	# Lap-pace bar against the field: grey below its median, amber to its top quarter, green beyond; a tick per prospect,
+	# white needle = his lap average (what his projection runs at), blue = his speed right now.
+	var par_secs := CombineRuckRep.field_mark(field, 0.5)
+	var elite_secs := CombineRuckRep.field_mark(field, 0.25)
+	var par := lap / par_secs if par_secs > 0.0 else CombineRuckRep.par_pace()
+	var elite := lap / elite_secs if elite_secs > 0.0 else CombineRuckRep.elite_pace()
 	var top := float(state.get("top", 8.0))
 	var bar := Rect2(x0, y + 74, w, 8)
 	var to_x := func(v: float) -> float: return bar.position.x + bar.size.x * clampf(v / top, 0.0, 1.0)
 	draw_rect(Rect2(bar.position, Vector2(to_x.call(par) - bar.position.x, 8)), Color(GREY, 0.55))
 	draw_rect(Rect2(Vector2(to_x.call(par), bar.position.y), Vector2(to_x.call(elite) - to_x.call(par), 8)), CombineHudKit.AMBER)
 	draw_rect(Rect2(Vector2(to_x.call(elite), bar.position.y), Vector2(bar.end.x - to_x.call(elite), 8)), UiKit.GOOD)
+	for t in field:
+		var fx: float = to_x.call(lap / maxf(float(t), 1.0))
+		draw_rect(Rect2(fx - 0.5, bar.position.y + 1, 1, 6), Color(0, 0, 0, 0.45))
 	if live:
-		var avg := float(state.get("avg", 0.0))
-		var ax: float = to_x.call(avg)
-		draw_colored_polygon(PackedVector2Array([Vector2(ax - 5, bar.position.y - 8), Vector2(ax + 5, bar.position.y - 8),
-			Vector2(ax, bar.position.y - 1)]), UiKit.INFO)
 		var nx: float = to_x.call(pace)
-		draw_rect(Rect2(nx - 1.5, bar.position.y - 4, 3, 16), Color.WHITE)
+		draw_colored_polygon(PackedVector2Array([Vector2(nx - 5, bar.position.y - 8), Vector2(nx + 5, bar.position.y - 8),
+			Vector2(nx, bar.position.y - 1)]), UiKit.INFO)
+		if proj > 0.0:
+			var ax: float = to_x.call(float(state.get("avg", 0.0)))
+			draw_rect(Rect2(ax - 1.5, bar.position.y - 4, 3, 16), Color.WHITE)
 	_text(Vector2(x0, y + 98), "walk", 12, UiKit.MUTED)
 	_text(Vector2(x0, y + 98), "sprint", 12, UiKit.MUTED, null, HORIZONTAL_ALIGNMENT_RIGHT, w)
-	var avg_txt := ("avg %.1f   " % float(state.get("avg", 0.0))) if live else ""
-	_text(Vector2(x0, y + 98), "%spar %.1f   elite %.1f" % [avg_txt, par, elite], 12, UiKit.MUTED, null,
-		HORIZONTAL_ALIGNMENT_CENTER, w)
+	var now_txt := ("now %.1f m/s   " % pace) if live else ""
+	var marks := ("field  par %s   elite %s" % [CombineRuckRep.clock(par_secs, false), CombineRuckRep.clock(elite_secs, false)]) \
+		if not field.is_empty() else ""
+	_text(Vector2(x0, y + 98), now_txt + marks, 12, UiKit.MUTED, null, HORIZONTAL_ALIGNMENT_CENTER, w)
 	# Stamina: the 25% tick is where a dry tank unlocks sprinting again.
 	# The second-wind band (green; grey while a miss cools down) and, during a second wind, a green tank and its clock.
 	var st := stamina_state(gassed, state.get("sprinting", false))
