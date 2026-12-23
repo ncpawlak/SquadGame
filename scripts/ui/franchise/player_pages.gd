@@ -797,7 +797,8 @@ func _group_row(p: Soldier, g: StringName) -> Control:
 	elif p.skill_points < cost:
 		note = "+1  ·  NEED %d SP" % cost
 	else:
-		note = "+1  ·  %d SP" % cost
+		var most := Progression.max_upgrades(p, g)
+		note = "+1  ·  %d SP" % cost + ("  ·  UP TO +%d" % most if most > 1 else "")
 		note_color = UiKit.INFO
 	var nl := _label(note, 14, note_color)
 	nl.mouse_filter = Control.MOUSE_FILTER_IGNORE

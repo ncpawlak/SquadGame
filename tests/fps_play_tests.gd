@@ -167,7 +167,9 @@ func test_play_button_rules_in_career_mode() -> void:
 	if bench != null:
 		s.player = bench
 		b = _play_button(m)
-		check(b != null and not b.disabled and _hub.play_block_reason(m) == "", "career bench player: PLAY enabled (the coach decides when he goes on)")
+		check(b != null and b.disabled and _hub.play_block_reason(m) != "", "career bench player: PLAY disabled (watch or sim only)")
+		_hub.play_match(m)
+		check(_hub.viewer == null, "career bench player: play_match refuses")
 	s.player_mode = false
 	s.player = null
 	s.player_team = null
@@ -396,6 +398,8 @@ func test_play_pilots_his_soldier_in_the_viewer() -> void:
 	await _close_viewer()
 
 
+## A bench start can no longer be PLAYed from the hub (career PLAY is for starters), but the viewer still seats a pilot
+## who is off the floor (pulled at a break, or the lineup moved under him): open it on the bench player directly.
 func test_play_from_the_bench_watches_until_he_is_back() -> void:
 	var m := _fixture()
 	var me := _career("bench")
@@ -403,8 +407,11 @@ func test_play_from_the_bench_watches_until_he_is_back() -> void:
 		return
 	_hub.play_match(m)
 	await process_frame
+	check(_hub.viewer == null, "the hub refuses career PLAY from the bench")
+	_open_play(m, me)
+	await process_frame
 	var v := _hub.viewer as MatchViewer3D
-	check(v != null and v.pilot_id == me.id, "PLAY opens the viewer on the bench player")
+	check(v != null and v.pilot_id == me.id, "the viewer opens on the bench player")
 	if v == null:
 		await _close_viewer()
 		return
@@ -445,9 +452,18 @@ func test_play_seat_pulled_at_a_break() -> void:
 	await _close_viewer()
 
 
+## Career PLAY on `me`: through the hub when he may play (a starter), else straight into the viewer (bench seat tests).
+func _open_play(m: ScheduledMatch, me: Soldier) -> void:
+	if _hub.play_block_reason(m) == "":
+		_hub.play_match(m)
+	else:
+		PilotInput.apply(_hub.season.settings)
+		_hub._open_match_viewer(m, me.id)
+
+
 ## PLAY with the user team on manual subs, run to the first break, swap `me` on (or off), and on to the next game's start.
 func _play_to_first_break(me: Soldier, bring_on: bool) -> MatchViewer3D:
-	_hub.play_match(_fixture())
+	_open_play(_fixture(), me)
 	await process_frame
 	var v := _hub.viewer as MatchViewer3D
 	v.engine.team_sub_mode[v._user_index()] = MatchEngine.SUBS_MANUAL

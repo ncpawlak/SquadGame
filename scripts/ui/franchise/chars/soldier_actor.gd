@@ -90,9 +90,8 @@ var ragdoll_props: Array = []
 var camo := false
 ## Detail level the model is on while High quality (0 HERO, 1 GAME, 2 LOW), see update_lod().
 var _lod := 1
-## Health: a thin bar under the callsign (green, amber under half, red under DIM_BELOW). Shown only while show_health is on
+## Health: a thin bar under the callsign (HpBar.color, the same scheme as every HP bar). Shown only while show_health is on
 ## (the viewer turns it on in PLAY, never while watching).
-const DIM_BELOW := 0.25
 const BAR_W := 0.9
 const BAR_H := 0.07
 const STAMINA_SHADER := preload("res://assets/shaders/stamina_bar.gdshader")
@@ -772,9 +771,8 @@ func _build_nameplate() -> void:
 func _apply_bar() -> void:
 	if _bar_mat != null:
 		var hp := _hp if _alive else 0.0
-		var col := Color("#22c55e") if hp > 0.5 else (Color("#f59e0b") if hp > DIM_BELOW else Color("#ef4444"))
 		_bar_mat.set_shader_parameter("fill", hp)
-		_bar_mat.set_shader_parameter("tint", col)
+		_bar_mat.set_shader_parameter("tint", HpBar.color(hp))
 
 func _unshaded(m: StandardMaterial3D, prio: int) -> void:
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED

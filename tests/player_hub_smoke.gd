@@ -111,9 +111,20 @@ func _init() -> void:
 	await process_frame
 	_check(hub.page_stack[-1]["title"] == "Place Skill Points", "clicking a group opens the placement page")
 	_check(p.skill_points == before, "opening placement spends nothing")
+	var page: Control = hub._content
+	_check(page.find_child("OvrPreview", true, false) != null and page.find_child("GroupPreview", true, false) != null,
+		"placement previews OVR and the group rating")
+	_check(String((page.find_child("OvrPreview", true, false) as Label).text).contains("no change"), "nothing placed: OVR shows no change")
+	var more := page.find_child("UpgradesMore", true, false) as Button
+	_check(more != null and not more.disabled, "with 30 SP he can buy more than one upgrade")
+	more.pressed.emit()
+	await process_frame
+	var groups_before := {}
+	for g in Stats.UPGRADABLE_GROUPS:
+		groups_before[g] = p.group_rating(g)
 	# Place the points one at a time on the first stat that still has room, then confirm.
 	var guard := 0
-	while guard < 10:
+	while guard < 40:
 		guard += 1
 		var plus: Button = null
 		for b in hub._content.find_children("*", "Button", true, false):
@@ -136,6 +147,10 @@ func _init() -> void:
 	for st in p.stats:
 		changed += int(p.stats[st]) - int(stats_before[st])
 	_check(changed > 0, "the placed points landed on the ratings")
+	var rose_two := false
+	for g in groups_before:
+		rose_two = rose_two or p.group_rating(g) == int(groups_before[g]) + 2
+	_check(rose_two, "two upgrades in one go raise the group by 2")
 	_check(hub.page_stack[-1]["title"] == "My Player", "confirming returns to My Player")
 
 	# The weekly plan: nothing is set at first; raise practice and study, then confirm.

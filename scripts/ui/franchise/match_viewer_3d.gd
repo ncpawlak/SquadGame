@@ -1559,8 +1559,7 @@ class RosterRow extends Control:
 				Color(0.55, 0.8, 1.0) if ground == &"rain" else Color(0.9, 0.95, 1.0))
 		draw_string(UiKit.font_bold, Vector2(0, 17), kd, HORIZONTAL_ALIGNMENT_RIGHT, size.x - 8, 13, Color(0.84, 0.86, 0.9, a))
 		draw_rect(Rect2(12, 24, size.x - 20, 5), Color(0, 0, 0, 0.6))
-		var bar := UiKit.GOOD if hp > 0.6 else (UiKit.ACCENT if hp > 0.3 else UiKit.BAD)
-		draw_rect(Rect2(12, 24, (size.x - 20) * hp, 5), bar)
+		draw_rect(Rect2(12, 24, (size.x - 20) * hp, 5), HpBar.color(hp))
 		if MatchEngine.stamina_v2:
 			draw_rect(Rect2(12, 30, size.x - 20, 2), Color(0, 0, 0, 0.6))
 			draw_rect(Rect2(12, 30, (size.x - 20) * stamina, 2), Color("#22c55e") if stamina > 0.5 else (Color("#f59e0b") if stamina > 0.25 else UiKit.BAD))

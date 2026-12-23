@@ -244,9 +244,10 @@ func _camp_special_row(box: VBoxContainer, fns: Dictionary) -> void:
 	box.add_child(row)
 
 
-## Place a group upgrade by hand: one stat point per stat in the group, up to each stat's cap, then confirm.
+## Place group upgrades by hand: pick how many (+1 each), then one stat point per stat in the group per upgrade, up to
+## each stat's cap, then confirm. OVR and the group rating preview live from the points placed so far.
 func placement_page(group: StringName) -> Control:
-	var st := {"alloc": {}}
+	var st := {"alloc": {}, "upgrades": 1}
 	var root := _vbox(10)
 	root.custom_minimum_size.x = 900
 	var holder := _vbox(10)
@@ -264,14 +265,21 @@ func _fill_placement(box: VBoxContainer, group: StringName, st: Dictionary, fns:
 	var alloc: Dictionary = st["alloc"]
 	var members: Array = Stats.group_stats(group)
 	var n := members.size()
+	var most := maxi(1, Progression.max_upgrades(p, group))
+	var ups := clampi(int(st["upgrades"]), 1, most)
+	st["upgrades"] = ups
+	_trim_alloc(alloc, members, ups * n)
+	var need := ups * n
 	var placed := 0
 	for k in alloc:
 		placed += int(alloc[k])
-	var cost := Progression.upgrade_cost(p, group)
-	var head := _label("%s: place %d points (+1 to the group). Cost: %d skill points (you have %d)." % [String(Stats.GROUP_LABELS[group]).to_upper(), n, cost, p.skill_points], 18, Color.WHITE)
+	var cost := Progression.upgrade_cost_for(p, group, ups)
+	var label := String(Stats.GROUP_LABELS[group]).to_upper()
+	var head := _label("%s: +%d (place %d points). Cost: %d skill points (you have %d)." % [label, ups, need, cost, p.skill_points], 18, Color.WHITE)
 	head.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	head.custom_minimum_size.x = 860
 	box.add_child(head)
+	box.add_child(_upgrade_stepper(st, ups, most, fns))
 	for stat in members:
 		var add := int(alloc.get(stat, 0))
 		var cap := mini(Stats.MAX_RATING, p.stat_cap(stat))
@@ -291,28 +299,82 @@ func _fill_placement(box: VBoxContainer, group: StringName, st: Dictionary, fns:
 		var plus := UiKit.button("+", func():
 			alloc[stat] = int(alloc.get(stat, 0)) + 1
 			fns["render"].call(), 16)
-		plus.disabled = placed >= n or cur + add >= cap
+		plus.disabled = placed >= need or cur + add >= cap
 		row.add_child(plus)
 		row.add_child(_label("cap %d" % cap, 14, UiKit.BAD if cur + add >= cap else UiKit.MUTED))
 		box.add_child(row)
-	box.add_child(_label("Points left to place: %d" % (n - placed), 18, UiKit.GOLD if placed < n else UiKit.GOOD))
+	box.add_child(_label("Points left to place: %d" % (need - placed), 18, UiKit.GOLD if placed < need else UiKit.GOOD))
+	var after := Progression.preview_stats(p, alloc)
+	var ovr := _preview_line("OVR", p.best_ovr(), Progression.best_ovr_of(after), "")
+	ovr.name = "OvrPreview"
+	box.add_child(ovr)
 	var group_now := p.group_rating(group)
-	box.add_child(_label("%s rating: %d -> %d once all points are placed" % [Stats.GROUP_LABELS[group], group_now, group_now + 1], 15, UiKit.MUTED))
-	var err := Progression.placement_error(p, group, alloc)
-	if placed < n:
-		err = "Place %d more point%s." % [n - placed, "" if n - placed == 1 else "s"]
-	elif err == "":
-		err = ""
+	var grp := _preview_line("%s rating" % Stats.GROUP_LABELS[group], group_now, Stats.group_rating(after, group),
+		"%d once all points are placed" % (group_now + ups))
+	grp.name = "GroupPreview"
+	box.add_child(grp)
+	var err := Progression.placement_error(p, group, alloc, ups)
+	if placed < need:
+		err = "Place %d more point%s." % [need - placed, "" if need - placed == 1 else "s"]
 	if err != "":
-		box.add_child(_label(err, 15, UiKit.GOLD if placed < n else UiKit.BAD))
+		box.add_child(_label(err, 15, UiKit.GOLD if placed < need else UiKit.BAD))
 	var confirm := UiKit.primary_button("Confirm", func():
-		var gains := Progression.place_group(p, group, alloc)
+		var gains := Progression.place_group(p, group, alloc, ups)
 		if not gains.is_empty():
 			var parts: PackedStringArray = []
 			for k in gains:
 				if int(gains[k]) > 0:
 					parts.append("%s +%d" % [Stats.ABBREV[k], gains[k]])
-			hub.app.toast("%s %d  (%s)" % [Stats.GROUP_LABELS[group], p.group_rating(group), ", ".join(parts)])
+			hub.app.toast("%s %d, OVR %d  (%s)" % [Stats.GROUP_LABELS[group], p.group_rating(group), p.best_ovr(), ", ".join(parts)])
 		hub.go_back(), 22)
-	confirm.disabled = placed < n or Progression.placement_error(p, group, alloc) != ""
+	confirm.disabled = placed < need or Progression.placement_error(p, group, alloc, ups) != ""
 	UiKit.dock_footer(box, UiKit.nav_footer(confirm, [UiKit.button("Cancel", func(): hub.go_back(), 18)]))
+
+
+## How many upgrades to buy at once: LESS / MORE, 1 up to what he can afford and the group can take.
+func _upgrade_stepper(st: Dictionary, ups: int, most: int, fns: Dictionary) -> HBoxContainer:
+	var row := _hbox(14)
+	row.add_child(_label("Upgrades", 18, UiKit.TEXT))
+	var less := UiKit.button("LESS", func():
+		st["upgrades"] = maxi(1, int(st["upgrades"]) - 1)
+		fns["render"].call(), 16)
+	less.name = "UpgradesLess"
+	less.disabled = ups <= 1
+	row.add_child(less)
+	row.add_child(_label("+%d" % ups, 20, Color.WHITE))
+	var more := UiKit.button("MORE", func():
+		st["upgrades"] = int(st["upgrades"]) + 1
+		fns["render"].call(), 16)
+	more.name = "UpgradesMore"
+	more.disabled = ups >= most
+	row.add_child(more)
+	row.add_child(_label("(up to +%d)" % most, 14, UiKit.MUTED))
+	return row
+
+
+## "OVR  72 -> 73  (+1)" in green when the placed points raise it, muted "(no change)" when they don't (yet).
+func _preview_line(what: String, now: int, then: int, note: String) -> Label:
+	var t := "%s  %d -> %d  " % [what, now, then]
+	if then > now:
+		t += "(+%d)" % (then - now)
+	elif then < now:
+		t += "(%d)" % (then - now)
+	else:
+		t += "(no change)"
+	if note != "":
+		t += "  ·  %s" % note
+	return _label(t, 17, UiKit.GOOD if then > now else (UiKit.BAD if then < now else UiKit.MUTED))
+
+
+## Fewer upgrades picked than points placed: take the extra points back off, last stat first.
+func _trim_alloc(alloc: Dictionary, members: Array, need: int) -> void:
+	var placed := 0
+	for k in alloc:
+		placed += int(alloc[k])
+	for i in range(members.size() - 1, -1, -1):
+		if placed <= need:
+			return
+		var s: StringName = members[i]
+		var take := mini(int(alloc.get(s, 0)), placed - need)
+		alloc[s] = int(alloc.get(s, 0)) - take
+		placed -= take

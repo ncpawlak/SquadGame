@@ -304,6 +304,42 @@ func test_placing_skill_points_by_hand() -> void:
 	check(Progression.placement_room(p, g) == 0 and not Progression.can_place(p, g), "a group with every stat at its cap cannot be placed")
 
 
+func test_placing_several_upgrades_at_once() -> void:
+	var s := _career(809, 0.8, &"sniper")
+	var p := s.player
+	for g in Stats.UPGRADABLE_GROUPS:
+		p.group_caps[g] = 99
+	var g := Stats.ACCURACY
+	p.gear_delta = {}
+	p.match_delta = {}
+	for st in Stats.group_stats(g):
+		p.stat_caps[st] = 99
+	p.stats[Stats.SHORT_ACC] = 79
+	p.stats[Stats.MEDIUM_ACC] = 79
+	p.stats[Stats.LONG_ACC] = 80
+	check(p.group_rating(g) == 79, "accuracy starts at 79")
+	var two := Progression.group_cost(79) + Progression.group_cost(80)
+	check(Progression.upgrade_cost_for(p, g, 2) == two and two > 2 * Progression.group_cost(79), "two upgrades are priced step by step across the 80 tier")
+	p.skill_points = two
+	check(Progression.max_upgrades(p, g) == 2, "he can afford exactly two")
+	p.group_caps[g] = 80
+	check(Progression.max_upgrades(p, g) == 1, "the group cap limits the count")
+	check(Progression.placement_error(p, g, {Stats.SHORT_ACC: 3, Stats.MEDIUM_ACC: 3}, 2) != "", "past the group cap is refused")
+	p.group_caps[g] = 99
+	var alloc := {Stats.SHORT_ACC: 3, Stats.MEDIUM_ACC: 3}
+	check(Progression.placement_error(p, g, alloc, 1) != "", "six points for one upgrade is refused")
+	check(Progression.placement_error(p, g, {Stats.SHORT_ACC: 3}, 2) != "", "three points for two upgrades is refused")
+	var before := p.stats.duplicate()
+	var preview := Progression.preview_stats(p, alloc)
+	check(p.stats == before, "previewing changes nothing")
+	check(Progression.best_ovr_of(p.stats) == p.best_ovr(), "best_ovr_of matches the soldier's own OVR")
+	check(Stats.group_rating(preview, g) == 81, "the preview shows the group at +2")
+	var ovr_after := Progression.best_ovr_of(preview)
+	check(not Progression.place_group(p, g, alloc, 2).is_empty(), "two upgrades placed")
+	check(p.group_rating(g) == 81 and p.skill_points == 0, "group +2, both steps charged")
+	check(p.best_ovr() == ovr_after, "the OVR preview was right")
+
+
 func test_a_full_season_and_camp_with_a_plan() -> void:
 	var s := _career(820, 0.9)
 	var p := s.player

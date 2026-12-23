@@ -446,7 +446,7 @@ func _refresh_hud() -> void:
 		var bg: ColorRect = row["hp_bg"]
 		var hp: ColorRect = row["hp"]
 		hp.size = Vector2(bg.size.x * frac, bg.size.y)
-		hp.color = UiKit.GOOD if frac > 0.6 else (UiKit.ACCENT if frac > 0.3 else UiKit.BAD)
+		hp.color = HpBar.color(frac)
 		row["root"].modulate.a = 1.0 if c.alive else 0.45
 		var acc := 0 if b["shots"] == 0 else roundi(100.0 * b["hits"] / b["shots"])
 		var text := "K %d   D %d   A %d   SAVES %d\nHITS %d/%d  (%d%%)" % [b["kills"], b["deaths"], b["assists"], b["saves"], b["hits"], b["shots"], acc]
@@ -625,7 +625,7 @@ func _draw_soldier(c: MatchEngine.Combatant, _sc: float) -> void:
 			_hp_trail[sid] = trail
 			if trail > frac:
 				_map.draw_rect(Rect2(top, Vector2(bw * trail, 4)), Color(1, 1, 1, 0.75))
-		_map.draw_rect(Rect2(top, Vector2(bw * frac, 4)), UiKit.GOOD if frac > 0.6 else (UiKit.ACCENT if frac > 0.3 else UiKit.BAD))
+		_map.draw_rect(Rect2(top, Vector2(bw * frac, 4)), HpBar.color(frac))
 	else:
 		_map.draw_line(at + Vector2(-7, -7), at + Vector2(7, 7), Color(1, 1, 1, 0.5), 2.0)
 		_map.draw_line(at + Vector2(7, -7), at + Vector2(-7, 7), Color(1, 1, 1, 0.5), 2.0)

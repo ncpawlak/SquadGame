@@ -222,7 +222,7 @@ func _draw_vitals(c: MatchEngine.Combatant) -> void:
 	var bar := Rect2(x0 + 26, top + 80, inner - 26 - 44, 9)
 	draw_string(bold, Vector2(x0, top + 89), "HP", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UiKit.MUTED)
 	draw_rect(bar, Color(1, 1, 1, 0.1))
-	draw_rect(Rect2(bar.position, Vector2(bar.size.x * hp, bar.size.y)), UiKit.GOOD if hp > 0.5 else (UiKit.GOLD if hp > 0.25 else UiKit.BAD))
+	draw_rect(Rect2(bar.position, Vector2(bar.size.x * hp, bar.size.y)), HpBar.color(hp))
 	draw_string(bold, Vector2(bar.end.x + 6, top + 90), str(roundi(LivePace.shown_hp(c))), HORIZONTAL_ALIGNMENT_RIGHT, 38, 15, UiKit.TEXT)
 	# Stamina: a thin bar, dimmed while full.
 	var st := mode.body.stamina_fraction()

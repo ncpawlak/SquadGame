@@ -98,10 +98,48 @@ static func group_cost(group_rating: int) -> int:
 
 
 static func upgrade_cost(soldier: Soldier, group: StringName) -> int:
-	var rating := soldier.group_rating(group)
+	return cost_at(soldier, soldier.group_rating(group))
+
+
+## SP to raise a group by 1 from `rating` (his career prices above 90, else group_cost).
+static func cost_at(soldier: Soldier, rating: int) -> int:
 	if soldier.player_controlled and rating >= 90:
 		return career_cost_95 if rating >= 95 else career_cost_90
 	return group_cost(rating)
+
+
+## SP for `upgrades` group upgrades in a row (each step priced at the rating it starts from).
+static func upgrade_cost_for(soldier: Soldier, group: StringName, upgrades: int) -> int:
+	var rating := soldier.group_rating(group)
+	var total := 0
+	for i in maxi(upgrades, 0):
+		total += cost_at(soldier, rating + i)
+	return total
+
+
+## Most group upgrades he could place in one go right now: affordable, within the group's headroom and the stats' room.
+static func max_upgrades(soldier: Soldier, group: StringName) -> int:
+	if is_capped(soldier, group):
+		return 0
+	var n := placement_total(group)
+	var limit := mini(soldier.group_headroom(group), placement_room(soldier, group) / n)
+	var k := 0
+	while k < limit and upgrade_cost_for(soldier, group, k + 1) <= soldier.skill_points:
+		k += 1
+	return k
+
+
+## His stats as they would be with `alloc` (stat -> points) added: feed it to Stats.group_rating / Scheme for previews.
+static func preview_stats(soldier: Soldier, alloc: Dictionary) -> Dictionary:
+	var out := soldier.stats.duplicate()
+	for s in alloc:
+		out[s] = int(out[s]) + int(alloc[s])
+	return out
+
+
+## Best OVR (any role) of a stat dictionary, as Soldier.best_ovr does for his own.
+static func best_ovr_of(stats: Dictionary) -> int:
+	return Scheme.ovr_for_role(stats, Scheme.best_role(stats))
 
 
 ## Adds XP (after the dev multiplier). Returns a report: { xp, levels, points, xp_before, level_before }
@@ -193,10 +231,13 @@ static func can_place(soldier: Soldier, group: StringName) -> bool:
 	return can_upgrade(soldier, group) and placement_room(soldier, group) >= placement_total(group)
 
 
-## "" if `alloc` (stat -> points) is a legal placement for `group`, else why not.
-static func placement_error(soldier: Soldier, group: StringName, alloc: Dictionary) -> String:
+## "" if `alloc` (stat -> points) is a legal placement of `upgrades` group upgrades for `group`, else why not.
+## Each upgrade is one point per stat in the group (placed anywhere in it, up to each stat's cap).
+static func placement_error(soldier: Soldier, group: StringName, alloc: Dictionary, upgrades := 1) -> String:
 	if not Stats.UPGRADABLE_GROUPS.has(group):
 		return "That group cannot be upgraded."
+	if upgrades < 1:
+		return "Pick at least one upgrade."
 	var members: Array = Stats.group_stats(group)
 	var sum := 0
 	for st in alloc:
@@ -207,20 +248,23 @@ static func placement_error(soldier: Soldier, group: StringName, alloc: Dictiona
 		if soldier.base_stat(st) + int(alloc[st]) > mini(Stats.MAX_RATING, soldier.stat_cap(st)):
 			return "%s is at its cap (%d)." % [Stats.LABELS[st], mini(Stats.MAX_RATING, soldier.stat_cap(st))]
 		sum += int(alloc[st])
-	if sum != members.size():
-		return "Place all %d points." % members.size()
+	if sum != members.size() * upgrades:
+		return "Place all %d points." % (members.size() * upgrades)
 	if is_capped(soldier, group):
 		return "That group is capped."
-	if soldier.skill_points < upgrade_cost(soldier, group):
-		return "Need %d skill points." % upgrade_cost(soldier, group)
+	if soldier.group_headroom(group) < upgrades:
+		return "That group can only go up %d more." % soldier.group_headroom(group)
+	var cost := upgrade_cost_for(soldier, group, upgrades)
+	if soldier.skill_points < cost:
+		return "Need %d skill points." % cost
 	return ""
 
 
-## Spends the skill points and applies `alloc`. Returns the gains (empty if the placement was refused).
-static func place_group(soldier: Soldier, group: StringName, alloc: Dictionary) -> Dictionary:
-	if placement_error(soldier, group, alloc) != "":
+## Spends the skill points for `upgrades` group upgrades and applies `alloc`. Returns the gains (empty if refused).
+static func place_group(soldier: Soldier, group: StringName, alloc: Dictionary, upgrades := 1) -> Dictionary:
+	if placement_error(soldier, group, alloc, upgrades) != "":
 		return {}
-	soldier.skill_points -= upgrade_cost(soldier, group)
+	soldier.skill_points -= upgrade_cost_for(soldier, group, upgrades)
 	var gains := {}
 	for s in Stats.group_stats(group):
 		gains[s] = int(alloc.get(s, 0))

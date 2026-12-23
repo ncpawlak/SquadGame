@@ -581,8 +581,8 @@ func _on_scrimmage_finished(r: MatchResult, m: ScheduledMatch) -> void:
 		open("Scrimmage Result", pages.scrimmage_result)
 
 
-## Why the user can't play `m` in 3D ("" when he can). Career: his own soldier must be on his club's roster and fit (a bench
-## start is fine). Franchise (GM): his club is in the fixture; he picks which of his five to play (PilotPicker).
+## Why the user can't play `m` in 3D ("" when he can). Career: his own soldier must be fit and in the starting lineup (else
+## watch or sim). Franchise (GM): his club is in the fixture; he picks which of his five to play (PilotPicker).
 func play_block_reason(m: ScheduledMatch) -> String:
 	var ut := season.user_team()
 	var career := season.player_mode
@@ -590,8 +590,8 @@ func play_block_reason(m: ScheduledMatch) -> String:
 		return "Playing a match in 3D is only available in player mode."
 	if ut == null or not m.involves(ut):
 		return "Your club is not in this fixture."
-	if career and (not (season.player in ut.roster) or season.player.is_injured()):
-		return "You are not available for this match."  # a bench start is fine: the coach decides when you go on
+	if career and (season.player.is_injured() or not (season.player in ut.starters())):
+		return "You are not fit or not in the starting lineup: watch or sim this match."
 	if m.is_played():
 		return "This match has already been played."
 	return ""
