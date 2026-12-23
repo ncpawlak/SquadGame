@@ -6,9 +6,12 @@ extends Node3D
 ## station's entry the Center swaps in the scene that runs it, at the same spot and facing, behind a short fade (the
 ## facility is the same in every scene, so he never leaves the building).
 ##
-## Leaving: the check-out desk in the concourse (by the spawn). E there opens the check-out card: every drill he never
-## ran a scored rep of is simmed to an average-to-below-average mark (CombineDay.sim_untried), then `left` fires and
-## the career locks the Combine in (Combine.finalize).
+## Leaving: the check-out kiosk in the middle of the concourse (a square of four desks under a big amber icon). E at any
+## of its desks opens the check-out card: every drill he never ran a scored rep of is simmed to an
+## average-to-below-average mark (CombineDay.sim_untried), then `left` fires and the career locks the Combine in
+## (Combine.finalize). Once every drill has a scored try in, a banner and the tracked CHECK OUT marker send him there.
+##
+## Stamina is unlimited everywhere but the Ruck Track and the Gauntlet (TIRING_STATIONS), so he can run between drills.
 
 signal left(simmed: Array)
 
@@ -25,7 +28,16 @@ static func scene_for(station: StringName) -> GDScript:
 
 
 const SCENE_STATIONS: Array[StringName] = [&"range", &"lab", &"ruck", &"gauntlet", &"shoot_house", &"hill"]
-const DESK_REACH := 2.0
+## How far out from the kiosk's counters (m) he can talk to the staff.
+const DESK_REACH := 1.6
+## Stations whose drills run on his stamina; everywhere else it stays full.
+const TIRING_STATIONS: Array[StringName] = [&"gauntlet", &"ruck"]
+## The check-out icon: height over the kiosk (m), its size (m) and bob (m, cycles/s).
+const ICON_Y := 6.0
+const ICON_SIZE := 2.4
+const ICON_BOB := Vector2(0.25, 0.4)
+const ALL_DONE_BANNER := "EVERY DRILL ON THE BOARD"
+const ALL_DONE_TOAST := "Head to the CHECK OUT kiosk in the middle of the concourse"
 const FADE_SECS := 0.35
 const DESK_PROMPT := "E  Check out  -  leave the Combine"
 
@@ -43,7 +55,10 @@ var checkout: PanelContainer
 var _ui: CanvasLayer
 var _fade: ColorRect
 var _dim: ColorRect
-var _desk: Label3D
+var _icon: Sprite3D
+var _clock := 0.0
+## all_done() was already true (the banner shows once, when the last drill goes on the board).
+var _was_all_done := false
 
 
 func _ready() -> void:
@@ -56,6 +71,7 @@ func _ready() -> void:
 	day = CombineDay.make(combine, seed_value, "%s. %s" % [soldier.first_name.left(1), soldier.last_name], 12)
 	_build_ui()
 	open(&"range")
+	_was_all_done = slice.objectives.all_done()
 
 
 ## Swaps in the scene that runs `station` (he keeps his spot and facing when `keep_spot`).
@@ -82,7 +98,7 @@ func open(station: StringName, keep_spot := false) -> void:
 	if tracked >= 0:
 		slice.objectives.tracked = tracked   # the checklist's tracked row is the player's, not the scene's
 	slice.objectives.track_next()
-	_place_desk_sign()
+	_place_icon()
 	slice.body.interact_pressed.connect(_on_interact)
 	if keep_spot:
 		slice.teleport(Vector2(at.x, at.z), yaw)
@@ -112,17 +128,43 @@ func _process(delta: float) -> void:
 
 
 func tick(delta: float) -> void:
+	_clock += delta
 	if manual and slice != null:
 		slice.tick(delta)
-	if slice != null and at_desk() and slice.hud.prompt_text() == "":
+	if slice == null:
+		return
+	_refill_stamina()
+	_check_all_done()
+	if _icon != null:
+		_icon.position.y = ICON_Y + sin(_clock * TAU * ICON_BOB.y) * ICON_BOB.x
+	if at_desk() and slice.hud.prompt_text() == "":
 		slice.hud.set_prompt(DESK_PROMPT)
 
 
-## In the concourse at the check-out desk, between stations.
+## Off the Ruck Track and the Gauntlet his stamina never runs down (he can run everywhere between and inside drills).
+func _refill_stamina() -> void:
+	if slice.objectives.active in TIRING_STATIONS:
+		return
+	var b = slice.body
+	b.stamina = float(b.move["stamina_max"])
+	b._stamina_locked = false
+
+
+## The moment the last drill goes on the board: tell him where to go next.
+func _check_all_done() -> void:
+	var done: bool = slice.objectives.all_done()
+	if done and not _was_all_done:
+		slice.banner(ALL_DONE_BANNER, UiKit.GOOD)
+		slice.toast(ALL_DONE_TOAST, 6.0)
+	_was_all_done = done
+
+
+## In the concourse at the check-out kiosk (at any of its four desks), between stations.
 func at_desk() -> bool:
 	if slice == null or checkout.visible or slice.paused or slice.objectives.active != &"" or not slice.in_concourse():
 		return false
-	return slice.pos2().distance_to(slice.anchor2("check_in", &"concourse")) < DESK_REACH
+	var d: Vector2 = slice.pos2() - slice.anchor2("check_out", &"concourse")
+	return maxf(absf(d.x), absf(d.y)) < CombineStations.KIOSK_HALF + DESK_REACH
 
 
 func _on_interact() -> void:
@@ -222,17 +264,41 @@ func _build_ui() -> void:
 	_ui.add_child(checkout)
 
 
-## A sign over the check-out desk (each station scene rebuilds the facility, so it's placed on every swap).
-func _place_desk_sign() -> void:
-	if _desk == null:
-		_desk = Label3D.new()
-		_desk.name = "CheckOutSign"
-		_desk.text = "CHECK OUT\nleave the Combine"
-		_desk.font_size = 48
-		_desk.pixel_size = 0.0035
-		_desk.outline_size = 10
-		_desk.modulate = Color(1, 0.8, 0.2)
-		_desk.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-		add_child(_desk)
-	var d := slice.anchor2("check_in", &"concourse") as Vector2
-	_desk.position = Vector3(d.x, 2.7, d.y + 1.5)
+## The big amber check-out icon floating over the kiosk (each station scene rebuilds the facility, so it's placed on
+## every swap). Billboarded and unshaded so it reads from anywhere in the concourse.
+func _place_icon() -> void:
+	if _icon == null:
+		_icon = Sprite3D.new()
+		_icon.name = "CheckOutIcon"
+		_icon.texture = icon_texture()
+		_icon.pixel_size = ICON_SIZE / float(_icon.texture.get_width())
+		_icon.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		_icon.shaded = false
+		add_child(_icon)
+	var k := slice.anchor2("check_out", &"concourse") as Vector2
+	_icon.position = Vector3(k.x, ICON_Y, k.y)
+
+
+## A procedural icon: an amber disc in a dark ring with a white check mark.
+static func icon_texture(px := 128) -> ImageTexture:
+	var img := Image.create(px, px, false, Image.FORMAT_RGBA8)
+	var c := Vector2(px, px) * 0.5
+	var r := px * 0.5 - 2.0
+	var amber := Color("#f5a524")
+	var a := Vector2(px * 0.27, px * 0.52)
+	var b := Vector2(px * 0.43, px * 0.68)
+	var e := Vector2(px * 0.74, px * 0.33)
+	var w := px * 0.075
+	for y in px:
+		for x in px:
+			var p := Vector2(x + 0.5, y + 0.5)
+			var d := p.distance_to(c)
+			if d > r:
+				continue
+			var col := amber if d < r - px * 0.06 else Color(0.1, 0.08, 0.05)
+			if Geometry2D.get_closest_point_to_segment(p, a, b).distance_to(p) < w \
+					or Geometry2D.get_closest_point_to_segment(p, b, e).distance_to(p) < w:
+				col = Color.WHITE
+			col.a = clampf(r - d, 0.0, 1.0)
+			img.set_pixel(x, y, col)
+	return ImageTexture.create_from_image(img)

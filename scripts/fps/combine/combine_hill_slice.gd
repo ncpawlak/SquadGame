@@ -800,12 +800,7 @@ func prompt_text() -> String:
 func marker_list() -> Array:
 	var out: Array = []
 	if objectives.active == &"":
-		for r in CombineObjectives.ROWS:
-			var m := facility.anchor(r["id"], "marker")
-			if m != null:
-				out.append({"id": r["id"], "pos": m.global_position, "badge": r["badge"],
-					"state": objectives.marker_state(r["id"])})
-		return out
+		return objectives.concourse_markers(facility)
 	var step := objectives.current_step()
 	var spot := ""
 	if mode == Mode.ROAM:
@@ -877,7 +872,7 @@ func _update_hud(delta: float) -> void:
 func _update_checklist(me: Vector3) -> void:
 	var sig := ""
 	if objectives.active == &"":
-		var m := facility.anchor(objectives.tracked_id(), "entry_gate")
+		var m := objectives.concourse_target(facility)
 		var dist := -1.0 if m == null else Vector2(me.x, me.z).distance_to(Vector2(m.global_position.x, m.global_position.z))
 		sig = "day %s %s %d" % [objectives.rows(), objectives.footer(), roundi(dist)]
 		if sig != _hud_sig:

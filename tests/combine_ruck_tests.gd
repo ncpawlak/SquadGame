@@ -93,6 +93,33 @@ func test_lap_geometry() -> void:
 	check(CombineRuckRep.par_pace() < CombineRuckRep.elite_pace(), "par is slower than elite")
 
 
+## The pace verdict is his projected lap time against the other prospects' lap times at this Combine (quartiles).
+func test_verdict_is_projected_time_against_the_field() -> void:
+	var d := CombineDay.make(Combine.make(&"marksman", 21), 7, "You", 12)
+	var times := d.field.ruck_times()
+	check(times.size() == 12, "a lap time per prospect (%d)" % times.size())
+	for i in times.size():
+		check(times[i] > 0.0 and times[i] <= CombineRuckRep.MAX_SECS, "time %d in range (%.1f)" % [i, times[i]])
+		if i > 0:
+			check(times[i] >= times[i - 1], "fastest first")
+	var a := CombineField.ruck_secs_for_score(float(CombineScoring.ruck({"dist": 676.0, "secs": 130.0})["score"]) * 100.0)
+	check(absf(a - 130.0) < 1.5, "a score maps back to its lap time (%.1f)" % a)
+	var field: Array[float] = [100.0, 110.0, 120.0, 130.0, 140.0, 150.0, 160.0, 170.0]
+	check(CombineRuckRep.field_band(field, 105.0) == &"elite", "top quarter: elite")
+	check(CombineRuckRep.field_band(field, 125.0) == &"par", "top half: par")
+	check(CombineRuckRep.field_band(field, 165.0) == &"below", "bottom half: below par")
+	check(CombineRuckRep.field_place(field, 125.0) == 4, "3 faster: 4th (%d)" % CombineRuckRep.field_place(field, 125.0))
+	check(CombineRuckRep.field_band([] as Array[float], 125.0) == &"", "no field, no verdict")
+	var live := CombineRuckRep.new()
+	live.start()
+	var dist := 0.0
+	for i in int(30.0 / DT):
+		if live.is_live():
+			dist += 6.0 * DT
+		live.advance(DT, CombineRuckRep.lap_point(dist))
+	check(absf(live.projected_secs() - 676.0 / 6.0) < 4.0, "at 6 m/s he's projected about 112.7 s (%.1f)" % live.projected_secs())
+
+
 func test_lap_countdown_splits_and_finish() -> void:
 	var r := CombineRuckRep.new()
 	var ev := _run_lap(r, 6.0)

@@ -33,13 +33,17 @@ func _init() -> void:
 	add_child(_box)
 
 
-## The concourse checklist. `rows` from CombineObjectives.rows(); `dist_m` is the tracked station's distance (< 0 none).
+## The concourse checklist. `rows` from CombineObjectives.rows(); `dist_m` is the tracked station's distance (< 0 none),
+## or the check-out kiosk's once every row is struck (then a "Check out at the kiosk" row is tracked instead).
 func show_day(rows: Array, footer: String, dist_m := -1.0) -> void:
 	_clear("day")
 	var done := rows.filter(func(r: Dictionary) -> bool: return r["struck"]).size()
-	_title("COMBINE DAY", "%d of %d stations complete" % [done, rows.size()])
+	var head := "%d of %d stations complete" % [done, rows.size()]
+	if done == rows.size():
+		head = "All drills done  ·  CHECK OUT at the kiosk"
+	_title("COMBINE DAY", head)
 	for r in rows:
-		var tracked: bool = r["tracked"]
+		var tracked: bool = r["tracked"] and done < rows.size()
 		var state := "done" if r["struck"] else ("tracked" if tracked else "idle")
 		var attempts := "%d/%d" % [int(r["used"]), int(r["tries"])]
 		var right_top := "" if float(r["best"]) < 0.0 else "%d" % roundi(float(r["best"]))
@@ -49,6 +53,10 @@ func show_day(rows: Array, footer: String, dist_m := -1.0) -> void:
 		var right_mid := "%d m" % roundi(dist_m) if tracked and dist_m >= 0.0 else ""
 		_row(r["badge"], r["name"], sub, state, r["struck"], tracked, right_top, right_mid, attempts)
 		row_texts.append("%s  %s  %s" % [r["badge"], r["name"], attempts])
+	if done == rows.size() and rows.size() > 0:
+		_row("", "Check out at the kiosk", "Middle of the concourse  ·  talk to any desk", "tracked", false, true, "",
+			"%d m" % roundi(dist_m) if dist_m >= 0.0 else "", "")
+		row_texts.append("Check out at the kiosk")
 	_footer(footer, "Tab", "track next")
 
 

@@ -753,12 +753,7 @@ func prompt_text() -> String:
 func marker_list() -> Array:
 	var out: Array = []
 	if objectives.active == &"":
-		for r in CombineObjectives.ROWS:
-			var m := facility.anchor(r["id"], "marker")
-			if m != null:
-				out.append({"id": r["id"], "pos": m.global_position, "badge": r["badge"],
-					"state": objectives.marker_state(r["id"])})
-		return out
+		return objectives.concourse_markers(facility)
 	var spot: String = {&"rifle": "arms_rack", &"room_1": "start_mark", &"return": "return_rack"}.get(objectives.current_step(), "")
 	if mode == Mode.REP and rep != null and rep.next_room() >= 0:
 		spot = "room_%d" % (rep.next_room() + 1)
@@ -870,7 +865,7 @@ func standing_points() -> Array:
 func _update_checklist(me: Vector3) -> void:
 	var sig := ""
 	if objectives.active == &"":
-		var m := facility.anchor(objectives.tracked_id(), "entry_gate")
+		var m := objectives.concourse_target(facility)
 		var dist := -1.0 if m == null else Vector2(me.x, me.z).distance_to(Vector2(m.global_position.x, m.global_position.z))
 		sig = "day %s %s %d" % [objectives.rows(), objectives.footer(), roundi(dist)]
 		if sig != _hud_sig:

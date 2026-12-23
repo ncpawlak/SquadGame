@@ -69,6 +69,7 @@ var _wind_hold := 0.0
 var _wind_flash := 0.0
 var _wind_last_hit := false
 var _laps := 0
+var _field_times: Array[float] = []
 var _beat_t := 0.0
 var _t := 0.0
 
@@ -400,6 +401,14 @@ func _update_hud() -> void:
 	hud.show_lap(lap_state())
 
 
+## The other prospects' lap times at this Combine (CombineField.ruck_times, fastest first): what his projected time is
+## judged against.
+func field_times() -> Array[float]:
+	if _field_times.is_empty() and s.day != null and s.day.field != null:
+		_field_times = s.day.field.ruck_times()
+	return _field_times
+
+
 ## The HUD's state for this frame (see CombineRuckHud).
 func lap_state() -> Dictionary:
 	var b := s.body
@@ -415,8 +424,8 @@ func lap_state() -> Dictionary:
 		tags.append({"name": p["name"], "pos": p["pos"], "ahead": ahead})
 	return {
 		"clock": rep.secs if rep != null else 0.0, "live": rep != null and rep.is_live(), "pace": flat,
-		"avg": rep.avg_pace() if rep != null else 0.0, "par": CombineRuckRep.par_pace(),
-		"elite": CombineRuckRep.elite_pace(), "top": float(mv.get("sprint", 7.0)) * 1.1, "dist": dist,
+		"avg": rep.avg_pace() if rep != null else 0.0, "proj": rep.projected_secs() if rep != null else 0.0,
+		"field": field_times(), "top": float(mv.get("sprint", 7.0)) * 1.1, "dist": dist,
 		"lap": CombineRuckRep.lap_length(), "corners": corners, "stamina": b.stamina_fraction(), "unlock": 0.25,
 		"gassed": b._stamina_locked, "sprinting": b.sprinting, "count": rep.counting() if rep != null else 0,
 		"practice": s.objectives.practice, "you": s.pos2(), "pacers": tags,

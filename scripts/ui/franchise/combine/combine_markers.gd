@@ -4,7 +4,8 @@ extends Control
 ## entry (or a drill's next spot). Tracked: a larger amber diamond with the number and the distance; off-screen or
 ## behind the camera it clamps to the screen edge as an arrow with number and distance. Untracked: a small white
 ## diamond with the number (hidden off-screen). Done: a small green check.
-##   markers.set_markers([{"pos": Vector3, "badge": "1", "state": "tracked" / "idle" / "done"}, ...])
+##   markers.set_markers([{"pos": Vector3, "badge": "1", "state": "tracked" / "idle" / "done", "label": ""}, ...])
+##   (a tracked marker's optional "label" is drawn above its diamond, e.g. "CHECK OUT")
 ##   markers.update_view(camera, player_position)     # each frame; fills `points` and redraws
 
 const EDGE := 48.0
@@ -31,7 +32,8 @@ func update_view(cam: Camera3D, from: Vector3) -> void:
 	var inner := Rect2(Vector2(EDGE, EDGE), view - Vector2(EDGE, EDGE) * 2.0)
 	for m in markers:
 		var pos: Vector3 = m["pos"]
-		var p := {"badge": m.get("badge", ""), "state": m.get("state", "idle"), "dist": from.distance_to(pos),
+		var p := {"badge": m.get("badge", ""), "label": m.get("label", ""), "state": m.get("state", "idle"),
+			"dist": from.distance_to(pos),
 			"clamped": false, "visible": true, "at": Vector2.ZERO}
 		var behind := cam == null or cam.is_position_behind(pos)
 		var at := Vector2.ZERO if cam == null else cam.unproject_position(pos)
@@ -84,6 +86,8 @@ func _draw() -> void:
 				_diamond(at, r, Color(0.1, 0.35, 0.2, 0.0), AMBER, 2.5, Color(0.08, 0.08, 0.1, 0.55))
 				_center_text(f, at, p["badge"], 16, AMBER)
 				_center_text(f, at + Vector2(0, r + 13.0), "%d m" % roundi(p["dist"]), 13, Color.WHITE, true)
+				if p["label"] != "":
+					_center_text(f, at - Vector2(0, r + 12.0), p["label"], 14, AMBER, true)
 			"done":
 				draw_circle(at, 9.0, UiKit.GOOD)
 				draw_polyline(PackedVector2Array([at + Vector2(-4, 0), at + Vector2(-1, 3), at + Vector2(4.5, -3)]),

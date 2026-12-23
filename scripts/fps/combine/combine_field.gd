@@ -117,5 +117,29 @@ static func posted(npc: Dictionary, progress: float) -> Dictionary:
 	return out
 
 
+## Lap seconds a 0..100 ruck score stands for (CombineScoring.ruck run backwards: score -> FpsRuckDrill distance in
+## RUCK_REF_SECS -> pace -> a lap). Nothing scored is the MAX_SECS timeout.
+static func ruck_secs_for_score(score100: float) -> float:
+	var s := clampf(score100 / 100.0, 0.0, 1.0)
+	var par := FpsRuckDrill.PAR_DISTANCE
+	var dist := 0.0
+	if s < FpsRuckDrill.PAR_SCORE:
+		dist = par * s / FpsRuckDrill.PAR_SCORE
+	else:
+		dist = par + (FpsRuckDrill.ELITE_DISTANCE - par) * (s - FpsRuckDrill.PAR_SCORE) / (1.0 - FpsRuckDrill.PAR_SCORE)
+	if dist <= 0.0:
+		return CombineRuckRep.MAX_SECS
+	return minf(CombineScoring.RUCK_LAP / (dist / CombineScoring.RUCK_REF_SECS), CombineRuckRep.MAX_SECS)
+
+
+## Every NPC's ruck lap time (from his ruck board score), fastest first.
+func ruck_times() -> Array[float]:
+	var out: Array[float] = []
+	for n in npcs:
+		out.append(ruck_secs_for_score(float(n["station_scores"].get(&"ruck", 0.0))))
+	out.sort()
+	return out
+
+
 static func round_text(rnd: int) -> String:
 	return "Undrafted" if rnd > Draft.ROUNDS or rnd <= 0 else "Rd %d" % rnd
