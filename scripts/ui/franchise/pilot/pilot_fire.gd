@@ -240,6 +240,14 @@ func round_from(v: Dictionary, t := -1.0) -> bool:
 		mode.pilot.refund(sc, 1)
 		return true
 	var aim: Vector3 = pk["point"]
+	if not sa.can_fire(FpsRatings.norm(stats_of(sid), Stats.AGILITY)):   # the player's rule: no rounds out of a sprint
+		sa.aim_shot(aim, false)   # he brings the rifle up onto it; the round stays in his magazine
+		tally[&"held_sprint"] = int(tally.get(&"held_sprint", 0)) + 1
+		mode.pilot.refund(sc, 1)
+		return true
+	sa.aim_shot(aim)   # his body and rifle square up to where the round goes
+	if muzzle != null:
+		from = muzzle.global_position
 	var dir := (aim - from)
 	var dist := dir.length()
 	if dist < 0.2:

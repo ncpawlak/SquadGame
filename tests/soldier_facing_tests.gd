@@ -216,6 +216,27 @@ func _aim_checks() -> void:
 		g._process(1.0 / 60.0)
 	_check((-g.global_transform.basis.z).x > 0.98, "and he is on the new enemy a second later")
 	g.queue_free()
+	# live fire, the player's rules: a round squares him up to its point and holds the rifle there; none out of a sprint
+	var s := SoldierActor.new()   # the glTF soldier: his rig turns the rifle onto aim_point
+	root.add_child(s)
+	s.snap_to(Vector2.ZERO)
+	s.push_snapshot({"pos": Vector2.ZERO, "prev_pos": Vector2.ZERO, "posture": &"point", "aim_pos": Vector2(0, -20)})
+	_frames(s, 30)
+	s.aim_shot(Vector3(20, 1.4, 0))
+	_check((-s.global_transform.basis.z).x > 0.99, "live round: he faces where it goes at once")
+	_frames(s, 20)
+	_check((-s.global_transform.basis.z).x > 0.98 and (s.model as GltfSoldierModel).aim_point.is_equal_approx(Vector3(20, 1.4, 0)),
+		"and his body and rifle stay on it (%s)" % (s.model as GltfSoldierModel).aim_point)
+	_check(s.can_fire(), "standing, he can fire")
+	s.state = SoldierModel.SPRINT
+	s._since_sprint = 0.0
+	_check(not s.can_fire(), "sprinting, he can't")
+	s.state = SoldierModel.RUN
+	s._since_sprint = PilotBody.fire_delay(0.5) * 0.5
+	_check(not s.can_fire(0.5), "nor within the sprint-to-fire delay")
+	s._since_sprint = PilotBody.fire_delay(0.5) + 0.01
+	_check(s.can_fire(0.5), "and he can once it has passed")
+	s.queue_free()
 
 
 ## An actor on the procedural v2 soldier these checks were written for (its rifle and head are posed in _process; the

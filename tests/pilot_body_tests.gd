@@ -125,6 +125,25 @@ func test_reload_signals_and_active_tap() -> void:
 	b.queue_free()
 
 
+func test_new_round_resets_reload_stance_and_facing() -> void:
+	var b := _body()
+	b.weapon.ammo = 3
+	b.script_input = {"reload": true, "kneel": true}
+	await _frames(1)
+	b.hold_kneel = true
+	b.pitch = 0.6
+	check(b.weapon.reloading, "reloading at the end of the game")
+	b.reset_round(Vector3(30, 0, 4), PI * 0.5)
+	b.script_input = {}
+	await _frames(2)
+	check(not b.weapon.reloading and b.weapon.reload_progress() == 0.0, "the reload is not carried into the next round")
+	check(b.weapon.ammo == b.weapon.mag_size(), "a full magazine (%d)" % b.weapon.ammo)
+	check(not b.kneeling and not b.hold_kneel and not b.sprinting and b.ads == 0.0, "standing, not sprinting or aiming")
+	check(Vector2(b.position.x, b.position.z).distance_to(Vector2(30, 4)) < 0.05 and is_equal_approx(b.yaw, PI * 0.5)
+		and is_equal_approx(b.rotation.y, PI * 0.5) and b.pitch < 0.0, "on his spawn facing the field, view level")
+	b.queue_free()
+
+
 func test_weapon_overrides() -> void:
 	var b := _body()
 	b.set_weapon_overrides({"semi_only": true, "infinite_mag": true})

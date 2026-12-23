@@ -1063,6 +1063,7 @@ func _consume_events() -> void:
 				_set_celebrating(0, false)
 				_set_celebrating(1, false)
 				_selected = -1 if _view != View.FOLLOW else _selected
+				_snap_all()   # everyone (him too) back on the spawns facing the field
 			"round_start":
 				_set_celebrating(0, false)
 				_set_celebrating(1, false)
@@ -1200,8 +1201,9 @@ func _ground_kind(c: MatchEngine.Combatant) -> StringName:
 func _snap_all() -> void:
 	for squad in _squads:
 		for c: MatchEngine.Combatant in squad:
-			actors[c.soldier.id].snap_to(c.pos)
+			actors[c.soldier.id].snap_to(c.pos, Vector2(-signf(c.pos.x), 0.0))   # facing down the field
 	cam.snap()
+	if _pilot != null: (_pilot as PilotMode).new_round()
 
 
 func _cam_soldiers() -> Array:
@@ -1279,6 +1281,8 @@ func _declutter_plates() -> void:
 ## The hud asks before it opens an intermission card (and the final handler before the victory screen): when replays are
 ## on, the card waits until the replay (if the round / game had a play worth showing) is over.
 func _gate(open_cb: Callable) -> bool:
+	if _pilot != null and (_pilot as PilotMode).gate_card(open_cb):
+		return true   # he plays: his side's celebration first, then the card
 	if not replay_enabled or _instant_final:
 		return false
 	_gate_cb = open_cb
