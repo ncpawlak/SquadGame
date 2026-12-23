@@ -249,6 +249,26 @@ func refill() -> void:
 	ammo_changed.emit(ammo, reserve)
 
 
+## A fresh start (a new game or round): any reload is dropped, the trigger let go, the kick settled and the rifle full.
+func reset_state() -> void:
+	reloading = false
+	reload_left = 0.0
+	reload_total = 0.0
+	sweet_spot = Vector2(-1.0, -1.0)
+	trigger_held = false
+	_trigger_released = true
+	_burst_left = 0
+	_cooldown = 0.0
+	recoil = Vector2.ZERO
+	bloom = 0.0
+	flinch = Vector2.ZERO
+	shake_offset = Vector2.ZERO
+	suppression = 0.0
+	fresh = true
+	follow_up = false
+	refill()
+
+
 # ---------------------------------------------------------------- state
 
 func mag_size() -> int:

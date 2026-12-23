@@ -113,7 +113,7 @@ const PALM_DROP := 0.025
 ## The shoulder pocket the butt sits in while aiming, from the right shoulder joint along the chest's
 ## (right, up, forward) axes, in metres.
 const POCKET := Vector3(-0.05, -0.02, 0.09)
-## Clips that carry the rifle in the right hand only, the arms left to the clip (the rest hold it with both), and those that shoulder it.
+## Clips that carry the rifle in the right hand only (and sprint_*: the left arm pumps), and those that shoulder it.
 const ONE_HAND_CLIPS := [&"reload", &"reload_crouched", &"victory", &"rack_pickup"]
 const AIM_CLIPS := [&"idle_aiming", &"crouch_aiming"]
 ## Clips with empty hands (the rifle is not drawn while they play in tools/outfit_lab.gd).
@@ -707,7 +707,7 @@ func _choose() -> StringName:
 		CELEBRATE:
 			return &"victory"
 		HIT:
-			return CombatReactions.hit_clip(_prev_state, _head_hit)
+			return CombatReactions.hit_clip(CROUCH if _crouched else _prev_state, _head_hit)   # a crouched reload stays down
 		DEATH:
 			return _death_clip
 	return &"idle_aiming" if _firing else &"idle"
@@ -936,7 +936,7 @@ func kick() -> void:
 
 
 func begin_death(shot_local: Vector2, headshot: bool, ragdoll := false, region := &"") -> void:
-	var was := _prev_state if _state == HIT else _state
+	var was := CROUCH if _crouched else (_prev_state if _state == HIT else _state)
 	var mirror := _anim.has_animation(CombatReactions.DEATH_LEFT)
 	_death_clip = CombatReactions.death_clip(shot_local, headshot, was == CROUCH, was in [RUN, SPRINT], region, mirror)
 	_death_turn = CombatReactions.death_turn(shot_local, mirror)
@@ -986,7 +986,7 @@ func advance(delta: float) -> void:
 
 ## The two-hand (0 = right hand only) and shoulder (1 = butt in the pocket) weights the current clip asks of the rig.
 func rig_targets() -> Vector2:
-	var two := 0.0 if _clip in ONE_HAND_CLIPS or String(_clip).contains("death_") else 1.0
+	var two := 0.0 if _clip in ONE_HAND_CLIPS or String(_clip).contains("death_") or String(_clip).begins_with("sprint_") else 1.0
 	return Vector2(two, 1.0 if _clip in AIM_CLIPS else 0.0)
 
 

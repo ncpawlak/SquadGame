@@ -239,6 +239,11 @@ func set_weapon_overrides(o: Dictionary) -> void:
 		weapon.refill()
 
 
+## SPRINT_TO_FIRE for a soldier of normalised Agility `agility` (0..1): the player's, and PLAY's AI soldiers' (SoldierActor).
+static func fire_delay(agility: float) -> float:
+	return SPRINT_TO_FIRE * lerpf(1.4, 0.6, agility)
+
+
 ## Puts him at `at` facing `p_yaw` (radians, forward -Z) and stopped.
 func spawn(at: Vector3, p_yaw: float) -> void:
 	position = at
@@ -246,6 +251,21 @@ func spawn(at: Vector3, p_yaw: float) -> void:
 	velocity = Vector3.ZERO
 	if actor != null:
 		actor.snap_to(Vector2(at.x, at.z))
+
+
+## A new game or round: at `at` facing `p_yaw` (the field), standing, not sprinting, sliding or aiming down the sights,
+## the view level and the rifle fresh (FpsWeapon.reset_state: no reload carried over).
+func reset_round(at: Vector3, p_yaw: float) -> void:
+	spawn(at, p_yaw)
+	pitch = -0.08
+	ads = 0.0
+	speed = 0.0
+	sprinting = false
+	kneeling = false
+	hold_kneel = false
+	_slide = {}
+	_sprint_end = -INF
+	weapon.reset_state()
 
 
 ## Turns him and his view to `p_yaw`.
@@ -490,7 +510,7 @@ func step(delta: float, can_move := true) -> void:
 	weapon.crouched = kneeling
 	weapon.airborne = false
 	weapon.fatigue = fatigue
-	weapon.set_trigger(hands and bool(input.get("fire", false)) and not sprinting and _clock - _sprint_end >= SPRINT_TO_FIRE * lerpf(1.4, 0.6, FpsRatings.norm(stats, Stats.AGILITY)))
+	weapon.set_trigger(hands and bool(input.get("fire", false)) and not sprinting and _clock - _sprint_end >= fire_delay(FpsRatings.norm(stats, Stats.AGILITY)))
 	if hands and reload_enabled and input.get("reload", false):
 		if weapon.reloading:
 			weapon.reload_tap()

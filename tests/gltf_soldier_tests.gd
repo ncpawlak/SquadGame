@@ -264,6 +264,7 @@ func _run() -> void:
 	m.advance(GltfSoldierModel.GAIT_HOLD)
 	m.set_state(SoldierModel.SPRINT, false, 10.0, 0.1)
 	_check(m.current_clip() == &"sprint_forward" and ap.speed_scale > slow, "sprint forward, faster playback (%.2f -> %.2f)" % [slow, ap.speed_scale])
+	_check(m.rig_targets().x == 0.0, "sprinting, the left hand leaves the foregrip (the arm pumps, not IK'd into his chest)")
 	var nat := [2.55, 6.38, 9.56]
 	_check(GltfSoldierModel.gait_for(4.2, nat, "walk") == "walk" and GltfSoldierModel.gait_for(4.2, nat, "run") == "run", "gait switch has hysteresis")
 	_check(GltfSoldierModel.gait_for(3.0, nat, "sprint") == "walk", "gait drops straight to walk when slow")
@@ -272,6 +273,10 @@ func _run() -> void:
 	_check(drop[-1] == &"crouch_aiming", "engaged crouch aims (%s)" % [drop])
 	m.set_state(SoldierModel.HIT, false, 0.0, 0.05)
 	_check(m.current_clip() == &"hit_crouched" and ap.speed_scale >= 1.0, "hit while crouched")
+	m.set_hint({"move": Vector2.ZERO, "crouched": true})
+	m.set_state(SoldierModel.RELOAD, false, 0.0, 0.05)
+	m.set_state(SoldierModel.HIT, false, 0.0, 0.05)
+	_check(m.current_clip() == &"hit_crouched", "hit in a crouched reload stays down (%s)" % m.current_clip())
 	for st in [SoldierModel.IDLE, SoldierModel.AIM, SoldierModel.PEEK, SoldierModel.RELOAD, SoldierModel.CELEBRATE, SoldierModel.WALK]:
 		m.set_state(st, false, 0.5, 0.1)
 		_check(ap.has_animation(m.current_clip()) and ap.current_animation == m.current_clip(), "%s plays %s" % [st, m.current_clip()])

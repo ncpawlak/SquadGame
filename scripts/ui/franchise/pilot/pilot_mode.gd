@@ -24,6 +24,8 @@ const LAYER_WORLD := PilotBody.LAYER_WORLD
 const LAYER_SOLDIERS := PilotBody.LAYER_SOLDIERS
 ## Body more than this far from his Combatant at a frame: the engine moved him (respawn, new round), follow it.
 const TELEPORT_M := 6.0
+## A game-break card's Continue is dead this long (s) after it opens, and until fire / accept are let go (gate_card).
+const CARD_ARM_S := 0.6
 ## Sideways speed (m/s) that counts as a strafe for the AI's dice (his Agility dodge).
 const STRAFE_SPEED := 1.2
 ## Pad aim assist reach (m) and half-width of the slowed zone around an enemy (m, at his range).
@@ -335,6 +337,7 @@ func release(for_good := true) -> void:
 		if viewer._return_btn != null:
 			viewer._return_btn.visible = false
 	pilot.detach()
+	viewer.hud.card.arm_s = 0.0
 	for id: int in viewer.actors:
 		(viewer.actors[id] as SoldierActor).external_fire = false
 	var a: SoldierActor = viewer.actors.get(pilot.soldier_id)
@@ -425,6 +428,27 @@ func _card_mouse() -> void:
 	elif not viewer._hold and _freed_at_card:
 		_freed_at_card = false
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+## The viewer's card gate at a game break (MatchViewer3D._gate): his side's celebration plays out first (CELEBRATE_S),
+## then the card opens, its Continue armed only once the fire / accept he may still be holding is let go
+## (BroadcastCard.arm_s). Play waits for him to press it.
+func gate_card(open_cb: Callable) -> bool:
+	if viewer.engine.finished:
+		return false
+	viewer.hud.card.arm_s = CARD_ARM_S
+	get_tree().create_timer(MatchViewer3D.CELEBRATE_S).timeout.connect(open_cb)   # the HUD's: opens even if he hands over
+	return true
+
+
+## A new game or round (the viewer, at game_start / round_start, after snapping everyone to the spawns): he is at his
+## spawn facing the field, standing, his rifle fresh: a reload from the last game is not carried into this one.
+func new_round() -> void:
+	var c := pilot.combatant()
+	if c == null:
+		return
+	body.reset_round(Vector3(c.pos.x, 0.0, c.pos.y), atan2(signf(c.pos.x), 0.0))   # down the field, at the other end
+	_prev_hp = c.hp
 
 
 ## Pad aim assist (PilotInput slows the stick here): a living enemy within about a body's width of the crosshair.

@@ -59,6 +59,9 @@ const USE_GLTF := true
 ## and flash origin), the nameplate height and the shot target height all scale together.
 const BODY_SCALE := 1.25
 const CHEST := 1.15 * BODY_SCALE
+## The player's rules for an AI soldier's live rounds (PilotFire, see aim_shot / can_fire): a round he fires squares him up
+## to its point at once and keeps his body and rifle on it SHOT_HOLD s.
+const SHOT_HOLD := 0.6
 
 var callsign := "":
 	set(v):
@@ -158,6 +161,9 @@ var _aim_at: Variant = null       # engaged: where the rifle points, whatever th
 var _aiming := false              # facing the aim point this frame (false: facing travel)
 var _fleeing := false             # engaged but running away fast with no shot to take: turned to his travel
 var _since_shot := 9.0
+var _since_sprint := 9.0          # seconds since he last played the sprint (the player's sprint-to-fire delay)
+var _shot_point := Vector3.INF    # the point his last live round went at (aim_shot), held _shot_left s
+var _shot_left := 0.0
 var _kick: GPUParticles3D
 var _kick_kind: StringName = &""
 var _label: Label3D
@@ -349,11 +355,15 @@ func _flinch(region: StringName, dir: Vector3, bone: String, big: bool) -> void:
 
 
 ## Teleport (spawn, round reset) without interpolating.
-func snap_to(p: Vector2) -> void:
+func snap_to(p: Vector2, facing := Vector2.ZERO) -> void:
 	_from = Vector3(p.x, 0, p.y)
 	_to = _from
 	position = _from
 	_elapsed = tick_seconds
+	_shot_left = 0.0
+	if facing.length_squared() > 0.01:   # a new round: on his spawn facing the field
+		_yaw = atan2(-facing.x, -facing.y)
+		rotation.y = _yaw
 
 
 ## Driven playback (the replay): the model's clips only advance in _process(delta), on the caller's clock.
@@ -487,9 +497,11 @@ func _process(delta: float) -> void:
 	_spawn_left = maxf(_spawn_left - delta, 0.0)
 	var firing := _alive and bool(_snap.get("firing", false)) and t < 1.0
 	_since_shot = 0.0 if firing else _since_shot + delta
+	_shot_left = maxf(_shot_left - delta, 0.0) if _alive else 0.0
 	var sight: Variant = _sight()
 	_update_aiming(sight)
 	state = _resolve_state()
+	_since_sprint = 0.0 if state == SoldierModel.SPRINT else _since_sprint + delta
 	_face(delta, moved, sight)
 	var blend := 0.08 if state == SoldierModel.HIT else (0.12 if state == SoldierModel.DEATH else 0.2)
 	if _settle:
@@ -644,6 +656,10 @@ func _hint(sight: Variant) -> Dictionary:
 		h["aim"] = b.inverse() * chest
 	h["pitch"] = float(_snap.get("aim_pitch", 0.0)) if _alive else 0.0
 	var ap: Variant = _snap.get("aim_point", Vector3.INF)
+	if not _snap.has("aim_point") and sight != null and _alive and _aiming:   # AI: rifle on his shot, else the chest
+		ap = _shot_point if _shot_left > 0.0 else Vector3((sight as Vector3).x, CHEST, (sight as Vector3).z)
+		var to: Vector3 = ap - (position + Vector3(0, CHEST, 0))
+		h["pitch"] = atan2(to.y, Vector2(to.x, to.z).length())
 	h["aim_point"] = ap if ap is Vector3 and _alive and _aiming else Vector3.INF
 	return h
 
@@ -667,6 +683,8 @@ func _look(sight: Variant) -> float:
 func _sight() -> Variant:
 	if not _alive:
 		return null
+	if _shot_left > 0.0:
+		return _shot_point
 	if _aim_at != null:
 		return _aim_at
 	var posture: StringName = _snap.get("posture", &"advancing")
@@ -680,6 +698,10 @@ func _sight() -> Variant:
 ## with no shot to take (then he turns and runs); the moment he fires again he turns back and shoots.
 func _update_aiming(sight: Variant) -> void:
 	_aiming = false
+	if _shot_left > 0.0 and _alive:   # a live round just went: he faces it, rifle up, whatever his legs do
+		_fleeing = false
+		_aiming = true
+		return
 	if sight == null or bool(_snap.get("sprinting", false)):
 		_fleeing = false
 		return
@@ -721,6 +743,27 @@ func _face(delta: float, moved: Vector3, sight: Variant) -> void:
 		var want := atan2(-dir.x, -dir.z)
 		_yaw = want if _settle else lerp_angle(_yaw, want, 1.0 - exp(-10.0 * delta))
 	rotation.y = _yaw
+
+
+## Live fire (PilotFire), the player's rule: no round while he sprints, nor within PilotBody.fire_delay of a sprint's end.
+## `agility` is his normalised Agility (0..1).
+func can_fire(agility := 0.5) -> bool:
+	return _alive and state != SoldierModel.SPRINT and _since_sprint >= PilotBody.fire_delay(agility)
+
+
+## Live fire (PilotFire): he looses (or, `snap` false, is about to loose) a round at world point `at`. Like the player, his
+## rifle points where he shoots: he squares up to it at once (`snap`) and his rifle is turned onto it for SHOT_HOLD s.
+func aim_shot(at: Vector3, snap := true) -> void:
+	if not _alive:
+		return
+	_shot_point = at
+	_shot_left = SHOT_HOLD
+	_fleeing = false
+	_aiming = true
+	var to := at - position
+	if snap and Vector2(to.x, to.z).length() > 0.3:
+		_yaw = atan2(-to.x, -to.z)
+		rotation.y = _yaw
 
 func _do_fire(delta: float, firing: bool) -> void:
 	if not firing or external_fire:
