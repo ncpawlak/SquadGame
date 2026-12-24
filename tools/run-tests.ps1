@@ -5,6 +5,7 @@
   ./tools/run-tests.ps1 -Fast                 # everything except the slow group
   ./tools/run-tests.ps1 -Group sim,fps -Quick # tagged tests only, run_tests in quick mode
   ./tools/run-tests.ps1 -Name save_tests,ledger_tests
+  ./tools/run-tests.ps1 -Fast -Anim3d         # also run the 3D animation QA when no 3D file changed
 .NOTES
   Exit code 0 only if every selected test PASSes. Output per test: results/<timestamp>/<test>.log, plus results/<timestamp>/summary.json
   (and results/latest.json). Groups come from tests/manifest.json.
@@ -20,6 +21,7 @@ param(
     [int]$TimeoutSec = 0,           # per-test timeout; 0 = the manifest's value (default 600 s)
     [switch]$SkipImport,            # don't run --headless --import first
     [string]$ResultsDir = "results",
+    [switch]$Anim3d,                # run tests tagged anim3d even if no 3D / animation / movement file changed
     [switch]$List                   # print what would run and exit
 )
 $ErrorActionPreference = "Stop"
@@ -70,6 +72,16 @@ if ($unlisted) { Write-Warning ("Not listed in the README Tests section: " + ($u
 if ($Fast) { $tests = $tests | Where-Object { $_.Tags -notcontains "slow" } }
 if ($Group.Count) { $tests = $tests | Where-Object { $t = $_; @($Group | Where-Object { $t.Tags -contains $_ }).Count -gt 0 } }
 if ($Name.Count) { $tests = $tests | Where-Object { $Name -contains $_.Name } }
+# The 3D animation QA only runs when the change touches 3D / animation / movement / combat paths (tools/anim_qa_paths.json),
+# or when asked for by -Anim3d, -Group anim3d or -Name.
+if (-not $Anim3d -and $Group -notcontains "anim3d" -and @($tests | Where-Object { $_.Tags -contains "anim3d" -and $Name -notcontains $_.Name }).Count) {
+    $hits = @(& (Join-Path $PSScriptRoot "anim_qa/changed.ps1"))
+    if ($hits.Count) { Write-Host ("3D animation QA on: {0} changed 3D/animation path(s), e.g. {1}" -f $hits.Count, $hits[0]) }
+    else {
+        Write-Host "3D animation QA skipped: no 3D/animation/movement file changed (-Anim3d to force)."
+        $tests = $tests | Where-Object { $_.Tags -notcontains "anim3d" -or $Name -contains $_.Name }
+    }
+}
 $tests = @($tests | Sort-Object @{ Expression = { $_.Timeout }; Descending = $true }, Name)   # longest first so slow ones overlap the rest
 if ($tests.Count -eq 0) { throw "No tests selected." }
 if ($List) { $tests | ForEach-Object { "{0,-28} {1}" -f $_.Name, ($_.Tags -join ",") }; return }

@@ -1,0 +1,23 @@
+{
+  "_comment": "Paths whose changes need the 3D animation / movement QA (tools/anim-qa.ps1, tests tagged anim3d). Globs are git paths: * stays within a folder, ** crosses folders. Work that touches none of these (franchise UI, sim, data, docs) skips it.",
+  "paths": [
+    "scripts/combat/**",
+    "scripts/ui/franchise/chars/**",
+    "scripts/ui/franchise/pilot/**",
+    "scripts/ui/franchise/arena3d/**",
+    "scripts/ui/franchise/cam/**",
+    "scripts/ui/franchise/replay/**",
+    "scripts/ui/franchise/match_viewer_3d.gd",
+    "scripts/fps/core/**",
+    "assets/characters/**",
+    "assets/weapons/**",
+    "tools/build_mixamo_soldier.gd",
+    "tools/combat_clips.json",
+    "tools/combine_clips.json",
+    "tools/anim_qa/**",
+    "tools/anim_qa_paths.json",
+    "tools/anim-qa.ps1",
+    "tests/anim_qa_tests.gd",
+    "tests/baselines/anim_qa_baseline.json"
+  ]
+}
