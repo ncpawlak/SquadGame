@@ -1,0 +1,1589 @@
+{
+  "about": "Known animation QA findings (tools/anim_qa). A finding listed here does not fail tests/anim_qa_tests.gd; anything new, or a known one more than 1.5x worse, does. Regenerate with tools/anim-qa.ps1 -UpdateBaseline and write a note for each new entry.",
+  "known": {
+    "ai/aim!death_head|pop|death_front_headshot": {
+      "note": "death clip entry: 0.12 s crossfade on a sped-up or very different first pose.",
+      "severity": 2.17
+    },
+    "ai/aim!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 3.42
+    },
+    "ai/aim!hit|pop|hit_standing": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 1.1
+    },
+    "ai/aim>celebrate|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/aim>crouch_walk|pop|crouch_walk_forward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 3.01
+    },
+    "ai/aim>crouch|limb_in_torso|LeftElbow": {
+      "note": "stand_to_crouch first frame: left elbow tucked into the chest for a frame.",
+      "severity": 2.33
+    },
+    "ai/aim>reload_crouched|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 3.98
+    },
+    "ai/aim>reload|pop|reload": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.17
+    },
+    "ai/aim>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.13
+    },
+    "ai/celebrate!death_head|pop|death_front_headshot": {
+      "note": "death clip entry: 0.12 s crossfade on a sped-up or very different first pose.",
+      "severity": 2.92
+    },
+    "ai/celebrate!death_head|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/celebrate!death|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/celebrate!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 15.6
+    },
+    "ai/celebrate!headshot|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/celebrate!hit|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/celebrate>aim|pop|idle": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.32
+    },
+    "ai/celebrate>aim|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/celebrate>crouch_walk|pop|crouch_walk_forward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 3.03
+    },
+    "ai/celebrate>crouch_walk|pop|idle": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.32
+    },
+    "ai/celebrate>crouch_walk|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/celebrate>crouch|pop|idle": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.32
+    },
+    "ai/celebrate>crouch|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/celebrate>fire|pop|idle": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.32
+    },
+    "ai/celebrate>fire|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/celebrate>idle|pop|idle": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.32
+    },
+    "ai/celebrate>idle|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/celebrate>peek|pop|idle": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.32
+    },
+    "ai/celebrate>peek|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/celebrate>reload_crouched|pop|idle": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.32
+    },
+    "ai/celebrate>reload_crouched|pop|reload_crouched": {
+      "note": "whole body jumps entering or leaving reload: reload rate > 1 shortens the crossfade (same as hit clips). Follow-up.",
+      "severity": 3.52
+    },
+    "ai/celebrate>reload_crouched|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/celebrate>reload|pop|idle": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.32
+    },
+    "ai/celebrate>reload|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/celebrate>run|pop|idle": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.32
+    },
+    "ai/celebrate>run|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/celebrate>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.13
+    },
+    "ai/celebrate>sprint|pop|idle": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.32
+    },
+    "ai/celebrate>sprint|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/celebrate>walk_aim|pop|idle": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.32
+    },
+    "ai/celebrate>walk_aim|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/celebrate>walk|pop|idle": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.32
+    },
+    "ai/celebrate>walk|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/crouch!death_head|pop|death_crouch_headshot": {
+      "note": "death clip entry: 0.12 s crossfade on a sped-up or very different first pose.",
+      "severity": 1.42
+    },
+    "ai/crouch!death|pop|death_crouch_back": {
+      "note": "death clip entry: 0.12 s crossfade on a sped-up or very different first pose.",
+      "severity": 3.1
+    },
+    "ai/crouch!headshot|pop|hit_crouched": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 11.0
+    },
+    "ai/crouch!hit|pop|hit_crouched": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 11.0
+    },
+    "ai/crouch>celebrate|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/crouch>celebrate|stance_crouched_hips_high|Hips": {
+      "note": "AI: _crouched stays true while the standing victory clip plays (stance flag stale at celebrate).",
+      "severity": 3.39
+    },
+    "ai/crouch>crouch_walk|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.34
+    },
+    "ai/crouch>reload_crouched|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.59
+    },
+    "ai/crouch>reload|pop|reload": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.18
+    },
+    "ai/crouch>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.13
+    },
+    "ai/crouch>walk_aim|pop|walk_right": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 3.31
+    },
+    "ai/crouch>walk|pop|walk_forward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 4.1
+    },
+    "ai/crouch_walk!death_head|pop|death_crouch_headshot": {
+      "note": "death clip entry: 0.12 s crossfade on a sped-up or very different first pose.",
+      "severity": 1.42
+    },
+    "ai/crouch_walk!death|pop|death_crouch_back": {
+      "note": "death clip entry: 0.12 s crossfade on a sped-up or very different first pose.",
+      "severity": 3.1
+    },
+    "ai/crouch_walk!headshot|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.52
+    },
+    "ai/crouch_walk!headshot|pop|hit_crouched": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 9.62
+    },
+    "ai/crouch_walk!hit|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.71
+    },
+    "ai/crouch_walk!hit|pop|hit_crouched": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 7.26
+    },
+    "ai/crouch_walk>celebrate|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/crouch_walk>crouch|below_ground|LeftToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.75
+    },
+    "ai/crouch_walk>crouch|below_ground|RightFoot": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 2.13
+    },
+    "ai/crouch_walk>crouch|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 5.03
+    },
+    "ai/crouch_walk>reload_crouched|below_ground|LeftToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.73
+    },
+    "ai/crouch_walk>reload_crouched|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 2.88
+    },
+    "ai/crouch_walk>reload|pop|reload": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.01
+    },
+    "ai/crouch_walk>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.33
+    },
+    "ai/fire!death_head|pop|death_front_headshot": {
+      "note": "death clip entry: 0.12 s crossfade on a sped-up or very different first pose.",
+      "severity": 2.17
+    },
+    "ai/fire!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 3.42
+    },
+    "ai/fire>celebrate|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/fire>crouch_walk|pop|crouch_walk_forward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 3.01
+    },
+    "ai/fire>crouch|limb_in_torso|LeftElbow": {
+      "note": "stand_to_crouch first frame: left elbow tucked into the chest for a frame.",
+      "severity": 2.33
+    },
+    "ai/fire>reload_crouched|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 3.98
+    },
+    "ai/fire>reload|pop|reload": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.17
+    },
+    "ai/fire>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.13
+    },
+    "ai/idle!death_head|pop|death_front_headshot": {
+      "note": "death clip entry: 0.12 s crossfade on a sped-up or very different first pose.",
+      "severity": 1.83
+    },
+    "ai/idle!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 9.08
+    },
+    "ai/idle>celebrate|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/idle>crouch_walk|pop|crouch_walk_forward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 3.05
+    },
+    "ai/idle>reload_crouched|pop|reload_crouched": {
+      "note": "whole body jumps entering or leaving reload: reload rate > 1 shortens the crossfade (same as hit clips). Follow-up.",
+      "severity": 3.47
+    },
+    "ai/idle>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.13
+    },
+    "ai/live_fire_retreat|pop|walk_backward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 1.43
+    },
+    "ai/live_fire_sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.94
+    },
+    "ai/peek!death_head|pop|death_front_headshot": {
+      "note": "death clip entry: 0.12 s crossfade on a sped-up or very different first pose.",
+      "severity": 2.17
+    },
+    "ai/peek!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 3.42
+    },
+    "ai/peek!hit|pop|hit_standing": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 1.1
+    },
+    "ai/peek>celebrate|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/peek>crouch_walk|pop|crouch_walk_forward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 3.01
+    },
+    "ai/peek>crouch|limb_in_torso|LeftElbow": {
+      "note": "stand_to_crouch first frame: left elbow tucked into the chest for a frame.",
+      "severity": 2.33
+    },
+    "ai/peek>reload_crouched|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 3.98
+    },
+    "ai/peek>reload|pop|reload": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.17
+    },
+    "ai/peek>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.13
+    },
+    "ai/reload!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 6.25
+    },
+    "ai/reload>celebrate|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/reload>crouch_walk|pop|crouch_walk_forward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 3.03
+    },
+    "ai/reload>crouch|pop|stand_to_crouch": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.37
+    },
+    "ai/reload>reload_crouched|pop|reload_crouched": {
+      "note": "whole body jumps entering or leaving reload: reload rate > 1 shortens the crossfade (same as hit clips). Follow-up.",
+      "severity": 2.42
+    },
+    "ai/reload>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.13
+    },
+    "ai/reload_crouched!death_head|pop|death_crouch_headshot": {
+      "note": "death clip entry: 0.12 s crossfade on a sped-up or very different first pose.",
+      "severity": 1.42
+    },
+    "ai/reload_crouched!death_head|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.14
+    },
+    "ai/reload_crouched!death|pop|death_crouch_back": {
+      "note": "death clip entry: 0.12 s crossfade on a sped-up or very different first pose.",
+      "severity": 3.1
+    },
+    "ai/reload_crouched!death|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.14
+    },
+    "ai/reload_crouched!headshot|pop|hit_crouched": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 2.29
+    },
+    "ai/reload_crouched!headshot|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.14
+    },
+    "ai/reload_crouched!hit|pop|hit_crouched": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 2.01
+    },
+    "ai/reload_crouched!hit|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.14
+    },
+    "ai/reload_crouched>aim|pop|crouch_to_stand": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.75
+    },
+    "ai/reload_crouched>aim|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.14
+    },
+    "ai/reload_crouched>celebrate|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.14
+    },
+    "ai/reload_crouched>celebrate|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/reload_crouched>celebrate|stance_crouched_hips_high|Hips": {
+      "note": "AI: _crouched stays true while the standing victory clip plays (stance flag stale at celebrate).",
+      "severity": 3.39
+    },
+    "ai/reload_crouched>crouch_walk|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.55
+    },
+    "ai/reload_crouched>crouch_walk|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.14
+    },
+    "ai/reload_crouched>crouch|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.14
+    },
+    "ai/reload_crouched>fire|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.14
+    },
+    "ai/reload_crouched>idle|pop|crouch_to_stand": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.35
+    },
+    "ai/reload_crouched>idle|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.14
+    },
+    "ai/reload_crouched>peek|pop|crouch_to_stand": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.75
+    },
+    "ai/reload_crouched>peek|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.14
+    },
+    "ai/reload_crouched>reload|below_ground|LeftToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.03
+    },
+    "ai/reload_crouched>reload|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.14
+    },
+    "ai/reload_crouched>run|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.14
+    },
+    "ai/reload_crouched>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.13
+    },
+    "ai/reload_crouched>sprint|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.14
+    },
+    "ai/reload_crouched>walk_aim|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.14
+    },
+    "ai/reload_crouched>walk|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.14
+    },
+    "ai/run!death_head|pop|death_front_headshot": {
+      "note": "death clip entry: 0.12 s crossfade on a sped-up or very different first pose.",
+      "severity": 1.6
+    },
+    "ai/run!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 4.55
+    },
+    "ai/run!hit|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.41
+    },
+    "ai/run!hit|limb_in_torso|LeftElbow": {
+      "note": "hit_walking: left elbow pulled into the chest during the flinch.",
+      "severity": 1.32
+    },
+    "ai/run!hit|pop|hit_walking": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 2.3
+    },
+    "ai/run>celebrate|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/run>crouch_walk|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 4.34
+    },
+    "ai/run>fire|pop|idle_aiming": {
+      "note": "arm jump at a switch (hands / elbows): the rifle IK re-targets in one frame. Check the frame sheet.",
+      "severity": 1.67
+    },
+    "ai/run>reload|pop|reload": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.29
+    },
+    "ai/run>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.3
+    },
+    "ai/run>sprint|pop|sprint_forward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 1.38
+    },
+    "ai/sprint!headshot|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.16
+    },
+    "ai/sprint!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 1.41
+    },
+    "ai/sprint!headshot|pop|sprint_forward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 1.74
+    },
+    "ai/sprint!hit|pop|hit_sprinting": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 1.37
+    },
+    "ai/sprint!hit|pop|sprint_forward": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.2
+    },
+    "ai/sprint>aim|pop|idle_aiming": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 1.15
+    },
+    "ai/sprint>aim|pop|run_forward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 2.26
+    },
+    "ai/sprint>celebrate|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/sprint>fire|pop|idle_aiming": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 1.15
+    },
+    "ai/sprint>fire|pop|run_forward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 2.26
+    },
+    "ai/sprint>idle|pop|idle": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 1.09
+    },
+    "ai/sprint>idle|pop|run_forward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 2.26
+    },
+    "ai/sprint>reload_crouched|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.12
+    },
+    "ai/walk!headshot|below_ground|LeftToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.31
+    },
+    "ai/walk!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 6.22
+    },
+    "ai/walk!hit|limb_in_torso|LeftElbow": {
+      "note": "hit_walking: left elbow pulled into the chest during the flinch.",
+      "severity": 1.32
+    },
+    "ai/walk!hit|pop|hit_walking": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 2.19
+    },
+    "ai/walk>celebrate|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/walk>crouch|below_ground|LeftToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 2.38
+    },
+    "ai/walk>crouch|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 3.14
+    },
+    "ai/walk>fire|pop|idle_aiming": {
+      "note": "arm jump at a switch (hands / elbows): the rifle IK re-targets in one frame. Check the frame sheet.",
+      "severity": 1.12
+    },
+    "ai/walk>reload_crouched|below_ground|LeftToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.68
+    },
+    "ai/walk>reload_crouched|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.83
+    },
+    "ai/walk>reload|pop|reload": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.74
+    },
+    "ai/walk>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.15
+    },
+    "ai/walk_aim!death_head|pop|death_front_headshot": {
+      "note": "death clip entry: 0.12 s crossfade on a sped-up or very different first pose.",
+      "severity": 2.04
+    },
+    "ai/walk_aim!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 4.78
+    },
+    "ai/walk_aim!hit|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.7
+    },
+    "ai/walk_aim!hit|limb_in_torso|LeftElbow": {
+      "note": "hit_walking: left elbow pulled into the chest during the flinch.",
+      "severity": 1.37
+    },
+    "ai/walk_aim!hit|pop|hit_walking": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 2.31
+    },
+    "ai/walk_aim>celebrate|pop|victory": {
+      "note": "victory clip: fast arm swing in the clip itself (one-frame arm move); low priority.",
+      "severity": 2.44
+    },
+    "ai/walk_aim>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.88
+    },
+    "player/ads!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 3.37
+    },
+    "player/ads!hit|pop|hit_standing": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 1.22
+    },
+    "player/ads>kneel_walk|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.26
+    },
+    "player/ads>kneel_walk|pop|crouch_walk_forward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 1.39
+    },
+    "player/ads>kneel|limb_in_torso|LeftElbow": {
+      "note": "stand_to_crouch first frame: left elbow tucked into the chest for a frame.",
+      "severity": 2.41
+    },
+    "player/ads>reload_kneel|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.09
+    },
+    "player/ads>reload_kneel|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.99
+    },
+    "player/ads>reload|pop|reload": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.17
+    },
+    "player/ads>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.24
+    },
+    "player/ads>walk_fire|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.95
+    },
+    "player/backpedal!headshot|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.11
+    },
+    "player/backpedal!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 4.74
+    },
+    "player/backpedal!hit|limb_in_torso|LeftElbow": {
+      "note": "hit_walking: left elbow pulled into the chest during the flinch.",
+      "severity": 1.19
+    },
+    "player/backpedal!hit|pop|hit_walking": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 1.9
+    },
+    "player/backpedal!hit|pop|run_backward": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.77
+    },
+    "player/backpedal>kneel_walk|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.5
+    },
+    "player/backpedal>kneel|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 2.1
+    },
+    "player/backpedal>reload|pop|reload": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.19
+    },
+    "player/backpedal>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 8.49
+    },
+    "player/backpedal>walk_fire|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.93
+    },
+    "player/backpedal>walk|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.8
+    },
+    "player/fire!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 3.35
+    },
+    "player/fire!headshot|pop|idle_aiming": {
+      "note": "arm jump at a switch (hands / elbows): the rifle IK re-targets in one frame. Check the frame sheet.",
+      "severity": 1.31
+    },
+    "player/fire!headshot|rifle_off_target|rifle": {
+      "note": "rifle swings off the shot line: hit reaction / gait switch while firing (the aim layer does not hold the barrel on target).",
+      "severity": 3.38
+    },
+    "player/fire!hit|pop|hit_standing": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 1.13
+    },
+    "player/fire!hit|pop|idle_aiming": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.14
+    },
+    "player/fire!hit|rifle_off_target|rifle": {
+      "note": "rifle swings off the shot line: hit reaction / gait switch while firing (the aim layer does not hold the barrel on target).",
+      "severity": 1.65
+    },
+    "player/fire>kneel_walk|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.26
+    },
+    "player/fire>reload_kneel|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.09
+    },
+    "player/fire>reload_kneel|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.99
+    },
+    "player/fire>reload|pop|reload": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.16
+    },
+    "player/fire>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.24
+    },
+    "player/fire>walk_fire|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.02
+    },
+    "player/idle!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 3.35
+    },
+    "player/idle!hit|pop|hit_standing": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 1.22
+    },
+    "player/idle>kneel_walk|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.26
+    },
+    "player/idle>kneel_walk|pop|crouch_walk_forward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 1.38
+    },
+    "player/idle>kneel|limb_in_torso|LeftElbow": {
+      "note": "stand_to_crouch first frame: left elbow tucked into the chest for a frame.",
+      "severity": 2.41
+    },
+    "player/idle>reload_kneel|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.09
+    },
+    "player/idle>reload_kneel|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.99
+    },
+    "player/idle>reload|pop|reload": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.16
+    },
+    "player/idle>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.24
+    },
+    "player/idle>walk_fire|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.95
+    },
+    "player/kneel!death|pop|death_crouch_back": {
+      "note": "death clip entry: 0.12 s crossfade on a sped-up or very different first pose.",
+      "severity": 3.1
+    },
+    "player/kneel!headshot|pop|hit_crouched": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 10.96
+    },
+    "player/kneel!hit|pop|hit_crouched": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 10.96
+    },
+    "player/kneel>backpedal|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.11
+    },
+    "player/kneel>backpedal|pop|walk_backward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 4.12
+    },
+    "player/kneel>kneel_walk|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.26
+    },
+    "player/kneel>reload_kneel|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.37
+    },
+    "player/kneel>reload|pop|reload": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.21
+    },
+    "player/kneel>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.24
+    },
+    "player/kneel>sprint|pop|walk_forward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 4.13
+    },
+    "player/kneel>strafe|pop|walk_right": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 2.42
+    },
+    "player/kneel>walk_fire|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.95
+    },
+    "player/kneel>walk|pop|run_forward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 1.15
+    },
+    "player/kneel>walk|pop|walk_forward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 4.12
+    },
+    "player/kneel_walk!death|pop|death_crouch_back": {
+      "note": "death clip entry: 0.12 s crossfade on a sped-up or very different first pose.",
+      "severity": 3.1
+    },
+    "player/kneel_walk!headshot|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.27
+    },
+    "player/kneel_walk!headshot|pop|hit_crouched": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 2.36
+    },
+    "player/kneel_walk!hit|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.27
+    },
+    "player/kneel_walk!hit|pop|hit_crouched": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 2.22
+    },
+    "player/kneel_walk>reload_kneel|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.48
+    },
+    "player/kneel_walk>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.14
+    },
+    "player/kneel_walk>walk_fire|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.43
+    },
+    "player/reload!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 6.24
+    },
+    "player/reload!hit|pop|reload": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 2.23
+    },
+    "player/reload>ads|pop|idle_aiming": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.69
+    },
+    "player/reload>backpedal|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.07
+    },
+    "player/reload>backpedal|pop|reload": {
+      "note": "whole body jumps entering or leaving reload: reload rate > 1 shortens the crossfade (same as hit clips). Follow-up.",
+      "severity": 4.04
+    },
+    "player/reload>fire|pop|idle_aiming": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.55
+    },
+    "player/reload>idle|pop|idle_aiming": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.69
+    },
+    "player/reload>kneel_walk|pop|reload_crouched": {
+      "note": "whole body jumps entering or leaving reload: reload rate > 1 shortens the crossfade (same as hit clips). Follow-up.",
+      "severity": 2.81
+    },
+    "player/reload>kneel|pop|crouch_aiming": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.29
+    },
+    "player/reload>kneel|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.1
+    },
+    "player/reload>reload_kneel|pop|crouch_aiming": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.29
+    },
+    "player/reload>reload_kneel|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.1
+    },
+    "player/reload>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 5.94
+    },
+    "player/reload>sprint|pop|reload": {
+      "note": "whole body jumps entering or leaving reload: reload rate > 1 shortens the crossfade (same as hit clips). Follow-up.",
+      "severity": 3.84
+    },
+    "player/reload>strafe|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.21
+    },
+    "player/reload>strafe|pop|reload": {
+      "note": "whole body jumps entering or leaving reload: reload rate > 1 shortens the crossfade (same as hit clips). Follow-up.",
+      "severity": 3.0
+    },
+    "player/reload>strafe|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.23
+    },
+    "player/reload>walk_fire|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.21
+    },
+    "player/reload>walk_fire|pop|reload": {
+      "note": "whole body jumps entering or leaving reload: reload rate > 1 shortens the crossfade (same as hit clips). Follow-up.",
+      "severity": 3.0
+    },
+    "player/reload>walk_fire|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.13
+    },
+    "player/reload>walk_fire|rifle_off_target|rifle": {
+      "note": "rifle swings off the shot line: hit reaction / gait switch while firing (the aim layer does not hold the barrel on target).",
+      "severity": 2.31
+    },
+    "player/reload>walk|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 5.17
+    },
+    "player/reload>walk|pop|reload": {
+      "note": "whole body jumps entering or leaving reload: reload rate > 1 shortens the crossfade (same as hit clips). Follow-up.",
+      "severity": 3.84
+    },
+    "player/reload>walk|pop|run_forward": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.69
+    },
+    "player/reload_kneel!death|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.11
+    },
+    "player/reload_kneel!death|pop|death_crouch_back": {
+      "note": "death clip entry: 0.12 s crossfade on a sped-up or very different first pose.",
+      "severity": 3.1
+    },
+    "player/reload_kneel!headshot|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.11
+    },
+    "player/reload_kneel!headshot|pop|hit_crouched": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 2.28
+    },
+    "player/reload_kneel!hit|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.11
+    },
+    "player/reload_kneel!hit|pop|hit_crouched": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 2.28
+    },
+    "player/reload_kneel!round_reset|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.11
+    },
+    "player/reload_kneel!round_reset|pop|crouch_to_stand": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.38
+    },
+    "player/reload_kneel>ads|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.11
+    },
+    "player/reload_kneel>backpedal|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.11
+    },
+    "player/reload_kneel>backpedal|pop|reload": {
+      "note": "whole body jumps entering or leaving reload: reload rate > 1 shortens the crossfade (same as hit clips). Follow-up.",
+      "severity": 4.05
+    },
+    "player/reload_kneel>fire|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.11
+    },
+    "player/reload_kneel>fire|pop|idle_aiming": {
+      "note": "arm jump at a switch (hands / elbows): the rifle IK re-targets in one frame. Check the frame sheet.",
+      "severity": 1.32
+    },
+    "player/reload_kneel>fire|rifle_off_target|rifle": {
+      "note": "rifle swings off the shot line: hit reaction / gait switch while firing (the aim layer does not hold the barrel on target).",
+      "severity": 2.97
+    },
+    "player/reload_kneel>idle|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.11
+    },
+    "player/reload_kneel>kneel_walk|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.11
+    },
+    "player/reload_kneel>kneel_walk|pop|crouch_walk_forward": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.03
+    },
+    "player/reload_kneel>kneel|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.11
+    },
+    "player/reload_kneel>kneel|pop|crouch_aiming": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.58
+    },
+    "player/reload_kneel>reload|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.11
+    },
+    "player/reload_kneel>sprint|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.11
+    },
+    "player/reload_kneel>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 5.8
+    },
+    "player/reload_kneel>sprint|pop|reload": {
+      "note": "whole body jumps entering or leaving reload: reload rate > 1 shortens the crossfade (same as hit clips). Follow-up.",
+      "severity": 4.03
+    },
+    "player/reload_kneel>strafe|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.11
+    },
+    "player/reload_kneel>strafe|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.4
+    },
+    "player/reload_kneel>strafe|pop|reload": {
+      "note": "whole body jumps entering or leaving reload: reload rate > 1 shortens the crossfade (same as hit clips). Follow-up.",
+      "severity": 2.72
+    },
+    "player/reload_kneel>walk_fire|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.11
+    },
+    "player/reload_kneel>walk_fire|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.4
+    },
+    "player/reload_kneel>walk_fire|pop|reload": {
+      "note": "whole body jumps entering or leaving reload: reload rate > 1 shortens the crossfade (same as hit clips). Follow-up.",
+      "severity": 2.72
+    },
+    "player/reload_kneel>walk_fire|rifle_off_target|rifle": {
+      "note": "rifle swings off the shot line: hit reaction / gait switch while firing (the aim layer does not hold the barrel on target).",
+      "severity": 2.47
+    },
+    "player/reload_kneel>walk|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.11
+    },
+    "player/reload_kneel>walk|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 5.34
+    },
+    "player/reload_kneel>walk|pop|reload": {
+      "note": "whole body jumps entering or leaving reload: reload rate > 1 shortens the crossfade (same as hit clips). Follow-up.",
+      "severity": 4.03
+    },
+    "player/sprint!death|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.24
+    },
+    "player/sprint!headshot|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.24
+    },
+    "player/sprint!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 2.28
+    },
+    "player/sprint!hit|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.24
+    },
+    "player/sprint!hit|pop|hit_sprinting": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 1.32
+    },
+    "player/sprint!hit|pop|sprint_forward": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.98
+    },
+    "player/sprint>ads|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.24
+    },
+    "player/sprint>ads|pop|run_forward": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 4.21
+    },
+    "player/sprint>backpedal|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.82
+    },
+    "player/sprint>backpedal|pop|run_forward": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 4.22
+    },
+    "player/sprint>fire|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.24
+    },
+    "player/sprint>fire|pop|run_forward": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.47
+    },
+    "player/sprint>fire|rifle_off_target|rifle": {
+      "note": "rifle swings off the shot line: hit reaction / gait switch while firing (the aim layer does not hold the barrel on target).",
+      "severity": 1.05
+    },
+    "player/sprint>idle|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.24
+    },
+    "player/sprint>idle|pop|run_forward": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 4.22
+    },
+    "player/sprint>kneel_walk|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.24
+    },
+    "player/sprint>kneel|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.24
+    },
+    "player/sprint>reload_kneel|below_ground|LeftToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 2.28
+    },
+    "player/sprint>reload_kneel|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 2.52
+    },
+    "player/sprint>reload_kneel|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.24
+    },
+    "player/sprint>reload|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.24
+    },
+    "player/sprint>reload|pop|reload": {
+      "note": "whole body jumps entering or leaving reload: reload rate > 1 shortens the crossfade (same as hit clips). Follow-up.",
+      "severity": 6.16
+    },
+    "player/sprint>strafe|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.24
+    },
+    "player/sprint>strafe|pop|run_forward": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 3.74
+    },
+    "player/sprint>walk_fire|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.24
+    },
+    "player/sprint>walk_fire|pop|run_forward": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 3.74
+    },
+    "player/sprint>walk_fire|pop|run_forward_right": {
+      "note": "arm jump at a switch (hands / elbows): the rifle IK re-targets in one frame. Check the frame sheet.",
+      "severity": 1.59
+    },
+    "player/sprint>walk_fire|pop|run_right": {
+      "note": "arm jump at a switch (hands / elbows): the rifle IK re-targets in one frame. Check the frame sheet.",
+      "severity": 1.7
+    },
+    "player/sprint>walk|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.24
+    },
+    "player/sprint>walk|pop|run_forward": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.34
+    },
+    "player/strafe!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 3.66
+    },
+    "player/strafe!hit|limb_in_torso|LeftElbow": {
+      "note": "hit_walking: left elbow pulled into the chest during the flinch.",
+      "severity": 1.2
+    },
+    "player/strafe!hit|pop|hit_walking": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 2.59
+    },
+    "player/strafe!hit|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.77
+    },
+    "player/strafe>backpedal|below_ground|LeftToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.32
+    },
+    "player/strafe>kneel_walk|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.3
+    },
+    "player/strafe>kneel|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.64
+    },
+    "player/strafe>reload_kneel|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 2.54
+    },
+    "player/strafe>reload_kneel|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.01
+    },
+    "player/strafe>reload|pop|reload": {
+      "note": "whole body jumps entering or leaving reload: reload rate > 1 shortens the crossfade (same as hit clips). Follow-up.",
+      "severity": 1.16
+    },
+    "player/strafe>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.88
+    },
+    "player/strafe>walk_fire|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.42
+    },
+    "player/sweep_kneel_walk_backward_right|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 4.29
+    },
+    "player/sweep_kneel_walk_backward|below_ground|LeftToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.0
+    },
+    "player/sweep_kneel_walk_forward_left|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.29
+    },
+    "player/sweep_kneel_walk_forward_left|pop|crouch_walk_forward_left": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 5.59
+    },
+    "player/sweep_kneel_walk_forward_right|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.4
+    },
+    "player/sweep_kneel_walk_forward|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.02
+    },
+    "player/sweep_sprint_backward_left|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.25
+    },
+    "player/sweep_sprint_backward_right|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.27
+    },
+    "player/sweep_sprint_backward|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.27
+    },
+    "player/sweep_sprint_forward_left|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.18
+    },
+    "player/sweep_sprint_forward_right|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.05
+    },
+    "player/sweep_sprint_forward|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.24
+    },
+    "player/sweep_sprint_left|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.15
+    },
+    "player/sweep_sprint_left|pop|sprint_forward": {
+      "note": "one-frame jump at a switch: crossfade too short for the pose change. Triage with the frame sheet.",
+      "severity": 1.12
+    },
+    "player/sweep_sprint_right|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.26
+    },
+    "player/sweep_walk_backward_right|pop|run_backward_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 6.51
+    },
+    "player/sweep_walk_forward_left|pop|run_forward_left": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 4.04
+    },
+    "player/sweep_walk_left|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.02
+    },
+    "player/walk!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 1.84
+    },
+    "player/walk!hit|limb_in_torso|LeftElbow": {
+      "note": "hit_walking: left elbow pulled into the chest during the flinch.",
+      "severity": 1.2
+    },
+    "player/walk!hit|pop|hit_walking": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 1.69
+    },
+    "player/walk!hit|pop|run_forward": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.77
+    },
+    "player/walk>backpedal|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 2.05
+    },
+    "player/walk>fire|pop|idle_aiming": {
+      "note": "arm jump at a switch (hands / elbows): the rifle IK re-targets in one frame. Check the frame sheet.",
+      "severity": 1.24
+    },
+    "player/walk>fire|pop|run_forward": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.71
+    },
+    "player/walk>kneel_walk|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.56
+    },
+    "player/walk>kneel|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 2.14
+    },
+    "player/walk>reload_kneel|below_ground|LeftToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.54
+    },
+    "player/walk>reload_kneel|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 2.92
+    },
+    "player/walk>reload|pop|reload": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.18
+    },
+    "player/walk>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.98
+    },
+    "player/walk>sprint|pop|sprint_forward": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.12
+    },
+    "player/walk>walk_fire|pop|run_forward": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.71
+    },
+    "player/walk>walk_fire|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.24
+    },
+    "player/walk>walk_fire|pop|walk_forward": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 1.25
+    },
+    "player/walk_fire!death|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.95
+    },
+    "player/walk_fire!headshot|pop|hit_headshot": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 3.66
+    },
+    "player/walk_fire!headshot|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.95
+    },
+    "player/walk_fire!headshot|rifle_off_target|rifle": {
+      "note": "rifle swings off the shot line: hit reaction / gait switch while firing (the aim layer does not hold the barrel on target).",
+      "severity": 3.24
+    },
+    "player/walk_fire!hit|limb_in_torso|LeftElbow": {
+      "note": "hit_walking: left elbow pulled into the chest during the flinch.",
+      "severity": 6.14
+    },
+    "player/walk_fire!hit|pop|hit_walking": {
+      "note": "hit clip sped up by GltfSoldierModel._rate (HIT_SHOWN) and AnimationPlayer blends on the scaled clock: the 0.08 s crossfade lasts ~1.5 frames. Follow-up fix.",
+      "severity": 3.23
+    },
+    "player/walk_fire!hit|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 4.72
+    },
+    "player/walk_fire!hit|rifle_off_target|rifle": {
+      "note": "rifle swings off the shot line: hit reaction / gait switch while firing (the aim layer does not hold the barrel on target).",
+      "severity": 1.13
+    },
+    "player/walk_fire>ads|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.95
+    },
+    "player/walk_fire>backpedal|below_ground|LeftToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.32
+    },
+    "player/walk_fire>backpedal|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.95
+    },
+    "player/walk_fire>fire|pop|idle_aiming": {
+      "note": "arm jump at a switch (hands / elbows): the rifle IK re-targets in one frame. Check the frame sheet.",
+      "severity": 1.1
+    },
+    "player/walk_fire>fire|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.95
+    },
+    "player/walk_fire>idle|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.95
+    },
+    "player/walk_fire>kneel_walk|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.3
+    },
+    "player/walk_fire>kneel_walk|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.95
+    },
+    "player/walk_fire>kneel|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 1.64
+    },
+    "player/walk_fire>kneel|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.95
+    },
+    "player/walk_fire>reload_kneel|below_ground|RightToeBase": {
+      "note": "kneeling clips (crouch_aiming, reload_crouched) put the toe under the floor while blending from standing; FootPlant is off outside gaits.",
+      "severity": 2.54
+    },
+    "player/walk_fire>reload_kneel|pop|reload_crouched": {
+      "note": "reload clip at _rate > 1 (crossfade shortened on the scaled clock) / kneeling foot snap. Follow-up.",
+      "severity": 1.04
+    },
+    "player/walk_fire>reload_kneel|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.95
+    },
+    "player/walk_fire>reload|pop|reload": {
+      "note": "whole body jumps entering or leaving reload: reload rate > 1 shortens the crossfade (same as hit clips). Follow-up.",
+      "severity": 1.16
+    },
+    "player/walk_fire>reload|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.95
+    },
+    "player/walk_fire>sprint|foot_slide|feet": {
+      "note": "planted foot slides: clip rate vs ground speed mismatch for this gait / direction (or a non-gait clip while moving).",
+      "severity": 1.88
+    },
+    "player/walk_fire>sprint|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.95
+    },
+    "player/walk_fire>strafe|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.95
+    },
+    "player/walk_fire>walk|pop|run_right": {
+      "note": "lone elbow jump: arm IK (GltfRifleRig) elbow swings in one frame / left hand snapping back to the grip. Check the frame sheet.",
+      "severity": 2.95
+    }
+  }
+}

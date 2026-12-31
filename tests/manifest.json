@@ -1,11 +1,12 @@
 {
-  "_comment": "Test groups for tools/run-tests.ps1. Tags: fast, slow (skipped by -Fast), sim, ui, fps, serial (never run alongside others: shares user:// files). 'tools' are scripts in tests/ that are not pass/fail tests (need args or a window) and are never run. A test missing from 'tests' still runs, as untagged, and the runner warns.",
+  "_comment": "Test groups for tools/run-tests.ps1. Tags: fast, slow (skipped by -Fast), sim, ui, fps, anim3d (3D animation QA: skipped unless the change touches a path in tools/anim_qa_paths.json, or -Anim3d / -Group anim3d / -Name asks for it), serial (never run alongside others: shares user:// files). 'tools' are scripts in tests/ that are not pass/fail tests (need args or a window) and are never run. A test missing from 'tests' still runs, as untagged, and the runner warns.",
   "default_timeout_sec": 600,
   "tests": {
     "run_tests":                  {"tags": ["slow", "sim"], "timeout_sec": 7200},
     "season_tests":               {"tags": ["slow", "sim"], "timeout_sec": 7200},
     "viewer_soak":                {"tags": ["slow", "ui"], "timeout_sec": 1800},
     "ability_tests":              {"tags": ["fast"]},
+    "anim_qa_tests":              {"tags": ["fast", "ui", "anim3d"], "timeout_sec": 300},
     "auto_lineup_short_roster_tests": {"tags": ["fast"]},
     "broadcast_layout_tests":     {"tags": ["fast", "ui"]},
     "camp_tests":                 {"tags": ["fast"]},

@@ -735,7 +735,7 @@ anything is not a PASS. Logs and `summary.json` (also `results/latest.json`) go 
 ./tools/run-tests.ps1 -Fast -Quick           # same, plus PSL_TEST_QUICK=1 (shrinks the stat-sensitivity test, see below)
 ./tools/run-tests.ps1 -Full                  # everything at full size (the default with no switch; run_tests alone is ~1 h)
 ./tools/run-tests.ps1 -Group slow            # only the slow group (see below)
-./tools/run-tests.ps1 -Group sim,fps         # by tag: fast, slow, sim, ui, fps
+./tools/run-tests.ps1 -Group sim,fps         # by tag: fast, slow, sim, ui, fps, anim3d
 ./tools/run-tests.ps1 -Name save_tests,ledger_tests -Jobs 4 -TimeoutSec 900
 ./tools/run-tests.ps1 -List                  # what would run
 ./tools/lint.ps1                             # code guardrails alone (also in the quick suite as code_lint_tests)
@@ -750,6 +750,26 @@ anything is not a PASS. Logs and `summary.json` (also `results/latest.json`) go 
 | `sim` | Touches the match engine or sim maths (also fast or slow). | `engine_golden`, `sim_*_tests`, `replay_tests`, `stamina_tests`, `run_tests`, `season_tests`, ... |
 | `ui` | Builds scenes or controls headlessly (pages, 3D viewer, props, soldier models). | `franchise_smoke`, `ui_smoke`, `viewer3d_tests`, `props_*_tests`, ... |
 | `fps` | The first-person play layer (arena, bots, drills, match rules). | `fps_*_tests` |
+| `anim3d` | The 3D animation / movement QA. Runs only when the change touches a 3D, animation, movement or combat path (`tools/anim_qa_paths.json`, checked against `main`), or when asked for (`-Anim3d`, `-Group anim3d`, `-Name anim_qa_tests`). Franchise UI, sim or data work skips it. | `anim_qa_tests` |
+
+**3D animation / movement QA** (`tools/anim-qa.ps1`, before a PR that touches those paths; it skips itself otherwise, `-Force` runs it
+anyway). It plays the real glTF soldier through every animation switch in `tools/anim_qa/scenarios.gd` (walk, sprint, crouch, kneel,
+reload, fire, hits, death, round reset and the switches between them; player and AI; standing and crouched), samples the skeleton every
+frame after the rifle IK and flags limbs that stretch, collapse or sink into the torso, one-frame pops, hip height that doesn't match
+the stance, feet under the floor or sliding, a rifle not pointed along the shot or a body not facing it, and state left over from the
+last round. Findings not in `tests/baselines/anim_qa_baseline.json` fail it. It then opens a window to render frame sheets (12 frames
+around each finding from the side, front and three-quarters, the bad frame in red) of the worst scenarios, new findings first, and
+`.avi` clips of the worst three, into `results/anim_qa/<stamp>/shots/` for an agent or a person to look at. It can't judge feel, and
+the pictures need a desktop session (`-NoVisual` for the checks alone). When a finding is intended, accept it with `-UpdateBaseline`
+and say why in the baseline's notes.
+
+```powershell
+./tools/anim-qa.ps1                          # skips unless a 3D/animation path changed vs main
+./tools/anim-qa.ps1 -Force -NoVisual         # headless checks only (~30 s)
+./tools/anim-qa.ps1 -Force -Filter ai/crouch,player/sprint
+godot --headless --path . --script res://tools/anim_qa/run.gd -- [--filter=a,b] [--out=results/anim_qa/x] [--update-baseline]
+godot --path . --windowed --fixed-fps 60 --script res://tools/anim_qa/shots.gd -- --findings=<run>/findings.json [--top=12] [--scenarios=a,b]
+```
 
 **Running the slow group:** `./tools/run-tests.ps1 -Group slow` (add `-Quick` to shrink `run_tests`; it takes the longest, so start it
 early and let the others overlap, jobs run longest first). Each slow test has its own timeout in the manifest (up to 4200 s for
@@ -800,6 +820,7 @@ godot --headless --path . --script res://tests/combine_facility_tests.gd  # Comb
 godot --headless --path . --script res://tests/fantasy_draft_ui.gd  # fantasy draft room and Set Roster tile
 godot --headless --path . --script res://tests/fx_tests.gd  # UI animation helpers and CapBar end states
 godot --headless --path . --script res://tests/gltf_soldier_tests.gd  # Mixamo-rigged Meshy soldier: asset, clip choice, rifle, team colours
+godot --headless --path . --script res://tests/anim_qa_tests.gd  # 3D animation QA: every animation switch, no pose findings beyond tests/baselines/anim_qa_baseline.json (tag anim3d)
 godot --headless --path . --script res://tests/combine_npc_tests.gd  # Combine NPC director: role clips exist, chains, seeded schedules, events
 godot --headless --path . --script res://tests/outfit_lab_tests.gd  # Outfit Lab: loads, dresses, poses
 godot --headless --path . --script res://tests/face_match_tests.gd  # portrait -> 3D head, beard and facial-hair colour
